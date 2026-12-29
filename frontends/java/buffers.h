@@ -22,7 +22,10 @@ static const char *buffer_call(Java *j) {
   }
   const char *types[] = {"Byte", "Char",  "Short",  "Int",
                          "Long", "Float", "Double", NULL};
-  if (!token_is(&j->l, "java") && !strstr(j->l.token.text, "Buffer")) {
+  /* Android callback signatures can bind a fully qualified buffer name to
+   * an internal alias. sdk_call resolves that alias back to the SDK owner. */
+  if (!token_is(&j->l, "java") && !strstr(j->l.token.text, "Buffer") &&
+      !lookup(j->declared_types, j->l.token.text)) {
     return NULL;
   }
   for (int i = 0; types[i]; i++) {

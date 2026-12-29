@@ -83,19 +83,19 @@ static const struct {
     {"android.app.ActionBar.OnNavigationListener",
      "onNavigationItemSelected(p0:number,p1:number):boolean;", "", 3, 3, 0},
     {"android.app.ActionBar.TabListener",
-     "onTabReselected(p0:{$android_app_ActionBar_Tab:never}|null,p1:{$android_app_"
-     "FragmentTransaction:never}|null):void;onTabSelected(p0:{$android_app_ActionBar_"
-     "Tab:never}|null,p1:{$android_app_FragmentTransaction:never}|null):void;"
-     "onTabUnselected(p0:{$android_app_ActionBar_Tab:never}|null,p1:{$android_app_"
-     "FragmentTransaction:never}|null):void;",
-     "", 3, 3, 0},
-    {"android.app.Activity.ScreenCaptureCallback", "onScreenCaptured():void;", "", 3, 3,
+     "onTabReselected(p0:{$android_app_ActionBar_Tab:never}|null,p1:$sdk_android_app_"
+     "FragmentTransaction|null):void;onTabSelected(p0:{$android_app_ActionBar_Tab:"
+     "never}|null,p1:$sdk_android_app_FragmentTransaction|null):void;onTabUnselected("
+     "p0:{$android_app_ActionBar_Tab:never}|null,p1:$sdk_android_app_"
+     "FragmentTransaction|null):void;",
+     "", 3, 4, 0},
+    {"android.app.Activity.ScreenCaptureCallback", "onScreenCaptured():void;", "", 4, 4,
      0},
-    {"android.app.AlarmManager.OnAlarmListener", "onAlarm():void;", "", 3, 3, 0},
+    {"android.app.AlarmManager.OnAlarmListener", "onAlarm():void;", "", 4, 4, 0},
     {"android.app.AppOpsManager.OnOpActiveChangedListener",
-     "onOpActiveChanged(p0:string,p1:number,p2:string,p3:boolean):void;", "", 3, 3, 0},
+     "onOpActiveChanged(p0:string,p1:number,p2:string,p3:boolean):void;", "", 4, 4, 0},
     {"android.app.AppOpsManager.OnOpChangedListener",
-     "onOpChanged(p0:string,p1:string):void;", "", 3, 3, 0},
+     "onOpChanged(p0:string,p1:string):void;", "", 4, 4, 0},
     {"android.app.Application.ActivityLifecycleCallbacks",
      "onActivityCreated(p0:{$android_app_Activity:never}|null,p1:{$android_os_Bundle:"
      "never}|null):void;onActivityDestroyed(p0:{$android_app_Activity:never}|null):"
@@ -104,111 +104,111 @@ static const struct {
      "onActivitySaveInstanceState(p0:{$android_app_Activity:never}|null,p1:{$android_"
      "os_Bundle:never}|null):void;onActivityStarted(p0:{$android_app_Activity:never}|"
      "null):void;onActivityStopped(p0:{$android_app_Activity:never}|null):void;",
-     "", 3, 3, 0},
+     "", 4, 4, 0},
     {"android.app.Application.OnProvideAssistDataListener",
      "onProvideAssistData(p0:{$android_app_Activity:never}|null,p1:{$android_os_Bundle:"
      "never}|null):void;",
-     "", 3, 3, 0},
+     "", 4, 4, 0},
     {"android.app.DatePickerDialog.OnDateSetListener",
      "onDateSet(p0:{$android_widget_DatePicker:never}|null,p1:number,p2:number,p3:"
      "number):void;",
-     "", 3, 3, 0},
+     "", 4, 4, 0},
     {"android.app.FragmentBreadCrumbs.OnBreadCrumbClickListener",
      "onBreadCrumbClick(p0:$sdk_android_app_FragmentManager_BackStackEntry|null,p1:"
      "number):boolean;",
-     "", 3, 4, 0},
+     "", 4, 5, 0},
     {"android.app.FragmentManager.BackStackEntry",
      "getBreadCrumbShortTitle():$JavaCharSequence;getBreadCrumbShortTitleRes():number;"
      "getBreadCrumbTitle():$JavaCharSequence;getBreadCrumbTitleRes():number;getId():"
      "number;getName():string;",
-     "$sdk_android_app_FragmentManager_BackStackEntry", 4, 4, 0},
+     "$sdk_android_app_FragmentManager_BackStackEntry", 5, 5, 0},
     {"android.app.FragmentManager.OnBackStackChangedListener",
-     "onBackStackChanged():void;", "", 4, 4, 0},
+     "onBackStackChanged():void;", "", 5, 5, 0},
     {"android.app.KeyguardManager.DeviceLockedStateListener",
-     "onDeviceLockedStateChanged(p0:boolean):void;", "", 4, 4, 0},
+     "onDeviceLockedStateChanged(p0:boolean):void;", "", 5, 5, 0},
     {"android.app.KeyguardManager.KeyguardLockedStateListener",
-     "onKeyguardLockedStateChanged(p0:boolean):void;", "", 4, 4, 0},
+     "onKeyguardLockedStateChanged(p0:boolean):void;", "", 5, 5, 0},
     {"android.app.KeyguardManager.OnKeyguardExitResult",
-     "onKeyguardExitResult(p0:boolean):void;", "", 4, 4, 0},
+     "onKeyguardExitResult(p0:boolean):void;", "", 5, 5, 0},
     {"android.app.LoaderManager.LoaderCallbacks",
      "onCreateLoader(p0:number,p1:{$android_os_Bundle:never}|null):{$android_content_"
      "Loader:never}|null;onLoadFinished(p0:{$android_content_Loader:never}|null,p1:"
      "unknown):void;onLoaderReset(p0:{$android_content_Loader:never}|null):void;",
-     "", 4, 4, 0},
+     "", 5, 5, 0},
     {"android.app.Notification.Action.Extender",
      "extend(p0:{$android_app_Notification_Action_Builder:never}|null):{$android_app_"
      "Notification_Action_Builder:never}|null;",
-     "", 4, 4, 0},
+     "", 5, 5, 0},
     {"android.app.Notification.Extender",
      "extend(p0:{$android_app_Notification_Builder:never}|null):{$android_app_"
      "Notification_Builder:never}|null;",
-     "", 4, 4, 0},
+     "", 5, 5, 0},
     {"android.app.PendingIntent.OnFinished",
      "onSendFinished(p0:{$android_app_PendingIntent:never}|null,p1:{$android_content_"
      "Intent:never}|null,p2:number,p3:string,p4:{$android_os_Bundle:never}|null):void;",
-     "", 4, 4, 0},
-    {"android.app.SearchManager.OnCancelListener", "onCancel():void;", "", 4, 4, 0},
-    {"android.app.SearchManager.OnDismissListener", "onDismiss():void;", "", 4, 4, 0},
+     "", 5, 5, 0},
+    {"android.app.SearchManager.OnCancelListener", "onCancel():void;", "", 5, 5, 0},
+    {"android.app.SearchManager.OnDismissListener", "onDismiss():void;", "", 5, 5, 0},
     {"android.app.SharedElementCallback.OnSharedElementsReadyListener",
-     "onSharedElementsReady():void;", "", 4, 4, 0},
+     "onSharedElementsReady():void;", "", 5, 5, 0},
     {"android.app.TimePickerDialog.OnTimeSetListener",
      "onTimeSet(p0:{$android_widget_TimePicker:never}|null,p1:number,p2:number):void;",
-     "", 4, 4, 0},
+     "", 5, 5, 0},
     {"android.app.UiAutomation.AccessibilityEventFilter",
      "accept(p0:{$android_view_accessibility_AccessibilityEvent:never}|null):boolean;",
-     "", 4, 4, 0},
+     "", 5, 5, 0},
     {"android.app.UiAutomation.OnAccessibilityEventListener",
      "onAccessibilityEvent(p0:{$android_view_accessibility_AccessibilityEvent:never}|"
      "null):void;",
-     "", 4, 4, 0},
+     "", 5, 5, 0},
     {"android.app.UiModeManager.ContrastChangeListener",
-     "onContrastChanged(p0:number):void;", "", 4, 4, 0},
+     "onContrastChanged(p0:number):void;", "", 5, 5, 0},
     {"android.app.WallpaperManager.OnColorsChangedListener",
      "onColorsChanged(p0:{$android_app_WallpaperColors:never}|null,p1:number):void;",
-     "", 4, 4, 0},
+     "", 5, 5, 0},
     {"android.app.ZygotePreload",
-     "doPreload(p0:{$android_content_pm_ApplicationInfo:never}|null):void;", "", 4, 4,
+     "doPreload(p0:{$android_content_pm_ApplicationInfo:never}|null):void;", "", 5, 5,
      0},
     {"android.app.admin.DevicePolicyManager.OnClearApplicationUserDataListener",
-     "onApplicationUserDataCleared(p0:string,p1:boolean):void;", "", 4, 4, 0},
+     "onApplicationUserDataCleared(p0:string,p1:boolean):void;", "", 5, 5, 0},
     {"android.app.appfunctions.AppFunction",
      "onExecuteAppFunction(p0:{$android_app_appfunctions_ExecuteAppFunctionRequest:"
      "never}|null,p1:{$android_os_CancellationSignal:never}|null,p2:$sdk_android_os_"
      "OutcomeReceiver|null):void;",
-     "", 4, 5, 0},
-    {"android.app.appfunctions.AppFunctionObservation", "cancel():void;", "", 5, 5, 0},
+     "", 5, 6, 0},
+    {"android.app.appfunctions.AppFunctionObservation", "cancel():void;", "", 6, 6, 0},
     {"android.app.appfunctions.AppFunctionObserver",
      "onAppFunctionMetadataChanged(p0:$sdk_java_util_Set|null):void;"
      "onAppFunctionStatesChanged(p0:$sdk_java_util_Set|null):void;",
-     "", 5, 6, 0},
-    {"android.app.appfunctions.AppFunctionRegistration", "unregister():void;", "", 6, 6,
+     "", 6, 7, 0},
+    {"android.app.appfunctions.AppFunctionRegistration", "unregister():void;", "", 7, 7,
      0},
     {"android.app.appsearch.BatchResultCallback",
      "onResult(p0:{$android_app_appsearch_AppSearchBatchResult:never}|null):void;", "",
-     6, 6, 0},
+     7, 7, 0},
     {"android.app.appsearch.observer.ObserverCallback",
      "onDocumentChanged(p0:{$android_app_appsearch_observer_DocumentChangeInfo:never}|"
      "null):void;onSchemaChanged(p0:{$android_app_appsearch_observer_SchemaChangeInfo:"
      "never}|null):void;",
-     "", 6, 6, 0},
+     "", 7, 7, 0},
     {"android.app.backup.BackupHelper",
      "performBackup(p0:{$android_os_ParcelFileDescriptor:never}|null,p1:{$android_app_"
      "backup_BackupDataOutput:never}|null,p2:{$android_os_ParcelFileDescriptor:never}|"
      "null):void;restoreEntity(p0:{$android_app_backup_BackupDataInputStream:never}|"
      "null):void;writeNewStateDescription(p0:{$android_os_ParcelFileDescriptor:never}|"
      "null):void;",
-     "", 6, 6, 0},
+     "", 7, 7, 0},
     {"android.app.permissionui.LocationButtonClient",
      "onPermissionResult(p0:boolean):void;onSessionError(p0:{$java_lang_Throwable:"
      "never}|null):void;onSessionOpened(p0:$sdk_android_app_permissionui_"
      "LocationButtonSession|null):void;",
-     "$sdk_android_app_permissionui_LocationButtonClient", 6, 7, 0},
+     "$sdk_android_app_permissionui_LocationButtonClient", 7, 8, 0},
     {"android.app.permissionui.LocationButtonProvider",
      "openSession(p0:{$android_app_Activity:never}|null,p1:$sdk_android_os_IBinder|"
      "null,p2:number,p3:{$android_app_permissionui_LocationButtonRequest:never}|null,"
      "p4:$sdk_java_util_concurrent_Executor|null,p5:$sdk_android_app_permissionui_"
      "LocationButtonClient|null):void;",
-     "", 7, 10, 0},
+     "", 8, 11, 0},
     {"android.app.permissionui.LocationButtonSession",
      "changeConfiguration(p0:{$android_content_res_Configuration:never}|null):void;"
      "close():void;getSurfacePackage():{$android_view_SurfaceControlViewHost_"
@@ -217,78 +217,78 @@ static const struct {
      "setPadding(p0:number,p1:number,p2:number,p3:number):void;setPressedCornerRadius("
      "p0:number):void;setStrokeColor(p0:number):void;setStrokeWidth(p0:number):void;"
      "setTextColor(p0:number):void;setTextType(p0:number):void;",
-     "$sdk_android_app_permissionui_LocationButtonSession", 10, 10, 0},
+     "$sdk_android_app_permissionui_LocationButtonSession", 11, 11, 0},
     {"android.app.sdksandbox.SdkSandboxManager.SdkSandboxProcessDeathCallback",
-     "onSdkSandboxDied():void;", "", 10, 10, 0},
+     "onSdkSandboxDied():void;", "", 11, 11, 0},
     {"android.app.sdksandbox.sdkprovider.SdkSandboxActivityHandler",
-     "onActivityCreated(p0:{$android_app_Activity:never}|null):void;", "", 10, 10, 0},
+     "onActivityCreated(p0:{$android_app_Activity:never}|null):void;", "", 11, 11, 0},
     {"android.app.sdksandbox.sdkprovider.SdkSandboxClientImportanceListener",
-     "onForegroundImportanceChanged(p0:boolean):void;", "", 10, 10, 0},
+     "onForegroundImportanceChanged(p0:boolean):void;", "", 11, 11, 0},
     {"android.bluetooth.BluetoothAdapter.LeScanCallback",
      "onLeScan(p0:{$android_bluetooth_BluetoothDevice:never}|null,p1:number,p2:number[]"
      "):void;",
-     "", 10, 10, 0},
+     "", 11, 11, 0},
     {"android.bluetooth.BluetoothProfile",
      "getConnectedDevices():$sdk_java_util_List|null;getConnectionState(p0:{$android_"
      "bluetooth_BluetoothDevice:never}|null):number;getDevicesMatchingConnectionStates("
      "p0:number[]):$sdk_java_util_List|null;",
-     "$sdk_android_bluetooth_BluetoothProfile", 10, 11, 0},
+     "$sdk_android_bluetooth_BluetoothProfile", 11, 12, 0},
     {"android.bluetooth.BluetoothProfile.ServiceListener",
      "onServiceConnected(p0:number,p1:$sdk_android_bluetooth_BluetoothProfile|null):"
      "void;onServiceDisconnected(p0:number):void;",
-     "", 11, 12, 0},
+     "", 12, 13, 0},
     {"android.content.ClipboardManager.OnPrimaryClipChangedListener",
-     "onPrimaryClipChanged():void;", "", 12, 12, 0},
+     "onPrimaryClipChanged():void;", "", 13, 13, 0},
     {"android.content.ComponentCallbacks",
      "onConfigurationChanged(p0:{$android_content_res_Configuration:never}|null):void;"
      "onLowMemory():void;",
-     "", 12, 12, 0},
+     "", 13, 13, 0},
     {"android.content.ComponentCallbacks2",
      "onConfigurationChanged(p0:{$android_content_res_Configuration:never}|null):void;"
      "onLowMemory():void;onTrimMemory(p0:number):void;",
-     "", 12, 12, 0},
+     "", 13, 13, 0},
     {"android.content.ContentProvider.PipeDataWriter",
      "writeDataToPipe(p0:{$android_os_ParcelFileDescriptor:never}|null,p1:{$android_"
      "net_Uri:never}|null,p2:string,p3:{$android_os_Bundle:never}|null,p4:unknown):"
      "void;",
-     "", 12, 12, 0},
+     "", 13, 13, 0},
     {"android.content.DialogInterface", "cancel():void;dismiss():void;",
-     "$sdk_android_content_DialogInterface", 12, 12, 0},
+     "$sdk_android_content_DialogInterface", 13, 13, 0},
     {"android.content.DialogInterface.OnCancelListener",
-     "onCancel(p0:$sdk_android_content_DialogInterface|null):void;", "", 12, 13, 0},
+     "onCancel(p0:$sdk_android_content_DialogInterface|null):void;", "", 13, 14, 0},
     {"android.content.DialogInterface.OnClickListener",
-     "onClick(p0:$sdk_android_content_DialogInterface|null,p1:number):void;", "", 13,
-     14, 0},
+     "onClick(p0:$sdk_android_content_DialogInterface|null,p1:number):void;", "", 14,
+     15, 0},
     {"android.content.DialogInterface.OnDismissListener",
-     "onDismiss(p0:$sdk_android_content_DialogInterface|null):void;", "", 14, 15, 0},
+     "onDismiss(p0:$sdk_android_content_DialogInterface|null):void;", "", 15, 16, 0},
     {"android.content.DialogInterface.OnKeyListener",
      "onKey(p0:$sdk_android_content_DialogInterface|null,p1:number,p2:{$android_view_"
      "KeyEvent:never}|null):boolean;",
-     "", 15, 16, 0},
+     "", 16, 17, 0},
     {"android.content.DialogInterface.OnMultiChoiceClickListener",
      "onClick(p0:$sdk_android_content_DialogInterface|null,p1:number,p2:boolean):void;",
-     "", 16, 17, 0},
+     "", 17, 18, 0},
     {"android.content.DialogInterface.OnShowListener",
-     "onShow(p0:$sdk_android_content_DialogInterface|null):void;", "", 17, 18, 0},
+     "onShow(p0:$sdk_android_content_DialogInterface|null):void;", "", 18, 19, 0},
     {"android.content.EntityIterator",
      "hasNext():boolean;next():{$android_content_Entity:never}|null;close():void;reset("
      "):void;",
-     "", 18, 18, 0},
+     "", 19, 19, 0},
     {"android.content.IntentSender.OnFinished",
      "onSendFinished(p0:{$android_content_IntentSender:never}|null,p1:{$android_"
      "content_Intent:never}|null,p2:number,p3:string,p4:{$android_os_Bundle:never}|"
      "null):void;",
-     "", 18, 18, 0},
+     "", 19, 19, 0},
     {"android.content.Loader.OnLoadCanceledListener",
-     "onLoadCanceled(p0:{$android_content_Loader:never}|null):void;", "", 18, 18, 0},
+     "onLoadCanceled(p0:{$android_content_Loader:never}|null):void;", "", 19, 19, 0},
     {"android.content.Loader.OnLoadCompleteListener",
-     "onLoadComplete(p0:{$android_content_Loader:never}|null,p1:unknown):void;", "", 18,
-     18, 0},
+     "onLoadComplete(p0:{$android_content_Loader:never}|null,p1:unknown):void;", "", 19,
+     19, 0},
     {"android.content.ServiceConnection",
      "onServiceConnected(p0:{$android_content_ComponentName:never}|null,p1:$sdk_"
      "android_os_IBinder|null):void;onServiceDisconnected(p0:{$android_content_"
      "ComponentName:never}|null):void;",
-     "", 18, 19, 0},
+     "$sdk_android_content_ServiceConnection", 19, 20, 0},
     {"android.content.SharedPreferences",
      "contains(p0:string):boolean;edit():$sdk_android_content_SharedPreferences_Editor|"
      "null;getAll():$sdk_java_util_Map|null;getBoolean(p0:string,p1:boolean):boolean;"
@@ -299,7 +299,7 @@ static const struct {
      "SharedPreferences_OnSharedPreferenceChangeListener|null):void;"
      "unregisterOnSharedPreferenceChangeListener(p0:$sdk_android_content_"
      "SharedPreferences_OnSharedPreferenceChangeListener|null):void;",
-     "$sdk_android_content_SharedPreferences", 19, 23, 0},
+     "$sdk_android_content_SharedPreferences", 20, 24, 0},
     {"android.content.SharedPreferences.Editor",
      "apply():void;clear():$sdk_android_content_SharedPreferences_Editor|null;commit():"
      "boolean;putBoolean(p0:string,p1:boolean):$sdk_android_content_SharedPreferences_"
@@ -310,18 +310,18 @@ static const struct {
      "SharedPreferences_Editor|null;putStringSet(p0:string,p1:$sdk_java_util_Set|null):"
      "$sdk_android_content_SharedPreferences_Editor|null;remove(p0:string):$sdk_"
      "android_content_SharedPreferences_Editor|null;",
-     "$sdk_android_content_SharedPreferences_Editor", 23, 25, 0},
+     "$sdk_android_content_SharedPreferences_Editor", 24, 26, 0},
     {"android.content.SharedPreferences.OnSharedPreferenceChangeListener",
      "onSharedPreferenceChanged(p0:$sdk_android_content_SharedPreferences|null,p1:"
      "string):void;",
-     "$sdk_android_content_SharedPreferences_OnSharedPreferenceChangeListener", 25, 26,
+     "$sdk_android_content_SharedPreferences_OnSharedPreferenceChangeListener", 26, 27,
      0},
-    {"android.content.SyncStatusObserver", "onStatusChanged(p0:number):void;", "", 26,
-     26, 0},
+    {"android.content.SyncStatusObserver", "onStatusChanged(p0:number):void;", "", 27,
+     27, 0},
     {"android.content.pm.PackageManager.OnChecksumsReadyListener",
-     "onChecksumsReady(p0:$sdk_java_util_List|null):void;", "", 26, 27, 0},
+     "onChecksumsReady(p0:$sdk_java_util_List|null):void;", "", 27, 28, 0},
     {"android.content.res.FontScaleConverter",
-     "convertDpToSp(p0:number):number;convertSpToDp(p0:number):number;", "", 27, 27, 0},
+     "convertDpToSp(p0:number):number;convertSpToDp(p0:number):number;", "", 28, 28, 0},
     {"android.content.res.XmlResourceParser",
      "defineEntityReplacementText(p0:string,p1:string):void;getAttributeCount():number;"
      "getAttributeName(p0:number):string;getAttributePrefix(p0:number):string;"
@@ -353,7 +353,7 @@ static const struct {
      "getClassAttribute():string;getIdAttribute():string;getIdAttributeResourceValue("
      "p0:number):number;getStyleAttribute():number;close():void;getAttributeNamespace("
      "p0:number):string;",
-     "", 27, 27, 0},
+     "$sdk_android_content_res_XmlResourceParser", 28, 28, 0},
     {"android.crypto.hpke.HpkeSpi",
      "engineExport(p0:number,p1:number[]):number[];engineInitRecipient(p0:number[],p1:{"
      "$java_security_PrivateKey:never}|null,p2:number[],p3:{$java_security_PublicKey:"
@@ -363,7 +363,7 @@ static const struct {
      "never}|null,p1:number[],p2:{$java_security_PrivateKey:never}|null,p3:number[],p4:"
      "number[],p5:number[]):void;engineOpen(p0:number[],p1:number[]):number[];"
      "engineSeal(p0:number[],p1:number[]):number[];getEncapsulated():number[];",
-     "", 27, 27, 0},
+     "", 28, 28, 0},
     {"android.database.CrossProcessCursor",
      "close():void;copyStringToBuffer(p0:number,p1:{$android_database_CharArrayBuffer:"
      "never}|null):void;deactivate():void;getBlob(p0:number):number[];getColumnCount():"
@@ -387,7 +387,7 @@ static const struct {
      "database_DataSetObserver:never}|null):void;fillWindow(p0:number,p1:{$android_"
      "database_CursorWindow:never}|null):void;getWindow():{$android_database_"
      "CursorWindow:never}|null;onMove(p0:number,p1:number):boolean;",
-     "", 27, 27, 0},
+     "", 28, 28, 0},
     {"android.database.Cursor",
      "close():void;copyStringToBuffer(p0:number,p1:{$android_database_CharArrayBuffer:"
      "never}|null):void;deactivate():void;getBlob(p0:number):number[];getColumnCount():"
@@ -409,35 +409,35 @@ static const struct {
      "net_Uri:never}|null):void;unregisterContentObserver(p0:{$android_database_"
      "ContentObserver:never}|null):void;unregisterDataSetObserver(p0:{$android_"
      "database_DataSetObserver:never}|null):void;",
-     "$sdk_android_database_Cursor", 27, 27, 0},
+     "$sdk_android_database_Cursor", 28, 28, 0},
     {"android.database.DatabaseErrorHandler",
-     "onCorruption(p0:{$android_database_sqlite_SQLiteDatabase:never}|null):void;", "",
-     27, 27, 0},
+     "onCorruption(p0:{$android_database_sqlite_SQLiteDatabase:never}|null):void;",
+     "$sdk_android_database_DatabaseErrorHandler", 28, 28, 0},
     {"android.database.sqlite.SQLiteCursorDriver",
      "cursorClosed():void;cursorDeactivated():void;cursorRequeried(p0:$sdk_android_"
      "database_Cursor|null):void;query(p0:$sdk_android_database_sqlite_SQLiteDatabase_"
      "CursorFactory|null,p1:string[]):$sdk_android_database_Cursor|null;"
      "setBindArguments(p0:string[]):void;",
-     "$sdk_android_database_sqlite_SQLiteCursorDriver", 27, 29, 0},
+     "$sdk_android_database_sqlite_SQLiteCursorDriver", 28, 30, 0},
     {"android.database.sqlite.SQLiteDatabase.CursorFactory",
      "newCursor(p0:{$android_database_sqlite_SQLiteDatabase:never}|null,p1:$sdk_"
      "android_database_sqlite_SQLiteCursorDriver|null,p2:string,p3:{$android_database_"
      "sqlite_SQLiteQuery:never}|null):$sdk_android_database_Cursor|null;",
-     "$sdk_android_database_sqlite_SQLiteDatabase_CursorFactory", 29, 31, 0},
+     "$sdk_android_database_sqlite_SQLiteDatabase_CursorFactory", 30, 32, 0},
     {"android.database.sqlite.SQLiteTransactionListener",
-     "onBegin():void;onCommit():void;onRollback():void;", "", 31, 31, 0},
+     "onBegin():void;onCommit():void;onRollback():void;", "", 32, 32, 0},
     {"android.drm.DrmManagerClient.OnErrorListener",
      "onError(p0:{$android_drm_DrmManagerClient:never}|null,p1:{$android_drm_"
      "DrmErrorEvent:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.drm.DrmManagerClient.OnEventListener",
      "onEvent(p0:{$android_drm_DrmManagerClient:never}|null,p1:{$android_drm_DrmEvent:"
      "never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.drm.DrmManagerClient.OnInfoListener",
      "onInfo(p0:{$android_drm_DrmManagerClient:never}|null,p1:{$android_drm_"
      "DrmInfoEvent:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.gesture.GestureOverlayView.OnGestureListener",
      "onGesture(p0:{$android_gesture_GestureOverlayView:never}|null,p1:{$android_view_"
      "MotionEvent:never}|null):void;onGestureCancelled(p0:{$android_gesture_"
@@ -445,197 +445,197 @@ static const struct {
      "onGestureEnded(p0:{$android_gesture_GestureOverlayView:never}|null,p1:{$android_"
      "view_MotionEvent:never}|null):void;onGestureStarted(p0:{$android_gesture_"
      "GestureOverlayView:never}|null,p1:{$android_view_MotionEvent:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.gesture.GestureOverlayView.OnGesturePerformedListener",
      "onGesturePerformed(p0:{$android_gesture_GestureOverlayView:never}|null,p1:{$"
      "android_gesture_Gesture:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.gesture.GestureOverlayView.OnGesturingListener",
      "onGesturingEnded(p0:{$android_gesture_GestureOverlayView:never}|null):void;"
      "onGesturingStarted(p0:{$android_gesture_GestureOverlayView:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.graphics.ImageDecoder.OnHeaderDecodedListener",
      "onHeaderDecoded(p0:{$android_graphics_ImageDecoder:never}|null,p1:{$android_"
      "graphics_ImageDecoder_ImageInfo:never}|null,p2:{$android_graphics_ImageDecoder_"
      "Source:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.graphics.ImageDecoder.OnPartialImageListener",
      "onPartialImage(p0:{$android_graphics_ImageDecoder_DecodeException:never}|null):"
      "boolean;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.graphics.PostProcessor",
-     "onPostProcess(p0:{$android_graphics_Canvas:never}|null):number;", "", 31, 31, 0},
+     "onPostProcess(p0:{$android_graphics_Canvas:never}|null):number;", "", 32, 32, 0},
     {"android.graphics.SurfaceTexture.OnFrameAvailableListener",
-     "onFrameAvailable(p0:{$android_graphics_SurfaceTexture:never}|null):void;", "", 31,
-     31, 0},
+     "onFrameAvailable(p0:{$android_graphics_SurfaceTexture:never}|null):void;", "", 32,
+     32, 0},
     {"android.graphics.drawable.Animatable",
-     "isRunning():boolean;start():void;stop():void;", "", 31, 31, 0},
+     "isRunning():boolean;start():void;stop():void;", "", 32, 32, 0},
     {"android.graphics.drawable.Animatable2",
      "isRunning():boolean;start():void;stop():void;clearAnimationCallbacks():void;"
      "registerAnimationCallback(p0:{$android_graphics_drawable_Animatable2_"
      "AnimationCallback:never}|null):void;unregisterAnimationCallback(p0:{$android_"
      "graphics_drawable_Animatable2_AnimationCallback:never}|null):boolean;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.graphics.drawable.Drawable.Callback",
      "invalidateDrawable(p0:{$android_graphics_drawable_Drawable:never}|null):void;"
      "scheduleDrawable(p0:{$android_graphics_drawable_Drawable:never}|null,p1:{run():"
      "void;}|null,p2:number):void;unscheduleDrawable(p0:{$android_graphics_drawable_"
      "Drawable:never}|null,p1:{run():void;}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.graphics.drawable.Icon.OnDrawableLoadedListener",
      "onDrawableLoaded(p0:{$android_graphics_drawable_Drawable:never}|null):void;", "",
-     31, 31, 0},
+     32, 32, 0},
     {"android.hardware.Camera.AutoFocusCallback",
-     "onAutoFocus(p0:boolean,p1:{$android_hardware_Camera:never}|null):void;", "", 31,
-     31, 0},
+     "onAutoFocus(p0:boolean,p1:{$android_hardware_Camera:never}|null):void;", "", 32,
+     32, 0},
     {"android.hardware.Camera.AutoFocusMoveCallback",
      "onAutoFocusMoving(p0:boolean,p1:{$android_hardware_Camera:never}|null):void;", "",
-     31, 31, 0},
+     32, 32, 0},
     {"android.hardware.Camera.ErrorCallback",
-     "onError(p0:number,p1:{$android_hardware_Camera:never}|null):void;", "", 31, 31,
+     "onError(p0:number,p1:{$android_hardware_Camera:never}|null):void;", "", 32, 32,
      0},
     {"android.hardware.Camera.FaceDetectionListener",
      "onFaceDetection(p0:({$android_hardware_Camera_Face:never}|null)[]|null,p1:{$"
      "android_hardware_Camera:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.hardware.Camera.OnZoomChangeListener",
      "onZoomChange(p0:number,p1:boolean,p2:{$android_hardware_Camera:never}|null):"
      "void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.hardware.Camera.PictureCallback",
      "onPictureTaken(p0:number[],p1:{$android_hardware_Camera:never}|null):void;", "",
-     31, 31, 0},
+     32, 32, 0},
     {"android.hardware.Camera.PreviewCallback",
      "onPreviewFrame(p0:number[],p1:{$android_hardware_Camera:never}|null):void;", "",
-     31, 31, 0},
-    {"android.hardware.Camera.ShutterCallback", "onShutter():void;", "", 31, 31, 0},
+     32, 32, 0},
+    {"android.hardware.Camera.ShutterCallback", "onShutter():void;", "", 32, 32, 0},
     {"android.hardware.SensorEventListener",
      "onAccuracyChanged(p0:{$android_hardware_Sensor:never}|null,p1:number):void;"
      "onSensorChanged(p0:{$android_hardware_SensorEvent:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.hardware.SensorEventListener2",
      "onAccuracyChanged(p0:{$android_hardware_Sensor:never}|null,p1:number):void;"
      "onSensorChanged(p0:{$android_hardware_SensorEvent:never}|null):void;"
      "onFlushCompleted(p0:{$android_hardware_Sensor:never}|null):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.hardware.SensorListener",
      "onAccuracyChanged(p0:number,p1:number):void;onSensorChanged(p0:number,p1:number[]"
      "):void;",
-     "", 31, 31, 0},
+     "", 32, 32, 0},
     {"android.hardware.camera2.MultiResolutionImageReader."
      "OnActiveOutputSurfacesListener",
      "onActiveOutputSurfaces(p0:$sdk_java_util_List|null,p1:number,p2:number):void;",
-     "", 31, 32, 0},
+     "", 32, 33, 0},
     {"android.hardware.display.DisplayManager.DisplayListener",
      "onDisplayAdded(p0:number):void;onDisplayChanged(p0:number):void;onDisplayRemoved("
      "p0:number):void;",
-     "", 32, 32, 0},
+     "", 33, 33, 0},
     {"android.hardware.display.VirtualDisplayConfig.BrightnessListener",
-     "onBrightnessChanged(p0:number):void;", "", 32, 32, 0},
+     "onBrightnessChanged(p0:number):void;", "", 33, 33, 0},
     {"android.hardware.input.InputManager.InputDeviceListener",
      "onInputDeviceAdded(p0:number):void;onInputDeviceChanged(p0:number):void;"
      "onInputDeviceRemoved(p0:number):void;",
-     "", 32, 32, 0},
+     "", 33, 33, 0},
     {"android.hardware.serial.SerialPortListener",
      "onSerialPortConnected(p0:{$android_hardware_serial_SerialPort:never}|null):void;"
      "onSerialPortDisconnected(p0:{$android_hardware_serial_SerialPort:never}|null):"
      "void;",
-     "", 32, 32, 0},
+     "", 33, 33, 0},
     {"android.icu.text.FormattedValue",
      "charAt(p0:number):number;length():number;subSequence(p0:number,p1:number):$"
      "JavaCharSequence;appendTo(p0:$sdk_java_lang_Appendable|null):$sdk_java_lang_"
      "Appendable|null;nextPosition(p0:{$android_icu_text_ConstrainedFieldPosition:"
      "never}|null):boolean;toCharacterIterator():$sdk_java_text_"
      "AttributedCharacterIterator|null;toString():string;",
-     "", 32, 34, 0},
+     "", 33, 35, 0},
     {"android.icu.text.Replaceable",
      "char32At(p0:number):number;charAt(p0:number):number;copy(p0:number,p1:number,p2:"
      "number):void;getChars(p0:number,p1:number,p2:number[],p3:number):void;"
      "hasMetaData():boolean;length():number;replace$$arity5(p0:number,p1:number,p2:"
      "number[],p3:number,p4:number):void;replace$$arity3(p0:number,p1:number,p2:string)"
      ":void;",
-     "$sdk_android_icu_text_Replaceable", 34, 34, 0},
+     "$sdk_android_icu_text_Replaceable", 35, 35, 0},
     {"android.icu.text.SymbolTable",
      "lookup(p0:string):number[];lookupMatcher(p0:number):$sdk_android_icu_text_"
      "UnicodeMatcher|null;parseReference(p0:string,p1:{$java_text_ParsePosition:never}|"
      "null,p2:number):string;",
-     "", 34, 35, 0},
+     "", 35, 36, 0},
     {"android.icu.text.UnicodeMatcher",
      "addMatchSetTo(p0:{$android_icu_text_UnicodeSet:never}|null):void;matches(p0:$sdk_"
      "android_icu_text_Replaceable|null,p1:number[],p2:number,p3:boolean):number;"
      "matchesIndexValue(p0:number):boolean;toPattern(p0:boolean):string;",
-     "$sdk_android_icu_text_UnicodeMatcher", 35, 36, 0},
+     "$sdk_android_icu_text_UnicodeMatcher", 36, 37, 0},
     {"android.icu.util.Freezable",
-     "cloneAsThawed():unknown;freeze():unknown;isFrozen():boolean;", "", 36, 36, 0},
+     "cloneAsThawed():unknown;freeze():unknown;isFrozen():boolean;", "", 37, 37, 0},
     {"android.icu.util.RangeValueIterator",
      "next(p0:{$android_icu_util_RangeValueIterator_Element:never}|null):boolean;reset("
      "):void;",
-     "", 36, 36, 0},
+     "", 37, 37, 0},
     {"android.icu.util.ValueIterator",
      "next(p0:{$android_icu_util_ValueIterator_Element:never}|null):boolean;reset():"
      "void;setRange(p0:number,p1:number):void;",
-     "", 36, 36, 0},
+     "", 37, 37, 0},
     {"android.inputmethodservice.KeyboardView.OnKeyboardActionListener",
      "onKey(p0:number,p1:number[]):void;onPress(p0:number):void;onRelease(p0:number):"
      "void;onText(p0:$JavaCharSequence):void;swipeDown():void;swipeLeft():void;"
      "swipeRight():void;swipeUp():void;",
-     "", 36, 36, 0},
+     "", 37, 37, 0},
     {"android.location.Geocoder.GeocodeListener",
-     "onGeocode(p0:$sdk_java_util_List|null):void;", "", 36, 37, 0},
+     "onGeocode(p0:$sdk_java_util_List|null):void;", "", 37, 38, 0},
     {"android.location.GnssAntennaInfo.Listener",
-     "onGnssAntennaInfoReceived(p0:$sdk_java_util_List|null):void;", "", 37, 38, 0},
+     "onGnssAntennaInfoReceived(p0:$sdk_java_util_List|null):void;", "", 38, 39, 0},
     {"android.location.GpsStatus.Listener", "onGpsStatusChanged(p0:number):void;", "",
-     38, 38, 0},
+     39, 39, 0},
     {"android.location.GpsStatus.NmeaListener",
-     "onNmeaReceived(p0:number,p1:string):void;", "", 38, 38, 0},
+     "onNmeaReceived(p0:number,p1:string):void;", "", 39, 39, 0},
     {"android.location.LocationListener",
-     "onLocationChanged(p0:{$android_location_Location:never}|null):void;", "", 38, 38,
+     "onLocationChanged(p0:{$android_location_Location:never}|null):void;", "", 39, 39,
      0},
     {"android.location.OnNmeaMessageListener",
-     "onNmeaMessage(p0:string,p1:number):void;", "", 38, 38, 0},
+     "onNmeaMessage(p0:string,p1:number):void;", "", 39, 39, 0},
     {"android.media.AudioManager.OnAudioFocusChangeListener",
-     "onAudioFocusChange(p0:number):void;", "", 38, 38, 0},
+     "onAudioFocusChange(p0:number):void;", "", 39, 39, 0},
     {"android.media.AudioManager.OnCommunicationDeviceChangedListener",
      "onCommunicationDeviceChanged(p0:{$android_media_AudioDeviceInfo:never}|null):"
      "void;",
-     "", 38, 38, 0},
+     "", 39, 39, 0},
     {"android.media.AudioManager.OnModeChangedListener",
-     "onModeChanged(p0:number):void;", "", 38, 38, 0},
+     "onModeChanged(p0:number):void;", "", 39, 39, 0},
     {"android.media.AudioManager.OnPreferredMixerAttributesChangedListener",
      "onPreferredMixerAttributesChanged(p0:{$android_media_AudioAttributes:never}|null,"
      "p1:{$android_media_AudioDeviceInfo:never}|null,p2:{$android_media_"
      "AudioMixerAttributes:never}|null):void;",
-     "", 38, 38, 0},
+     "", 39, 39, 0},
     {"android.media.AudioMetadata.Key",
      "getName():string;getValueClass():{$java_lang_Class:never}|null;",
-     "$sdk_android_media_AudioMetadata_Key", 38, 38, 0},
+     "$sdk_android_media_AudioMetadata_Key", 39, 39, 0},
     {"android.media.AudioMetadataMap",
      "containsKey(p0:$sdk_android_media_AudioMetadata_Key|null):boolean;dup():$sdk_"
      "android_media_AudioMetadataMap|null;get(p0:$sdk_android_media_AudioMetadata_Key|"
      "null):unknown;size():number;remove(p0:$sdk_android_media_AudioMetadata_Key|null):"
      "unknown;set(p0:$sdk_android_media_AudioMetadata_Key|null,p1:unknown):unknown;",
-     "$sdk_android_media_AudioMetadataMap", 38, 40, 0},
+     "$sdk_android_media_AudioMetadataMap", 39, 41, 0},
     {"android.media.AudioMetadataReadMap",
      "containsKey(p0:$sdk_android_media_AudioMetadata_Key|null):boolean;dup():$sdk_"
      "android_media_AudioMetadataMap|null;get(p0:$sdk_android_media_AudioMetadata_Key|"
      "null):unknown;size():number;",
-     "$sdk_android_media_AudioMetadataReadMap", 40, 42, 0},
+     "$sdk_android_media_AudioMetadataReadMap", 41, 43, 0},
     {"android.media.AudioRecord.OnRecordPositionUpdateListener",
      "onMarkerReached(p0:{$android_media_AudioRecord:never}|null):void;"
      "onPeriodicNotification(p0:{$android_media_AudioRecord:never}|null):void;",
-     "", 42, 42, 0},
+     "", 43, 43, 0},
     {"android.media.AudioRecord.OnRoutingChangedListener",
      "onRoutingChanged$$android$media$AudioRouting(p0:$sdk_android_media_AudioRouting|"
      "null):void;onRoutingChanged$$android$media$AudioRecord(p0:{$android_media_"
      "AudioRecord:never}|null):void;",
-     "", 42, 43, 0},
+     "", 43, 44, 0},
     {"android.media.AudioRecordingMonitor",
      "getActiveRecordingConfiguration():{$android_media_AudioRecordingConfiguration:"
      "never}|null;registerAudioRecordingCallback(p0:$sdk_java_util_concurrent_Executor|"
      "null,p1:{$android_media_AudioManager_AudioRecordingCallback:never}|null):void;"
      "unregisterAudioRecordingCallback(p0:{$android_media_AudioManager_"
      "AudioRecordingCallback:never}|null):void;",
-     "", 43, 44, 0},
+     "", 44, 45, 0},
     {"android.media.AudioRouting",
      "addOnRoutingChangedListener(p0:$sdk_android_media_AudioRouting_"
      "OnRoutingChangedListener|null,p1:{$android_os_Handler:never}|null):void;"
@@ -643,28 +643,28 @@ static const struct {
      "):{$android_media_AudioDeviceInfo:never}|null;removeOnRoutingChangedListener(p0:$"
      "sdk_android_media_AudioRouting_OnRoutingChangedListener|null):void;"
      "setPreferredDevice(p0:{$android_media_AudioDeviceInfo:never}|null):boolean;",
-     "$sdk_android_media_AudioRouting", 44, 45, 0},
+     "$sdk_android_media_AudioRouting", 45, 46, 0},
     {"android.media.AudioRouting.OnRoutingChangedListener",
      "onRoutingChanged(p0:$sdk_android_media_AudioRouting|null):void;",
-     "$sdk_android_media_AudioRouting_OnRoutingChangedListener", 45, 46, 0},
+     "$sdk_android_media_AudioRouting_OnRoutingChangedListener", 46, 47, 0},
     {"android.media.AudioTrack.OnCodecFormatChangedListener",
      "onCodecFormatChanged(p0:{$android_media_AudioTrack:never}|null,p1:$sdk_android_"
      "media_AudioMetadataReadMap|null):void;",
-     "", 46, 47, 0},
+     "", 47, 48, 0},
     {"android.media.AudioTrack.OnPlaybackPositionUpdateListener",
      "onMarkerReached(p0:{$android_media_AudioTrack:never}|null):void;"
      "onPeriodicNotification(p0:{$android_media_AudioTrack:never}|null):void;",
-     "", 47, 47, 0},
+     "", 48, 48, 0},
     {"android.media.AudioTrack.OnRoutingChangedListener",
      "onRoutingChanged$$android$media$AudioRouting(p0:$sdk_android_media_AudioRouting|"
      "null):void;onRoutingChanged$$android$media$AudioTrack(p0:{$android_media_"
      "AudioTrack:never}|null):void;",
-     "", 47, 48, 0},
+     "", 48, 49, 0},
     {"android.media.ImageReader.OnImageAvailableListener",
-     "onImageAvailable(p0:{$android_media_ImageReader:never}|null):void;", "", 48, 48,
+     "onImageAvailable(p0:{$android_media_ImageReader:never}|null):void;", "", 49, 49,
      0},
     {"android.media.ImageWriter.OnImageReleasedListener",
-     "onImageReleased(p0:{$android_media_ImageWriter:never}|null):void;", "", 48, 48,
+     "onImageReleased(p0:{$android_media_ImageWriter:never}|null):void;", "", 49, 49,
      0},
     {"android.media.JetPlayer.OnJetEventListener",
      "onJetEvent(p0:{$android_media_JetPlayer:never}|null,p1:number,p2:number,p3:"
@@ -672,37 +672,37 @@ static const struct {
      "JetPlayer:never}|null,p1:number):void;onJetPauseUpdate(p0:{$android_media_"
      "JetPlayer:never}|null,p1:number):void;onJetUserIdUpdate(p0:{$android_media_"
      "JetPlayer:never}|null,p1:number,p2:number):void;",
-     "", 48, 48, 0},
+     "", 49, 49, 0},
     {"android.media.MediaCas.EventListener",
      "onEvent(p0:{$android_media_MediaCas:never}|null,p1:number,p2:number,p3:number[]):"
      "void;",
-     "", 48, 48, 0},
+     "", 49, 49, 0},
     {"android.media.MediaCodec.OnFirstTunnelFrameReadyListener",
-     "onFirstTunnelFrameReady(p0:{$android_media_MediaCodec:never}|null):void;", "", 48,
-     48, 0},
+     "onFirstTunnelFrameReady(p0:{$android_media_MediaCodec:never}|null):void;", "", 49,
+     49, 0},
     {"android.media.MediaCodec.OnFrameRenderedListener",
      "onFrameRendered(p0:{$android_media_MediaCodec:never}|null,p1:number,p2:number):"
      "void;",
-     "", 48, 48, 0},
+     "", 49, 49, 0},
     {"android.media.MediaDrm.OnEventListener",
      "onEvent(p0:{$android_media_MediaDrm:never}|null,p1:number[],p2:number,p3:number,"
      "p4:number[]):void;",
-     "", 48, 48, 0},
+     "", 49, 49, 0},
     {"android.media.MediaDrm.OnExpirationUpdateListener",
      "onExpirationUpdate(p0:{$android_media_MediaDrm:never}|null,p1:number[],p2:number)"
      ":void;",
-     "", 48, 48, 0},
+     "", 49, 49, 0},
     {"android.media.MediaDrm.OnKeyStatusChangeListener",
      "onKeyStatusChange(p0:{$android_media_MediaDrm:never}|null,p1:number[],p2:$sdk_"
      "java_util_List|null,p3:boolean):void;",
-     "", 48, 49, 0},
+     "", 49, 50, 0},
     {"android.media.MediaDrm.OnSessionLostStateListener",
      "onSessionLostState(p0:{$android_media_MediaDrm:never}|null,p1:number[]):void;",
-     "", 49, 49, 0},
+     "", 50, 50, 0},
     {"android.media.MediaParser.InputReader",
      "getLength():number;getPosition():number;read(p0:number[],p1:number,p2:number):"
      "number;",
-     "$sdk_android_media_MediaParser_InputReader", 49, 49, 0},
+     "$sdk_android_media_MediaParser_InputReader", 50, 50, 0},
     {"android.media.MediaParser.OutputConsumer",
      "onSampleCompleted(p0:number,p1:number,p2:number,p3:number,p4:number,p5:{$android_"
      "media_MediaCodec_CryptoInfo:never}|null):void;onSampleDataFound(p0:number,p1:$"
@@ -710,347 +710,345 @@ static const struct {
      "media_MediaParser_SeekMap:never}|null):void;onTrackCountFound(p0:number):void;"
      "onTrackDataFound(p0:number,p1:{$android_media_MediaParser_TrackData:never}|null):"
      "void;",
-     "", 49, 50, 0},
+     "", 50, 51, 0},
     {"android.media.MediaParser.SeekableInputReader",
      "getLength():number;getPosition():number;read(p0:number[],p1:number,p2:number):"
      "number;seekToPosition(p0:number):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnBufferingUpdateListener",
      "onBufferingUpdate(p0:{$android_media_MediaPlayer:never}|null,p1:number):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnCompletionListener",
-     "onCompletion(p0:{$android_media_MediaPlayer:never}|null):void;", "", 50, 50, 0},
+     "onCompletion(p0:{$android_media_MediaPlayer:never}|null):void;", "", 51, 51, 0},
     {"android.media.MediaPlayer.OnDrmConfigHelper",
-     "onDrmConfig(p0:{$android_media_MediaPlayer:never}|null):void;", "", 50, 50, 0},
+     "onDrmConfig(p0:{$android_media_MediaPlayer:never}|null):void;", "", 51, 51, 0},
     {"android.media.MediaPlayer.OnDrmInfoListener",
      "onDrmInfo(p0:{$android_media_MediaPlayer:never}|null,p1:{$android_media_"
      "MediaPlayer_DrmInfo:never}|null):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnDrmPreparedListener",
      "onDrmPrepared(p0:{$android_media_MediaPlayer:never}|null,p1:number):void;", "",
-     50, 50, 0},
+     51, 51, 0},
     {"android.media.MediaPlayer.OnErrorListener",
      "onError(p0:{$android_media_MediaPlayer:never}|null,p1:number,p2:number):boolean;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnInfoListener",
      "onInfo(p0:{$android_media_MediaPlayer:never}|null,p1:number,p2:number):boolean;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnMediaTimeDiscontinuityListener",
      "onMediaTimeDiscontinuity(p0:{$android_media_MediaPlayer:never}|null,p1:{$android_"
      "media_MediaTimestamp:never}|null):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnPreparedListener",
-     "onPrepared(p0:{$android_media_MediaPlayer:never}|null):void;", "", 50, 50, 0},
+     "onPrepared(p0:{$android_media_MediaPlayer:never}|null):void;", "", 51, 51, 0},
     {"android.media.MediaPlayer.OnSeekCompleteListener",
-     "onSeekComplete(p0:{$android_media_MediaPlayer:never}|null):void;", "", 50, 50, 0},
+     "onSeekComplete(p0:{$android_media_MediaPlayer:never}|null):void;", "", 51, 51, 0},
     {"android.media.MediaPlayer.OnSubtitleDataListener",
      "onSubtitleData(p0:{$android_media_MediaPlayer:never}|null,p1:{$android_media_"
      "SubtitleData:never}|null):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnTimedMetaDataAvailableListener",
      "onTimedMetaDataAvailable(p0:{$android_media_MediaPlayer:never}|null,p1:{$android_"
      "media_TimedMetaData:never}|null):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnTimedTextListener",
      "onTimedText(p0:{$android_media_MediaPlayer:never}|null,p1:{$android_media_"
      "TimedText:never}|null):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaPlayer.OnVideoSizeChangedListener",
      "onVideoSizeChanged(p0:{$android_media_MediaPlayer:never}|null,p1:number,p2:"
      "number):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaRecorder.OnErrorListener",
      "onError(p0:{$android_media_MediaRecorder:never}|null,p1:number,p2:number):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaRecorder.OnInfoListener",
      "onInfo(p0:{$android_media_MediaRecorder:never}|null,p1:number,p2:number):void;",
-     "", 50, 50, 0},
+     "", 51, 51, 0},
     {"android.media.MediaRouter2.DeviceSuggestionsUpdatesCallback",
      "onSuggestionsCleared(p0:string):void;onSuggestionsRequested():void;"
      "onSuggestionsUpdated(p0:string,p1:$sdk_java_util_List|null):void;",
-     "", 50, 51, 0},
+     "", 51, 52, 0},
     {"android.media.MediaRouter2.OnGetControllerHintsListener",
      "onGetControllerHints(p0:{$android_media_MediaRoute2Info:never}|null):{$android_"
      "os_Bundle:never}|null;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.MediaScannerConnection.MediaScannerConnectionClient",
      "onScanCompleted(p0:string,p1:{$android_net_Uri:never}|null):void;"
      "onMediaScannerConnected():void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.MediaScannerConnection.OnScanCompletedListener",
-     "onScanCompleted(p0:string,p1:{$android_net_Uri:never}|null):void;", "", 51, 51,
+     "onScanCompleted(p0:string,p1:{$android_net_Uri:never}|null):void;", "", 52, 52,
      0},
     {"android.media.MediaSync.OnErrorListener",
      "onError(p0:{$android_media_MediaSync:never}|null,p1:number,p2:number):void;", "",
-     51, 51, 0},
+     52, 52, 0},
     {"android.media.MicrophoneDirection",
      "setPreferredMicrophoneDirection(p0:number):boolean;"
      "setPreferredMicrophoneFieldDimension(p0:number):boolean;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.RemoteControlClient.OnGetPlaybackPositionListener",
-     "onGetPlaybackPosition():number;", "", 51, 51, 0},
+     "onGetPlaybackPosition():number;", "", 52, 52, 0},
     {"android.media.RemoteControlClient.OnMetadataUpdateListener",
-     "onMetadataUpdate(p0:number,p1:unknown):void;", "", 51, 51, 0},
+     "onMetadataUpdate(p0:number,p1:unknown):void;", "", 52, 52, 0},
     {"android.media.RemoteControlClient.OnPlaybackPositionUpdateListener",
-     "onPlaybackPositionUpdate(p0:number):void;", "", 51, 51, 0},
+     "onPlaybackPositionUpdate(p0:number):void;", "", 52, 52, 0},
     {"android.media.RemoteController.OnClientUpdateListener",
      "onClientChange(p0:boolean):void;onClientMetadataUpdate(p0:{$android_media_"
      "RemoteController_MetadataEditor:never}|null):void;onClientPlaybackStateUpdate$$"
      "arity1(p0:number):void;onClientPlaybackStateUpdate$$arity4(p0:number,p1:number,"
      "p2:number,p3:number):void;onClientTransportControlUpdate(p0:number):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.SoundPool.OnLoadCompleteListener",
      "onLoadComplete(p0:{$android_media_SoundPool:never}|null,p1:number,p2:number):"
      "void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.Spatializer.OnHeadTrackerAvailableListener",
      "onHeadTrackerAvailableChanged(p0:{$android_media_Spatializer:never}|null,p1:"
      "boolean):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.Spatializer.OnSpatializerStateChangedListener",
      "onSpatializerAvailableChanged(p0:{$android_media_Spatializer:never}|null,p1:"
      "boolean):void;onSpatializerEnabledChanged(p0:{$android_media_Spatializer:never}|"
      "null,p1:boolean):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.VolumeAutomation",
      "createVolumeShaper(p0:{$android_media_VolumeShaper_Configuration:never}|null):{$"
      "android_media_VolumeShaper:never}|null;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.audiofx.AudioEffect.OnControlStatusChangeListener",
      "onControlStatusChange(p0:{$android_media_audiofx_AudioEffect:never}|null,p1:"
      "boolean):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.audiofx.AudioEffect.OnEnableStatusChangeListener",
      "onEnableStatusChange(p0:{$android_media_audiofx_AudioEffect:never}|null,p1:"
      "boolean):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.audiofx.BassBoost.OnParameterChangeListener",
      "onParameterChange(p0:{$android_media_audiofx_BassBoost:never}|null,p1:number,p2:"
      "number,p3:number):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.audiofx.EnvironmentalReverb.OnParameterChangeListener",
      "onParameterChange(p0:{$android_media_audiofx_EnvironmentalReverb:never}|null,p1:"
      "number,p2:number,p3:number):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.audiofx.Equalizer.OnParameterChangeListener",
      "onParameterChange(p0:{$android_media_audiofx_Equalizer:never}|null,p1:number,p2:"
      "number,p3:number,p4:number):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.audiofx.PresetReverb.OnParameterChangeListener",
      "onParameterChange(p0:{$android_media_audiofx_PresetReverb:never}|null,p1:number,"
      "p2:number,p3:number):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.audiofx.Virtualizer.OnParameterChangeListener",
      "onParameterChange(p0:{$android_media_audiofx_Virtualizer:never}|null,p1:number,"
      "p2:number,p3:number):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.audiofx.Visualizer.OnDataCaptureListener",
      "onFftDataCapture(p0:{$android_media_audiofx_Visualizer:never}|null,p1:number[],"
      "p2:number):void;onWaveFormDataCapture(p0:{$android_media_audiofx_Visualizer:"
      "never}|null,p1:number[],p2:number):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.effect.EffectUpdateListener",
      "onEffectUpdated(p0:{$android_media_effect_Effect:never}|null,p1:unknown):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.midi.MidiManager.OnDeviceOpenedListener",
-     "onDeviceOpened(p0:{$android_media_midi_MidiDevice:never}|null):void;", "", 51, 51,
+     "onDeviceOpened(p0:{$android_media_midi_MidiDevice:never}|null):void;", "", 52, 52,
      0},
     {"android.media.quality.MediaQualityManager.AmbientBacklightCallback",
      "onAmbientBacklightEvent(p0:{$android_media_quality_AmbientBacklightEvent:never}|"
      "null):void;",
-     "", 51, 51, 0},
+     "", 52, 52, 0},
     {"android.media.session.MediaSessionManager.OnActiveSessionsChangedListener",
-     "onActiveSessionsChanged(p0:$sdk_java_util_List|null):void;", "", 51, 52, 0},
+     "onActiveSessionsChanged(p0:$sdk_java_util_List|null):void;", "", 52, 53, 0},
     {"android.media.session.MediaSessionManager.OnMediaKeyEventSessionChangedListener",
      "onMediaKeyEventSessionChanged(p0:string,p1:{$android_media_session_MediaSession_"
      "Token:never}|null):void;",
-     "", 52, 52, 0},
+     "", 53, 53, 0},
     {"android.media.session.MediaSessionManager.OnSession2TokensChangedListener",
-     "onSession2TokensChanged(p0:$sdk_java_util_List|null):void;", "", 52, 53, 0},
+     "onSession2TokensChanged(p0:$sdk_java_util_List|null):void;", "", 53, 54, 0},
     {"android.media.tv.TvView.OnUnhandledInputEventListener",
-     "onUnhandledInputEvent(p0:{$android_view_InputEvent:never}|null):boolean;", "", 53,
-     53, 0},
+     "onUnhandledInputEvent(p0:{$android_view_InputEvent:never}|null):boolean;", "", 54,
+     54, 0},
     {"android.media.tv.ad.TvAdView.OnUnhandledInputEventListener",
-     "onUnhandledInputEvent(p0:{$android_view_InputEvent:never}|null):boolean;", "", 53,
-     53, 0},
+     "onUnhandledInputEvent(p0:{$android_view_InputEvent:never}|null):boolean;", "", 54,
+     54, 0},
     {"android.media.tv.interactive.TvInteractiveAppView.OnUnhandledInputEventListener",
-     "onUnhandledInputEvent(p0:{$android_view_InputEvent:never}|null):boolean;", "", 53,
-     53, 0},
+     "onUnhandledInputEvent(p0:{$android_view_InputEvent:never}|null):boolean;", "", 54,
+     54, 0},
     {"android.net.ConnectivityManager.OnNetworkActiveListener",
-     "onNetworkActive():void;", "", 53, 53, 0},
+     "onNetworkActive():void;", "", 54, 54, 0},
     {"android.net.DnsResolver.Callback",
      "onAnswer(p0:unknown,p1:number):void;onError(p0:{$android_net_DnsResolver_"
      "DnsException:never}|null):void;",
-     "", 53, 53, 0},
+     "", 54, 54, 0},
     {"android.net.UrlQuerySanitizer.ValueSanitizer", "sanitize(p0:string):string;", "",
-     53, 53, 0},
+     54, 54, 0},
     {"android.net.http.BidirectionalStream.Callback",
-     "onCanceled(p0:{$android_net_http_BidirectionalStream:never}|null,p1:{$android_"
-     "net_http_UrlResponseInfo:never}|null):void;onFailed(p0:{$android_net_http_"
-     "BidirectionalStream:never}|null,p1:{$android_net_http_UrlResponseInfo:never}|"
-     "null,p2:{$android_net_http_HttpException:never}|null):void;onReadCompleted(p0:{$"
-     "android_net_http_BidirectionalStream:never}|null,p1:{$android_net_http_"
-     "UrlResponseInfo:never}|null,p2:{$java_nio_ByteBuffer:never}|null,p3:boolean):"
-     "void;onResponseHeadersReceived(p0:{$android_net_http_BidirectionalStream:never}|"
-     "null,p1:{$android_net_http_UrlResponseInfo:never}|null):void;"
-     "onResponseTrailersReceived(p0:{$android_net_http_BidirectionalStream:never}|null,"
-     "p1:{$android_net_http_UrlResponseInfo:never}|null,p2:{$android_net_http_"
-     "HeaderBlock:never}|null):void;onStreamReady(p0:{$android_net_http_"
-     "BidirectionalStream:never}|null):void;onSucceeded(p0:{$android_net_http_"
-     "BidirectionalStream:never}|null,p1:{$android_net_http_UrlResponseInfo:never}|"
-     "null):void;onWriteCompleted(p0:{$android_net_http_BidirectionalStream:never}|"
-     "null,p1:{$android_net_http_UrlResponseInfo:never}|null,p2:{$java_nio_ByteBuffer:"
-     "never}|null,p3:boolean):void;",
-     "", 53, 53, 0},
+     "onCanceled(p0:$sdk_android_net_http_BidirectionalStream|null,p1:$sdk_android_net_"
+     "http_UrlResponseInfo|null):void;onFailed(p0:$sdk_android_net_http_"
+     "BidirectionalStream|null,p1:$sdk_android_net_http_UrlResponseInfo|null,p2:{$"
+     "android_net_http_HttpException:never}|null):void;onReadCompleted(p0:$sdk_android_"
+     "net_http_BidirectionalStream|null,p1:$sdk_android_net_http_UrlResponseInfo|null,"
+     "p2:{$java_nio_ByteBuffer:never}|null,p3:boolean):void;onResponseHeadersReceived("
+     "p0:$sdk_android_net_http_BidirectionalStream|null,p1:$sdk_android_net_http_"
+     "UrlResponseInfo|null):void;onResponseTrailersReceived(p0:$sdk_android_net_http_"
+     "BidirectionalStream|null,p1:$sdk_android_net_http_UrlResponseInfo|null,p2:$sdk_"
+     "android_net_http_HeaderBlock|null):void;onStreamReady(p0:$sdk_android_net_http_"
+     "BidirectionalStream|null):void;onSucceeded(p0:$sdk_android_net_http_"
+     "BidirectionalStream|null,p1:$sdk_android_net_http_UrlResponseInfo|null):void;"
+     "onWriteCompleted(p0:$sdk_android_net_http_BidirectionalStream|null,p1:$sdk_"
+     "android_net_http_UrlResponseInfo|null,p2:{$java_nio_ByteBuffer:never}|null,p3:"
+     "boolean):void;",
+     "", 54, 57, 0},
     {"android.net.http.Proxy.HttpConnectCallback",
      "onBeforeRequest(p0:{$android_net_http_Proxy_HttpConnectCallback_Request:never}|"
      "null):void;onResponseReceived(p0:$sdk_java_util_List|null,p1:number):number;",
-     "", 53, 54, 0},
+     "", 57, 58, 0},
     {"android.net.http.UrlRequest.Callback",
-     "onCanceled(p0:{$android_net_http_UrlRequest:never}|null,p1:{$android_net_http_"
-     "UrlResponseInfo:never}|null):void;onFailed(p0:{$android_net_http_UrlRequest:"
-     "never}|null,p1:{$android_net_http_UrlResponseInfo:never}|null,p2:{$android_net_"
-     "http_HttpException:never}|null):void;onReadCompleted(p0:{$android_net_http_"
-     "UrlRequest:never}|null,p1:{$android_net_http_UrlResponseInfo:never}|null,p2:{$"
-     "java_nio_ByteBuffer:never}|null):void;onRedirectReceived(p0:{$android_net_http_"
-     "UrlRequest:never}|null,p1:{$android_net_http_UrlResponseInfo:never}|null,p2:"
-     "string):void;onResponseStarted(p0:{$android_net_http_UrlRequest:never}|null,p1:{$"
-     "android_net_http_UrlResponseInfo:never}|null):void;onSucceeded(p0:{$android_net_"
-     "http_UrlRequest:never}|null,p1:{$android_net_http_UrlResponseInfo:never}|null):"
-     "void;",
-     "", 54, 54, 0},
-    {"android.net.http.UrlRequest.StatusListener", "onStatus(p0:number):void;", "", 54,
-     54, 0},
+     "onCanceled(p0:{$android_net_http_UrlRequest:never}|null,p1:$sdk_android_net_http_"
+     "UrlResponseInfo|null):void;onFailed(p0:{$android_net_http_UrlRequest:never}|null,"
+     "p1:$sdk_android_net_http_UrlResponseInfo|null,p2:{$android_net_http_"
+     "HttpException:never}|null):void;onReadCompleted(p0:{$android_net_http_UrlRequest:"
+     "never}|null,p1:$sdk_android_net_http_UrlResponseInfo|null,p2:{$java_nio_"
+     "ByteBuffer:never}|null):void;onRedirectReceived(p0:{$android_net_http_UrlRequest:"
+     "never}|null,p1:$sdk_android_net_http_UrlResponseInfo|null,p2:string):void;"
+     "onResponseStarted(p0:{$android_net_http_UrlRequest:never}|null,p1:$sdk_android_"
+     "net_http_UrlResponseInfo|null):void;onSucceeded(p0:{$android_net_http_UrlRequest:"
+     "never}|null,p1:$sdk_android_net_http_UrlResponseInfo|null):void;",
+     "", 58, 59, 0},
+    {"android.net.http.UrlRequest.StatusListener", "onStatus(p0:number):void;", "", 59,
+     59, 0},
     {"android.net.ipsec.ike.ChildSessionCallback",
      "onClosed():void;onIpSecTransformCreated(p0:{$android_net_IpSecTransform:never}|"
      "null,p1:number):void;onIpSecTransformDeleted(p0:{$android_net_IpSecTransform:"
      "never}|null,p1:number):void;onOpened(p0:{$android_net_ipsec_ike_"
      "ChildSessionConfiguration:never}|null):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.ipsec.ike.IkeSessionCallback",
      "onClosed():void;onOpened(p0:{$android_net_ipsec_ike_IkeSessionConfiguration:"
      "never}|null):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.ipsec.ike.TunnelModeChildSessionParams.ConfigRequestIpv4Address",
-     "getAddress():{$java_net_Inet4Address:never}|null;", "", 54, 54, 0},
+     "getAddress():{$java_net_Inet4Address:never}|null;", "", 59, 59, 0},
     {"android.net.ipsec.ike.TunnelModeChildSessionParams.ConfigRequestIpv6Address",
      "getAddress():{$java_net_Inet6Address:never}|null;getPrefixLength():number;", "",
-     54, 54, 0},
+     59, 59, 0},
     {"android.net.nsd.NsdManager.DiscoveryListener",
      "onDiscoveryStarted(p0:string):void;onDiscoveryStopped(p0:string):void;"
      "onServiceFound(p0:{$android_net_nsd_NsdServiceInfo:never}|null):void;"
      "onServiceLost(p0:{$android_net_nsd_NsdServiceInfo:never}|null):void;"
      "onStartDiscoveryFailed(p0:string,p1:number):void;onStopDiscoveryFailed(p0:string,"
      "p1:number):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.nsd.NsdManager.RegistrationListener",
      "onRegistrationFailed(p0:{$android_net_nsd_NsdServiceInfo:never}|null,p1:number):"
      "void;onServiceRegistered(p0:{$android_net_nsd_NsdServiceInfo:never}|null):void;"
      "onServiceUnregistered(p0:{$android_net_nsd_NsdServiceInfo:never}|null):void;"
      "onUnregistrationFailed(p0:{$android_net_nsd_NsdServiceInfo:never}|null,p1:number)"
      ":void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.nsd.NsdManager.ResolveListener",
      "onResolveFailed(p0:{$android_net_nsd_NsdServiceInfo:never}|null,p1:number):void;"
      "onServiceResolved(p0:{$android_net_nsd_NsdServiceInfo:never}|null):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.nsd.NsdManager.ServiceInfoCallback",
      "onServiceInfoCallbackRegistrationFailed(p0:number):void;"
      "onServiceInfoCallbackUnregistered():void;onServiceLost():void;onServiceUpdated("
      "p0:{$android_net_nsd_NsdServiceInfo:never}|null):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.sip.SipRegistrationListener",
      "onRegistering(p0:string):void;onRegistrationDone(p0:string,p1:number):void;"
      "onRegistrationFailed(p0:string,p1:number,p2:string):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.wifi.WifiManager.LocalOnlyConnectionFailureListener",
      "onConnectionFailed(p0:{$android_net_wifi_WifiNetworkSpecifier:never}|null,p1:"
      "number):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.wifi.WifiManager.SuggestionConnectionStatusListener",
      "onConnectionStatus(p0:{$android_net_wifi_WifiNetworkSuggestion:never}|null,p1:"
      "number):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.wifi.WifiManager.SuggestionUserApprovalStatusListener",
-     "onUserApprovalStatusChange(p0:number):void;", "", 54, 54, 0},
+     "onUserApprovalStatusChange(p0:number):void;", "", 59, 59, 0},
     {"android.net.wifi.WifiManager.WifiStateChangedListener",
-     "onWifiStateChanged():void;", "", 54, 54, 0},
+     "onWifiStateChanged():void;", "", 59, 59, 0},
     {"android.net.wifi.p2p.WifiP2pManager.ActionListener",
-     "onFailure(p0:number):void;onSuccess():void;", "", 54, 54, 0},
+     "onFailure(p0:number):void;onSuccess():void;", "", 59, 59, 0},
     {"android.net.wifi.p2p.WifiP2pManager.ChannelListener",
-     "onChannelDisconnected():void;", "", 54, 54, 0},
+     "onChannelDisconnected():void;", "", 59, 59, 0},
     {"android.net.wifi.p2p.WifiP2pManager.ConnectionInfoListener",
      "onConnectionInfoAvailable(p0:{$android_net_wifi_p2p_WifiP2pInfo:never}|null):"
      "void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.wifi.p2p.WifiP2pManager.DeviceInfoListener",
      "onDeviceInfoAvailable(p0:{$android_net_wifi_p2p_WifiP2pDevice:never}|null):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.wifi.p2p.WifiP2pManager.DiscoveryStateListener",
-     "onDiscoveryStateAvailable(p0:number):void;", "", 54, 54, 0},
+     "onDiscoveryStateAvailable(p0:number):void;", "", 59, 59, 0},
     {"android.net.wifi.p2p.WifiP2pManager.DnsSdServiceResponseListener",
      "onDnsSdServiceAvailable(p0:string,p1:string,p2:{$android_net_wifi_p2p_"
      "WifiP2pDevice:never}|null):void;",
-     "", 54, 54, 0},
+     "", 59, 59, 0},
     {"android.net.wifi.p2p.WifiP2pManager.DnsSdTxtRecordListener",
      "onDnsSdTxtRecordAvailable(p0:string,p1:$sdk_java_util_Map|null,p2:{$android_net_"
      "wifi_p2p_WifiP2pDevice:never}|null):void;",
-     "", 54, 55, 0},
+     "", 59, 60, 0},
     {"android.net.wifi.p2p.WifiP2pManager.ExternalApproverRequestListener",
      "onAttached(p0:{$android_net_MacAddress:never}|null):void;onConnectionRequested("
      "p0:number,p1:{$android_net_wifi_p2p_WifiP2pConfig:never}|null,p2:{$android_net_"
      "wifi_p2p_WifiP2pDevice:never}|null):void;onDetached(p0:{$android_net_MacAddress:"
      "never}|null,p1:number):void;onPinGenerated(p0:{$android_net_MacAddress:never}|"
      "null,p1:string):void;",
-     "", 55, 55, 0},
+     "", 60, 60, 0},
     {"android.net.wifi.p2p.WifiP2pManager.GroupInfoListener",
      "onGroupInfoAvailable(p0:{$android_net_wifi_p2p_WifiP2pGroup:never}|null):void;",
-     "", 55, 55, 0},
+     "", 60, 60, 0},
     {"android.net.wifi.p2p.WifiP2pManager.NetworkInfoListener",
-     "onNetworkInfoAvailable(p0:{$android_net_NetworkInfo:never}|null):void;", "", 55,
-     55, 0},
+     "onNetworkInfoAvailable(p0:{$android_net_NetworkInfo:never}|null):void;", "", 60,
+     60, 0},
     {"android.net.wifi.p2p.WifiP2pManager.P2pStateListener",
-     "onP2pStateAvailable(p0:number):void;", "", 55, 55, 0},
+     "onP2pStateAvailable(p0:number):void;", "", 60, 60, 0},
     {"android.net.wifi.p2p.WifiP2pManager.PeerListListener",
      "onPeersAvailable(p0:{$android_net_wifi_p2p_WifiP2pDeviceList:never}|null):void;",
-     "", 55, 55, 0},
+     "", 60, 60, 0},
     {"android.net.wifi.p2p.WifiP2pManager.ServiceResponseListener",
      "onServiceAvailable(p0:number,p1:number[],p2:{$android_net_wifi_p2p_WifiP2pDevice:"
      "never}|null):void;",
-     "", 55, 55, 0},
+     "", 60, 60, 0},
     {"android.net.wifi.p2p.WifiP2pManager.UpnpServiceResponseListener",
      "onUpnpServiceAvailable(p0:$sdk_java_util_List|null,p1:{$android_net_wifi_p2p_"
      "WifiP2pDevice:never}|null):void;",
-     "", 55, 56, 0},
+     "", 60, 61, 0},
     {"android.nfc.NfcAdapter.CreateBeamUrisCallback",
      "createBeamUris(p0:{$android_nfc_NfcEvent:never}|null):({$android_net_Uri:never}|"
      "null)[];",
-     "", 56, 56, 0},
+     "", 61, 61, 0},
     {"android.nfc.NfcAdapter.CreateNdefMessageCallback",
      "createNdefMessage(p0:{$android_nfc_NfcEvent:never}|null):{$android_nfc_"
      "NdefMessage:never}|null;",
-     "", 56, 56, 0},
+     "", 61, 61, 0},
     {"android.nfc.NfcAdapter.OnNdefPushCompleteCallback",
-     "onNdefPushComplete(p0:{$android_nfc_NfcEvent:never}|null):void;", "", 56, 56, 0},
-    {"android.nfc.NfcAdapter.OnTagRemovedListener", "onTagRemoved():void;", "", 56, 56,
+     "onNdefPushComplete(p0:{$android_nfc_NfcEvent:never}|null):void;", "", 61, 61, 0},
+    {"android.nfc.NfcAdapter.OnTagRemovedListener", "onTagRemoved():void;", "", 61, 61,
      0},
     {"android.nfc.NfcAdapter.ReaderCallback",
-     "onTagDiscovered(p0:{$android_nfc_Tag:never}|null):void;", "", 56, 56, 0},
+     "onTagDiscovered(p0:{$android_nfc_Tag:never}|null):void;", "", 61, 61, 0},
     {"android.nfc.tech.TagTechnology",
      "close():void;connect():void;getTag():{$android_nfc_Tag:never}|null;isConnected():"
      "boolean;",
-     "", 56, 56, 0},
+     "", 61, 61, 0},
     {"android.opengl.GLES31Ext.DebugProcKHR",
-     "onMessage(p0:number,p1:number,p2:number,p3:number,p4:string):void;", "", 56, 56,
+     "onMessage(p0:number,p1:number,p2:number,p3:number,p4:string):void;", "", 61, 61,
      0},
     {"android.opengl.GLES32.DebugProc",
-     "onMessage(p0:number,p1:number,p2:number,p3:number,p4:string):void;", "", 56, 56,
+     "onMessage(p0:number,p1:number,p2:number,p3:number,p4:string):void;", "", 61, 61,
      0},
     {"android.opengl.GLSurfaceView.EGLConfigChooser",
      "chooseConfig(p0:$sdk_javax_microedition_khronos_egl_EGL10|null,p1:{$javax_"
      "microedition_khronos_egl_EGLDisplay:never}|null):{$javax_microedition_khronos_"
      "egl_EGLConfig:never}|null;",
-     "", 56, 57, 0},
+     "", 61, 62, 0},
     {"android.opengl.GLSurfaceView.EGLContextFactory",
      "createContext(p0:$sdk_javax_microedition_khronos_egl_EGL10|null,p1:{$javax_"
      "microedition_khronos_egl_EGLDisplay:never}|null,p2:{$javax_microedition_khronos_"
@@ -1058,7 +1056,7 @@ static const struct {
      "null;destroyContext(p0:$sdk_javax_microedition_khronos_egl_EGL10|null,p1:{$javax_"
      "microedition_khronos_egl_EGLDisplay:never}|null,p2:{$javax_microedition_khronos_"
      "egl_EGLContext:never}|null):void;",
-     "", 57, 58, 0},
+     "", 62, 63, 0},
     {"android.opengl.GLSurfaceView.EGLWindowSurfaceFactory",
      "createWindowSurface(p0:$sdk_javax_microedition_khronos_egl_EGL10|null,p1:{$javax_"
      "microedition_khronos_egl_EGLDisplay:never}|null,p2:{$javax_microedition_khronos_"
@@ -1066,23 +1064,23 @@ static const struct {
      "EGLSurface:never}|null;destroySurface(p0:$sdk_javax_microedition_khronos_egl_"
      "EGL10|null,p1:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,p2:{$javax_"
      "microedition_khronos_egl_EGLSurface:never}|null):void;",
-     "", 58, 59, 0},
+     "", 63, 64, 0},
     {"android.opengl.GLSurfaceView.GLWrapper",
      "wrap(p0:{$javax_microedition_khronos_opengles_GL:never}|null):{$javax_"
      "microedition_khronos_opengles_GL:never}|null;",
-     "", 59, 59, 0},
+     "", 64, 64, 0},
     {"android.opengl.GLSurfaceView.Renderer",
      "onDrawFrame(p0:$sdk_javax_microedition_khronos_opengles_GL10|null):void;"
      "onSurfaceChanged(p0:$sdk_javax_microedition_khronos_opengles_GL10|null,p1:number,"
      "p2:number):void;onSurfaceCreated(p0:$sdk_javax_microedition_khronos_opengles_"
      "GL10|null,p1:{$javax_microedition_khronos_egl_EGLConfig:never}|null):void;",
-     "", 59, 60, 0},
-    {"android.os.CancellationSignal.OnCancelListener", "onCancel():void;", "", 60, 60,
+     "", 64, 65, 0},
+    {"android.os.CancellationSignal.OnCancelListener", "onCancel():void;", "", 65, 65,
      0},
-    {"android.os.FileUtils.ProgressListener", "onProgress(p0:number):void;", "", 60, 60,
+    {"android.os.FileUtils.ProgressListener", "onProgress(p0:number):void;", "", 65, 65,
      0},
     {"android.os.Handler.Callback",
-     "handleMessage(p0:{$android_os_Message:never}|null):boolean;", "", 60, 60, 0},
+     "handleMessage(p0:{$android_os_Message:never}|null):boolean;", "", 65, 65, 0},
     {"android.os.IBinder",
      "dump(p0:{$java_io_FileDescriptor:never}|null,p1:string[]):void;dumpAsync(p0:{$"
      "java_io_FileDescriptor:never}|null,p1:string[]):void;getInterfaceDescriptor():"
@@ -1091,226 +1089,226 @@ static const struct {
      "string):$sdk_android_os_IInterface|null;transact(p0:number,p1:{$android_os_"
      "Parcel:never}|null,p2:{$android_os_Parcel:never}|null,p3:number):boolean;"
      "unlinkToDeath(p0:$sdk_android_os_IBinder_DeathRecipient|null,p1:number):boolean;",
-     "$sdk_android_os_IBinder", 60, 62, 0},
+     "$sdk_android_os_IBinder", 65, 67, 0},
     {"android.os.IBinder.DeathRecipient", "binderDied():void;",
-     "$sdk_android_os_IBinder_DeathRecipient", 62, 62, 0},
+     "$sdk_android_os_IBinder_DeathRecipient", 67, 67, 0},
     {"android.os.IBinder.FrozenStateChangeCallback",
-     "onFrozenStateChanged(p0:$sdk_android_os_IBinder|null,p1:number):void;", "", 62,
-     63, 0},
+     "onFrozenStateChanged(p0:$sdk_android_os_IBinder|null,p1:number):void;", "", 67,
+     68, 0},
     {"android.os.IInterface", "asBinder():$sdk_android_os_IBinder|null;",
-     "$sdk_android_os_IInterface", 63, 64, 0},
-    {"android.os.MessageQueue.IdleHandler", "queueIdle():boolean;", "", 64, 64, 0},
+     "$sdk_android_os_IInterface", 68, 69, 0},
+    {"android.os.MessageQueue.IdleHandler", "queueIdle():boolean;", "", 69, 69, 0},
     {"android.os.MessageQueue.OnFileDescriptorEventListener",
      "onFileDescriptorEvents(p0:{$java_io_FileDescriptor:never}|null,p1:number):"
      "number;",
-     "", 64, 64, 0},
+     "", 69, 69, 0},
     {"android.os.OutcomeReceiver", "onResult(p0:unknown):void;",
-     "$sdk_android_os_OutcomeReceiver", 64, 64, 0},
+     "$sdk_android_os_OutcomeReceiver", 69, 69, 0},
     {"android.os.ParcelFileDescriptor.OnCloseListener",
-     "onClose(p0:{$java_io_IOException:never}|null):void;", "", 64, 64, 0},
+     "onClose(p0:{$java_io_IOException:never}|null):void;", "", 69, 69, 0},
     {"android.os.Parcelable",
      "describeContents():number;writeToParcel(p0:{$android_os_Parcel:never}|null,p1:"
      "number):void;",
-     "", 64, 64, 0},
+     "", 69, 69, 0},
     {"android.os.Parcelable.ClassLoaderCreator",
      "createFromParcel$$arity1(p0:{$android_os_Parcel:never}|null):unknown;newArray(p0:"
      "number):unknown[];createFromParcel$$arity2(p0:{$android_os_Parcel:never}|null,p1:"
      "{$java_lang_ClassLoader:never}|null):unknown;",
-     "", 64, 64, 0},
+     "", 69, 69, 0},
     {"android.os.Parcelable.Creator",
      "createFromParcel(p0:{$android_os_Parcel:never}|null):unknown;newArray(p0:number):"
      "unknown[];",
-     "", 64, 64, 0},
+     "", 69, 69, 0},
     {"android.os.PowerManager.OnThermalHeadroomChangedListener",
      "onThermalHeadroomChanged(p0:number,p1:number,p2:number,p3:$sdk_java_util_Map|"
      "null):void;",
-     "", 64, 65, 0},
+     "", 69, 70, 0},
     {"android.os.PowerManager.OnThermalStatusChangedListener",
-     "onThermalStatusChanged(p0:number):void;", "", 65, 65, 0},
+     "onThermalStatusChanged(p0:number):void;", "", 70, 70, 0},
     {"android.os.PowerManager.WakeLockStateListener",
-     "onStateChanged(p0:boolean):void;", "", 65, 65, 0},
+     "onStateChanged(p0:boolean):void;", "", 70, 70, 0},
     {"android.os.RecoverySystem.ProgressListener", "onProgress(p0:number):void;", "",
-     65, 65, 0},
+     70, 70, 0},
     {"android.os.RemoteCallbackList.Builder.InterfaceDiedCallback",
      "onInterfaceDied(p0:{$android_os_RemoteCallbackList:never}|null,p1:$sdk_android_"
      "os_IInterface|null,p2:unknown):void;",
-     "", 65, 66, 0},
+     "", 70, 71, 0},
     {"android.os.StrictMode.OnThreadViolationListener",
      "onThreadViolation(p0:{$android_os_strictmode_Violation:never}|null):void;", "",
-     66, 66, 0},
+     71, 71, 0},
     {"android.os.StrictMode.OnVmViolationListener",
-     "onVmViolation(p0:{$android_os_strictmode_Violation:never}|null):void;", "", 66,
-     66, 0},
+     "onVmViolation(p0:{$android_os_strictmode_Violation:never}|null):void;", "", 71,
+     71, 0},
     {"android.preference.Preference.OnPreferenceChangeListener",
      "onPreferenceChange(p0:{$android_preference_Preference:never}|null,p1:unknown):"
      "boolean;",
-     "", 66, 66, 0},
+     "", 71, 71, 0},
     {"android.preference.Preference.OnPreferenceClickListener",
      "onPreferenceClick(p0:{$android_preference_Preference:never}|null):boolean;", "",
-     66, 66, 0},
+     71, 71, 0},
     {"android.preference.PreferenceFragment.OnPreferenceStartFragmentCallback",
      "onPreferenceStartFragment(p0:{$android_preference_PreferenceFragment:never}|null,"
      "p1:{$android_preference_Preference:never}|null):boolean;",
-     "", 66, 66, 0},
+     "", 71, 71, 0},
     {"android.preference.PreferenceManager.OnActivityDestroyListener",
-     "onActivityDestroy():void;", "", 66, 66, 0},
+     "onActivityDestroy():void;", "", 71, 71, 0},
     {"android.preference.PreferenceManager.OnActivityResultListener",
      "onActivityResult(p0:number,p1:number,p2:{$android_content_Intent:never}|null):"
      "boolean;",
-     "", 66, 66, 0},
+     "", 71, 71, 0},
     {"android.preference.PreferenceManager.OnActivityStopListener",
-     "onActivityStop():void;", "", 66, 66, 0},
+     "onActivityStop():void;", "", 71, 71, 0},
     {"android.ranging.RangingManager.RangingCapabilitiesCallback",
      "onRangingCapabilities(p0:{$android_ranging_RangingCapabilities:never}|null):"
      "void;",
-     "", 66, 66, 0},
+     "", 71, 71, 0},
     {"android.ranging.RangingSession.Callback",
      "onClosed(p0:number):void;onOpenFailed(p0:number):void;onOpened():void;onResults("
      "p0:{$android_ranging_RangingDevice:never}|null,p1:{$android_ranging_RangingData:"
      "never}|null):void;onStarted(p0:{$android_ranging_RangingDevice:never}|null,p1:"
      "number):void;onStopped(p0:{$android_ranging_RangingDevice:never}|null,p1:number):"
      "void;",
-     "", 66, 66, 0},
+     "", 71, 71, 0},
     {"android.ranging.oob.TransportHandle",
      "close():void;registerReceiveCallback(p0:$sdk_java_util_concurrent_Executor|null,"
      "p1:$sdk_android_ranging_oob_TransportHandle_ReceiveCallback|null):void;sendData("
      "p0:number[]):void;",
-     "", 66, 68, 0},
+     "", 71, 73, 0},
     {"android.ranging.oob.TransportHandle.ReceiveCallback",
      "onClose():void;onDisconnect():void;onReceiveData(p0:number[]):void;onReconnect():"
      "void;onSendFailed():void;",
-     "$sdk_android_ranging_oob_TransportHandle_ReceiveCallback", 68, 68, 0},
+     "$sdk_android_ranging_oob_TransportHandle_ReceiveCallback", 73, 73, 0},
     {"android.renderscript.Allocation.OnBufferAvailableListener",
      "onBufferAvailable(p0:{$android_renderscript_Allocation:never}|null):void;", "",
-     68, 68, 0},
-    {"android.sax.EndElementListener", "end():void;", "", 68, 68, 0},
-    {"android.sax.EndTextElementListener", "end(p0:string):void;", "", 68, 68, 0},
+     73, 73, 0},
+    {"android.sax.EndElementListener", "end():void;", "", 73, 73, 0},
+    {"android.sax.EndTextElementListener", "end(p0:string):void;", "", 73, 73, 0},
     {"android.sax.StartElementListener",
-     "start(p0:$sdk_org_xml_sax_Attributes|null):void;", "", 68, 69, 0},
-    {"android.se.omapi.SEService.OnConnectedListener", "onConnected():void;", "", 69,
-     69, 0},
-    {"android.security.KeyChainAliasCallback", "alias(p0:string):void;", "", 69, 69, 0},
+     "start(p0:$sdk_org_xml_sax_Attributes|null):void;", "", 73, 74, 0},
+    {"android.se.omapi.SEService.OnConnectedListener", "onConnected():void;", "", 74,
+     74, 0},
+    {"android.security.KeyChainAliasCallback", "alias(p0:string):void;", "", 74, 74, 0},
     {"android.security.advancedprotection.AdvancedProtectionManager.Callback",
-     "onAdvancedProtectionChanged(p0:boolean):void;", "", 69, 69, 0},
+     "onAdvancedProtectionChanged(p0:boolean):void;", "", 74, 74, 0},
     {"android.security.identity.CredentialDataResult.Entries",
      "getEntry(p0:string,p1:string):number[];getEntryNames(p0:string):$sdk_java_util_"
      "Collection|null;getNamespaces():$sdk_java_util_Collection|null;"
      "getRetrievedEntryNames(p0:string):$sdk_java_util_Collection|null;getStatus(p0:"
      "string,p1:string):number;",
-     "", 69, 70, 0},
+     "", 74, 75, 0},
     {"android.service.autofill.SavedDatasetsInfoCallback",
-     "onError(p0:number):void;onSuccess(p0:$sdk_java_util_Set|null):void;", "", 70, 71,
+     "onError(p0:number):void;onSuccess(p0:$sdk_java_util_Set|null):void;", "", 75, 76,
      0},
     {"android.service.carrier.CarrierMessagingService.ResultCallback",
-     "onReceiveResult(p0:unknown):void;", "", 71, 71, 0},
+     "onReceiveResult(p0:unknown):void;", "", 76, 76, 0},
     {"android.service.chooser.ChooserSession.StateListener",
      "onBoundsChanged(p0:{$android_graphics_Rect:never}|null):void;onStateChanged(p0:"
      "number):void;",
-     "", 71, 71, 0},
+     "", 76, 76, 0},
     {"android.service.quickaccesswallet.GetWalletCardsCallback",
      "onFailure(p0:{$android_service_quickaccesswallet_GetWalletCardsError:never}|null)"
      ":void;onSuccess(p0:{$android_service_quickaccesswallet_GetWalletCardsResponse:"
      "never}|null):void;",
-     "", 71, 71, 0},
+     "", 76, 76, 0},
     {"android.speech.ModelDownloadListener",
      "onError(p0:number):void;onProgress(p0:number):void;onScheduled():void;onSuccess()"
      ":void;",
-     "", 71, 71, 0},
+     "", 76, 76, 0},
     {"android.speech.RecognitionListener",
      "onBeginningOfSpeech():void;onBufferReceived(p0:number[]):void;onEndOfSpeech():"
      "void;onError(p0:number):void;onEvent(p0:number,p1:{$android_os_Bundle:never}|"
      "null):void;onPartialResults(p0:{$android_os_Bundle:never}|null):void;"
      "onReadyForSpeech(p0:{$android_os_Bundle:never}|null):void;onResults(p0:{$android_"
      "os_Bundle:never}|null):void;onRmsChanged(p0:number):void;",
-     "", 71, 71, 0},
+     "", 76, 76, 0},
     {"android.speech.RecognitionSupportCallback",
      "onError(p0:number):void;onSupportResult(p0:{$android_speech_RecognitionSupport:"
      "never}|null):void;",
-     "", 71, 71, 0},
+     "", 76, 76, 0},
     {"android.speech.tts.SynthesisCallback",
      "audioAvailable(p0:number[],p1:number,p2:number):number;done():number;error$$"
      "arity0():void;error$$arity1(p0:number):void;getMaxBufferSize():number;"
      "hasFinished():boolean;hasStarted():boolean;start(p0:number,p1:number,p2:number):"
      "number;",
-     "", 71, 71, 0},
+     "", 76, 76, 0},
     {"android.speech.tts.TextToSpeech.OnInitListener", "onInit(p0:number):void;", "",
-     71, 71, 0},
+     76, 76, 0},
     {"android.speech.tts.TextToSpeech.OnUtteranceCompletedListener",
-     "onUtteranceCompleted(p0:string):void;", "", 71, 71, 0},
+     "onUtteranceCompleted(p0:string):void;", "", 76, 76, 0},
     {"android.telecom.CallControlCallback",
      "onAnswer(p0:number,p1:{accept(value:unknown):void;}|null):void;"
      "onCallStreamingStarted(p0:{accept(value:unknown):void;}|null):void;onDisconnect("
      "p0:{$android_telecom_DisconnectCause:never}|null,p1:{accept(value:unknown):void;}"
      "|null):void;onSetActive(p0:{accept(value:unknown):void;}|null):void;"
      "onSetInactive(p0:{accept(value:unknown):void;}|null):void;",
-     "", 71, 71, 0},
+     "", 76, 76, 0},
     {"android.telecom.CallEventCallback",
      "onAvailableCallEndpointsChanged(p0:$sdk_java_util_List|null):void;"
      "onCallEndpointChanged(p0:{$android_telecom_CallEndpoint:never}|null):void;"
      "onCallStreamingFailed(p0:number):void;onEvent(p0:string,p1:{$android_os_Bundle:"
      "never}|null):void;onMuteStateChanged(p0:boolean):void;",
-     "", 71, 72, 0},
+     "", 76, 77, 0},
     {"android.telephony.CarrierConfigManager.CarrierConfigChangeListener",
-     "onCarrierConfigChanged(p0:number,p1:number,p2:number,p3:number):void;", "", 72,
-     72, 0},
+     "onCarrierConfigChanged(p0:number,p1:number,p2:number,p3:number):void;", "", 77,
+     77, 0},
     {"android.telephony.TelephonyCallback.ActiveDataSubscriptionIdListener",
-     "onActiveDataSubscriptionIdChanged(p0:number):void;", "", 72, 72, 0},
+     "onActiveDataSubscriptionIdChanged(p0:number):void;", "", 77, 77, 0},
     {"android.telephony.TelephonyCallback.BarringInfoListener",
      "onBarringInfoChanged(p0:{$android_telephony_BarringInfo:never}|null):void;", "",
-     72, 72, 0},
+     77, 77, 0},
     {"android.telephony.TelephonyCallback.CallDisconnectCauseListener",
-     "onCallDisconnectCauseChanged(p0:number,p1:number):void;", "", 72, 72, 0},
+     "onCallDisconnectCauseChanged(p0:number,p1:number):void;", "", 77, 77, 0},
     {"android.telephony.TelephonyCallback.CallForwardingIndicatorListener",
-     "onCallForwardingIndicatorChanged(p0:boolean):void;", "", 72, 72, 0},
+     "onCallForwardingIndicatorChanged(p0:boolean):void;", "", 77, 77, 0},
     {"android.telephony.TelephonyCallback.CallStateListener",
-     "onCallStateChanged(p0:number):void;", "", 72, 72, 0},
+     "onCallStateChanged(p0:number):void;", "", 77, 77, 0},
     {"android.telephony.TelephonyCallback.CarrierNetworkListener",
-     "onCarrierNetworkChange(p0:boolean):void;", "", 72, 72, 0},
+     "onCarrierNetworkChange(p0:boolean):void;", "", 77, 77, 0},
     {"android.telephony.TelephonyCallback.CarrierRoamingNtnListener",
-     "onCarrierRoamingNtnModeChanged(p0:boolean):void;", "", 72, 72, 0},
+     "onCarrierRoamingNtnModeChanged(p0:boolean):void;", "", 77, 77, 0},
     {"android.telephony.TelephonyCallback.CellInfoListener",
-     "onCellInfoChanged(p0:$sdk_java_util_List|null):void;", "", 72, 73, 0},
+     "onCellInfoChanged(p0:$sdk_java_util_List|null):void;", "", 77, 78, 0},
     {"android.telephony.TelephonyCallback.CellLocationListener",
      "onCellLocationChanged(p0:{$android_telephony_CellLocation:never}|null):void;", "",
-     73, 73, 0},
+     78, 78, 0},
     {"android.telephony.TelephonyCallback.DataActivationStateListener",
-     "onDataActivationStateChanged(p0:number):void;", "", 73, 73, 0},
+     "onDataActivationStateChanged(p0:number):void;", "", 78, 78, 0},
     {"android.telephony.TelephonyCallback.DataActivityListener",
-     "onDataActivity(p0:number):void;", "", 73, 73, 0},
+     "onDataActivity(p0:number):void;", "", 78, 78, 0},
     {"android.telephony.TelephonyCallback.DataConnectionStateListener",
-     "onDataConnectionStateChanged(p0:number,p1:number):void;", "", 73, 73, 0},
+     "onDataConnectionStateChanged(p0:number,p1:number):void;", "", 78, 78, 0},
     {"android.telephony.TelephonyCallback.DisplayInfoListener",
      "onDisplayInfoChanged(p0:{$android_telephony_TelephonyDisplayInfo:never}|null):"
      "void;",
-     "", 73, 73, 0},
+     "", 78, 78, 0},
     {"android.telephony.TelephonyCallback.EmergencyNumberListListener",
-     "onEmergencyNumberListChanged(p0:$sdk_java_util_Map|null):void;", "", 73, 74, 0},
+     "onEmergencyNumberListChanged(p0:$sdk_java_util_Map|null):void;", "", 78, 79, 0},
     {"android.telephony.TelephonyCallback.ImsCallDisconnectCauseListener",
      "onImsCallDisconnectCauseChanged(p0:{$android_telephony_ims_ImsReasonInfo:never}|"
      "null):void;",
-     "", 74, 74, 0},
+     "", 79, 79, 0},
     {"android.telephony.TelephonyCallback.MessageWaitingIndicatorListener",
-     "onMessageWaitingIndicatorChanged(p0:boolean):void;", "", 74, 74, 0},
+     "onMessageWaitingIndicatorChanged(p0:boolean):void;", "", 79, 79, 0},
     {"android.telephony.TelephonyCallback.PhysicalChannelConfigListener",
-     "onPhysicalChannelConfigChanged(p0:$sdk_java_util_List|null):void;", "", 74, 75,
+     "onPhysicalChannelConfigChanged(p0:$sdk_java_util_List|null):void;", "", 79, 80,
      0},
     {"android.telephony.TelephonyCallback.PreciseDataConnectionStateListener",
      "onPreciseDataConnectionStateChanged(p0:{$android_telephony_"
      "PreciseDataConnectionState:never}|null):void;",
-     "", 75, 75, 0},
+     "", 80, 80, 0},
     {"android.telephony.TelephonyCallback.RegistrationFailedListener",
      "onRegistrationFailed(p0:{$android_telephony_CellIdentity:never}|null,p1:string,"
      "p2:number,p3:number,p4:number):void;",
-     "", 75, 75, 0},
+     "", 80, 80, 0},
     {"android.telephony.TelephonyCallback.ServiceStateListener",
      "onServiceStateChanged(p0:{$android_telephony_ServiceState:never}|null):void;", "",
-     75, 75, 0},
+     80, 80, 0},
     {"android.telephony.TelephonyCallback.SignalStrengthsListener",
      "onSignalStrengthsChanged(p0:{$android_telephony_SignalStrength:never}|null):"
      "void;",
-     "", 75, 75, 0},
+     "", 80, 80, 0},
     {"android.telephony.TelephonyCallback.UserMobileDataStateListener",
-     "onUserMobileDataStateChanged(p0:boolean):void;", "", 75, 75, 0},
+     "onUserMobileDataStateChanged(p0:boolean):void;", "", 80, 80, 0},
     {"android.telephony.ims.RegistrationManager",
      "getRegistrationState(p0:$sdk_java_util_concurrent_Executor|null,p1:{accept(value:"
      "unknown):void;}|null):void;getRegistrationTransportType(p0:$sdk_java_util_"
@@ -1319,39 +1317,39 @@ static const struct {
      "android_telephony_ims_RegistrationManager_RegistrationCallback:never}|null):void;"
      "unregisterImsRegistrationCallback(p0:{$android_telephony_ims_RegistrationManager_"
      "RegistrationCallback:never}|null):void;",
-     "", 75, 76, 0},
+     "", 80, 81, 0},
     {"android.telephony.satellite.SatelliteStateChangeListener",
-     "onEnabledStateChanged(p0:boolean):void;", "", 76, 76, 0},
+     "onEnabledStateChanged(p0:boolean):void;", "", 81, 81, 0},
     {"android.text.GetChars",
      "charAt(p0:number):number;length():number;subSequence(p0:number,p1:number):$"
      "JavaCharSequence;toString():string;getChars(p0:number,p1:number,p2:number[],p3:"
      "number):void;",
-     "", 76, 76, 0},
+     "", 81, 81, 0},
     {"android.text.Html.ImageGetter",
-     "getDrawable(p0:string):{$android_graphics_drawable_Drawable:never}|null;", "", 76,
-     76, 0},
+     "getDrawable(p0:string):{$android_graphics_drawable_Drawable:never}|null;", "", 81,
+     81, 0},
     {"android.text.Html.TagHandler",
      "handleTag(p0:boolean,p1:string,p2:$sdk_android_text_Editable|null,p3:$sdk_org_"
      "xml_sax_XMLReader|null):void;",
-     "", 76, 78, 0},
+     "", 81, 83, 0},
     {"android.text.InputFilter",
      "filter(p0:$JavaCharSequence,p1:number,p2:number,p3:$sdk_android_text_Spanned|"
      "null,p4:number,p5:number):$JavaCharSequence;",
-     "$sdk_android_text_InputFilter", 78, 79, 0},
+     "$sdk_android_text_InputFilter", 83, 84, 0},
     {"android.text.Layout.TextInclusionStrategy",
      "isSegmentInside(p0:{$android_graphics_RectF:never}|null,p1:{$android_graphics_"
      "RectF:never}|null):boolean;",
-     "", 79, 79, 0},
+     "", 84, 84, 0},
     {"android.text.ParcelableSpan",
      "describeContents():number;writeToParcel(p0:{$android_os_Parcel:never}|null,p1:"
      "number):void;getSpanTypeId():number;",
-     "", 79, 79, 0},
+     "", 84, 84, 0},
     {"android.text.SpanWatcher",
      "onSpanAdded(p0:$sdk_android_text_Spannable|null,p1:unknown,p2:number,p3:number):"
      "void;onSpanChanged(p0:$sdk_android_text_Spannable|null,p1:unknown,p2:number,p3:"
      "number,p4:number,p5:number):void;onSpanRemoved(p0:$sdk_android_text_Spannable|"
      "null,p1:unknown,p2:number,p3:number):void;",
-     "", 79, 80, 0},
+     "", 84, 85, 0},
     {"android.text.Spannable",
      "getSpanEnd(p0:unknown):number;getSpanFlags(p0:unknown):number;getSpanStart(p0:"
      "unknown):number;getSpans(p0:number,p1:number,p2:{$java_lang_Class:never}|null):"
@@ -1359,28 +1357,28 @@ static const struct {
      "null):number;charAt(p0:number):number;length():number;subSequence(p0:number,p1:"
      "number):$JavaCharSequence;toString():string;removeSpan(p0:unknown):void;setSpan("
      "p0:unknown,p1:number,p2:number,p3:number):void;",
-     "$sdk_android_text_Spannable", 80, 80, 0},
+     "$sdk_android_text_Spannable", 85, 85, 0},
     {"android.text.Spanned",
      "charAt(p0:number):number;length():number;subSequence(p0:number,p1:number):$"
      "JavaCharSequence;toString():string;getSpanEnd(p0:unknown):number;getSpanFlags(p0:"
      "unknown):number;getSpanStart(p0:unknown):number;getSpans(p0:number,p1:number,p2:{"
      "$java_lang_Class:never}|null):unknown[];nextSpanTransition(p0:number,p1:number,"
      "p2:{$java_lang_Class:never}|null):number;",
-     "$sdk_android_text_Spanned", 80, 80, 0},
+     "$sdk_android_text_Spanned", 85, 85, 0},
     {"android.text.TextShaper.GlyphsConsumer",
      "accept(p0:number,p1:number,p2:{$android_graphics_text_PositionedGlyphs:never}|"
      "null,p3:{$android_text_TextPaint:never}|null):void;",
-     "", 80, 80, 0},
+     "", 85, 85, 0},
     {"android.text.TextUtils.EllipsizeCallback",
-     "ellipsized(p0:number,p1:number):void;", "", 80, 80, 0},
+     "ellipsized(p0:number,p1:number):void;", "", 85, 85, 0},
     {"android.text.TextUtils.StringSplitter",
-     "iterator():$sdk_java_util_Iterator|null;setString(p0:string):void;", "", 80, 81,
+     "iterator():$sdk_java_util_Iterator|null;setString(p0:string):void;", "", 85, 86,
      0},
     {"android.text.TextWatcher",
      "afterTextChanged(p0:$sdk_android_text_Editable|null):void;beforeTextChanged(p0:$"
      "JavaCharSequence,p1:number,p2:number,p3:number):void;onTextChanged(p0:$"
      "JavaCharSequence,p1:number,p2:number,p3:number):void;",
-     "", 81, 82, 0},
+     "", 86, 87, 0},
     {"android.text.method.KeyListener",
      "clearMetaKeyState(p0:{$android_view_View:never}|null,p1:$sdk_android_text_"
      "Editable|null,p2:number):void;getInputType():number;onKeyDown(p0:{$android_view_"
@@ -1389,7 +1387,7 @@ static const struct {
      "sdk_android_text_Editable|null,p2:{$android_view_KeyEvent:never}|null):boolean;"
      "onKeyUp(p0:{$android_view_View:never}|null,p1:$sdk_android_text_Editable|null,p2:"
      "number,p3:{$android_view_KeyEvent:never}|null):boolean;",
-     "", 82, 83, 0},
+     "", 87, 88, 0},
     {"android.text.method.MovementMethod",
      "canSelectArbitrarily():boolean;initialize(p0:{$android_widget_TextView:never}|"
      "null,p1:$sdk_android_text_Spannable|null):void;onGenericMotionEvent(p0:{$android_"
@@ -1405,59 +1403,59 @@ static const struct {
      "null,p1:$sdk_android_text_Spannable|null,p2:{$android_view_MotionEvent:never}|"
      "null):boolean;onTrackballEvent(p0:{$android_widget_TextView:never}|null,p1:$sdk_"
      "android_text_Spannable|null,p2:{$android_view_MotionEvent:never}|null):boolean;",
-     "", 83, 84, 0},
+     "", 88, 89, 0},
     {"android.text.method.TransformationMethod",
      "getTransformation(p0:$JavaCharSequence,p1:{$android_view_View:never}|null):$"
      "JavaCharSequence;onFocusChanged(p0:{$android_view_View:never}|null,p1:$"
      "JavaCharSequence,p2:boolean,p3:number,p4:{$android_graphics_Rect:never}|null):"
      "void;",
-     "", 84, 84, 0},
+     "", 89, 89, 0},
     {"android.text.style.AlignmentSpan",
      "getAlignment():{$android_text_Layout_Alignment():void;name():string;ordinal():"
      "number;}|null;",
-     "", 84, 84, 0},
+     "", 89, 89, 0},
     {"android.text.style.LeadingMarginSpan",
      "drawLeadingMargin(p0:{$android_graphics_Canvas:never}|null,p1:{$android_graphics_"
      "Paint:never}|null,p2:number,p3:number,p4:number,p5:number,p6:number,p7:$"
      "JavaCharSequence,p8:number,p9:number,p10:boolean,p11:{$android_text_Layout:never}"
      "|null):void;getLeadingMargin(p0:boolean):number;",
-     "", 84, 84, 0},
+     "", 89, 89, 0},
     {"android.text.style.LeadingMarginSpan.LeadingMarginSpan2",
      "drawLeadingMargin(p0:{$android_graphics_Canvas:never}|null,p1:{$android_graphics_"
      "Paint:never}|null,p2:number,p3:number,p4:number,p5:number,p6:number,p7:$"
      "JavaCharSequence,p8:number,p9:number,p10:boolean,p11:{$android_text_Layout:never}"
      "|null):void;getLeadingMargin(p0:boolean):number;getLeadingMarginLineCount():"
      "number;",
-     "", 84, 84, 0},
+     "", 89, 89, 0},
     {"android.text.style.LineBackgroundSpan",
      "drawBackground(p0:{$android_graphics_Canvas:never}|null,p1:{$android_graphics_"
      "Paint:never}|null,p2:number,p3:number,p4:number,p5:number,p6:number,p7:$"
      "JavaCharSequence,p8:number,p9:number,p10:number):void;",
-     "", 84, 84, 0},
+     "", 89, 89, 0},
     {"android.text.style.LineHeightSpan",
      "chooseHeight(p0:$JavaCharSequence,p1:number,p2:number,p3:number,p4:number,p5:{$"
      "android_graphics_Paint_FontMetricsInt:never}|null):void;",
-     "", 84, 84, 0},
+     "", 89, 89, 0},
     {"android.text.style.LineHeightSpan.WithDensity",
      "chooseHeight$$arity6(p0:$JavaCharSequence,p1:number,p2:number,p3:number,p4:"
      "number,p5:{$android_graphics_Paint_FontMetricsInt:never}|null):void;chooseHeight$"
      "$arity7(p0:$JavaCharSequence,p1:number,p2:number,p3:number,p4:number,p5:{$"
      "android_graphics_Paint_FontMetricsInt:never}|null,p6:{$android_text_TextPaint:"
      "never}|null):void;",
-     "", 84, 84, 0},
-    {"android.text.style.TabStopSpan", "getTabStop():number;", "", 84, 84, 0},
+     "", 89, 89, 0},
+    {"android.text.style.TabStopSpan", "getTabStop():number;", "", 89, 89, 0},
     {"android.text.util.Linkify.MatchFilter",
-     "acceptMatch(p0:$JavaCharSequence,p1:number,p2:number):boolean;", "", 84, 84, 0},
+     "acceptMatch(p0:$JavaCharSequence,p1:number,p2:number):boolean;", "", 89, 89, 0},
     {"android.text.util.Linkify.TransformFilter",
-     "transformUrl(p0:{$java_util_regex_Matcher:never}|null,p1:string):string;", "", 84,
-     84, 0},
+     "transformUrl(p0:{$java_util_regex_Matcher:never}|null,p1:string):string;", "", 89,
+     89, 0},
     {"android.transition.Transition.TransitionListener",
      "onTransitionCancel(p0:{$android_transition_Transition:never}|null):void;"
      "onTransitionEnd(p0:{$android_transition_Transition:never}|null):void;"
      "onTransitionPause(p0:{$android_transition_Transition:never}|null):void;"
      "onTransitionResume(p0:{$android_transition_Transition:never}|null):void;"
      "onTransitionStart(p0:{$android_transition_Transition:never}|null):void;",
-     "", 84, 84, 0},
+     "", 89, 89, 0},
     {"android.util.AttributeSet",
      "getAttributeBooleanValue$$arity2(p0:number,p1:boolean):boolean;"
      "getAttributeBooleanValue$$arity3(p0:string,p1:string,p2:boolean):boolean;"
@@ -1475,46 +1473,46 @@ static const struct {
      "string,p1:string):string;getClassAttribute():string;getIdAttribute():string;"
      "getIdAttributeResourceValue(p0:number):number;getPositionDescription():string;"
      "getStyleAttribute():number;",
-     "$sdk_android_util_AttributeSet", 84, 84, 0},
+     "$sdk_android_util_AttributeSet", 89, 89, 0},
     {"android.util.Dumpable",
      "dump(p0:{$java_io_PrintWriter:never}|null,p1:string[]):void;",
-     "$sdk_android_util_Dumpable", 84, 84, 0},
+     "$sdk_android_util_Dumpable", 89, 89, 0},
     {"android.util.DumpableContainer",
      "addDumpable(p0:$sdk_android_util_Dumpable|null):boolean;removeDumpable(p0:$sdk_"
      "android_util_Dumpable|null):boolean;",
-     "", 84, 85, 0},
-    {"android.util.Printer", "println(p0:string):void;", "", 85, 85, 0},
+     "", 89, 90, 0},
+    {"android.util.Printer", "println(p0:string):void;", "", 90, 90, 0},
     {"android.view.ActionMode.Callback",
      "onActionItemClicked(p0:{$android_view_ActionMode:never}|null,p1:$sdk_android_"
      "view_MenuItem|null):boolean;onCreateActionMode(p0:{$android_view_ActionMode:"
      "never}|null,p1:$sdk_android_view_Menu|null):boolean;onDestroyActionMode(p0:{$"
      "android_view_ActionMode:never}|null):void;onPrepareActionMode(p0:{$android_view_"
      "ActionMode:never}|null,p1:$sdk_android_view_Menu|null):boolean;",
-     "$sdk_android_view_ActionMode_Callback", 85, 87, 0},
+     "$sdk_android_view_ActionMode_Callback", 90, 92, 0},
     {"android.view.ActionProvider.VisibilityListener",
-     "onActionProviderVisibilityChanged(p0:boolean):void;", "", 87, 87, 0},
+     "onActionProviderVisibilityChanged(p0:boolean):void;", "", 92, 92, 0},
     {"android.view.AttachedSurfaceControl",
      "applyTransactionOnDraw(p0:{$android_view_SurfaceControl_Transaction:never}|null):"
      "boolean;buildReparentTransaction(p0:{$android_view_SurfaceControl:never}|null):{$"
      "android_view_SurfaceControl_Transaction:never}|null;",
-     "", 87, 87, 0},
+     "", 92, 92, 0},
     {"android.view.AttachedSurfaceControl.OnBufferTransformHintChangedListener",
-     "onBufferTransformHintChanged(p0:number):void;", "", 87, 87, 0},
-    {"android.view.Choreographer.FrameCallback", "doFrame(p0:number):void;", "", 87, 87,
+     "onBufferTransformHintChanged(p0:number):void;", "", 92, 92, 0},
+    {"android.view.Choreographer.FrameCallback", "doFrame(p0:number):void;", "", 92, 92,
      0},
     {"android.view.Choreographer.VsyncCallback",
-     "onVsync(p0:{$android_view_Choreographer_FrameData:never}|null):void;", "", 87, 87,
+     "onVsync(p0:{$android_view_Choreographer_FrameData:never}|null):void;", "", 92, 92,
      0},
     {"android.view.CollapsibleActionView",
-     "onActionViewCollapsed():void;onActionViewExpanded():void;", "", 87, 87, 0},
+     "onActionViewCollapsed():void;onActionViewExpanded():void;", "", 92, 92, 0},
     {"android.view.GestureDetector.OnContextClickListener",
-     "onContextClick(p0:{$android_view_MotionEvent:never}|null):boolean;", "", 87, 87,
+     "onContextClick(p0:{$android_view_MotionEvent:never}|null):boolean;", "", 92, 92,
      0},
     {"android.view.GestureDetector.OnDoubleTapListener",
      "onDoubleTap(p0:{$android_view_MotionEvent:never}|null):boolean;onDoubleTapEvent("
      "p0:{$android_view_MotionEvent:never}|null):boolean;onSingleTapConfirmed(p0:{$"
      "android_view_MotionEvent:never}|null):boolean;",
-     "", 87, 87, 0},
+     "", 92, 92, 0},
     {"android.view.GestureDetector.OnGestureListener",
      "onDown(p0:{$android_view_MotionEvent:never}|null):boolean;onFling(p0:{$android_"
      "view_MotionEvent:never}|null,p1:{$android_view_MotionEvent:never}|null,p2:number,"
@@ -1523,30 +1521,30 @@ static const struct {
      "never}|null,p2:number,p3:number):boolean;onShowPress(p0:{$android_view_"
      "MotionEvent:never}|null):void;onSingleTapUp(p0:{$android_view_MotionEvent:never}|"
      "null):boolean;",
-     "", 87, 87, 0},
+     "", 92, 92, 0},
     {"android.view.InputQueue.Callback",
      "onInputQueueCreated(p0:{$android_view_InputQueue:never}|null):void;"
      "onInputQueueDestroyed(p0:{$android_view_InputQueue:never}|null):void;",
-     "", 87, 87, 0},
+     "", 92, 92, 0},
     {"android.view.KeyEvent.Callback",
      "onKeyDown(p0:number,p1:{$android_view_KeyEvent:never}|null):boolean;"
      "onKeyLongPress(p0:number,p1:{$android_view_KeyEvent:never}|null):boolean;"
      "onKeyMultiple(p0:number,p1:number,p2:{$android_view_KeyEvent:never}|null):"
      "boolean;onKeyUp(p0:number,p1:{$android_view_KeyEvent:never}|null):boolean;",
-     "", 87, 87, 0},
+     "", 92, 92, 0},
     {"android.view.LayoutInflater.Factory",
-     "onCreateView(p0:string,p1:{$android_content_Context:never}|null,p2:$sdk_android_"
-     "util_AttributeSet|null):{$android_view_View:never}|null;",
-     "", 87, 88, 0},
+     "onCreateView(p0:string,p1:$sdk_android_content_Context|null,p2:$sdk_android_util_"
+     "AttributeSet|null):{$android_view_View:never}|null;",
+     "", 92, 94, 0},
     {"android.view.LayoutInflater.Factory2",
-     "onCreateView$$arity3(p0:string,p1:{$android_content_Context:never}|null,p2:$sdk_"
+     "onCreateView$$arity3(p0:string,p1:$sdk_android_content_Context|null,p2:$sdk_"
      "android_util_AttributeSet|null):{$android_view_View:never}|null;onCreateView$$"
-     "arity4(p0:{$android_view_View:never}|null,p1:string,p2:{$android_content_Context:"
-     "never}|null,p3:$sdk_android_util_AttributeSet|null):{$android_view_View:never}|"
+     "arity4(p0:{$android_view_View:never}|null,p1:string,p2:$sdk_android_content_"
+     "Context|null,p3:$sdk_android_util_AttributeSet|null):{$android_view_View:never}|"
      "null;",
-     "", 88, 89, 0},
+     "", 94, 96, 0},
     {"android.view.LayoutInflater.Filter",
-     "onLoadClass(p0:{$java_lang_Class:never}|null):boolean;", "", 89, 89, 0},
+     "onLoadClass(p0:{$java_lang_Class:never}|null):boolean;", "", 96, 96, 0},
     {"android.view.MenuItem",
      "collapseActionView():boolean;expandActionView():boolean;getActionProvider():{$"
      "android_view_ActionProvider:never}|null;getActionView():{$android_view_View:"
@@ -1577,25 +1575,25 @@ static const struct {
      "JavaCharSequence):$sdk_android_view_MenuItem|null;setTitleCondensed(p0:$"
      "JavaCharSequence):$sdk_android_view_MenuItem|null;setVisible(p0:boolean):$sdk_"
      "android_view_MenuItem|null;",
-     "$sdk_android_view_MenuItem", 89, 93, 0},
+     "$sdk_android_view_MenuItem", 96, 100, 0},
     {"android.view.MenuItem.OnActionExpandListener",
      "onMenuItemActionCollapse(p0:$sdk_android_view_MenuItem|null):boolean;"
      "onMenuItemActionExpand(p0:$sdk_android_view_MenuItem|null):boolean;",
-     "$sdk_android_view_MenuItem_OnActionExpandListener", 93, 94, 0},
+     "$sdk_android_view_MenuItem_OnActionExpandListener", 100, 101, 0},
     {"android.view.MenuItem.OnMenuItemClickListener",
      "onMenuItemClick(p0:$sdk_android_view_MenuItem|null):boolean;",
-     "$sdk_android_view_MenuItem_OnMenuItemClickListener", 94, 95, 0},
+     "$sdk_android_view_MenuItem_OnMenuItemClickListener", 101, 102, 0},
     {"android.view.OnReceiveContentListener",
      "onReceiveContent(p0:{$android_view_View:never}|null,p1:{$android_view_"
      "ContentInfo:never}|null):{$android_view_ContentInfo:never}|null;",
-     "", 95, 95, 0},
+     "", 102, 102, 0},
     {"android.view.PixelCopy.OnPixelCopyFinishedListener",
-     "onPixelCopyFinished(p0:number):void;", "", 95, 95, 0},
+     "onPixelCopyFinished(p0:number):void;", "", 102, 102, 0},
     {"android.view.ScaleGestureDetector.OnScaleGestureListener",
      "onScale(p0:{$android_view_ScaleGestureDetector:never}|null):boolean;onScaleBegin("
      "p0:{$android_view_ScaleGestureDetector:never}|null):boolean;onScaleEnd(p0:{$"
      "android_view_ScaleGestureDetector:never}|null):void;",
-     "", 95, 95, 0},
+     "", 102, 102, 0},
     {"android.view.ScrollCaptureCallback",
      "onScrollCaptureEnd(p0:{run():void;}|null):void;onScrollCaptureImageRequest(p0:{$"
      "android_view_ScrollCaptureSession:never}|null,p1:{$android_os_CancellationSignal:"
@@ -1604,18 +1602,19 @@ static const struct {
      "|null,p1:{accept(value:unknown):void;}|null):void;onScrollCaptureStart(p0:{$"
      "android_view_ScrollCaptureSession:never}|null,p1:{$android_os_CancellationSignal:"
      "never}|null,p2:{run():void;}|null):void;",
-     "", 95, 95, 0},
+     "", 102, 102, 0},
     {"android.view.ScrollFeedbackProvider",
      "onScrollLimit(p0:number,p1:number,p2:number,p3:boolean):void;onScrollProgress(p0:"
      "number,p1:number,p2:number,p3:number):void;onSnapToItem(p0:number,p1:number,p2:"
      "number):void;",
-     "", 95, 95, 0},
+     "", 102, 102, 0},
     {"android.view.SurfaceControl.OnJankDataListener",
-     "onJankDataAvailable(p0:$sdk_java_util_List|null):void;", "", 95, 96, 0},
+     "onJankDataAvailable(p0:$sdk_java_util_List|null):void;", "", 102, 103, 0},
     {"android.view.SurfaceControl.TransactionCommittedListener",
-     "onTransactionCommitted():void;", "", 96, 96, 0},
+     "onTransactionCommitted():void;", "", 103, 103, 0},
     {"android.view.SurfaceControlInputReceiver",
-     "onInputEvent(p0:{$android_view_InputEvent:never}|null):boolean;", "", 96, 96, 0},
+     "onInputEvent(p0:{$android_view_InputEvent:never}|null):boolean;", "", 103, 103,
+     0},
     {"android.view.SurfaceHolder",
      "addCallback(p0:$sdk_android_view_SurfaceHolder_Callback|null):void;getSurface():{"
      "$android_view_Surface:never}|null;getSurfaceFrame():{$android_graphics_Rect:"
@@ -1625,97 +1624,97 @@ static const struct {
      "Callback|null):void;setFixedSize(p0:number,p1:number):void;setFormat(p0:number):"
      "void;setKeepScreenOn(p0:boolean):void;setSizeFromLayout():void;setType(p0:number)"
      ":void;unlockCanvasAndPost(p0:{$android_graphics_Canvas:never}|null):void;",
-     "$sdk_android_view_SurfaceHolder", 96, 97, 0},
+     "$sdk_android_view_SurfaceHolder", 103, 104, 0},
     {"android.view.SurfaceHolder.Callback",
      "surfaceChanged(p0:$sdk_android_view_SurfaceHolder|null,p1:number,p2:number,p3:"
      "number):void;surfaceCreated(p0:$sdk_android_view_SurfaceHolder|null):void;"
      "surfaceDestroyed(p0:$sdk_android_view_SurfaceHolder|null):void;",
-     "$sdk_android_view_SurfaceHolder_Callback", 97, 98, 0},
+     "$sdk_android_view_SurfaceHolder_Callback", 104, 105, 0},
     {"android.view.SurfaceHolder.Callback2",
      "surfaceChanged(p0:$sdk_android_view_SurfaceHolder|null,p1:number,p2:number,p3:"
      "number):void;surfaceCreated(p0:$sdk_android_view_SurfaceHolder|null):void;"
      "surfaceDestroyed(p0:$sdk_android_view_SurfaceHolder|null):void;"
      "surfaceRedrawNeeded(p0:$sdk_android_view_SurfaceHolder|null):void;",
-     "", 98, 99, 0},
+     "", 105, 106, 0},
     {"android.view.TextureView.SurfaceTextureListener",
      "onSurfaceTextureAvailable(p0:{$android_graphics_SurfaceTexture:never}|null,p1:"
      "number,p2:number):void;onSurfaceTextureDestroyed(p0:{$android_graphics_"
      "SurfaceTexture:never}|null):boolean;onSurfaceTextureSizeChanged(p0:{$android_"
      "graphics_SurfaceTexture:never}|null,p1:number,p2:number):void;"
      "onSurfaceTextureUpdated(p0:{$android_graphics_SurfaceTexture:never}|null):void;",
-     "", 99, 99, 0},
+     "", 106, 106, 0},
     {"android.view.View.CalledFromWrongThreadListener",
-     "onCalledFromWrongThread():void;", "", 99, 99, 0},
+     "onCalledFromWrongThread():void;", "", 106, 106, 0},
     {"android.view.View.OnApplyWindowInsetsListener",
      "onApplyWindowInsets(p0:{$android_view_View:never}|null,p1:{$android_view_"
      "WindowInsets:never}|null):{$android_view_WindowInsets:never}|null;",
-     "", 99, 99, 0},
+     "", 106, 106, 0},
     {"android.view.View.OnAttachStateChangeListener",
      "onViewAttachedToWindow(p0:{$android_view_View:never}|null):void;"
      "onViewDetachedFromWindow(p0:{$android_view_View:never}|null):void;",
-     "", 99, 99, 0},
+     "", 106, 106, 0},
     {"android.view.View.OnCapturedPointerListener",
      "onCapturedPointer(p0:{$android_view_View:never}|null,p1:{$android_view_"
      "MotionEvent:never}|null):boolean;",
-     "", 99, 99, 0},
+     "", 106, 106, 0},
     {"android.view.View.OnClickListener",
-     "onClick(p0:{$android_view_View:never}|null):void;", "", 99, 99, 0},
+     "onClick(p0:{$android_view_View:never}|null):void;", "", 106, 106, 0},
     {"android.view.View.OnContextClickListener",
-     "onContextClick(p0:{$android_view_View:never}|null):boolean;", "", 99, 99, 0},
+     "onContextClick(p0:{$android_view_View:never}|null):boolean;", "", 106, 106, 0},
     {"android.view.View.OnCreateContextMenuListener",
      "onCreateContextMenu(p0:$sdk_android_view_ContextMenu|null,p1:{$android_view_View:"
      "never}|null,p2:{$android_view_ContextMenu_ContextMenuInfo:never}|null):void;",
-     "", 99, 100, 0},
+     "", 106, 107, 0},
     {"android.view.View.OnDragListener",
      "onDrag(p0:{$android_view_View:never}|null,p1:{$android_view_DragEvent:never}|"
      "null):boolean;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.View.OnFocusChangeListener",
-     "onFocusChange(p0:{$android_view_View:never}|null,p1:boolean):void;", "", 100, 100,
+     "onFocusChange(p0:{$android_view_View:never}|null,p1:boolean):void;", "", 107, 107,
      0},
     {"android.view.View.OnGenericMotionListener",
      "onGenericMotion(p0:{$android_view_View:never}|null,p1:{$android_view_MotionEvent:"
      "never}|null):boolean;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.View.OnHoverListener",
      "onHover(p0:{$android_view_View:never}|null,p1:{$android_view_MotionEvent:never}|"
      "null):boolean;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.View.OnKeyListener",
      "onKey(p0:{$android_view_View:never}|null,p1:number,p2:{$android_view_KeyEvent:"
      "never}|null):boolean;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.View.OnLayoutChangeListener",
      "onLayoutChange(p0:{$android_view_View:never}|null,p1:number,p2:number,p3:number,"
      "p4:number,p5:number,p6:number,p7:number,p8:number):void;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.View.OnLongClickListener",
-     "onLongClick(p0:{$android_view_View:never}|null):boolean;", "", 100, 100, 0},
+     "onLongClick(p0:{$android_view_View:never}|null):boolean;", "", 107, 107, 0},
     {"android.view.View.OnScrollChangeListener",
      "onScrollChange(p0:{$android_view_View:never}|null,p1:number,p2:number,p3:number,"
      "p4:number):void;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.View.OnSystemUiVisibilityChangeListener",
-     "onSystemUiVisibilityChange(p0:number):void;", "", 100, 100, 0},
+     "onSystemUiVisibilityChange(p0:number):void;", "", 107, 107, 0},
     {"android.view.View.OnTouchListener",
      "onTouch(p0:{$android_view_View:never}|null,p1:{$android_view_MotionEvent:never}|"
      "null):boolean;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.View.OnUnhandledKeyEventListener",
      "onUnhandledKeyEvent(p0:{$android_view_View:never}|null,p1:{$android_view_"
      "KeyEvent:never}|null):boolean;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.ViewGroup.OnHierarchyChangeListener",
      "onChildViewAdded(p0:{$android_view_View:never}|null,p1:{$android_view_View:never}"
      "|null):void;onChildViewRemoved(p0:{$android_view_View:never}|null,p1:{$android_"
      "view_View:never}|null):void;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.ViewManager",
      "addView(p0:{$android_view_View:never}|null,p1:{$android_view_ViewGroup_"
      "LayoutParams:never}|null):void;removeView(p0:{$android_view_View:never}|null):"
      "void;updateViewLayout(p0:{$android_view_View:never}|null,p1:{$android_view_"
      "ViewGroup_LayoutParams:never}|null):void;",
-     "", 100, 100, 0},
+     "", 107, 107, 0},
     {"android.view.ViewParent",
      "bringChildToFront(p0:{$android_view_View:never}|null):void;"
      "canResolveLayoutDirection():boolean;canResolveTextAlignment():boolean;"
@@ -1762,43 +1761,43 @@ static const struct {
      "never}|null;startActionModeForChild$$arity3(p0:{$android_view_View:never}|null,"
      "p1:$sdk_android_view_ActionMode_Callback|null,p2:number):{$android_view_"
      "ActionMode:never}|null;",
-     "$sdk_android_view_ViewParent", 100, 103, 0},
+     "$sdk_android_view_ViewParent", 107, 110, 0},
     {"android.view.ViewStub.OnInflateListener",
      "onInflate(p0:{$android_view_ViewStub:never}|null,p1:{$android_view_View:never}|"
      "null):void;",
-     "", 103, 103, 0},
-    {"android.view.ViewTreeObserver.OnDrawListener", "onDraw():void;", "", 103, 103, 0},
+     "", 110, 110, 0},
+    {"android.view.ViewTreeObserver.OnDrawListener", "onDraw():void;", "", 110, 110, 0},
     {"android.view.ViewTreeObserver.OnGlobalFocusChangeListener",
      "onGlobalFocusChanged(p0:{$android_view_View:never}|null,p1:{$android_view_View:"
      "never}|null):void;",
-     "", 103, 103, 0},
+     "", 110, 110, 0},
     {"android.view.ViewTreeObserver.OnGlobalLayoutListener", "onGlobalLayout():void;",
-     "", 103, 103, 0},
-    {"android.view.ViewTreeObserver.OnPreDrawListener", "onPreDraw():boolean;", "", 103,
-     103, 0},
+     "", 110, 110, 0},
+    {"android.view.ViewTreeObserver.OnPreDrawListener", "onPreDraw():boolean;", "", 110,
+     110, 0},
     {"android.view.ViewTreeObserver.OnScrollChangedListener", "onScrollChanged():void;",
-     "", 103, 103, 0},
+     "", 110, 110, 0},
     {"android.view.ViewTreeObserver.OnTouchModeChangeListener",
-     "onTouchModeChanged(p0:boolean):void;", "", 103, 103, 0},
+     "onTouchModeChanged(p0:boolean):void;", "", 110, 110, 0},
     {"android.view.ViewTreeObserver.OnWindowAttachListener",
-     "onWindowAttached():void;onWindowDetached():void;", "", 103, 103, 0},
+     "onWindowAttached():void;onWindowDetached():void;", "", 110, 110, 0},
     {"android.view.ViewTreeObserver.OnWindowFocusChangeListener",
-     "onWindowFocusChanged(p0:boolean):void;", "", 103, 103, 0},
+     "onWindowFocusChanged(p0:boolean):void;", "", 110, 110, 0},
     {"android.view.ViewTreeObserver.OnWindowVisibilityChangeListener",
-     "onWindowVisibilityChanged(p0:number):void;", "", 103, 103, 0},
+     "onWindowVisibilityChanged(p0:number):void;", "", 110, 110, 0},
     {"android.view.Window.OnFrameMetricsAvailableListener",
      "onFrameMetricsAvailable(p0:{$android_view_Window:never}|null,p1:{$android_view_"
      "FrameMetrics:never}|null,p2:number):void;",
-     "", 103, 103, 0},
+     "", 110, 110, 0},
     {"android.view.Window.OnRestrictedCaptionAreaChangedListener",
      "onRestrictedCaptionAreaChanged(p0:{$android_graphics_Rect:never}|null):void;", "",
-     103, 103, 0},
+     110, 110, 0},
     {"android.view.WindowInsetsAnimationControlListener",
      "onCancelled(p0:$sdk_android_view_WindowInsetsAnimationController|null):void;"
      "onFinished(p0:$sdk_android_view_WindowInsetsAnimationController|null):void;"
      "onReady(p0:$sdk_android_view_WindowInsetsAnimationController|null,p1:number):"
      "void;",
-     "$sdk_android_view_WindowInsetsAnimationControlListener", 103, 104, 0},
+     "$sdk_android_view_WindowInsetsAnimationControlListener", 110, 111, 0},
     {"android.view.WindowInsetsAnimationController",
      "finish(p0:boolean):void;getCurrentAlpha():number;getCurrentFraction():number;"
      "getCurrentInsets():{$android_graphics_Insets:never}|null;getHiddenStateInsets():{"
@@ -1806,7 +1805,7 @@ static const struct {
      "Insets:never}|null;getTypes():number;isCancelled():boolean;isFinished():boolean;"
      "setInsetsAndAlpha(p0:{$android_graphics_Insets:never}|null,p1:number,p2:number):"
      "void;",
-     "$sdk_android_view_WindowInsetsAnimationController", 104, 104, 0},
+     "$sdk_android_view_WindowInsetsAnimationController", 111, 111, 0},
     {"android.view.WindowInsetsController",
      "addOnControllableInsetsChangedListener(p0:$sdk_android_view_"
      "WindowInsetsController_OnControllableInsetsChangedListener|null):void;"
@@ -1818,47 +1817,47 @@ static const struct {
      "WindowInsetsController_OnControllableInsetsChangedListener|null):void;"
      "setSystemBarsAppearance(p0:number,p1:number):void;setSystemBarsBehavior(p0:"
      "number):void;show(p0:number):void;",
-     "$sdk_android_view_WindowInsetsController", 104, 106, 0},
+     "$sdk_android_view_WindowInsetsController", 111, 113, 0},
     {"android.view.WindowInsetsController.OnControllableInsetsChangedListener",
      "onControllableInsetsChanged(p0:$sdk_android_view_WindowInsetsController|null,p1:"
      "number):void;",
      "$sdk_android_view_WindowInsetsController_OnControllableInsetsChangedListener",
-     106, 107, 0},
+     113, 114, 0},
     {"android.view.accessibility.AccessibilityEventSource",
      "sendAccessibilityEvent(p0:number):void;sendAccessibilityEventUnchecked(p0:{$"
      "android_view_accessibility_AccessibilityEvent:never}|null):void;",
-     "", 107, 107, 0},
+     "", 114, 114, 0},
     {"android.view.accessibility.AccessibilityManager."
      "AccessibilityServicesStateChangeListener",
      "onAccessibilityServicesStateChanged(p0:{$android_view_accessibility_"
      "AccessibilityManager:never}|null):void;",
-     "", 107, 107, 0},
+     "", 114, 114, 0},
     {"android.view.accessibility.AccessibilityManager.AccessibilityStateChangeListener",
-     "onAccessibilityStateChanged(p0:boolean):void;", "", 107, 107, 0},
+     "onAccessibilityStateChanged(p0:boolean):void;", "", 114, 114, 0},
     {"android.view.accessibility.AccessibilityManager."
      "AudioDescriptionRequestedChangeListener",
-     "onAudioDescriptionRequestedChanged(p0:boolean):void;", "", 107, 107, 0},
+     "onAudioDescriptionRequestedChanged(p0:boolean):void;", "", 114, 114, 0},
     {"android.view.accessibility.AccessibilityManager."
      "HighContrastTextStateChangeListener",
-     "onHighContrastTextStateChanged(p0:boolean):void;", "", 107, 107, 0},
+     "onHighContrastTextStateChanged(p0:boolean):void;", "", 114, 114, 0},
     {"android.view.accessibility.AccessibilityManager."
      "TouchExplorationStateChangeListener",
-     "onTouchExplorationStateChanged(p0:boolean):void;", "", 107, 107, 0},
+     "onTouchExplorationStateChanged(p0:boolean):void;", "", 114, 114, 0},
     {"android.view.animation.Animation.AnimationListener",
      "onAnimationEnd(p0:{$android_view_animation_Animation:never}|null):void;"
      "onAnimationRepeat(p0:{$android_view_animation_Animation:never}|null):void;"
      "onAnimationStart(p0:{$android_view_animation_Animation:never}|null):void;",
-     "", 107, 107, 0},
+     "", 114, 114, 0},
     {"android.view.contentcapture.DataShareWriteAdapter",
      "onRejected():void;onWrite(p0:{$android_os_ParcelFileDescriptor:never}|null):"
      "void;",
-     "", 107, 107, 0},
+     "", 114, 114, 0},
     {"android.view.displayhash.DisplayHashResultCallback",
      "onDisplayHashError(p0:number):void;onDisplayHashResult(p0:{$android_view_"
      "displayhash_DisplayHash:never}|null):void;",
-     "", 107, 107, 0},
+     "", 114, 114, 0},
     {"android.view.inputmethod.ConnectionlessHandwritingCallback",
-     "onError(p0:number):void;onResult(p0:$JavaCharSequence):void;", "", 107, 107, 0},
+     "onError(p0:number):void;onResult(p0:$JavaCharSequence):void;", "", 114, 114, 0},
     {"android.view.inputmethod.InputConnection",
      "beginBatchEdit():boolean;clearMetaKeyStates(p0:number):boolean;closeConnection():"
      "void;commitCompletion(p0:{$android_view_inputmethod_CompletionInfo:never}|null):"
@@ -1879,7 +1878,7 @@ static const struct {
      "boolean;sendKeyEvent(p0:{$android_view_KeyEvent:never}|null):boolean;"
      "setComposingRegion(p0:number,p1:number):boolean;setComposingText(p0:$"
      "JavaCharSequence,p1:number):boolean;setSelection(p0:number,p1:number):boolean;",
-     "$sdk_android_view_inputmethod_InputConnection", 107, 107, 0},
+     "$sdk_android_view_inputmethod_InputConnection", 114, 114, 0},
     {"android.view.inputmethod.InputMethod",
      "attachToken(p0:$sdk_android_os_IBinder|null):void;bindInput(p0:{$android_view_"
      "inputmethod_InputBinding:never}|null):void;changeInputMethodSubtype(p0:{$android_"
@@ -1893,10 +1892,10 @@ static const struct {
      "ResultReceiver:never}|null):void;startInput(p0:$sdk_android_view_inputmethod_"
      "InputConnection|null,p1:{$android_view_inputmethod_EditorInfo:never}|null):void;"
      "unbindInput():void;",
-     "", 107, 111, 0},
+     "", 114, 118, 0},
     {"android.view.inputmethod.InputMethod.SessionCallback",
      "sessionCreated(p0:$sdk_android_view_inputmethod_InputMethodSession|null):void;",
-     "$sdk_android_view_inputmethod_InputMethod_SessionCallback", 111, 112, 0},
+     "$sdk_android_view_inputmethod_InputMethod_SessionCallback", 118, 119, 0},
     {"android.view.inputmethod.InputMethodSession",
      "appPrivateCommand(p0:string,p1:{$android_os_Bundle:never}|null):void;"
      "dispatchGenericMotionEvent(p0:number,p1:{$android_view_MotionEvent:never}|null,"
@@ -1912,19 +1911,19 @@ static const struct {
      "updateExtractedText(p0:number,p1:{$android_view_inputmethod_ExtractedText:never}|"
      "null):void;updateSelection(p0:number,p1:number,p2:number,p3:number,p4:number,p5:"
      "number):void;viewClicked(p0:boolean):void;",
-     "$sdk_android_view_inputmethod_InputMethodSession", 112, 113, 0},
+     "$sdk_android_view_inputmethod_InputMethodSession", 119, 120, 0},
     {"android.view.inputmethod.InputMethodSession.EventCallback",
      "finishedEvent(p0:number,p1:boolean):void;",
-     "$sdk_android_view_inputmethod_InputMethodSession_EventCallback", 113, 113, 0},
+     "$sdk_android_view_inputmethod_InputMethodSession_EventCallback", 120, 120, 0},
     {"android.view.inspector.InspectionCompanion",
      "mapProperties(p0:$sdk_android_view_inspector_PropertyMapper|null):void;"
      "readProperties(p0:unknown,p1:$sdk_android_view_inspector_PropertyReader|null):"
      "void;",
-     "$sdk_android_view_inspector_InspectionCompanion", 113, 115, 0},
+     "$sdk_android_view_inspector_InspectionCompanion", 120, 122, 0},
     {"android.view.inspector.InspectionCompanionProvider",
      "provide(p0:{$java_lang_Class:never}|null):$sdk_android_view_inspector_"
      "InspectionCompanion|null;",
-     "", 115, 116, 0},
+     "", 122, 123, 0},
     {"android.view.inspector.PropertyMapper",
      "mapBoolean(p0:string,p1:number):number;mapByte(p0:string,p1:number):number;"
      "mapChar(p0:string,p1:number):number;mapColor(p0:string,p1:number):number;"
@@ -1934,54 +1933,54 @@ static const struct {
      "mapIntFlag(p0:string,p1:number,p2:{apply(value:number):unknown;}|null):number;"
      "mapLong(p0:string,p1:number):number;mapObject(p0:string,p1:number):number;"
      "mapResourceId(p0:string,p1:number):number;mapShort(p0:string,p1:number):number;",
-     "$sdk_android_view_inspector_PropertyMapper", 116, 116, 0},
+     "$sdk_android_view_inspector_PropertyMapper", 123, 123, 0},
     {"android.view.textclassifier.TextClassificationSessionFactory",
      "createTextClassificationSession(p0:{$android_view_textclassifier_"
      "TextClassificationContext:never}|null):{$android_view_textclassifier_"
      "TextClassifier:never}|null;",
-     "", 116, 116, 0},
+     "", 123, 123, 0},
     {"android.view.textservice.SpellCheckerSession.SpellCheckerSessionListener",
      "onGetSentenceSuggestions(p0:({$android_view_textservice_SentenceSuggestionsInfo:"
      "never}|null)[]|null):void;onGetSuggestions(p0:({$android_view_textservice_"
      "SuggestionsInfo:never}|null)[]|null):void;",
-     "", 116, 116, 0},
+     "", 123, 123, 0},
     {"android.view.translation.UiTranslationStateCallback",
-     "onFinished():void;onPaused():void;", "", 116, 116, 0},
+     "onFinished():void;onPaused():void;", "", 123, 123, 0},
     {"android.view.translation.ViewTranslationCallback",
      "onClearTranslation(p0:{$android_view_View:never}|null):boolean;onHideTranslation("
      "p0:{$android_view_View:never}|null):boolean;onShowTranslation(p0:{$android_view_"
      "View:never}|null):boolean;",
-     "", 116, 116, 0},
+     "", 123, 123, 0},
     {"android.webkit.DownloadListener",
      "onDownloadStart(p0:string,p1:string,p2:string,p3:string,p4:number):void;", "",
-     116, 116, 0},
+     123, 123, 0},
     {"android.webkit.GeolocationPermissions.Callback",
-     "invoke(p0:string,p1:boolean,p2:boolean):void;", "", 116, 116, 0},
+     "invoke(p0:string,p1:boolean,p2:boolean):void;", "", 123, 123, 0},
     {"android.webkit.PluginStub",
-     "getEmbeddedView(p0:number,p1:{$android_content_Context:never}|null):{$android_"
-     "view_View:never}|null;getFullScreenView(p0:number,p1:{$android_content_Context:"
-     "never}|null):{$android_view_View:never}|null;",
-     "", 116, 116, 0},
-    {"android.webkit.ValueCallback", "onReceiveValue(p0:unknown):void;", "", 116, 116,
-     0},
+     "getEmbeddedView(p0:number,p1:$sdk_android_content_Context|null):{$android_view_"
+     "View:never}|null;getFullScreenView(p0:number,p1:$sdk_android_content_Context|"
+     "null):{$android_view_View:never}|null;",
+     "", 123, 124, 0},
+    {"android.webkit.ValueCallback", "onReceiveValue(p0:unknown):void;",
+     "$sdk_android_webkit_ValueCallback", 124, 124, 0},
     {"android.webkit.WebChromeClient.CustomViewCallback", "onCustomViewHidden():void;",
-     "", 116, 116, 0},
+     "", 124, 124, 0},
     {"android.webkit.WebIconDatabase.IconListener",
      "onReceivedIcon(p0:string,p1:{$android_graphics_Bitmap:never}|null):void;", "",
-     116, 116, 0},
+     124, 124, 0},
     {"android.webkit.WebResourceRequest",
      "getMethod():string;getRequestHeaders():$sdk_java_util_Map|null;getUrl():{$"
      "android_net_Uri:never}|null;hasGesture():boolean;isForMainFrame():boolean;"
      "isRedirect():boolean;",
-     "", 116, 117, 0},
-    {"android.webkit.WebStorage.QuotaUpdater", "updateQuota(p0:number):void;", "", 117,
-     117, 0},
+     "", 124, 125, 0},
+    {"android.webkit.WebStorage.QuotaUpdater", "updateQuota(p0:number):void;", "", 125,
+     125, 0},
     {"android.webkit.WebView.FindListener",
-     "onFindResultReceived(p0:number,p1:number,p2:boolean):void;", "", 117, 117, 0},
+     "onFindResultReceived(p0:number,p1:number,p2:boolean):void;", "", 125, 125, 0},
     {"android.webkit.WebView.PictureListener",
      "onNewPicture(p0:{$android_webkit_WebView:never}|null,p1:{$android_graphics_"
      "Picture:never}|null):void;",
-     "", 117, 117, 0},
+     "", 125, 125, 0},
     {"android.widget.AbsListView.MultiChoiceModeListener",
      "onActionItemClicked(p0:{$android_view_ActionMode:never}|null,p1:$sdk_android_"
      "view_MenuItem|null):boolean;onCreateActionMode(p0:{$android_view_ActionMode:"
@@ -1990,19 +1989,19 @@ static const struct {
      "ActionMode:never}|null,p1:$sdk_android_view_Menu|null):boolean;"
      "onItemCheckedStateChanged(p0:{$android_view_ActionMode:never}|null,p1:number,p2:"
      "number,p3:boolean):void;",
-     "", 117, 119, 0},
+     "", 125, 127, 0},
     {"android.widget.AbsListView.OnScrollListener",
      "onScroll(p0:{$android_widget_AbsListView:never}|null,p1:number,p2:number,p3:"
      "number):void;onScrollStateChanged(p0:{$android_widget_AbsListView:never}|null,p1:"
      "number):void;",
-     "", 119, 119, 0},
+     "", 127, 127, 0},
     {"android.widget.AbsListView.RecyclerListener",
-     "onMovedToScrapHeap(p0:{$android_view_View:never}|null):void;", "", 119, 119, 0},
+     "onMovedToScrapHeap(p0:{$android_view_View:never}|null):void;", "", 127, 127, 0},
     {"android.widget.AbsListView.SelectionBoundsAdjuster",
      "adjustListItemSelectionBounds(p0:{$android_graphics_Rect:never}|null):void;", "",
-     119, 119, 0},
+     127, 127, 0},
     {"android.widget.ActionMenuView.OnMenuItemClickListener",
-     "onMenuItemClick(p0:$sdk_android_view_MenuItem|null):boolean;", "", 119, 120, 0},
+     "onMenuItemClick(p0:$sdk_android_view_MenuItem|null):boolean;", "", 127, 128, 0},
     {"android.widget.Adapter",
      "getCount():number;getItem(p0:number):unknown;getItemId(p0:number):number;"
      "getItemViewType(p0:number):number;getView(p0:number,p1:{$android_view_View:never}"
@@ -2011,45 +2010,45 @@ static const struct {
      "registerDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):void;"
      "unregisterDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):"
      "void;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.AdapterView.OnItemClickListener",
      "onItemClick(p0:{$android_widget_AdapterView:never}|null,p1:{$android_view_View:"
      "never}|null,p2:number,p3:number):void;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.AdapterView.OnItemLongClickListener",
      "onItemLongClick(p0:{$android_widget_AdapterView:never}|null,p1:{$android_view_"
      "View:never}|null,p2:number,p3:number):boolean;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.AdapterView.OnItemSelectedListener",
      "onItemSelected(p0:{$android_widget_AdapterView:never}|null,p1:{$android_view_"
      "View:never}|null,p2:number,p3:number):void;onNothingSelected(p0:{$android_widget_"
      "AdapterView:never}|null):void;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.Advanceable", "advance():void;fyiWillBeAdvancedByHostKThx():void;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.AutoCompleteTextView.OnDismissListener", "onDismiss():void;", "",
-     120, 120, 0},
+     128, 128, 0},
     {"android.widget.AutoCompleteTextView.Validator",
      "fixText(p0:$JavaCharSequence):$JavaCharSequence;isValid(p0:$JavaCharSequence):"
      "boolean;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.CalendarView.OnDateChangeListener",
      "onSelectedDayChange(p0:{$android_widget_CalendarView:never}|null,p1:number,p2:"
      "number,p3:number):void;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.Checkable",
-     "isChecked():boolean;setChecked(p0:boolean):void;toggle():void;", "", 120, 120, 0},
+     "isChecked():boolean;setChecked(p0:boolean):void;toggle():void;", "", 128, 128, 0},
     {"android.widget.Chronometer.OnChronometerTickListener",
-     "onChronometerTick(p0:{$android_widget_Chronometer:never}|null):void;", "", 120,
-     120, 0},
+     "onChronometerTick(p0:{$android_widget_Chronometer:never}|null):void;", "", 128,
+     128, 0},
     {"android.widget.CompoundButton.OnCheckedChangeListener",
      "onCheckedChanged(p0:{$android_widget_CompoundButton:never}|null,p1:boolean):"
      "void;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.DatePicker.OnDateChangedListener",
      "onDateChanged(p0:{$android_widget_DatePicker:never}|null,p1:number,p2:number,p3:"
      "number):void;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.ExpandableListAdapter",
      "areAllItemsEnabled():boolean;getChild(p0:number,p1:number):unknown;getChildId(p0:"
      "number,p1:number):number;getChildView(p0:number,p1:number,p2:boolean,p3:{$"
@@ -2064,30 +2063,30 @@ static const struct {
      "registerDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):void;"
      "unregisterDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):"
      "void;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.ExpandableListView.OnChildClickListener",
      "onChildClick(p0:{$android_widget_ExpandableListView:never}|null,p1:{$android_"
      "view_View:never}|null,p2:number,p3:number,p4:number):boolean;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.ExpandableListView.OnGroupClickListener",
      "onGroupClick(p0:{$android_widget_ExpandableListView:never}|null,p1:{$android_"
      "view_View:never}|null,p2:number,p3:number):boolean;",
-     "", 120, 120, 0},
+     "", 128, 128, 0},
     {"android.widget.ExpandableListView.OnGroupCollapseListener",
-     "onGroupCollapse(p0:number):void;", "", 120, 120, 0},
+     "onGroupCollapse(p0:number):void;", "", 128, 128, 0},
     {"android.widget.ExpandableListView.OnGroupExpandListener",
-     "onGroupExpand(p0:number):void;", "", 120, 120, 0},
+     "onGroupExpand(p0:number):void;", "", 128, 128, 0},
     {"android.widget.Filter.FilterListener", "onFilterComplete(p0:number):void;", "",
-     120, 120, 0},
+     128, 128, 0},
     {"android.widget.FilterQueryProvider",
-     "runQuery(p0:$JavaCharSequence):$sdk_android_database_Cursor|null;", "", 120, 121,
+     "runQuery(p0:$JavaCharSequence):$sdk_android_database_Cursor|null;", "", 128, 129,
      0},
     {"android.widget.Filterable", "getFilter():{$android_widget_Filter:never}|null;",
-     "", 121, 121, 0},
+     "", 129, 129, 0},
     {"android.widget.HeterogeneousExpandableList",
      "getChildType(p0:number,p1:number):number;getChildTypeCount():number;getGroupType("
      "p0:number):number;getGroupTypeCount():number;",
-     "", 121, 121, 0},
+     "", 129, 129, 0},
     {"android.widget.ListAdapter",
      "getCount():number;getItem(p0:number):unknown;getItemId(p0:number):number;"
      "getItemViewType(p0:number):number;getView(p0:number,p1:{$android_view_View:never}"
@@ -2096,88 +2095,88 @@ static const struct {
      "registerDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):void;"
      "unregisterDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):"
      "void;areAllItemsEnabled():boolean;isEnabled(p0:number):boolean;",
-     "$sdk_android_widget_ListAdapter", 121, 121, 0},
+     "$sdk_android_widget_ListAdapter", 129, 129, 0},
     {"android.widget.MediaController.MediaPlayerControl",
      "canPause():boolean;canSeekBackward():boolean;canSeekForward():boolean;"
      "getAudioSessionId():number;getBufferPercentage():number;getCurrentPosition():"
      "number;getDuration():number;isPlaying():boolean;pause():void;seekTo(p0:number):"
      "void;start():void;",
-     "", 121, 121, 0},
+     "", 129, 129, 0},
     {"android.widget.MultiAutoCompleteTextView.Tokenizer",
      "findTokenEnd(p0:$JavaCharSequence,p1:number):number;findTokenStart(p0:$"
      "JavaCharSequence,p1:number):number;terminateToken(p0:$JavaCharSequence):$"
      "JavaCharSequence;",
-     "", 121, 121, 0},
-    {"android.widget.NumberPicker.Formatter", "format(p0:number):string;", "", 121, 121,
+     "", 129, 129, 0},
+    {"android.widget.NumberPicker.Formatter", "format(p0:number):string;", "", 129, 129,
      0},
     {"android.widget.NumberPicker.OnScrollListener",
      "onScrollStateChange(p0:{$android_widget_NumberPicker:never}|null,p1:number):"
      "void;",
-     "", 121, 121, 0},
+     "", 129, 129, 0},
     {"android.widget.NumberPicker.OnValueChangeListener",
      "onValueChange(p0:{$android_widget_NumberPicker:never}|null,p1:number,p2:number):"
      "void;",
-     "", 121, 121, 0},
+     "", 129, 129, 0},
     {"android.widget.PopupMenu.OnDismissListener",
-     "onDismiss(p0:{$android_widget_PopupMenu:never}|null):void;", "", 121, 121, 0},
+     "onDismiss(p0:{$android_widget_PopupMenu:never}|null):void;", "", 129, 129, 0},
     {"android.widget.PopupMenu.OnMenuItemClickListener",
-     "onMenuItemClick(p0:$sdk_android_view_MenuItem|null):boolean;", "", 121, 122, 0},
-    {"android.widget.PopupWindow.OnDismissListener", "onDismiss():void;", "", 122, 122,
+     "onMenuItemClick(p0:$sdk_android_view_MenuItem|null):boolean;", "", 129, 130, 0},
+    {"android.widget.PopupWindow.OnDismissListener", "onDismiss():void;", "", 130, 130,
      0},
     {"android.widget.RadioGroup.OnCheckedChangeListener",
      "onCheckedChanged(p0:{$android_widget_RadioGroup:never}|null,p1:number):void;", "",
-     122, 122, 0},
+     130, 130, 0},
     {"android.widget.RatingBar.OnRatingBarChangeListener",
      "onRatingChanged(p0:{$android_widget_RatingBar:never}|null,p1:number,p2:boolean):"
      "void;",
-     "", 122, 122, 0},
+     "", 130, 130, 0},
     {"android.widget.RemoteViewsService.RemoteViewsFactory",
      "getCount():number;getItemId(p0:number):number;getLoadingView():{$android_widget_"
      "RemoteViews:never}|null;getViewAt(p0:number):{$android_widget_RemoteViews:never}|"
      "null;getViewTypeCount():number;hasStableIds():boolean;onCreate():void;"
      "onDataSetChanged():void;onDestroy():void;",
-     "", 122, 122, 0},
-    {"android.widget.SearchView.OnCloseListener", "onClose():boolean;", "", 122, 122,
+     "", 130, 130, 0},
+    {"android.widget.SearchView.OnCloseListener", "onClose():boolean;", "", 130, 130,
      0},
     {"android.widget.SearchView.OnQueryTextListener",
      "onQueryTextChange(p0:string):boolean;onQueryTextSubmit(p0:string):boolean;", "",
-     122, 122, 0},
+     130, 130, 0},
     {"android.widget.SearchView.OnSuggestionListener",
      "onSuggestionClick(p0:number):boolean;onSuggestionSelect(p0:number):boolean;", "",
-     122, 122, 0},
+     130, 130, 0},
     {"android.widget.SectionIndexer",
      "getPositionForSection(p0:number):number;getSectionForPosition(p0:number):number;"
      "getSections():unknown[];",
-     "", 122, 122, 0},
+     "", 130, 130, 0},
     {"android.widget.SeekBar.OnSeekBarChangeListener",
      "onProgressChanged(p0:{$android_widget_SeekBar:never}|null,p1:number,p2:boolean):"
      "void;onStartTrackingTouch(p0:{$android_widget_SeekBar:never}|null):void;"
      "onStopTrackingTouch(p0:{$android_widget_SeekBar:never}|null):void;",
-     "", 122, 122, 0},
+     "", 130, 130, 0},
     {"android.widget.ShareActionProvider.OnShareTargetSelectedListener",
      "onShareTargetSelected(p0:{$android_widget_ShareActionProvider:never}|null,p1:{$"
      "android_content_Intent:never}|null):boolean;",
-     "", 122, 122, 0},
+     "", 130, 130, 0},
     {"android.widget.SimpleAdapter.ViewBinder",
      "setViewValue(p0:{$android_view_View:never}|null,p1:unknown,p2:string):boolean;",
-     "", 122, 122, 0},
+     "", 130, 130, 0},
     {"android.widget.SimpleCursorAdapter.CursorToStringConverter",
      "convertToString(p0:$sdk_android_database_Cursor|null):$JavaCharSequence;", "",
-     122, 123, 0},
+     130, 131, 0},
     {"android.widget.SimpleCursorAdapter.ViewBinder",
      "setViewValue(p0:{$android_view_View:never}|null,p1:$sdk_android_database_Cursor|"
      "null,p2:number):boolean;",
-     "", 123, 124, 0},
+     "", 131, 132, 0},
     {"android.widget.SimpleCursorTreeAdapter.ViewBinder",
      "setViewValue(p0:{$android_view_View:never}|null,p1:$sdk_android_database_Cursor|"
      "null,p2:number):boolean;",
-     "", 124, 125, 0},
+     "", 132, 133, 0},
     {"android.widget.SlidingDrawer.OnDrawerCloseListener", "onDrawerClosed():void;", "",
-     125, 125, 0},
+     133, 133, 0},
     {"android.widget.SlidingDrawer.OnDrawerOpenListener", "onDrawerOpened():void;", "",
-     125, 125, 0},
+     133, 133, 0},
     {"android.widget.SlidingDrawer.OnDrawerScrollListener",
-     "onScrollEnded():void;onScrollStarted():void;", "", 125, 125, 0},
+     "onScrollEnded():void;onScrollStarted():void;", "", 133, 133, 0},
     {"android.widget.SpinnerAdapter",
      "getCount():number;getItem(p0:number):unknown;getItemId(p0:number):number;"
      "getItemViewType(p0:number):number;getView(p0:number,p1:{$android_view_View:never}"
@@ -2187,15 +2186,15 @@ static const struct {
      "unregisterDataSetObserver(p0:{$android_database_DataSetObserver:never}|null):"
      "void;getDropDownView(p0:number,p1:{$android_view_View:never}|null,p2:{$android_"
      "view_ViewGroup:never}|null):{$android_view_View:never}|null;",
-     "", 125, 125, 0},
+     "", 133, 133, 0},
     {"android.widget.TabHost.OnTabChangeListener", "onTabChanged(p0:string):void;", "",
-     125, 125, 0},
+     133, 133, 0},
     {"android.widget.TabHost.TabContentFactory",
-     "createTabContent(p0:string):{$android_view_View:never}|null;", "", 125, 125, 0},
+     "createTabContent(p0:string):{$android_view_View:never}|null;", "", 133, 133, 0},
     {"android.widget.TextView.OnEditorActionListener",
      "onEditorAction(p0:{$android_widget_TextView:never}|null,p1:number,p2:{$android_"
      "view_KeyEvent:never}|null):boolean;",
-     "", 125, 125, 0},
+     "", 133, 133, 0},
     {"android.widget.ThemedSpinnerAdapter",
      "getDropDownView(p0:number,p1:{$android_view_View:never}|null,p2:{$android_view_"
      "ViewGroup:never}|null):{$android_view_View:never}|null;getCount():number;getItem("
@@ -2207,15 +2206,15 @@ static const struct {
      "android_database_DataSetObserver:never}|null):void;getDropDownViewTheme():{$"
      "android_content_res_Resources_Theme:never}|null;setDropDownViewTheme(p0:{$"
      "android_content_res_Resources_Theme:never}|null):void;",
-     "", 125, 125, 0},
+     "", 133, 133, 0},
     {"android.widget.TimePicker.OnTimeChangedListener",
      "onTimeChanged(p0:{$android_widget_TimePicker:never}|null,p1:number,p2:number):"
      "void;",
-     "", 125, 125, 0},
+     "", 133, 133, 0},
     {"android.widget.Toolbar.OnMenuItemClickListener",
-     "onMenuItemClick(p0:$sdk_android_view_MenuItem|null):boolean;", "", 125, 126, 0},
+     "onMenuItemClick(p0:$sdk_android_view_MenuItem|null):boolean;", "", 133, 134, 0},
     {"android.widget.ViewSwitcher.ViewFactory",
-     "makeView():{$android_view_View:never}|null;", "", 126, 126, 0},
+     "makeView():{$android_view_View:never}|null;", "", 134, 134, 0},
     {"android.widget.WrapperListAdapter",
      "areAllItemsEnabled():boolean;isEnabled(p0:number):boolean;getCount():number;"
      "getItem(p0:number):unknown;getItemId(p0:number):number;getItemViewType(p0:number)"
@@ -2225,63 +2224,63 @@ static const struct {
      "database_DataSetObserver:never}|null):void;unregisterDataSetObserver(p0:{$"
      "android_database_DataSetObserver:never}|null):void;getWrappedAdapter():$sdk_"
      "android_widget_ListAdapter|null;",
-     "", 126, 127, 0},
+     "", 134, 135, 0},
     {"android.widget.ZoomButtonsController.OnZoomListener",
-     "onVisibilityChanged(p0:boolean):void;onZoom(p0:boolean):void;", "", 127, 127, 0},
+     "onVisibilityChanged(p0:boolean):void;onZoom(p0:boolean):void;", "", 135, 135, 0},
     {"android.widget.inline.InlineContentView.SurfaceControlCallback",
      "onCreated(p0:{$android_view_SurfaceControl:never}|null):void;onDestroyed(p0:{$"
      "android_view_SurfaceControl:never}|null):void;",
-     "", 127, 127, 0},
+     "", 135, 135, 0},
     {"android.widget.photopicker.EmbeddedPhotoPickerClient",
      "onSelectionComplete():void;onSessionError(p0:{$java_lang_Throwable:never}|null):"
      "void;onSessionOpened(p0:$sdk_android_widget_photopicker_"
      "EmbeddedPhotoPickerSession|null):void;onUriPermissionGranted(p0:$sdk_java_util_"
      "List|null):void;onUriPermissionRevoked(p0:$sdk_java_util_List|null):void;",
-     "$sdk_android_widget_photopicker_EmbeddedPhotoPickerClient", 127, 129, 0},
+     "$sdk_android_widget_photopicker_EmbeddedPhotoPickerClient", 135, 137, 0},
     {"android.widget.photopicker.EmbeddedPhotoPickerProvider",
      "openSession(p0:$sdk_android_os_IBinder|null,p1:number,p2:number,p3:number,p4:{$"
      "android_widget_photopicker_EmbeddedPhotoPickerFeatureInfo:never}|null,p5:$sdk_"
      "java_util_concurrent_Executor|null,p6:$sdk_android_widget_photopicker_"
      "EmbeddedPhotoPickerClient|null):void;",
-     "", 129, 132, 0},
+     "", 137, 140, 0},
     {"android.widget.photopicker.EmbeddedPhotoPickerSession",
      "close():void;getSurfacePackage():{$android_view_SurfaceControlViewHost_"
      "SurfacePackage:never}|null;notifyConfigurationChanged(p0:{$android_content_res_"
      "Configuration:never}|null):void;notifyPhotoPickerExpanded(p0:boolean):void;"
      "notifyResized(p0:number,p1:number):void;notifyVisibilityChanged(p0:boolean):void;"
      "requestRevokeUriPermission(p0:$sdk_java_util_List|null):void;",
-     "$sdk_android_widget_photopicker_EmbeddedPhotoPickerSession", 132, 133, 0},
+     "$sdk_android_widget_photopicker_EmbeddedPhotoPickerSession", 140, 141, 0},
     {"android.window.OnBackInvokedCallback", "onBackInvoked():void;",
-     "$sdk_android_window_OnBackInvokedCallback", 133, 133, 0},
+     "$sdk_android_window_OnBackInvokedCallback", 141, 141, 0},
     {"android.window.OnBackInvokedDispatcher",
      "registerOnBackInvokedCallback(p0:number,p1:$sdk_android_window_"
      "OnBackInvokedCallback|null):void;unregisterOnBackInvokedCallback(p0:$sdk_android_"
      "window_OnBackInvokedCallback|null):void;",
-     "", 133, 134, 0},
+     "", 141, 142, 0},
     {"android.window.SplashScreen",
      "clearOnExitAnimationListener():void;setOnExitAnimationListener(p0:$sdk_android_"
      "window_SplashScreen_OnExitAnimationListener|null):void;setSplashScreenTheme(p0:"
      "number):void;",
-     "", 134, 135, 0},
+     "", 142, 143, 0},
     {"android.window.SplashScreen.OnExitAnimationListener",
      "onSplashScreenExit(p0:{$android_window_SplashScreenView:never}|null):void;",
-     "$sdk_android_window_SplashScreen_OnExitAnimationListener", 135, 135, 0},
+     "$sdk_android_window_SplashScreen_OnExitAnimationListener", 143, 143, 0},
     {"javax.crypto.interfaces.DHKey",
-     "getParams():{$javax_crypto_spec_DHParameterSpec:never}|null;", "", 135, 135, 0},
+     "getParams():{$javax_crypto_spec_DHParameterSpec:never}|null;", "", 143, 143, 0},
     {"javax.crypto.interfaces.DHPrivateKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "javax_crypto_spec_DHParameterSpec:never}|null;getX():{$java_math_BigInteger:"
      "never}|null;",
-     "", 135, 135, 0},
+     "", 143, 143, 0},
     {"javax.crypto.interfaces.DHPublicKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "javax_crypto_spec_DHParameterSpec:never}|null;getY():{$java_math_BigInteger:"
      "never}|null;",
-     "", 135, 135, 0},
+     "", 143, 143, 0},
     {"javax.crypto.interfaces.PBEKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getIterationCount("
      "):number;getPassword():number[];getSalt():number[];",
-     "", 135, 135, 0},
+     "", 143, 143, 0},
     {"javax.microedition.khronos.egl.EGL10",
      "eglChooseConfig(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null,p1:"
      "number[],p2:({$javax_microedition_khronos_egl_EGLConfig:never}|null)[]|null,p3:"
@@ -2326,7 +2325,7 @@ static const struct {
      "null,p1:{$javax_microedition_khronos_egl_EGLSurface:never}|null):boolean;"
      "eglTerminate(p0:{$javax_microedition_khronos_egl_EGLDisplay:never}|null):boolean;"
      "eglWaitGL():boolean;eglWaitNative(p0:number,p1:unknown):boolean;",
-     "$sdk_javax_microedition_khronos_egl_EGL10", 135, 135, 0},
+     "$sdk_javax_microedition_khronos_egl_EGL10", 143, 143, 0},
     {"javax.microedition.khronos.opengles.GL10",
      "glActiveTexture(p0:number):void;glAlphaFunc(p0:number,p1:number):void;"
      "glAlphaFuncx(p0:number,p1:number):void;glBindTexture(p0:number,p1:number):void;"
@@ -2415,12 +2414,12 @@ static const struct {
      "void;glTranslatex(p0:number,p1:number,p2:number):void;glVertexPointer(p0:number,"
      "p1:number,p2:number,p3:{$java_nio_Buffer:never}|null):void;glViewport(p0:number,"
      "p1:number,p2:number,p3:number):void;",
-     "$sdk_javax_microedition_khronos_opengles_GL10", 135, 135, 0},
+     "$sdk_javax_microedition_khronos_opengles_GL10", 143, 143, 0},
     {"javax.microedition.khronos.opengles.GL10Ext",
      "glQueryMatrixxOES$$arity4(p0:number[],p1:number,p2:number[],p3:number):number;"
      "glQueryMatrixxOES$$arity2(p0:{$java_nio_IntBuffer:never}|null,p1:{$java_nio_"
      "IntBuffer:never}|null):number;",
-     "", 135, 135, 0},
+     "", 143, 143, 0},
     {"javax.microedition.khronos.opengles.GL11ExtensionPack",
      "glBindFramebufferOES(p0:number,p1:number):void;glBindRenderbufferOES(p0:number,"
      "p1:number):void;glBindTexture(p0:number,p1:number):void;glBlendEquation(p0:"
@@ -2471,12 +2470,12 @@ static const struct {
      "number,p2:number[],p3:number):void;glTexGenxv$$arity3(p0:number,p1:number,p2:{$"
      "java_nio_IntBuffer:never}|null):void;glTexParameterf(p0:number,p1:number,p2:"
      "number):void;",
-     "", 135, 135, 0},
+     "", 143, 143, 0},
     {"javax.net.ssl.HandshakeCompletedListener",
      "handshakeCompleted(p0:{$javax_net_ssl_HandshakeCompletedEvent:never}|null):void;",
-     "", 135, 135, 0},
+     "", 143, 143, 0},
     {"javax.net.ssl.HostnameVerifier",
-     "verify(p0:string,p1:$sdk_javax_net_ssl_SSLSession|null):boolean;", "", 135, 136,
+     "verify(p0:string,p1:$sdk_javax_net_ssl_SSLSession|null):boolean;", "", 143, 144,
      0},
     {"javax.net.ssl.SSLSession",
      "getApplicationBufferSize():number;getCipherSuite():string;getCreationTime():"
@@ -2489,16 +2488,16 @@ static const struct {
      "getSessionContext():$sdk_javax_net_ssl_SSLSessionContext|null;getValue(p0:string)"
      ":unknown;getValueNames():string[];invalidate():void;isValid():boolean;putValue("
      "p0:string,p1:unknown):void;removeValue(p0:string):void;",
-     "$sdk_javax_net_ssl_SSLSession", 136, 138, 0},
+     "$sdk_javax_net_ssl_SSLSession", 144, 146, 0},
     {"javax.net.ssl.SSLSessionBindingListener",
      "valueBound(p0:{$javax_net_ssl_SSLSessionBindingEvent:never}|null):void;"
      "valueUnbound(p0:{$javax_net_ssl_SSLSessionBindingEvent:never}|null):void;",
-     "", 138, 138, 0},
+     "", 146, 146, 0},
     {"javax.net.ssl.SSLSessionContext",
      "getIds():$sdk_java_util_Enumeration|null;getSession(p0:number[]):$sdk_javax_net_"
      "ssl_SSLSession|null;getSessionCacheSize():number;getSessionTimeout():number;"
      "setSessionCacheSize(p0:number):void;setSessionTimeout(p0:number):void;",
-     "$sdk_javax_net_ssl_SSLSessionContext", 138, 140, 0},
+     "$sdk_javax_net_ssl_SSLSessionContext", 146, 148, 0},
     {"javax.net.ssl.X509KeyManager",
      "chooseClientAlias(p0:string[],p1:($sdk_java_security_Principal|null)[]|null,p2:{$"
      "java_net_Socket:never}|null):string;chooseServerAlias(p0:string,p1:($sdk_java_"
@@ -2508,25 +2507,25 @@ static const struct {
      "string[];getPrivateKey(p0:string):{$java_security_PrivateKey:never}|null;"
      "getServerAliases(p0:string,p1:($sdk_java_security_Principal|null)[]|null):string["
      "];",
-     "", 140, 141, 0},
+     "", 148, 149, 0},
     {"javax.net.ssl.X509TrustManager",
      "checkClientTrusted(p0:({$java_security_cert_X509Certificate:never}|null)[]|null,"
      "p1:string):void;checkServerTrusted(p0:({$java_security_cert_X509Certificate:"
      "never}|null)[]|null,p1:string):void;getAcceptedIssuers():({$java_security_cert_"
      "X509Certificate:never}|null)[];",
-     "", 141, 141, 0},
+     "", 149, 149, 0},
     {"javax.security.auth.callback.CallbackHandler",
      "handle(p0:({$javax_security_auth_callback_Callback:never}|null)[]|null):void;",
-     "", 141, 141, 0},
+     "", 149, 149, 0},
     {"javax.sql.CommonDataSource",
      "getLogWriter():{$java_io_PrintWriter:never}|null;getLoginTimeout():number;"
      "getParentLogger():{$java_util_logging_Logger:never}|null;setLogWriter(p0:{$java_"
      "io_PrintWriter:never}|null):void;setLoginTimeout(p0:number):void;",
-     "", 141, 141, 0},
+     "", 149, 149, 0},
     {"javax.sql.ConnectionEventListener",
      "connectionClosed(p0:{$javax_sql_ConnectionEvent:never}|null):void;"
      "connectionErrorOccurred(p0:{$javax_sql_ConnectionEvent:never}|null):void;",
-     "$sdk_javax_sql_ConnectionEventListener", 141, 141, 0},
+     "$sdk_javax_sql_ConnectionEventListener", 149, 149, 0},
     {"javax.sql.ConnectionPoolDataSource",
      "getLogWriter():{$java_io_PrintWriter:never}|null;getLoginTimeout():number;"
      "getParentLogger():{$java_util_logging_Logger:never}|null;setLogWriter(p0:{$java_"
@@ -2534,7 +2533,7 @@ static const struct {
      "getPooledConnection$$arity0():$sdk_javax_sql_PooledConnection|null;"
      "getPooledConnection$$arity2(p0:string,p1:string):$sdk_javax_sql_PooledConnection|"
      "null;",
-     "", 141, 142, 0},
+     "", 149, 150, 0},
     {"javax.sql.DataSource",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;getLogWriter():{$java_io_PrintWriter:never}|null;"
@@ -2542,7 +2541,7 @@ static const struct {
      "null;setLogWriter(p0:{$java_io_PrintWriter:never}|null):void;setLoginTimeout(p0:"
      "number):void;getConnection$$arity0():$sdk_java_sql_Connection|null;getConnection$"
      "$arity2(p0:string,p1:string):$sdk_java_sql_Connection|null;",
-     "", 142, 143, 0},
+     "", 150, 151, 0},
     {"javax.sql.PooledConnection",
      "addConnectionEventListener(p0:$sdk_javax_sql_ConnectionEventListener|null):void;"
      "addStatementEventListener(p0:$sdk_javax_sql_StatementEventListener|null):void;"
@@ -2550,17 +2549,17 @@ static const struct {
      "removeConnectionEventListener(p0:$sdk_javax_sql_ConnectionEventListener|null):"
      "void;removeStatementEventListener(p0:$sdk_javax_sql_StatementEventListener|null):"
      "void;",
-     "$sdk_javax_sql_PooledConnection", 143, 146, 0},
+     "$sdk_javax_sql_PooledConnection", 151, 154, 0},
     {"javax.sql.RowSetInternal",
      "getConnection():$sdk_java_sql_Connection|null;getOriginal():$sdk_java_sql_"
      "ResultSet|null;getOriginalRow():$sdk_java_sql_ResultSet|null;getParams():unknown["
      "];setMetaData(p0:$sdk_javax_sql_RowSetMetaData|null):void;",
-     "$sdk_javax_sql_RowSetInternal", 146, 149, 0},
+     "$sdk_javax_sql_RowSetInternal", 154, 157, 0},
     {"javax.sql.RowSetListener",
      "cursorMoved(p0:{$javax_sql_RowSetEvent:never}|null):void;rowChanged(p0:{$javax_"
      "sql_RowSetEvent:never}|null):void;rowSetChanged(p0:{$javax_sql_RowSetEvent:never}"
      "|null):void;",
-     "$sdk_javax_sql_RowSetListener", 149, 149, 0},
+     "$sdk_javax_sql_RowSetListener", 157, 157, 0},
     {"javax.sql.RowSetMetaData",
      "getCatalogName(p0:number):string;getColumnClassName(p0:number):string;"
      "getColumnCount():number;getColumnDisplaySize(p0:number):number;getColumnLabel(p0:"
@@ -2581,43 +2580,43 @@ static const struct {
      "number):void;setScale(p0:number,p1:number):void;setSchemaName(p0:number,p1:"
      "string):void;setSearchable(p0:number,p1:boolean):void;setSigned(p0:number,p1:"
      "boolean):void;setTableName(p0:number,p1:string):void;",
-     "$sdk_javax_sql_RowSetMetaData", 149, 149, 0},
+     "$sdk_javax_sql_RowSetMetaData", 157, 157, 0},
     {"javax.sql.RowSetReader", "readData(p0:$sdk_javax_sql_RowSetInternal|null):void;",
-     "", 149, 150, 0},
+     "", 157, 158, 0},
     {"javax.sql.RowSetWriter",
-     "writeData(p0:$sdk_javax_sql_RowSetInternal|null):boolean;", "", 150, 151, 0},
+     "writeData(p0:$sdk_javax_sql_RowSetInternal|null):boolean;", "", 158, 159, 0},
     {"javax.sql.StatementEventListener",
      "statementClosed(p0:{$javax_sql_StatementEvent:never}|null):void;"
      "statementErrorOccurred(p0:{$javax_sql_StatementEvent:never}|null):void;",
-     "$sdk_javax_sql_StatementEventListener", 151, 151, 0},
+     "$sdk_javax_sql_StatementEventListener", 159, 159, 0},
     {"javax.xml.namespace.NamespaceContext",
      "getNamespaceURI(p0:string):string;getPrefix(p0:string):string;getPrefixes(p0:"
      "string):$sdk_java_util_Iterator|null;",
-     "$sdk_javax_xml_namespace_NamespaceContext", 151, 152, 0},
+     "$sdk_javax_xml_namespace_NamespaceContext", 159, 160, 0},
     {"javax.xml.transform.ErrorListener",
      "error(p0:{$javax_xml_transform_TransformerException:never}|null):void;fatalError("
      "p0:{$javax_xml_transform_TransformerException:never}|null):void;warning(p0:{$"
      "javax_xml_transform_TransformerException:never}|null):void;",
-     "$sdk_javax_xml_transform_ErrorListener", 152, 152, 0},
+     "$sdk_javax_xml_transform_ErrorListener", 160, 160, 0},
     {"javax.xml.transform.Result", "getSystemId():string;setSystemId(p0:string):void;",
-     "$sdk_javax_xml_transform_Result", 152, 152, 0},
+     "$sdk_javax_xml_transform_Result", 160, 160, 0},
     {"javax.xml.transform.Source", "getSystemId():string;setSystemId(p0:string):void;",
-     "$sdk_javax_xml_transform_Source", 152, 152, 0},
+     "$sdk_javax_xml_transform_Source", 160, 160, 0},
     {"javax.xml.transform.SourceLocator",
      "getColumnNumber():number;getLineNumber():number;getPublicId():string;getSystemId("
      "):string;",
-     "", 152, 152, 0},
+     "", 160, 160, 0},
     {"javax.xml.transform.Templates",
      "getOutputProperties():{$java_util_Properties:never}|null;newTransformer():$sdk_"
      "javax_xml_transform_Transformer|null;",
-     "$sdk_javax_xml_transform_Templates", 152, 153, 0},
+     "$sdk_javax_xml_transform_Templates", 160, 161, 0},
     {"javax.xml.transform.URIResolver",
      "resolve(p0:string,p1:string):$sdk_javax_xml_transform_Source|null;",
-     "$sdk_javax_xml_transform_URIResolver", 153, 154, 0},
+     "$sdk_javax_xml_transform_URIResolver", 161, 162, 0},
     {"javax.xml.transform.dom.DOMLocator",
      "getColumnNumber():number;getLineNumber():number;getPublicId():string;getSystemId("
      "):string;getOriginatingNode():$sdk_org_w3c_dom_Node|null;",
-     "", 154, 155, 0},
+     "", 162, 163, 0},
     {"javax.xml.transform.sax.TemplatesHandler",
      "characters(p0:number[],p1:number,p2:number):void;endDocument():void;endElement("
      "p0:string,p1:string,p2:string):void;endPrefixMapping(p0:string):void;"
@@ -2627,7 +2626,7 @@ static const struct {
      "p1:string,p2:string,p3:$sdk_org_xml_sax_Attributes|null):void;startPrefixMapping("
      "p0:string,p1:string):void;getSystemId():string;getTemplates():$sdk_javax_xml_"
      "transform_Templates|null;setSystemId(p0:string):void;",
-     "$sdk_javax_xml_transform_sax_TemplatesHandler", 155, 158, 0},
+     "$sdk_javax_xml_transform_sax_TemplatesHandler", 163, 166, 0},
     {"javax.xml.transform.sax.TransformerHandler",
      "comment(p0:number[],p1:number,p2:number):void;endCDATA():void;endDTD():void;"
      "endEntity(p0:string):void;startCDATA():void;startDTD(p0:string,p1:string,p2:"
@@ -2642,18 +2641,18 @@ static const struct {
      "p0:string,p1:string):void;getSystemId():string;getTransformer():$sdk_javax_xml_"
      "transform_Transformer|null;setResult(p0:$sdk_javax_xml_transform_Result|null):"
      "void;setSystemId(p0:string):void;",
-     "$sdk_javax_xml_transform_sax_TransformerHandler", 158, 162, 0},
+     "$sdk_javax_xml_transform_sax_TransformerHandler", 166, 170, 0},
     {"javax.xml.xpath.XPathFunction", "evaluate(p0:$sdk_java_util_List|null):unknown;",
-     "$sdk_javax_xml_xpath_XPathFunction", 162, 163, 0},
+     "$sdk_javax_xml_xpath_XPathFunction", 170, 171, 0},
     {"javax.xml.xpath.XPathFunctionResolver",
      "resolveFunction(p0:{$javax_xml_namespace_QName:never}|null,p1:number):$sdk_javax_"
      "xml_xpath_XPathFunction|null;",
-     "$sdk_javax_xml_xpath_XPathFunctionResolver", 163, 164, 0},
+     "$sdk_javax_xml_xpath_XPathFunctionResolver", 171, 172, 0},
     {"javax.xml.xpath.XPathVariableResolver",
      "resolveVariable(p0:{$javax_xml_namespace_QName:never}|null):unknown;",
-     "$sdk_javax_xml_xpath_XPathVariableResolver", 164, 164, 0},
+     "$sdk_javax_xml_xpath_XPathVariableResolver", 172, 172, 0},
     {"org.apache.http.conn.scheme.HostNameResolver",
-     "resolve(p0:string):{$java_net_InetAddress:never}|null;", "", 164, 164, 0},
+     "resolve(p0:string):{$java_net_InetAddress:never}|null;", "", 172, 172, 0},
     {"org.apache.http.conn.scheme.LayeredSocketFactory",
      "connectSocket(p0:{$java_net_Socket:never}|null,p1:string,p2:number,p3:{$java_net_"
      "InetAddress:never}|null,p4:number,p5:$sdk_org_apache_http_params_HttpParams|null)"
@@ -2661,13 +2660,13 @@ static const struct {
      "null;isSecure(p0:{$java_net_Socket:never}|null):boolean;createSocket$$arity4(p0:{"
      "$java_net_Socket:never}|null,p1:string,p2:number,p3:boolean):{$java_net_Socket:"
      "never}|null;",
-     "", 164, 165, 0},
+     "", 172, 173, 0},
     {"org.apache.http.conn.scheme.SocketFactory",
      "connectSocket(p0:{$java_net_Socket:never}|null,p1:string,p2:number,p3:{$java_net_"
      "InetAddress:never}|null,p4:number,p5:$sdk_org_apache_http_params_HttpParams|null)"
      ":{$java_net_Socket:never}|null;createSocket():{$java_net_Socket:never}|null;"
      "isSecure(p0:{$java_net_Socket:never}|null):boolean;",
-     "", 165, 166, 0},
+     "", 173, 174, 0},
     {"org.apache.http.params.HttpParams",
      "copy():$sdk_org_apache_http_params_HttpParams|null;getBooleanParameter(p0:string,"
      "p1:boolean):boolean;getDoubleParameter(p0:string,p1:number):number;"
@@ -2680,7 +2679,7 @@ static const struct {
      "HttpParams|null;setLongParameter(p0:string,p1:number):$sdk_org_apache_http_"
      "params_HttpParams|null;setParameter(p0:string,p1:unknown):$sdk_org_apache_http_"
      "params_HttpParams|null;",
-     "$sdk_org_apache_http_params_HttpParams", 166, 167, 0},
+     "$sdk_org_apache_http_params_HttpParams", 174, 175, 0},
     {"org.w3c.dom.Attr",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2705,7 +2704,7 @@ static const struct {
      "string;getOwnerElement():$sdk_org_w3c_dom_Element|null;getSchemaTypeInfo():$sdk_"
      "org_w3c_dom_TypeInfo|null;getSpecified():boolean;getValue():string;isId():"
      "boolean;setValue(p0:string):void;",
-     "$sdk_org_w3c_dom_Attr", 167, 174, 0},
+     "$sdk_org_w3c_dom_Attr", 175, 182, 0},
     {"org.w3c.dom.CharacterData",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2730,40 +2729,40 @@ static const struct {
      "p0:string):void;deleteData(p0:number,p1:number):void;getData():string;getLength()"
      ":number;insertData(p0:number,p1:string):void;replaceData(p0:number,p1:number,p2:"
      "string):void;setData(p0:string):void;substringData(p0:number,p1:number):string;",
-     "", 174, 179, 0},
+     "", 182, 187, 0},
     {"org.w3c.dom.DOMConfiguration",
      "canSetParameter(p0:string,p1:unknown):boolean;getParameter(p0:string):unknown;"
      "getParameterNames():$sdk_org_w3c_dom_DOMStringList|null;setParameter(p0:string,"
      "p1:unknown):void;",
-     "$sdk_org_w3c_dom_DOMConfiguration", 179, 180, 0},
+     "$sdk_org_w3c_dom_DOMConfiguration", 187, 188, 0},
     {"org.w3c.dom.DOMError",
      "getLocation():$sdk_org_w3c_dom_DOMLocator|null;getMessage():string;"
      "getRelatedData():unknown;getRelatedException():unknown;getSeverity():number;"
      "getType():string;",
-     "$sdk_org_w3c_dom_DOMError", 180, 181, 0},
+     "$sdk_org_w3c_dom_DOMError", 188, 189, 0},
     {"org.w3c.dom.DOMErrorHandler",
-     "handleError(p0:$sdk_org_w3c_dom_DOMError|null):boolean;", "", 181, 182, 0},
+     "handleError(p0:$sdk_org_w3c_dom_DOMError|null):boolean;", "", 189, 190, 0},
     {"org.w3c.dom.DOMImplementation",
      "createDocument(p0:string,p1:string,p2:$sdk_org_w3c_dom_DocumentType|null):$sdk_"
      "org_w3c_dom_Document|null;createDocumentType(p0:string,p1:string,p2:string):$sdk_"
      "org_w3c_dom_DocumentType|null;getFeature(p0:string,p1:string):unknown;hasFeature("
      "p0:string,p1:string):boolean;",
-     "$sdk_org_w3c_dom_DOMImplementation", 182, 184, 0},
+     "$sdk_org_w3c_dom_DOMImplementation", 190, 192, 0},
     {"org.w3c.dom.DOMImplementationList",
      "getLength():number;item(p0:number):$sdk_org_w3c_dom_DOMImplementation|null;",
-     "$sdk_org_w3c_dom_DOMImplementationList", 184, 185, 0},
+     "$sdk_org_w3c_dom_DOMImplementationList", 192, 193, 0},
     {"org.w3c.dom.DOMImplementationSource",
      "getDOMImplementation(p0:string):$sdk_org_w3c_dom_DOMImplementation|null;"
      "getDOMImplementationList(p0:string):$sdk_org_w3c_dom_DOMImplementationList|null;",
-     "", 185, 187, 0},
+     "", 193, 195, 0},
     {"org.w3c.dom.DOMLocator",
      "getByteOffset():number;getColumnNumber():number;getLineNumber():number;"
      "getRelatedNode():$sdk_org_w3c_dom_Node|null;getUri():string;getUtf16Offset():"
      "number;",
-     "$sdk_org_w3c_dom_DOMLocator", 187, 188, 0},
+     "$sdk_org_w3c_dom_DOMLocator", 195, 196, 0},
     {"org.w3c.dom.DOMStringList",
      "contains(p0:string):boolean;getLength():number;item(p0:number):string;",
-     "$sdk_org_w3c_dom_DOMStringList", 188, 188, 0},
+     "$sdk_org_w3c_dom_DOMStringList", 196, 196, 0},
     {"org.w3c.dom.Document",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2806,7 +2805,7 @@ static const struct {
      "void;renameNode(p0:$sdk_org_w3c_dom_Node|null,p1:string,p2:string):$sdk_org_w3c_"
      "dom_Node|null;setDocumentURI(p0:string):void;setStrictErrorChecking(p0:boolean):"
      "void;setXmlStandalone(p0:boolean):void;setXmlVersion(p0:string):void;",
-     "$sdk_org_w3c_dom_Document", 188, 200, 0},
+     "$sdk_org_w3c_dom_Document", 196, 208, 0},
     {"org.w3c.dom.DocumentType",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2831,7 +2830,7 @@ static const struct {
      ":$sdk_org_w3c_dom_NamedNodeMap|null;getInternalSubset():string;getName():string;"
      "getNotations():$sdk_org_w3c_dom_NamedNodeMap|null;getPublicId():string;"
      "getSystemId():string;",
-     "$sdk_org_w3c_dom_DocumentType", 200, 205, 0},
+     "$sdk_org_w3c_dom_DocumentType", 208, 213, 0},
     {"org.w3c.dom.Element",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2867,7 +2866,7 @@ static const struct {
      "Attr|null;setIdAttribute(p0:string,p1:boolean):void;setIdAttributeNS(p0:string,"
      "p1:string,p2:boolean):void;setIdAttributeNode(p0:$sdk_org_w3c_dom_Attr|null,p1:"
      "boolean):void;",
-     "$sdk_org_w3c_dom_Element", 205, 212, 0},
+     "$sdk_org_w3c_dom_Element", 213, 220, 0},
     {"org.w3c.dom.Entity",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2891,11 +2890,11 @@ static const struct {
      "string,p1:unknown,p2:$sdk_org_w3c_dom_UserDataHandler|null):unknown;"
      "getInputEncoding():string;getNotationName():string;getPublicId():string;"
      "getSystemId():string;getXmlEncoding():string;getXmlVersion():string;",
-     "", 212, 217, 0},
+     "", 220, 225, 0},
     {"org.w3c.dom.NameList",
      "contains(p0:string):boolean;containsNS(p0:string,p1:string):boolean;getLength():"
      "number;getName(p0:number):string;getNamespaceURI(p0:number):string;",
-     "", 217, 217, 0},
+     "", 225, 225, 0},
     {"org.w3c.dom.NamedNodeMap",
      "getLength():number;getNamedItem(p0:string):$sdk_org_w3c_dom_Node|null;"
      "getNamedItemNS(p0:string,p1:string):$sdk_org_w3c_dom_Node|null;item(p0:number):$"
@@ -2903,7 +2902,7 @@ static const struct {
      "removeNamedItemNS(p0:string,p1:string):$sdk_org_w3c_dom_Node|null;setNamedItem("
      "p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;setNamedItemNS(p0:$sdk_"
      "org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;",
-     "$sdk_org_w3c_dom_NamedNodeMap", 217, 218, 0},
+     "$sdk_org_w3c_dom_NamedNodeMap", 225, 226, 0},
     {"org.w3c.dom.Node",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2925,10 +2924,10 @@ static const struct {
      "p1:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;setNodeValue(p0:string)"
      ":void;setPrefix(p0:string):void;setTextContent(p0:string):void;setUserData(p0:"
      "string,p1:unknown,p2:$sdk_org_w3c_dom_UserDataHandler|null):unknown;",
-     "$sdk_org_w3c_dom_Node", 218, 223, 0},
+     "$sdk_org_w3c_dom_Node", 226, 231, 0},
     {"org.w3c.dom.NodeList",
      "getLength():number;item(p0:number):$sdk_org_w3c_dom_Node|null;",
-     "$sdk_org_w3c_dom_NodeList", 223, 224, 0},
+     "$sdk_org_w3c_dom_NodeList", 231, 232, 0},
     {"org.w3c.dom.Notation",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2951,7 +2950,7 @@ static const struct {
      ":void;setPrefix(p0:string):void;setTextContent(p0:string):void;setUserData(p0:"
      "string,p1:unknown,p2:$sdk_org_w3c_dom_UserDataHandler|null):unknown;getPublicId()"
      ":string;getSystemId():string;",
-     "", 224, 229, 0},
+     "", 232, 237, 0},
     {"org.w3c.dom.ProcessingInstruction",
      "appendChild(p0:$sdk_org_w3c_dom_Node|null):$sdk_org_w3c_dom_Node|null;cloneNode("
      "p0:boolean):$sdk_org_w3c_dom_Node|null;compareDocumentPosition(p0:$sdk_org_w3c_"
@@ -2974,7 +2973,7 @@ static const struct {
      ":void;setPrefix(p0:string):void;setTextContent(p0:string):void;setUserData(p0:"
      "string,p1:unknown,p2:$sdk_org_w3c_dom_UserDataHandler|null):unknown;getData():"
      "string;getTarget():string;setData(p0:string):void;",
-     "$sdk_org_w3c_dom_ProcessingInstruction", 229, 234, 0},
+     "$sdk_org_w3c_dom_ProcessingInstruction", 237, 242, 0},
     {"org.w3c.dom.Text",
      "appendData(p0:string):void;deleteData(p0:number,p1:number):void;getData():string;"
      "getLength():number;insertData(p0:number,p1:string):void;replaceData(p0:number,p1:"
@@ -3001,20 +3000,20 @@ static const struct {
      "string,p1:unknown,p2:$sdk_org_w3c_dom_UserDataHandler|null):unknown;getWholeText("
      "):string;isElementContentWhitespace():boolean;replaceWholeText(p0:string):$sdk_"
      "org_w3c_dom_Text|null;splitText(p0:number):$sdk_org_w3c_dom_Text|null;",
-     "$sdk_org_w3c_dom_Text", 234, 240, 0},
+     "$sdk_org_w3c_dom_Text", 242, 248, 0},
     {"org.w3c.dom.TypeInfo",
      "getTypeName():string;getTypeNamespace():string;isDerivedFrom(p0:string,p1:string,"
      "p2:number):boolean;",
-     "$sdk_org_w3c_dom_TypeInfo", 240, 240, 0},
+     "$sdk_org_w3c_dom_TypeInfo", 248, 248, 0},
     {"org.w3c.dom.UserDataHandler",
      "handle(p0:number,p1:string,p2:unknown,p3:$sdk_org_w3c_dom_Node|null,p4:$sdk_org_"
      "w3c_dom_Node|null):void;",
-     "$sdk_org_w3c_dom_UserDataHandler", 240, 241, 0},
+     "$sdk_org_w3c_dom_UserDataHandler", 248, 249, 0},
     {"org.w3c.dom.ls.DOMImplementationLS",
      "createLSInput():$sdk_org_w3c_dom_ls_LSInput|null;createLSOutput():$sdk_org_w3c_"
      "dom_ls_LSOutput|null;createLSParser(p0:number,p1:string):$sdk_org_w3c_dom_ls_"
      "LSParser|null;createLSSerializer():$sdk_org_w3c_dom_ls_LSSerializer|null;",
-     "", 241, 245, 0},
+     "", 249, 253, 0},
     {"org.w3c.dom.ls.LSInput",
      "getBaseURI():string;getByteStream():{$java_io_InputStream:never}|null;"
      "getCertifiedText():boolean;getCharacterStream():{$java_io_Reader:never}|null;"
@@ -3023,13 +3022,13 @@ static const struct {
      "null):void;setCertifiedText(p0:boolean):void;setCharacterStream(p0:{$java_io_"
      "Reader:never}|null):void;setEncoding(p0:string):void;setPublicId(p0:string):void;"
      "setStringData(p0:string):void;setSystemId(p0:string):void;",
-     "$sdk_org_w3c_dom_ls_LSInput", 245, 245, 0},
+     "$sdk_org_w3c_dom_ls_LSInput", 253, 253, 0},
     {"org.w3c.dom.ls.LSOutput",
      "getByteStream():{$java_io_OutputStream:never}|null;getCharacterStream():{$java_"
      "io_Writer:never}|null;getEncoding():string;getSystemId():string;setByteStream(p0:"
      "{$java_io_OutputStream:never}|null):void;setCharacterStream(p0:{$java_io_Writer:"
      "never}|null):void;setEncoding(p0:string):void;setSystemId(p0:string):void;",
-     "$sdk_org_w3c_dom_ls_LSOutput", 245, 245, 0},
+     "$sdk_org_w3c_dom_ls_LSOutput", 253, 253, 0},
     {"org.w3c.dom.ls.LSParser",
      "abort():void;getAsync():boolean;getBusy():boolean;getDomConfig():$sdk_org_w3c_"
      "dom_DOMConfiguration|null;getFilter():$sdk_org_w3c_dom_ls_LSParserFilter|null;"
@@ -3037,26 +3036,26 @@ static const struct {
      "parseURI(p0:string):$sdk_org_w3c_dom_Document|null;parseWithContext(p0:$sdk_org_"
      "w3c_dom_ls_LSInput|null,p1:$sdk_org_w3c_dom_Node|null,p2:number):$sdk_org_w3c_"
      "dom_Node|null;setFilter(p0:$sdk_org_w3c_dom_ls_LSParserFilter|null):void;",
-     "$sdk_org_w3c_dom_ls_LSParser", 245, 250, 0},
+     "$sdk_org_w3c_dom_ls_LSParser", 253, 258, 0},
     {"org.w3c.dom.ls.LSParserFilter",
      "acceptNode(p0:$sdk_org_w3c_dom_Node|null):number;getWhatToShow():number;"
      "startElement(p0:$sdk_org_w3c_dom_Element|null):number;",
-     "$sdk_org_w3c_dom_ls_LSParserFilter", 250, 252, 0},
+     "$sdk_org_w3c_dom_ls_LSParserFilter", 258, 260, 0},
     {"org.w3c.dom.ls.LSResourceResolver",
      "resolveResource(p0:string,p1:string,p2:string,p3:string,p4:string):$sdk_org_w3c_"
      "dom_ls_LSInput|null;",
-     "$sdk_org_w3c_dom_ls_LSResourceResolver", 252, 253, 0},
+     "$sdk_org_w3c_dom_ls_LSResourceResolver", 260, 261, 0},
     {"org.w3c.dom.ls.LSSerializer",
      "getDomConfig():$sdk_org_w3c_dom_DOMConfiguration|null;getNewLine():string;"
      "setNewLine(p0:string):void;write(p0:$sdk_org_w3c_dom_Node|null,p1:$sdk_org_w3c_"
      "dom_ls_LSOutput|null):boolean;writeToString(p0:$sdk_org_w3c_dom_Node|null):"
      "string;writeToURI(p0:$sdk_org_w3c_dom_Node|null,p1:string):boolean;",
-     "$sdk_org_w3c_dom_ls_LSSerializer", 253, 256, 0},
+     "$sdk_org_w3c_dom_ls_LSSerializer", 261, 264, 0},
     {"org.xml.sax.AttributeList",
      "getLength():number;getName(p0:number):string;getType$$int(p0:number):string;"
      "getType$$String(p0:string):string;getValue$$int(p0:number):string;getValue$$"
      "String(p0:string):string;",
-     "$sdk_org_xml_sax_AttributeList", 256, 256, 0},
+     "$sdk_org_xml_sax_AttributeList", 264, 264, 0},
     {"org.xml.sax.ContentHandler",
      "characters(p0:number[],p1:number,p2:number):void;endDocument():void;endElement("
      "p0:string,p1:string,p2:string):void;endPrefixMapping(p0:string):void;"
@@ -3065,30 +3064,30 @@ static const struct {
      "void;skippedEntity(p0:string):void;startDocument():void;startElement(p0:string,"
      "p1:string,p2:string,p3:$sdk_org_xml_sax_Attributes|null):void;startPrefixMapping("
      "p0:string,p1:string):void;",
-     "$sdk_org_xml_sax_ContentHandler", 256, 258, 0},
+     "$sdk_org_xml_sax_ContentHandler", 264, 266, 0},
     {"org.xml.sax.DTDHandler",
      "notationDecl(p0:string,p1:string,p2:string):void;unparsedEntityDecl(p0:string,p1:"
      "string,p2:string,p3:string):void;",
-     "$sdk_org_xml_sax_DTDHandler", 258, 258, 0},
+     "$sdk_org_xml_sax_DTDHandler", 266, 266, 0},
     {"org.xml.sax.DocumentHandler",
      "characters(p0:number[],p1:number,p2:number):void;endDocument():void;endElement("
      "p0:string):void;ignorableWhitespace(p0:number[],p1:number,p2:number):void;"
      "processingInstruction(p0:string,p1:string):void;setDocumentLocator(p0:$sdk_org_"
      "xml_sax_Locator|null):void;startDocument():void;startElement(p0:string,p1:$sdk_"
      "org_xml_sax_AttributeList|null):void;",
-     "$sdk_org_xml_sax_DocumentHandler", 258, 260, 0},
+     "$sdk_org_xml_sax_DocumentHandler", 266, 268, 0},
     {"org.xml.sax.EntityResolver",
      "resolveEntity(p0:string,p1:string):{$org_xml_sax_InputSource:never}|null;",
-     "$sdk_org_xml_sax_EntityResolver", 260, 260, 0},
+     "$sdk_org_xml_sax_EntityResolver", 268, 268, 0},
     {"org.xml.sax.ErrorHandler",
      "error(p0:{$org_xml_sax_SAXParseException:never}|null):void;fatalError(p0:{$org_"
      "xml_sax_SAXParseException:never}|null):void;warning(p0:{$org_xml_sax_"
      "SAXParseException:never}|null):void;",
-     "$sdk_org_xml_sax_ErrorHandler", 260, 260, 0},
+     "$sdk_org_xml_sax_ErrorHandler", 268, 268, 0},
     {"org.xml.sax.Locator",
      "getColumnNumber():number;getLineNumber():number;getPublicId():string;getSystemId("
      "):string;",
-     "$sdk_org_xml_sax_Locator", 260, 260, 0},
+     "$sdk_org_xml_sax_Locator", 268, 268, 0},
     {"org.xml.sax.Parser",
      "parse$$String(p0:string):void;parse$$org$xml$sax$InputSource(p0:{$org_xml_sax_"
      "InputSource:never}|null):void;setDTDHandler(p0:$sdk_org_xml_sax_DTDHandler|null):"
@@ -3096,7 +3095,7 @@ static const struct {
      "setEntityResolver(p0:$sdk_org_xml_sax_EntityResolver|null):void;setErrorHandler("
      "p0:$sdk_org_xml_sax_ErrorHandler|null):void;setLocale(p0:{$java_util_Locale:"
      "never}|null):void;",
-     "$sdk_org_xml_sax_Parser", 260, 264, 0},
+     "$sdk_org_xml_sax_Parser", 268, 272, 0},
     {"org.xml.sax.XMLFilter",
      "getContentHandler():$sdk_org_xml_sax_ContentHandler|null;getDTDHandler():$sdk_"
      "org_xml_sax_DTDHandler|null;getEntityResolver():$sdk_org_xml_sax_EntityResolver|"
@@ -3109,7 +3108,7 @@ static const struct {
      "void;setFeature(p0:string,p1:boolean):void;setProperty(p0:string,p1:unknown):"
      "void;getParent():$sdk_org_xml_sax_XMLReader|null;setParent(p0:$sdk_org_xml_sax_"
      "XMLReader|null):void;",
-     "$sdk_org_xml_sax_XMLFilter", 264, 269, 0},
+     "$sdk_org_xml_sax_XMLFilter", 272, 277, 0},
     {"org.xml.sax.XMLReader",
      "getContentHandler():$sdk_org_xml_sax_ContentHandler|null;getDTDHandler():$sdk_"
      "org_xml_sax_DTDHandler|null;getEntityResolver():$sdk_org_xml_sax_EntityResolver|"
@@ -3121,27 +3120,27 @@ static const struct {
      "EntityResolver|null):void;setErrorHandler(p0:$sdk_org_xml_sax_ErrorHandler|null):"
      "void;setFeature(p0:string,p1:boolean):void;setProperty(p0:string,p1:unknown):"
      "void;",
-     "$sdk_org_xml_sax_XMLReader", 269, 273, 0},
+     "$sdk_org_xml_sax_XMLReader", 277, 281, 0},
     {"org.xml.sax.ext.DeclHandler",
      "attributeDecl(p0:string,p1:string,p2:string,p3:string,p4:string):void;"
      "elementDecl(p0:string,p1:string):void;externalEntityDecl(p0:string,p1:string,p2:"
      "string):void;internalEntityDecl(p0:string,p1:string):void;",
-     "", 273, 273, 0},
+     "", 281, 281, 0},
     {"org.xml.sax.ext.EntityResolver2",
      "resolveEntity$$arity2(p0:string,p1:string):{$org_xml_sax_InputSource:never}|null;"
      "getExternalSubset(p0:string,p1:string):{$org_xml_sax_InputSource:never}|null;"
      "resolveEntity$$arity4(p0:string,p1:string,p2:string,p3:string):{$org_xml_sax_"
      "InputSource:never}|null;",
-     "", 273, 273, 0},
+     "", 281, 281, 0},
     {"org.xml.sax.ext.LexicalHandler",
      "comment(p0:number[],p1:number,p2:number):void;endCDATA():void;endDTD():void;"
      "endEntity(p0:string):void;startCDATA():void;startDTD(p0:string,p1:string,p2:"
      "string):void;startEntity(p0:string):void;",
-     "", 273, 273, 0},
+     "", 281, 281, 0},
     {"org.xml.sax.ext.Locator2",
      "getColumnNumber():number;getLineNumber():number;getPublicId():string;getSystemId("
      "):string;getEncoding():string;getXMLVersion():string;",
-     "", 273, 273, 0},
+     "", 281, 281, 0},
     {"org.xmlpull.v1.XmlPullParser",
      "defineEntityReplacementText(p0:string,p1:string):void;getAttributeCount():number;"
      "getAttributeName(p0:number):string;getAttributeNamespace(p0:number):string;"
@@ -3159,7 +3158,7 @@ static const struct {
      "string):void;setFeature(p0:string,p1:boolean):void;setInput$$arity2(p0:{$java_io_"
      "InputStream:never}|null,p1:string):void;setInput$$arity1(p0:{$java_io_Reader:"
      "never}|null):void;setProperty(p0:string,p1:unknown):void;",
-     "", 273, 273, 0},
+     "", 281, 281, 0},
     {"org.xmlpull.v1.XmlSerializer",
      "attribute(p0:string,p1:string,p2:string):$sdk_org_xmlpull_v1_XmlSerializer|null;"
      "cdsect(p0:string):void;comment(p0:string):void;docdecl(p0:string):void;"
@@ -3175,24 +3174,24 @@ static const struct {
      "xmlpull_v1_XmlSerializer|null;text$$arity3(p0:number[],p1:number,p2:number):$sdk_"
      "org_xmlpull_v1_XmlSerializer|null;text$$arity1(p0:string):$sdk_org_xmlpull_v1_"
      "XmlSerializer|null;",
-     "$sdk_org_xmlpull_v1_XmlSerializer", 273, 274, 0},
-    {"java.io.Closeable", "close():void;", "", 274, 274, 0},
+     "$sdk_org_xmlpull_v1_XmlSerializer", 281, 282, 0},
+    {"java.io.Closeable", "close():void;", "", 282, 282, 0},
     {"java.io.DataInput",
      "readBoolean():boolean;readByte():number;readChar():number;readDouble():number;"
      "readFloat():number;readFully$$arity1(p0:number[]):void;readFully$$arity3(p0:"
      "number[],p1:number,p2:number):void;readInt():number;readLine():string;readLong():"
      "number;readShort():number;readUTF():string;readUnsignedByte():number;"
      "readUnsignedShort():number;skipBytes(p0:number):number;",
-     "", 274, 274, 0},
+     "", 282, 282, 0},
     {"java.io.Externalizable",
      "readExternal(p0:$sdk_java_io_ObjectInput|null):void;writeExternal(p0:$sdk_java_"
      "io_ObjectOutput|null):void;",
-     "", 274, 276, 0},
-    {"java.io.FileFilter", "accept(p0:{$java_io_File:never}|null):boolean;", "", 276,
-     276, 0},
+     "", 282, 284, 0},
+    {"java.io.FileFilter", "accept(p0:{$java_io_File:never}|null):boolean;", "", 284,
+     284, 0},
     {"java.io.FilenameFilter",
-     "accept(p0:{$java_io_File:never}|null,p1:string):boolean;", "", 276, 276, 0},
-    {"java.io.Flushable", "flush():void;", "", 276, 276, 0},
+     "accept(p0:{$java_io_File:never}|null,p1:string):boolean;", "", 284, 284, 0},
+    {"java.io.Flushable", "flush():void;", "", 284, 284, 0},
     {"java.io.ObjectInput",
      "readBoolean():boolean;readByte():number;readChar():number;readDouble():number;"
      "readFloat():number;readFully$$arity1(p0:number[]):void;readFully$$arity3(p0:"
@@ -3202,35 +3201,35 @@ static const struct {
      ":void;read$$arity0():number;read$$arity1(p0:number[]):number;read$$arity3(p0:"
      "number[],p1:number,p2:number):number;readObject():unknown;skip(p0:number):"
      "number;",
-     "$sdk_java_io_ObjectInput", 276, 276, 0},
-    {"java.io.ObjectInputValidation", "validateObject():void;", "", 276, 276, 0},
-    {"java.lang.AutoCloseable", "close():void;", "", 276, 276, 0},
-    {"java.lang.Comparable", "compareTo(p0:unknown):number;", "", 276, 276, 0},
+     "$sdk_java_io_ObjectInput", 284, 284, 0},
+    {"java.io.ObjectInputValidation", "validateObject():void;", "", 284, 284, 0},
+    {"java.lang.AutoCloseable", "close():void;", "", 284, 284, 0},
+    {"java.lang.Comparable", "compareTo(p0:unknown):number;", "", 284, 284, 0},
     {"java.lang.Readable", "read(p0:{$java_nio_CharBuffer:never}|null):number;", "",
-     276, 276, 0},
+     284, 284, 0},
     {"java.lang.StackWalker.StackFrame",
      "getByteCodeIndex():number;getClassName():string;getDeclaringClass():{$java_lang_"
      "Class:never}|null;getFileName():string;getLineNumber():number;getMethodName():"
      "string;isNativeMethod():boolean;toStackTraceElement():{$java_lang_"
      "StackTraceElement:never}|null;",
-     "", 276, 276, 0},
+     "", 284, 284, 0},
     {"java.lang.Thread.UncaughtExceptionHandler",
      "uncaughtException(p0:{$java_lang_Thread:never}|null,p1:{$java_lang_Throwable:"
      "never}|null):void;",
-     "", 276, 276, 0},
+     "", 284, 284, 0},
     {"java.lang.invoke.MethodHandleInfo",
      "getDeclaringClass():{$java_lang_Class:never}|null;getMethodType():{$java_lang_"
      "invoke_MethodType:never}|null;getModifiers():number;getName():string;"
      "getReferenceKind():number;reflectAs(p0:{$java_lang_Class:never}|null,p1:{$java_"
      "lang_invoke_MethodHandles_Lookup:never}|null):$sdk_java_lang_reflect_Member|"
      "null;",
-     "", 276, 277, 0},
-    {"java.lang.invoke.TypeDescriptor", "descriptorString():string;", "", 277, 277, 0},
+     "", 284, 285, 0},
+    {"java.lang.invoke.TypeDescriptor", "descriptorString():string;", "", 285, 285, 0},
     {"java.lang.invoke.TypeDescriptor.OfField",
      "descriptorString():string;arrayType():$sdk_java_lang_invoke_TypeDescriptor_"
      "OfField|null;componentType():$sdk_java_lang_invoke_TypeDescriptor_OfField|null;"
      "isArray():boolean;isPrimitive():boolean;",
-     "$sdk_java_lang_invoke_TypeDescriptor_OfField", 277, 278, 0},
+     "$sdk_java_lang_invoke_TypeDescriptor_OfField", 285, 286, 0},
     {"java.lang.invoke.TypeDescriptor.OfMethod",
      "descriptorString():string;changeParameterType(p0:number,p1:$sdk_java_lang_invoke_"
      "TypeDescriptor_OfField|null):$sdk_java_lang_invoke_TypeDescriptor_OfMethod|null;"
@@ -3242,66 +3241,66 @@ static const struct {
      "TypeDescriptor_OfField|null)[];parameterCount():number;parameterList():$sdk_java_"
      "util_List|null;parameterType(p0:number):$sdk_java_lang_invoke_TypeDescriptor_"
      "OfField|null;returnType():$sdk_java_lang_invoke_TypeDescriptor_OfField|null;",
-     "$sdk_java_lang_invoke_TypeDescriptor_OfMethod", 278, 281, 0},
-    {"java.lang.ref.Cleaner.Cleanable", "clean():void;", "", 281, 281, 0},
+     "$sdk_java_lang_invoke_TypeDescriptor_OfMethod", 286, 289, 0},
+    {"java.lang.ref.Cleaner.Cleanable", "clean():void;", "", 289, 289, 0},
     {"java.lang.reflect.GenericArrayType",
-     "getGenericComponentType():{$java_lang_reflect_Type:never}|null;", "", 281, 281,
+     "getGenericComponentType():{$java_lang_reflect_Type:never}|null;", "", 289, 289,
      0},
     {"java.lang.reflect.GenericDeclaration",
      "getAnnotation(p0:{$java_lang_Class:never}|null):$sdk_java_lang_annotation_"
      "Annotation|null;getAnnotations():($sdk_java_lang_annotation_Annotation|null)[];"
      "getDeclaredAnnotations():($sdk_java_lang_annotation_Annotation|null)[];"
      "getTypeParameters():($sdk_java_lang_reflect_TypeVariable|null)[];",
-     "$sdk_java_lang_reflect_GenericDeclaration", 281, 283, 0},
+     "$sdk_java_lang_reflect_GenericDeclaration", 289, 291, 0},
     {"java.lang.reflect.InvocationHandler",
      "invoke(p0:unknown,p1:{$java_lang_reflect_Method:never}|null,p2:unknown[]):"
      "unknown;",
-     "", 283, 283, 0},
+     "", 291, 291, 0},
     {"java.lang.reflect.Member",
      "getDeclaringClass():{$java_lang_Class:never}|null;getModifiers():number;getName()"
      ":string;isSynthetic():boolean;",
-     "$sdk_java_lang_reflect_Member", 283, 283, 0},
+     "$sdk_java_lang_reflect_Member", 291, 291, 0},
     {"java.lang.reflect.ParameterizedType",
      "getActualTypeArguments():({$java_lang_reflect_Type:never}|null)[];getOwnerType():"
      "{$java_lang_reflect_Type:never}|null;getRawType():{$java_lang_reflect_Type:never}"
      "|null;",
-     "", 283, 283, 0},
+     "", 291, 291, 0},
     {"java.lang.reflect.TypeVariable",
      "getBounds():({$java_lang_reflect_Type:never}|null)[];getGenericDeclaration():$"
      "sdk_java_lang_reflect_GenericDeclaration|null;getName():string;",
-     "$sdk_java_lang_reflect_TypeVariable", 283, 284, 0},
+     "$sdk_java_lang_reflect_TypeVariable", 291, 292, 0},
     {"java.lang.reflect.WildcardType",
      "getLowerBounds():({$java_lang_reflect_Type:never}|null)[];getUpperBounds():({$"
      "java_lang_reflect_Type:never}|null)[];",
-     "", 284, 284, 0},
+     "", 292, 292, 0},
     {"java.net.ContentHandlerFactory",
-     "createContentHandler(p0:string):{$java_net_ContentHandler:never}|null;", "", 284,
-     284, 0},
+     "createContentHandler(p0:string):{$java_net_ContentHandler:never}|null;", "", 292,
+     292, 0},
     {"java.net.CookiePolicy",
      "shouldAccept(p0:{$java_net_URI:never}|null,p1:{$java_net_HttpCookie:never}|null):"
      "boolean;",
-     "", 284, 284, 0},
+     "", 292, 292, 0},
     {"java.net.CookieStore",
      "add(p0:{$java_net_URI:never}|null,p1:{$java_net_HttpCookie:never}|null):void;get("
      "p0:{$java_net_URI:never}|null):$sdk_java_util_List|null;getCookies():$sdk_java_"
      "util_List|null;getURIs():$sdk_java_util_List|null;remove(p0:{$java_net_URI:never}"
      "|null,p1:{$java_net_HttpCookie:never}|null):boolean;removeAll():boolean;",
-     "", 284, 285, 0},
+     "", 292, 293, 0},
     {"java.net.DatagramSocketImplFactory",
-     "createDatagramSocketImpl():{$java_net_DatagramSocketImpl:never}|null;", "", 285,
-     285, 0},
-    {"java.net.FileNameMap", "getContentTypeFor(p0:string):string;", "", 285, 285, 0},
-    {"java.net.ProtocolFamily", "name():string;", "", 285, 285, 0},
+     "createDatagramSocketImpl():{$java_net_DatagramSocketImpl:never}|null;", "", 293,
+     293, 0},
+    {"java.net.FileNameMap", "getContentTypeFor(p0:string):string;", "", 293, 293, 0},
+    {"java.net.ProtocolFamily", "name():string;", "", 293, 293, 0},
     {"java.net.SocketImplFactory",
-     "createSocketImpl():{$java_net_SocketImpl:never}|null;", "", 285, 285, 0},
+     "createSocketImpl():{$java_net_SocketImpl:never}|null;", "", 293, 293, 0},
     {"java.net.SocketOption", "name():string;type():{$java_lang_Class:never}|null;",
-     "$sdk_java_net_SocketOption", 285, 285, 0},
+     "$sdk_java_net_SocketOption", 293, 293, 0},
     {"java.net.SocketOptions",
-     "getOption(p0:number):unknown;setOption(p0:number,p1:unknown):void;", "", 285, 285,
+     "getOption(p0:number):unknown;setOption(p0:number,p1:unknown):void;", "", 293, 293,
      0},
     {"java.net.URLStreamHandlerFactory",
      "createURLStreamHandler(p0:string):{$java_net_URLStreamHandler:never}|null;", "",
-     285, 285, 0},
+     293, 293, 0},
     {"java.nio.channels.AsynchronousByteChannel",
      "close():void;isOpen():boolean;read$$arity1(p0:{$java_nio_ByteBuffer:never}|null):"
      "$sdk_java_util_concurrent_Future|null;read$$arity3(p0:{$java_nio_ByteBuffer:"
@@ -3309,16 +3308,16 @@ static const struct {
      "write$$arity1(p0:{$java_nio_ByteBuffer:never}|null):$sdk_java_util_concurrent_"
      "Future|null;write$$arity3(p0:{$java_nio_ByteBuffer:never}|null,p1:unknown,p2:$"
      "sdk_java_nio_channels_CompletionHandler|null):void;",
-     "", 285, 287, 0},
-    {"java.nio.channels.AsynchronousChannel", "isOpen():boolean;close():void;", "", 287,
-     287, 0},
-    {"java.nio.channels.Channel", "close():void;isOpen():boolean;", "", 287, 287, 0},
+     "", 293, 295, 0},
+    {"java.nio.channels.AsynchronousChannel", "isOpen():boolean;close():void;", "", 295,
+     295, 0},
+    {"java.nio.channels.Channel", "close():void;isOpen():boolean;", "", 295, 295, 0},
     {"java.nio.channels.CompletionHandler",
      "completed(p0:unknown,p1:unknown):void;failed(p0:{$java_lang_Throwable:never}|"
      "null,p1:unknown):void;",
-     "$sdk_java_nio_channels_CompletionHandler", 287, 287, 0},
+     "$sdk_java_nio_channels_CompletionHandler", 295, 295, 0},
     {"java.nio.channels.InterruptibleChannel", "isOpen():boolean;close():void;", "",
-     287, 287, 0},
+     295, 295, 0},
     {"java.nio.channels.MulticastChannel",
      "bind(p0:{$java_net_SocketAddress:never}|null):$sdk_java_nio_channels_"
      "NetworkChannel|null;getLocalAddress():{$java_net_SocketAddress:never}|null;"
@@ -3329,32 +3328,32 @@ static const struct {
      "never}|null):{$java_nio_channels_MembershipKey:never}|null;join$$arity3(p0:{$"
      "java_net_InetAddress:never}|null,p1:{$java_net_NetworkInterface:never}|null,p2:{$"
      "java_net_InetAddress:never}|null):{$java_nio_channels_MembershipKey:never}|null;",
-     "", 287, 290, 0},
+     "", 295, 298, 0},
     {"java.nio.channels.NetworkChannel",
      "close():void;isOpen():boolean;bind(p0:{$java_net_SocketAddress:never}|null):$sdk_"
      "java_nio_channels_NetworkChannel|null;getLocalAddress():{$java_net_SocketAddress:"
      "never}|null;getOption(p0:$sdk_java_net_SocketOption|null):unknown;setOption(p0:$"
      "sdk_java_net_SocketOption|null,p1:unknown):$sdk_java_nio_channels_NetworkChannel|"
      "null;supportedOptions():$sdk_java_util_Set|null;",
-     "$sdk_java_nio_channels_NetworkChannel", 290, 293, 0},
+     "$sdk_java_nio_channels_NetworkChannel", 298, 301, 0},
     {"java.nio.channels.ReadableByteChannel",
      "close():void;isOpen():boolean;read(p0:{$java_nio_ByteBuffer:never}|null):number;",
-     "", 293, 293, 0},
+     "", 301, 301, 0},
     {"java.nio.channels.SeekableByteChannel",
      "close():void;isOpen():boolean;position$$arity0():number;position$$arity1(p0:"
      "number):$sdk_java_nio_channels_SeekableByteChannel|null;read(p0:{$java_nio_"
      "ByteBuffer:never}|null):number;size():number;truncate(p0:number):$sdk_java_nio_"
      "channels_SeekableByteChannel|null;write(p0:{$java_nio_ByteBuffer:never}|null):"
      "number;",
-     "$sdk_java_nio_channels_SeekableByteChannel", 293, 294, 0},
+     "$sdk_java_nio_channels_SeekableByteChannel", 301, 302, 0},
     {"java.nio.channels.WritableByteChannel",
      "close():void;isOpen():boolean;write(p0:{$java_nio_ByteBuffer:never}|null):"
      "number;",
-     "", 294, 294, 0},
+     "", 302, 302, 0},
     {"java.nio.file.DirectoryStream",
-     "close():void;iterator():$sdk_java_util_Iterator|null;", "", 294, 295, 0},
-    {"java.nio.file.DirectoryStream.Filter", "accept(p0:unknown):boolean;", "", 295,
-     295, 0},
+     "close():void;iterator():$sdk_java_util_Iterator|null;", "", 302, 303, 0},
+    {"java.nio.file.DirectoryStream.Filter", "accept(p0:unknown):boolean;", "", 303,
+     303, 0},
     {"java.nio.file.FileVisitor",
      "postVisitDirectory(p0:unknown,p1:{$java_io_IOException:never}|null):{$java_nio_"
      "file_FileVisitResult():void;name():string;ordinal():number;}|null;"
@@ -3364,9 +3363,9 @@ static const struct {
      "null):{$java_nio_file_FileVisitResult():void;name():string;ordinal():number;}|"
      "null;visitFileFailed(p0:unknown,p1:{$java_io_IOException:never}|null):{$java_nio_"
      "file_FileVisitResult():void;name():string;ordinal():number;}|null;",
-     "", 295, 296, 0},
+     "", 303, 304, 0},
     {"java.nio.file.PathMatcher", "matches(p0:$sdk_java_nio_file_Path|null):boolean;",
-     "", 296, 297, 0},
+     "", 304, 305, 0},
     {"java.nio.file.SecureDirectoryStream",
      "iterator():$sdk_java_util_Iterator|null;close():void;deleteDirectory(p0:unknown):"
      "void;deleteFile(p0:unknown):void;getFileAttributeView$$arity1(p0:{$java_lang_"
@@ -3380,69 +3379,69 @@ static const struct {
      "newDirectoryStream(p0:unknown,p1:({$java_nio_file_LinkOption():void;name():"
      "string;ordinal():number;}|null)[]|null):$sdk_java_nio_file_SecureDirectoryStream|"
      "null;",
-     "$sdk_java_nio_file_SecureDirectoryStream", 297, 302, 0},
+     "$sdk_java_nio_file_SecureDirectoryStream", 305, 310, 0},
     {"java.nio.file.WatchEvent",
      "context():unknown;count():number;kind():$sdk_java_nio_file_WatchEvent_Kind|null;",
-     "", 302, 303, 0},
+     "", 310, 311, 0},
     {"java.nio.file.WatchEvent.Kind",
      "name():string;type():{$java_lang_Class:never}|null;",
-     "$sdk_java_nio_file_WatchEvent_Kind", 303, 303, 0},
+     "$sdk_java_nio_file_WatchEvent_Kind", 311, 311, 0},
     {"java.nio.file.WatchEvent.Modifier", "name():string;",
-     "$sdk_java_nio_file_WatchEvent_Modifier", 303, 303, 0},
+     "$sdk_java_nio_file_WatchEvent_Modifier", 311, 311, 0},
     {"java.nio.file.WatchKey",
      "cancel():void;isValid():boolean;pollEvents():$sdk_java_util_List|null;reset():"
      "boolean;watchable():$sdk_java_nio_file_Watchable|null;",
-     "$sdk_java_nio_file_WatchKey", 303, 305, 0},
+     "$sdk_java_nio_file_WatchKey", 311, 313, 0},
     {"java.nio.file.WatchService",
      "close():void;poll$$arity0():$sdk_java_nio_file_WatchKey|null;poll$$arity2(p0:"
      "number,p1:{$java_util_concurrent_TimeUnit():void;name():string;ordinal():number;}"
      "|null):$sdk_java_nio_file_WatchKey|null;take():$sdk_java_nio_file_WatchKey|null;",
-     "$sdk_java_nio_file_WatchService", 305, 306, 0},
+     "$sdk_java_nio_file_WatchService", 313, 314, 0},
     {"java.nio.file.Watchable",
      "register$$arity2(p0:$sdk_java_nio_file_WatchService|null,p1:($sdk_java_nio_file_"
      "WatchEvent_Kind|null)[]|null):$sdk_java_nio_file_WatchKey|null;register$$arity3("
      "p0:$sdk_java_nio_file_WatchService|null,p1:($sdk_java_nio_file_WatchEvent_Kind|"
      "null)[]|null,p2:($sdk_java_nio_file_WatchEvent_Modifier|null)[]|null):$sdk_java_"
      "nio_file_WatchKey|null;",
-     "$sdk_java_nio_file_Watchable", 306, 310, 0},
+     "$sdk_java_nio_file_Watchable", 314, 318, 0},
     {"java.nio.file.attribute.AclFileAttributeView",
      "getOwner():{$java_nio_file_attribute_UserPrincipal:never}|null;setOwner(p0:{$"
      "java_nio_file_attribute_UserPrincipal:never}|null):void;getAcl():$sdk_java_util_"
      "List|null;name():string;setAcl(p0:$sdk_java_util_List|null):void;",
-     "", 310, 311, 0},
-    {"java.nio.file.attribute.AttributeView", "name():string;", "", 311, 311, 0},
+     "", 318, 319, 0},
+    {"java.nio.file.attribute.AttributeView", "name():string;", "", 319, 319, 0},
     {"java.nio.file.attribute.BasicFileAttributeView",
      "name():string;readAttributes():$sdk_java_nio_file_attribute_BasicFileAttributes|"
      "null;setTimes(p0:{$java_nio_file_attribute_FileTime:never}|null,p1:{$java_nio_"
      "file_attribute_FileTime:never}|null,p2:{$java_nio_file_attribute_FileTime:never}|"
      "null):void;",
-     "", 311, 312, 0},
+     "", 319, 320, 0},
     {"java.nio.file.attribute.BasicFileAttributes",
      "creationTime():{$java_nio_file_attribute_FileTime:never}|null;fileKey():unknown;"
      "isDirectory():boolean;isOther():boolean;isRegularFile():boolean;isSymbolicLink():"
      "boolean;lastAccessTime():{$java_nio_file_attribute_FileTime:never}|null;"
      "lastModifiedTime():{$java_nio_file_attribute_FileTime:never}|null;size():number;",
-     "$sdk_java_nio_file_attribute_BasicFileAttributes", 312, 312, 0},
+     "$sdk_java_nio_file_attribute_BasicFileAttributes", 320, 320, 0},
     {"java.nio.file.attribute.DosFileAttributeView",
      "setTimes(p0:{$java_nio_file_attribute_FileTime:never}|null,p1:{$java_nio_file_"
      "attribute_FileTime:never}|null,p2:{$java_nio_file_attribute_FileTime:never}|null)"
      ":void;name():string;readAttributes():$sdk_java_nio_file_attribute_"
      "DosFileAttributes|null;setArchive(p0:boolean):void;setHidden(p0:boolean):void;"
      "setReadOnly(p0:boolean):void;setSystem(p0:boolean):void;",
-     "", 312, 313, 0},
+     "", 320, 321, 0},
     {"java.nio.file.attribute.DosFileAttributes",
      "creationTime():{$java_nio_file_attribute_FileTime:never}|null;fileKey():unknown;"
      "isDirectory():boolean;isOther():boolean;isRegularFile():boolean;isSymbolicLink():"
      "boolean;lastAccessTime():{$java_nio_file_attribute_FileTime:never}|null;"
      "lastModifiedTime():{$java_nio_file_attribute_FileTime:never}|null;size():number;"
      "isArchive():boolean;isHidden():boolean;isReadOnly():boolean;isSystem():boolean;",
-     "$sdk_java_nio_file_attribute_DosFileAttributes", 313, 313, 0},
+     "$sdk_java_nio_file_attribute_DosFileAttributes", 321, 321, 0},
     {"java.nio.file.attribute.FileAttribute", "name():string;value():unknown;",
-     "$sdk_java_nio_file_attribute_FileAttribute", 313, 313, 0},
+     "$sdk_java_nio_file_attribute_FileAttribute", 321, 321, 0},
     {"java.nio.file.attribute.FileOwnerAttributeView",
      "getOwner():{$java_nio_file_attribute_UserPrincipal:never}|null;name():string;"
      "setOwner(p0:{$java_nio_file_attribute_UserPrincipal:never}|null):void;",
-     "", 313, 313, 0},
+     "", 321, 321, 0},
     {"java.nio.file.attribute.PosixFileAttributeView",
      "getOwner():{$java_nio_file_attribute_UserPrincipal:never}|null;setOwner(p0:{$"
      "java_nio_file_attribute_UserPrincipal:never}|null):void;setTimes(p0:{$java_nio_"
@@ -3451,7 +3450,7 @@ static const struct {
      "readAttributes():$sdk_java_nio_file_attribute_PosixFileAttributes|null;setGroup("
      "p0:{$java_nio_file_attribute_GroupPrincipal:never}|null):void;setPermissions(p0:$"
      "sdk_java_util_Set|null):void;",
-     "", 313, 315, 0},
+     "", 321, 323, 0},
     {"java.nio.file.attribute.PosixFileAttributes",
      "creationTime():{$java_nio_file_attribute_FileTime:never}|null;fileKey():unknown;"
      "isDirectory():boolean;isOther():boolean;isRegularFile():boolean;isSymbolicLink():"
@@ -3459,121 +3458,121 @@ static const struct {
      "lastModifiedTime():{$java_nio_file_attribute_FileTime:never}|null;size():number;"
      "group():{$java_nio_file_attribute_GroupPrincipal:never}|null;owner():{$java_nio_"
      "file_attribute_UserPrincipal:never}|null;permissions():$sdk_java_util_Set|null;",
-     "$sdk_java_nio_file_attribute_PosixFileAttributes", 315, 316, 0},
+     "$sdk_java_nio_file_attribute_PosixFileAttributes", 323, 324, 0},
     {"java.nio.file.attribute.UserDefinedFileAttributeView",
      "delete(p0:string):void;list():$sdk_java_util_List|null;name():string;read(p0:"
      "string,p1:{$java_nio_ByteBuffer:never}|null):number;size(p0:string):number;write("
      "p0:string,p1:{$java_nio_ByteBuffer:never}|null):number;",
-     "", 316, 317, 0},
+     "", 324, 325, 0},
     {"java.security.AlgorithmConstraints",
      "permits$$arity3(p0:$sdk_java_util_Set|null,p1:string,p2:{$java_security_"
      "AlgorithmParameters:never}|null):boolean;permits$$arity4(p0:$sdk_java_util_Set|"
      "null,p1:string,p2:$sdk_java_security_Key|null,p3:{$java_security_"
      "AlgorithmParameters:never}|null):boolean;permits$$arity2(p0:$sdk_java_util_Set|"
      "null,p1:$sdk_java_security_Key|null):boolean;",
-     "", 317, 319, 0},
+     "", 325, 327, 0},
     {"java.security.DomainCombiner",
      "combine(p0:({$java_security_ProtectionDomain:never}|null)[]|null,p1:({$java_"
      "security_ProtectionDomain:never}|null)[]|null):({$java_security_ProtectionDomain:"
      "never}|null)[];",
-     "", 319, 319, 0},
-    {"java.security.Guard", "checkGuard(p0:unknown):void;", "", 319, 319, 0},
+     "", 327, 327, 0},
+    {"java.security.Guard", "checkGuard(p0:unknown):void;", "", 327, 327, 0},
     {"java.security.Key",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;",
-     "$sdk_java_security_Key", 319, 319, 0},
+     "$sdk_java_security_Key", 327, 327, 0},
     {"java.security.KeyStore.Entry.Attribute", "getName():string;getValue():string;",
-     "", 319, 319, 0},
+     "", 327, 327, 0},
     {"java.security.KeyStore.LoadStoreParameter",
      "getProtectionParameter():{$java_security_KeyStore_ProtectionParameter:never}|"
      "null;",
-     "", 319, 319, 0},
-    {"java.security.PrivilegedAction", "run():unknown;", "", 319, 319, 0},
-    {"java.security.PrivilegedExceptionAction", "run():unknown;", "", 319, 319, 0},
+     "", 327, 327, 0},
+    {"java.security.PrivilegedAction", "run():unknown;", "", 327, 327, 0},
+    {"java.security.PrivilegedExceptionAction", "run():unknown;", "", 327, 327, 0},
     {"java.security.acl.Owner",
      "addOwner(p0:$sdk_java_security_Principal|null,p1:$sdk_java_security_Principal|"
      "null):boolean;deleteOwner(p0:$sdk_java_security_Principal|null,p1:$sdk_java_"
      "security_Principal|null):boolean;isOwner(p0:$sdk_java_security_Principal|null):"
      "boolean;",
-     "", 319, 320, 0},
+     "", 327, 328, 0},
     {"java.security.cert.CRLSelector",
-     "clone():unknown;match(p0:{$java_security_cert_CRL:never}|null):boolean;", "", 320,
-     320, 0},
+     "clone():unknown;match(p0:{$java_security_cert_CRL:never}|null):boolean;", "", 328,
+     328, 0},
     {"java.security.cert.CertPathBuilderResult",
      "clone():unknown;getCertPath():{$java_security_cert_CertPath:never}|null;", "",
-     320, 320, 0},
+     328, 328, 0},
     {"java.security.cert.CertPathChecker",
      "check(p0:{$java_security_cert_Certificate:never}|null):void;init(p0:boolean):"
      "void;isForwardCheckingSupported():boolean;",
-     "", 320, 320, 0},
-    {"java.security.cert.CertPathParameters", "clone():unknown;", "", 320, 320, 0},
-    {"java.security.cert.CertPathValidatorResult", "clone():unknown;", "", 320, 320, 0},
+     "", 328, 328, 0},
+    {"java.security.cert.CertPathParameters", "clone():unknown;", "", 328, 328, 0},
+    {"java.security.cert.CertPathValidatorResult", "clone():unknown;", "", 328, 328, 0},
     {"java.security.cert.CertSelector",
      "clone():unknown;match(p0:{$java_security_cert_Certificate:never}|null):boolean;",
-     "", 320, 320, 0},
-    {"java.security.cert.CertStoreParameters", "clone():unknown;", "", 320, 320, 0},
+     "", 328, 328, 0},
+    {"java.security.cert.CertStoreParameters", "clone():unknown;", "", 328, 328, 0},
     {"java.security.cert.Extension",
      "encode(p0:{$java_io_OutputStream:never}|null):void;getId():string;getValue():"
      "number[];isCritical():boolean;",
-     "", 320, 320, 0},
+     "", 328, 328, 0},
     {"java.security.cert.PolicyNode",
      "getChildren():$sdk_java_util_Iterator|null;getDepth():number;getExpectedPolicies("
      "):$sdk_java_util_Set|null;getParent():$sdk_java_security_cert_PolicyNode|null;"
      "getPolicyQualifiers():$sdk_java_util_Set|null;getValidPolicy():string;isCritical("
      "):boolean;",
-     "$sdk_java_security_cert_PolicyNode", 320, 323, 0},
+     "$sdk_java_security_cert_PolicyNode", 328, 331, 0},
     {"java.security.cert.X509Extension",
      "getCriticalExtensionOIDs():$sdk_java_util_Set|null;getExtensionValue(p0:string):"
      "number[];getNonCriticalExtensionOIDs():$sdk_java_util_Set|null;"
      "hasUnsupportedCriticalExtension():boolean;",
-     "", 323, 324, 0},
+     "", 331, 332, 0},
     {"java.security.interfaces.DSAKey",
-     "getParams():$sdk_java_security_interfaces_DSAParams|null;", "", 324, 325, 0},
+     "getParams():$sdk_java_security_interfaces_DSAParams|null;", "", 332, 333, 0},
     {"java.security.interfaces.DSAKeyPairGenerator",
      "initialize$$arity3(p0:number,p1:boolean,p2:{$java_security_SecureRandom:never}|"
      "null):void;initialize$$arity2(p0:$sdk_java_security_interfaces_DSAParams|null,p1:"
      "{$java_security_SecureRandom:never}|null):void;",
-     "", 325, 326, 0},
+     "", 333, 334, 0},
     {"java.security.interfaces.DSAParams",
      "getG():{$java_math_BigInteger:never}|null;getP():{$java_math_BigInteger:never}|"
      "null;getQ():{$java_math_BigInteger:never}|null;",
-     "$sdk_java_security_interfaces_DSAParams", 326, 326, 0},
+     "$sdk_java_security_interfaces_DSAParams", 334, 334, 0},
     {"java.security.interfaces.DSAPrivateKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():$sdk_"
      "java_security_interfaces_DSAParams|null;getX():{$java_math_BigInteger:never}|"
      "null;",
-     "", 326, 327, 0},
+     "", 334, 335, 0},
     {"java.security.interfaces.DSAPublicKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():$sdk_"
      "java_security_interfaces_DSAParams|null;getY():{$java_math_BigInteger:never}|"
      "null;",
-     "", 327, 328, 0},
+     "", 335, 336, 0},
     {"java.security.interfaces.ECKey",
-     "getParams():{$java_security_spec_ECParameterSpec:never}|null;", "", 328, 328, 0},
+     "getParams():{$java_security_spec_ECParameterSpec:never}|null;", "", 336, 336, 0},
     {"java.security.interfaces.ECPrivateKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "java_security_spec_ECParameterSpec:never}|null;getS():{$java_math_BigInteger:"
      "never}|null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.ECPublicKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "java_security_spec_ECParameterSpec:never}|null;getW():{$java_security_spec_"
      "ECPoint:never}|null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.EdECKey",
-     "getParams():{$java_security_spec_NamedParameterSpec:never}|null;", "", 328, 328,
+     "getParams():{$java_security_spec_NamedParameterSpec:never}|null;", "", 336, 336,
      0},
     {"java.security.interfaces.EdECPrivateKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "java_security_spec_NamedParameterSpec:never}|null;getBytes():{$java_util_"
      "Optional:never}|null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.EdECPublicKey",
      "getAlgorithm():string;getEncoded():number[];getFormat():string;getParams():{$"
      "java_security_spec_NamedParameterSpec:never}|null;getPoint():{$java_security_"
      "spec_EdECPoint:never}|null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.RSAKey",
-     "getModulus():{$java_math_BigInteger:never}|null;", "", 328, 328, 0},
+     "getModulus():{$java_math_BigInteger:never}|null;", "", 336, 336, 0},
     {"java.security.interfaces.RSAMultiPrimePrivateCrtKey",
      "getPrivateExponent():{$java_math_BigInteger:never}|null;getModulus():{$java_math_"
      "BigInteger:never}|null;getAlgorithm():string;getEncoded():number[];getFormat():"
@@ -3583,7 +3582,7 @@ static const struct {
      "never}|null;getPrimeP():{$java_math_BigInteger:never}|null;getPrimeQ():{$java_"
      "math_BigInteger:never}|null;getPublicExponent():{$java_math_BigInteger:never}|"
      "null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.RSAPrivateCrtKey",
      "getPrivateExponent():{$java_math_BigInteger:never}|null;getModulus():{$java_math_"
      "BigInteger:never}|null;getAlgorithm():string;getEncoded():number[];getFormat():"
@@ -3592,31 +3591,31 @@ static const struct {
      "never}|null;getPrimeP():{$java_math_BigInteger:never}|null;getPrimeQ():{$java_"
      "math_BigInteger:never}|null;getPublicExponent():{$java_math_BigInteger:never}|"
      "null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.RSAPrivateKey",
      "getModulus():{$java_math_BigInteger:never}|null;getAlgorithm():string;getEncoded("
      "):number[];getFormat():string;getPrivateExponent():{$java_math_BigInteger:never}|"
      "null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.RSAPublicKey",
      "getModulus():{$java_math_BigInteger:never}|null;getAlgorithm():string;getEncoded("
      "):number[];getFormat():string;getPublicExponent():{$java_math_BigInteger:never}|"
      "null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.XECKey",
-     "getParams():{$java_security_spec_AlgorithmParameterSpec:never}|null;", "", 328,
-     328, 0},
+     "getParams():{$java_security_spec_AlgorithmParameterSpec:never}|null;", "", 336,
+     336, 0},
     {"java.security.interfaces.XECPrivateKey",
      "getParams():{$java_security_spec_AlgorithmParameterSpec:never}|null;getAlgorithm("
      "):string;getEncoded():number[];getFormat():string;getScalar():{$java_util_"
      "Optional:never}|null;",
-     "", 328, 328, 0},
+     "", 336, 336, 0},
     {"java.security.interfaces.XECPublicKey",
      "getParams():{$java_security_spec_AlgorithmParameterSpec:never}|null;getAlgorithm("
      "):string;getEncoded():number[];getFormat():string;getU():{$java_math_BigInteger:"
      "never}|null;",
-     "", 328, 328, 0},
-    {"java.security.spec.ECField", "getFieldSize():number;", "", 328, 328, 0},
+     "", 336, 336, 0},
+    {"java.security.spec.ECField", "getFieldSize():number;", "", 336, 336, 0},
     {"java.sql.Array",
      "free():void;getArray$$arity0():unknown;getArray$$arity1(p0:$sdk_java_util_Map|"
      "null):unknown;getArray$$arity2(p0:number,p1:number):unknown;getArray$$arity3(p0:"
@@ -3626,7 +3625,7 @@ static const struct {
      "getResultSet$$arity2(p0:number,p1:number):$sdk_java_sql_ResultSet|null;"
      "getResultSet$$arity3(p0:number,p1:number,p2:$sdk_java_util_Map|null):$sdk_java_"
      "sql_ResultSet|null;",
-     "$sdk_java_sql_Array", 328, 330, 0},
+     "$sdk_java_sql_Array", 336, 338, 0},
     {"java.sql.DatabaseMetaData",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;allProceduresAreCallable():boolean;"
@@ -3727,13 +3726,13 @@ static const struct {
      "supportsTransactionIsolationLevel(p0:number):boolean;supportsTransactions():"
      "boolean;supportsUnion():boolean;supportsUnionAll():boolean;updatesAreDetected(p0:"
      "number):boolean;usesLocalFilePerTable():boolean;usesLocalFiles():boolean;",
-     "$sdk_java_sql_DatabaseMetaData", 330, 332, 0},
+     "$sdk_java_sql_DatabaseMetaData", 338, 340, 0},
     {"java.sql.Driver",
      "acceptsURL(p0:string):boolean;connect(p0:string,p1:{$java_util_Properties:never}|"
      "null):$sdk_java_sql_Connection|null;getMajorVersion():number;getMinorVersion():"
      "number;getPropertyInfo(p0:string,p1:{$java_util_Properties:never}|null):({$java_"
      "sql_DriverPropertyInfo:never}|null)[];jdbcCompliant():boolean;",
-     "", 332, 333, 0},
+     "", 340, 341, 0},
     {"java.sql.ParameterMetaData",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;getParameterClassName(p0:number):string;"
@@ -3741,11 +3740,11 @@ static const struct {
      "p0:number):number;getParameterTypeName(p0:number):string;getPrecision(p0:number):"
      "number;getScale(p0:number):number;isNullable(p0:number):number;isSigned(p0:"
      "number):boolean;",
-     "$sdk_java_sql_ParameterMetaData", 333, 333, 0},
+     "$sdk_java_sql_ParameterMetaData", 341, 341, 0},
     {"java.sql.Ref",
      "getBaseTypeName():string;getObject$$arity0():unknown;getObject$$arity1(p0:$sdk_"
      "java_util_Map|null):unknown;setObject(p0:unknown):void;",
-     "$sdk_java_sql_Ref", 333, 334, 0},
+     "$sdk_java_sql_Ref", 341, 342, 0},
     {"java.sql.ResultSetMetaData",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;getCatalogName(p0:number):string;getColumnClassName("
@@ -3757,11 +3756,11 @@ static const struct {
      "boolean;isCurrency(p0:number):boolean;isDefinitelyWritable(p0:number):boolean;"
      "isNullable(p0:number):number;isReadOnly(p0:number):boolean;isSearchable(p0:"
      "number):boolean;isSigned(p0:number):boolean;isWritable(p0:number):boolean;",
-     "$sdk_java_sql_ResultSetMetaData", 334, 334, 0},
+     "$sdk_java_sql_ResultSetMetaData", 342, 342, 0},
     {"java.sql.SQLData",
      "getSQLTypeName():string;readSQL(p0:$sdk_java_sql_SQLInput|null,p1:string):void;"
      "writeSQL(p0:$sdk_java_sql_SQLOutput|null):void;",
-     "$sdk_java_sql_SQLData", 334, 336, 0},
+     "$sdk_java_sql_SQLData", 342, 344, 0},
     {"java.sql.SQLInput",
      "readArray():$sdk_java_sql_Array|null;readAsciiStream():{$java_io_InputStream:"
      "never}|null;readBigDecimal():{$java_math_BigDecimal:never}|null;readBinaryStream("
@@ -3775,7 +3774,7 @@ static const struct {
      "readString():string;readTime():{$java_sql_Time:never}|null;readTimestamp():{$"
      "java_sql_Timestamp:never}|null;readURL():{$java_net_URL:never}|null;wasNull():"
      "boolean;",
-     "$sdk_java_sql_SQLInput", 336, 342, 0},
+     "$sdk_java_sql_SQLInput", 344, 350, 0},
     {"java.sql.SQLOutput",
      "writeArray(p0:$sdk_java_sql_Array|null):void;writeAsciiStream(p0:{$java_io_"
      "InputStream:never}|null):void;writeBigDecimal(p0:{$java_math_BigDecimal:never}|"
@@ -3792,7 +3791,7 @@ static const struct {
      "writeStruct(p0:$sdk_java_sql_Struct|null):void;writeTime(p0:{$java_sql_Time:"
      "never}|null):void;writeTimestamp(p0:{$java_sql_Timestamp:never}|null):void;"
      "writeURL(p0:{$java_net_URL:never}|null):void;",
-     "$sdk_java_sql_SQLOutput", 342, 350, 0},
+     "$sdk_java_sql_SQLOutput", 350, 358, 0},
     {"java.sql.SQLXML",
      "free():void;getBinaryStream():{$java_io_InputStream:never}|null;"
      "getCharacterStream():{$java_io_Reader:never}|null;getSource(p0:{$java_lang_Class:"
@@ -3800,30 +3799,30 @@ static const struct {
      "setBinaryStream():{$java_io_OutputStream:never}|null;setCharacterStream():{$java_"
      "io_Writer:never}|null;setResult(p0:{$java_lang_Class:never}|null):$sdk_javax_xml_"
      "transform_Result|null;setString(p0:string):void;",
-     "$sdk_java_sql_SQLXML", 350, 352, 0},
+     "$sdk_java_sql_SQLXML", 358, 360, 0},
     {"java.sql.Savepoint", "getSavepointId():number;getSavepointName():string;",
-     "$sdk_java_sql_Savepoint", 352, 352, 0},
+     "$sdk_java_sql_Savepoint", 360, 360, 0},
     {"java.sql.Struct",
      "getAttributes$$arity0():unknown[];getAttributes$$arity1(p0:$sdk_java_util_Map|"
      "null):unknown[];getSQLTypeName():string;",
-     "$sdk_java_sql_Struct", 352, 353, 0},
+     "$sdk_java_sql_Struct", 360, 361, 0},
     {"java.sql.Wrapper",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;",
-     "", 353, 353, 0},
+     "", 361, 361, 0},
     {"java.text.CharacterIterator",
      "clone():unknown;current():number;first():number;getBeginIndex():number;"
      "getEndIndex():number;getIndex():number;last():number;next():number;previous():"
      "number;setIndex(p0:number):number;",
-     "", 353, 353, 0},
-    {"java.time.InstantSource", "instant():{$java_time_Instant:never}|null;", "", 353,
-     353, 0},
+     "", 361, 361, 0},
+    {"java.time.InstantSource", "instant():{$java_time_Instant:never}|null;", "", 361,
+     361, 0},
     {"java.time.chrono.Era",
      "adjustInto(p0:$sdk_java_time_temporal_Temporal|null):$sdk_java_time_temporal_"
      "Temporal|null;getLong(p0:$sdk_java_time_temporal_TemporalField|null):number;"
      "isSupported(p0:$sdk_java_time_temporal_TemporalField|null):boolean;getValue():"
      "number;",
-     "$sdk_java_time_chrono_Era", 353, 355, 0},
+     "$sdk_java_time_chrono_Era", 361, 363, 0},
     {"java.time.temporal.Temporal",
      "getLong(p0:$sdk_java_time_temporal_TemporalField|null):number;isSupported$$java$"
      "time$temporal$TemporalField(p0:$sdk_java_time_temporal_TemporalField|null):"
@@ -3833,47 +3832,47 @@ static const struct {
      "temporal_Temporal|null,p1:$sdk_java_time_temporal_TemporalUnit|null):number;with("
      "p0:$sdk_java_time_temporal_TemporalField|null,p1:number):$sdk_java_time_temporal_"
      "Temporal|null;",
-     "$sdk_java_time_temporal_Temporal", 355, 358, 0},
+     "$sdk_java_time_temporal_Temporal", 363, 366, 0},
     {"java.time.temporal.TemporalAccessor",
      "getLong(p0:$sdk_java_time_temporal_TemporalField|null):number;isSupported(p0:$"
      "sdk_java_time_temporal_TemporalField|null):boolean;",
-     "$sdk_java_time_temporal_TemporalAccessor", 358, 359, 0},
+     "$sdk_java_time_temporal_TemporalAccessor", 366, 367, 0},
     {"java.time.temporal.TemporalAdjuster",
      "adjustInto(p0:$sdk_java_time_temporal_Temporal|null):$sdk_java_time_temporal_"
      "Temporal|null;",
-     "", 359, 360, 0},
+     "", 367, 368, 0},
     {"java.time.temporal.TemporalAmount",
      "addTo(p0:$sdk_java_time_temporal_Temporal|null):$sdk_java_time_temporal_Temporal|"
      "null;get(p0:$sdk_java_time_temporal_TemporalUnit|null):number;getUnits():$sdk_"
      "java_util_List|null;subtractFrom(p0:$sdk_java_time_temporal_Temporal|null):$sdk_"
      "java_time_temporal_Temporal|null;",
-     "$sdk_java_time_temporal_TemporalAmount", 360, 363, 0},
+     "$sdk_java_time_temporal_TemporalAmount", 368, 371, 0},
     {"java.time.temporal.TemporalQuery",
-     "queryFrom(p0:$sdk_java_time_temporal_TemporalAccessor|null):unknown;", "", 363,
-     364, 0},
+     "queryFrom(p0:$sdk_java_time_temporal_TemporalAccessor|null):unknown;", "", 371,
+     372, 0},
     {"java.util.Enumeration", "hasMoreElements():boolean;nextElement():unknown;",
-     "$sdk_java_util_Enumeration", 364, 364, 0},
+     "$sdk_java_util_Enumeration", 372, 372, 0},
     {"java.util.Formattable",
      "formatTo(p0:{$java_util_Formatter:never}|null,p1:number,p2:number,p3:number):"
      "void;",
-     "", 364, 364, 0},
+     "", 372, 372, 0},
     {"java.util.ListIterator",
      "add(p0:unknown):void;hasNext():boolean;hasPrevious():boolean;next():unknown;"
      "nextIndex():number;previous():unknown;previousIndex():number;remove():void;set("
      "p0:unknown):void;",
-     "$sdk_java_util_ListIterator", 364, 364, 0},
+     "$sdk_java_util_ListIterator", 372, 372, 0},
     {"java.util.Observer",
-     "update(p0:{$java_util_Observable:never}|null,p1:unknown):void;", "", 364, 364, 0},
+     "update(p0:{$java_util_Observable:never}|null,p1:unknown):void;", "", 372, 372, 0},
     {"java.util.PrimitiveIterator",
-     "hasNext():boolean;next():unknown;forEachRemaining(p0:unknown):void;", "", 364,
-     364, 0},
+     "hasNext():boolean;next():unknown;forEachRemaining(p0:unknown):void;", "", 372,
+     372, 0},
     {"java.util.ServiceLoader.Provider",
-     "get():unknown;type():{$java_lang_Class:never}|null;", "", 364, 364, 0},
+     "get():unknown;type():{$java_lang_Class:never}|null;", "", 372, 372, 0},
     {"java.util.Spliterator.OfPrimitive",
      "characteristics():number;estimateSize():number;tryAdvance$$java$util$function$"
      "Consumer(p0:{accept(value:unknown):void;}|null):boolean;tryAdvance$$Object(p0:"
      "unknown):boolean;trySplit():$sdk_java_util_Spliterator_OfPrimitive|null;",
-     "$sdk_java_util_Spliterator_OfPrimitive", 364, 365, 0},
+     "$sdk_java_util_Spliterator_OfPrimitive", 372, 373, 0},
     {"java.util.concurrent.CompletionService",
      "poll$$arity0():$sdk_java_util_concurrent_Future|null;poll$$arity2(p0:number,p1:{$"
      "java_util_concurrent_TimeUnit():void;name():string;ordinal():number;}|null):$sdk_"
@@ -3881,143 +3880,143 @@ static const struct {
      ":$sdk_java_util_concurrent_Future|null;submit$$arity1(p0:{call():unknown;}|null):"
      "$sdk_java_util_concurrent_Future|null;take():$sdk_java_util_concurrent_Future|"
      "null;",
-     "", 365, 366, 0},
+     "", 373, 374, 0},
     {"java.util.concurrent.Delayed",
      "compareTo(p0:$sdk_java_util_concurrent_Delayed|null):number;getDelay(p0:{$java_"
      "util_concurrent_TimeUnit():void;name():string;ordinal():number;}|null):number;",
-     "$sdk_java_util_concurrent_Delayed", 366, 367, 0},
+     "$sdk_java_util_concurrent_Delayed", 374, 375, 0},
     {"java.util.concurrent.Executor", "execute(p0:{run():void;}|null):void;",
-     "$sdk_java_util_concurrent_Executor", 367, 367, 0},
+     "$sdk_java_util_concurrent_Executor", 375, 375, 0},
     {"java.util.concurrent.Flow.Publisher",
-     "subscribe(p0:$sdk_java_util_concurrent_Flow_Subscriber|null):void;", "", 367, 368,
+     "subscribe(p0:$sdk_java_util_concurrent_Flow_Subscriber|null):void;", "", 375, 376,
      0},
     {"java.util.concurrent.Flow.Subscriber",
      "onComplete():void;onError(p0:{$java_lang_Throwable:never}|null):void;onNext(p0:"
      "unknown):void;onSubscribe(p0:$sdk_java_util_concurrent_Flow_Subscription|null):"
      "void;",
-     "$sdk_java_util_concurrent_Flow_Subscriber", 368, 369, 0},
+     "$sdk_java_util_concurrent_Flow_Subscriber", 376, 377, 0},
     {"java.util.concurrent.Flow.Subscription", "cancel():void;request(p0:number):void;",
-     "$sdk_java_util_concurrent_Flow_Subscription", 369, 369, 0},
+     "$sdk_java_util_concurrent_Flow_Subscription", 377, 377, 0},
     {"java.util.concurrent.ForkJoinPool.ForkJoinWorkerThreadFactory",
      "newThread(p0:{$java_util_concurrent_ForkJoinPool:never}|null):{$java_util_"
      "concurrent_ForkJoinWorkerThread:never}|null;",
-     "", 369, 369, 0},
+     "", 377, 377, 0},
     {"java.util.concurrent.ForkJoinPool.ManagedBlocker",
-     "block():boolean;isReleasable():boolean;", "", 369, 369, 0},
+     "block():boolean;isReleasable():boolean;", "", 377, 377, 0},
     {"java.util.concurrent.Future",
      "cancel(p0:boolean):boolean;get$$arity0():unknown;get$$arity2(p0:number,p1:{$java_"
      "util_concurrent_TimeUnit():void;name():string;ordinal():number;}|null):unknown;"
      "isCancelled():boolean;isDone():boolean;",
-     "$sdk_java_util_concurrent_Future", 369, 369, 0},
+     "$sdk_java_util_concurrent_Future", 377, 377, 0},
     {"java.util.concurrent.RejectedExecutionHandler",
      "rejectedExecution(p0:{run():void;}|null,p1:{$java_util_concurrent_"
      "ThreadPoolExecutor:never}|null):void;",
-     "", 369, 369, 0},
+     "", 377, 377, 0},
     {"java.util.concurrent.RunnableFuture",
      "cancel(p0:boolean):boolean;get$$arity0():unknown;get$$arity2(p0:number,p1:{$java_"
      "util_concurrent_TimeUnit():void;name():string;ordinal():number;}|null):unknown;"
      "isCancelled():boolean;isDone():boolean;run():void;",
-     "", 369, 369, 0},
+     "", 377, 377, 0},
     {"java.util.concurrent.RunnableScheduledFuture",
      "cancel(p0:boolean):boolean;get$$arity0():unknown;get$$arity2(p0:number,p1:{$java_"
      "util_concurrent_TimeUnit():void;name():string;ordinal():number;}|null):unknown;"
      "isCancelled():boolean;isDone():boolean;getDelay(p0:{$java_util_concurrent_"
      "TimeUnit():void;name():string;ordinal():number;}|null):number;compareTo(p0:"
      "unknown):number;run():void;isPeriodic():boolean;",
-     "", 369, 369, 0},
+     "", 377, 377, 0},
     {"java.util.concurrent.ThreadFactory",
-     "newThread(p0:{run():void;}|null):{$java_lang_Thread:never}|null;", "", 369, 369,
+     "newThread(p0:{run():void;}|null):{$java_lang_Thread:never}|null;", "", 377, 377,
      0},
     {"java.util.concurrent.locks.Condition",
      "await$$arity0():void;await$$arity2(p0:number,p1:{$java_util_concurrent_TimeUnit()"
      ":void;name():string;ordinal():number;}|null):boolean;awaitNanos(p0:number):"
      "number;awaitUninterruptibly():void;awaitUntil(p0:{$java_util_Date:never}|null):"
      "boolean;signal():void;signalAll():void;",
-     "$sdk_java_util_concurrent_locks_Condition", 369, 369, 0},
+     "$sdk_java_util_concurrent_locks_Condition", 377, 377, 0},
     {"java.util.concurrent.locks.Lock",
      "lock():void;lockInterruptibly():void;newCondition():$sdk_java_util_concurrent_"
      "locks_Condition|null;tryLock$$arity0():boolean;tryLock$$arity2(p0:number,p1:{$"
      "java_util_concurrent_TimeUnit():void;name():string;ordinal():number;}|null):"
      "boolean;unlock():void;",
-     "$sdk_java_util_concurrent_locks_Lock", 369, 370, 0},
+     "$sdk_java_util_concurrent_locks_Lock", 377, 378, 0},
     {"java.util.concurrent.locks.ReadWriteLock",
      "readLock():$sdk_java_util_concurrent_locks_Lock|null;writeLock():$sdk_java_util_"
      "concurrent_locks_Lock|null;",
-     "", 370, 371, 0},
+     "", 378, 379, 0},
     {"java.util.logging.LoggingMXBean",
      "getLoggerLevel(p0:string):string;getLoggerNames():$sdk_java_util_List|null;"
      "getParentLoggerName(p0:string):string;setLoggerLevel(p0:string,p1:string):void;",
-     "", 371, 372, 0},
+     "", 379, 380, 0},
     {"java.util.prefs.NodeChangeListener",
      "childAdded(p0:{$java_util_prefs_NodeChangeEvent:never}|null):void;childRemoved("
      "p0:{$java_util_prefs_NodeChangeEvent:never}|null):void;",
-     "", 372, 372, 0},
+     "", 380, 380, 0},
     {"java.util.prefs.PreferenceChangeListener",
      "preferenceChange(p0:{$java_util_prefs_PreferenceChangeEvent:never}|null):void;",
-     "", 372, 372, 0},
+     "", 380, 380, 0},
     {"java.util.prefs.PreferencesFactory",
      "systemRoot():{$java_util_prefs_Preferences:never}|null;userRoot():{$java_util_"
      "prefs_Preferences:never}|null;",
-     "", 372, 372, 0},
-    {"java.util.random.RandomGenerator", "nextLong():number;", "", 372, 372, 0},
+     "", 380, 380, 0},
+    {"java.util.random.RandomGenerator", "nextLong():number;", "", 380, 380, 0},
     {"java.util.random.RandomGenerator.ArbitrarilyJumpableGenerator",
      "leap():void;leapDistance():number;jump$$arity0():void;jumpDistance():number;rngs("
      "):$sdk_java_util_stream_Stream|null;nextLong():number;copy():$sdk_java_util_"
      "random_RandomGenerator_ArbitrarilyJumpableGenerator|null;jump$$arity1(p0:number):"
      "void;jumpPowerOfTwo(p0:number):void;",
-     "$sdk_java_util_random_RandomGenerator_ArbitrarilyJumpableGenerator", 372, 374, 0},
+     "$sdk_java_util_random_RandomGenerator_ArbitrarilyJumpableGenerator", 380, 382, 0},
     {"java.util.random.RandomGenerator.JumpableGenerator",
      "rngs():$sdk_java_util_stream_Stream|null;nextLong():number;copy():$sdk_java_util_"
      "random_RandomGenerator_JumpableGenerator|null;jump():void;jumpDistance():number;",
-     "$sdk_java_util_random_RandomGenerator_JumpableGenerator", 374, 376, 0},
+     "$sdk_java_util_random_RandomGenerator_JumpableGenerator", 382, 384, 0},
     {"java.util.random.RandomGenerator.LeapableGenerator",
      "jump():void;jumpDistance():number;rngs():$sdk_java_util_stream_Stream|null;"
      "nextLong():number;copy():$sdk_java_util_random_RandomGenerator_LeapableGenerator|"
      "null;leap():void;leapDistance():number;",
-     "$sdk_java_util_random_RandomGenerator_LeapableGenerator", 376, 378, 0},
+     "$sdk_java_util_random_RandomGenerator_LeapableGenerator", 384, 386, 0},
     {"java.util.random.RandomGenerator.StreamableGenerator",
-     "nextLong():number;rngs():$sdk_java_util_stream_Stream|null;", "", 378, 379, 0},
+     "nextLong():number;rngs():$sdk_java_util_stream_Stream|null;", "", 386, 387, 0},
     {"java.util.regex.MatchResult",
      "end$$arity0():number;end$$arity1(p0:number):number;group$$arity0():string;group$$"
      "arity1(p0:number):string;groupCount():number;start$$arity0():number;start$$"
      "arity1(p0:number):number;",
-     "", 379, 379, 0},
+     "", 387, 387, 0},
     {"java.util.stream.BaseStream",
      "close():void;isParallel():boolean;iterator():$sdk_java_util_Iterator|null;"
      "onClose(p0:{run():void;}|null):$sdk_java_util_stream_BaseStream|null;parallel():$"
      "sdk_java_util_stream_BaseStream|null;sequential():$sdk_java_util_stream_"
      "BaseStream|null;spliterator():$sdk_java_util_Spliterator|null;unordered():$sdk_"
      "java_util_stream_BaseStream|null;",
-     "$sdk_java_util_stream_BaseStream", 379, 382, 0},
+     "$sdk_java_util_stream_BaseStream", 387, 390, 0},
     {"java.util.stream.DoubleStream.Builder",
-     "accept(p0:number):void;build():$sdk_java_util_stream_DoubleStream|null;", "", 382,
-     383, 0},
+     "accept(p0:number):void;build():$sdk_java_util_stream_DoubleStream|null;", "", 390,
+     391, 0},
     {"java.util.stream.Gatherer",
-     "integrator():$sdk_java_util_stream_Gatherer_Integrator|null;", "", 383, 384, 0},
+     "integrator():$sdk_java_util_stream_Gatherer_Integrator|null;", "", 391, 392, 0},
     {"java.util.stream.Gatherer.Downstream", "push(p0:unknown):boolean;",
-     "$sdk_java_util_stream_Gatherer_Downstream", 384, 384, 0},
+     "$sdk_java_util_stream_Gatherer_Downstream", 392, 392, 0},
     {"java.util.stream.Gatherer.Integrator",
      "integrate(p0:unknown,p1:unknown,p2:$sdk_java_util_stream_Gatherer_Downstream|"
      "null):boolean;",
-     "$sdk_java_util_stream_Gatherer_Integrator", 384, 385, 0},
+     "$sdk_java_util_stream_Gatherer_Integrator", 392, 393, 0},
     {"java.util.stream.IntStream.Builder",
-     "accept(p0:number):void;build():$sdk_java_util_stream_IntStream|null;", "", 385,
-     386, 0},
+     "accept(p0:number):void;build():$sdk_java_util_stream_IntStream|null;", "", 393,
+     394, 0},
     {"java.util.stream.LongStream.Builder",
-     "accept(p0:number):void;build():$sdk_java_util_stream_LongStream|null;", "", 386,
-     387, 0},
+     "accept(p0:number):void;build():$sdk_java_util_stream_LongStream|null;", "", 394,
+     395, 0},
     {"java.util.stream.Stream.Builder",
-     "accept(p0:unknown):void;build():$sdk_java_util_stream_Stream|null;", "", 387, 388,
+     "accept(p0:unknown):void;build():$sdk_java_util_stream_Stream|null;", "", 395, 396,
      0},
     {"java.util.zip.Checksum",
      "getValue():number;reset():void;update$$arity3(p0:number[],p1:number,p2:number):"
      "void;update$$arity1(p0:number):void;",
-     "", 388, 388, 0},
+     "", 396, 396, 0},
     {"java.lang.reflect.AnnotatedElement",
      "getAnnotation(p0:{$java_lang_Class:never}|null):$sdk_java_lang_annotation_"
      "Annotation|null;getAnnotations():($sdk_java_lang_annotation_Annotation|null)[];"
      "getDeclaredAnnotations():($sdk_java_lang_annotation_Annotation|null)[];",
-     "", 388, 389, 0},
+     "", 396, 397, 0},
     {"java.nio.file.Path",
      "compareTo(p0:$sdk_java_nio_file_Path|null):number;endsWith$$String(p0:string):"
      "boolean;endsWith$$java$nio$file$Path(p0:$sdk_java_nio_file_Path|null):boolean;"
@@ -4041,7 +4040,7 @@ static const struct {
      "null;toFile():{$java_io_File:never}|null;toRealPath(p0:({$java_nio_file_"
      "LinkOption():void;name():string;ordinal():number;}|null)[]|null):$sdk_java_nio_"
      "file_Path|null;toString():string;toUri():{$java_net_URI:never}|null;",
-     "$sdk_java_nio_file_Path", 389, 395, 0},
+     "$sdk_java_nio_file_Path", 397, 403, 0},
     {"java.util.Collection",
      "add(p0:unknown):boolean;addAll(p0:$sdk_java_util_Collection|null):boolean;clear()"
      ":void;contains(p0:unknown):boolean;containsAll(p0:$sdk_java_util_Collection|null)"
@@ -4050,9 +4049,9 @@ static const struct {
      "util_Collection|null):boolean;retainAll(p0:$sdk_java_util_Collection|null):"
      "boolean;size():number;toArray$$arity0():unknown[];toArray$$arity1(p0:unknown[]):"
      "unknown[];",
-     "$sdk_java_util_Collection", 395, 397, 0},
+     "$sdk_java_util_Collection", 403, 405, 0},
     {"java.util.Iterator", "hasNext():boolean;next():unknown;",
-     "$sdk_java_util_Iterator", 397, 397, 0},
+     "$sdk_java_util_Iterator", 405, 405, 0},
     {"java.util.List",
      "add$$arity1(p0:unknown):boolean;add$$arity2(p0:number,p1:unknown):void;addAll$$"
      "arity2(p0:number,p1:$sdk_java_util_Collection|null):boolean;addAll$$arity1(p0:$"
@@ -4067,14 +4066,14 @@ static const struct {
      "set(p0:number,p1:unknown):unknown;size():number;subList(p0:number,p1:number):$"
      "sdk_java_util_List|null;toArray$$arity0():unknown[];toArray$$arity1(p0:unknown[])"
      ":unknown[];",
-     "$sdk_java_util_List", 397, 401, 0},
+     "$sdk_java_util_List", 405, 409, 0},
     {"java.util.Map",
      "clear():void;containsKey(p0:unknown):boolean;containsValue(p0:unknown):boolean;"
      "entrySet():$sdk_java_util_Set|null;equals(p0:unknown):boolean;get(p0:unknown):"
      "unknown;hashCode():number;isEmpty():boolean;keySet():$sdk_java_util_Set|null;put("
      "p0:unknown,p1:unknown):unknown;putAll(p0:$sdk_java_util_Map|null):void;remove(p0:"
      "unknown):unknown;size():number;values():$sdk_java_util_Collection|null;",
-     "$sdk_java_util_Map", 401, 404, 0},
+     "$sdk_java_util_Map", 409, 412, 0},
     {"java.util.Set",
      "add(p0:unknown):boolean;addAll(p0:$sdk_java_util_Collection|null):boolean;clear()"
      ":void;contains(p0:unknown):boolean;containsAll(p0:$sdk_java_util_Collection|null)"
@@ -4083,11 +4082,11 @@ static const struct {
      "util_Collection|null):boolean;retainAll(p0:$sdk_java_util_Collection|null):"
      "boolean;size():number;toArray$$arity0():unknown[];toArray$$arity1(p0:unknown[]):"
      "unknown[];",
-     "$sdk_java_util_Set", 404, 406, 0},
+     "$sdk_java_util_Set", 412, 414, 0},
     {"java.util.Spliterator",
      "characteristics():number;estimateSize():number;tryAdvance(p0:{accept(value:"
      "unknown):void;}|null):boolean;trySplit():$sdk_java_util_Spliterator|null;",
-     "$sdk_java_util_Spliterator", 406, 407, 0},
+     "$sdk_java_util_Spliterator", 414, 415, 0},
     {"android.accessibilityservice.BrailleDisplayController",
      "connect$$android$bluetooth$BluetoothDevice$$android$accessibilityservice$"
      "BrailleDisplayController$BrailleDisplayCallback(p0:{$android_bluetooth_"
@@ -4107,7 +4106,7 @@ static const struct {
      "null,p2:$sdk_android_accessibilityservice_BrailleDisplayController_"
      "BrailleDisplayCallback|null):void;disconnect():void;isConnected():boolean;write("
      "p0:number[]):void;",
-     "", 407, 409, 0},
+     "", 415, 417, 0},
     {"android.text.Editable",
      "removeSpan(p0:unknown):void;setSpan(p0:unknown,p1:number,p2:number,p3:number):"
      "void;getSpanEnd(p0:unknown):number;getSpanFlags(p0:unknown):number;getSpanStart("
@@ -4126,11 +4125,11 @@ static const struct {
      "sdk_android_text_Editable|null;replace$$arity5(p0:number,p1:number,p2:$"
      "JavaCharSequence,p3:number,p4:number):$sdk_android_text_Editable|null;setFilters("
      "p0:($sdk_android_text_InputFilter|null)[]|null):void;",
-     "$sdk_android_text_Editable", 409, 411, 0},
+     "$sdk_android_text_Editable", 417, 419, 0},
     {"android.text.TextDirectionHeuristic",
      "isRtl$$char$array$$int$$int(p0:number[],p1:number,p2:number):boolean;isRtl$$"
      "CharSequence$$int$$int(p0:$JavaCharSequence,p1:number,p2:number):boolean;",
-     "", 411, 411, 0},
+     "", 419, 419, 0},
     {"android.view.ContextMenu",
      "add$$int(p0:number):$sdk_android_view_MenuItem|null;add$$int$$int$$int$$int(p0:"
      "number,p1:number,p2:number,p3:number):$sdk_android_view_MenuItem|null;add$$int$$"
@@ -4158,7 +4157,7 @@ static const struct {
      "$sdk_android_view_ContextMenu|null;setHeaderTitle$$CharSequence(p0:$"
      "JavaCharSequence):$sdk_android_view_ContextMenu|null;setHeaderView(p0:{$android_"
      "view_View:never}|null):$sdk_android_view_ContextMenu|null;",
-     "$sdk_android_view_ContextMenu", 411, 414, 0},
+     "$sdk_android_view_ContextMenu", 419, 422, 0},
     {"android.view.Menu",
      "add$$int(p0:number):$sdk_android_view_MenuItem|null;add$$int$$int$$int$$int(p0:"
      "number,p1:number,p2:number,p3:number):$sdk_android_view_MenuItem|null;add$$int$$"
@@ -4180,7 +4179,7 @@ static const struct {
      "void;removeItem(p0:number):void;setGroupCheckable(p0:number,p1:boolean,p2:"
      "boolean):void;setGroupEnabled(p0:number,p1:boolean):void;setGroupVisible(p0:"
      "number,p1:boolean):void;setQwertyMode(p0:boolean):void;size():number;",
-     "$sdk_android_view_Menu", 414, 416, 0},
+     "$sdk_android_view_Menu", 422, 424, 0},
     {"android.view.SubMenu",
      "add$$int(p0:number):$sdk_android_view_MenuItem|null;add$$int$$int$$int$$int(p0:"
      "number,p1:number,p2:number,p3:number):$sdk_android_view_MenuItem|null;add$$int$$"
@@ -4211,7 +4210,7 @@ static const struct {
      "null;setIcon$$android$graphics$drawable$Drawable(p0:{$android_graphics_drawable_"
      "Drawable:never}|null):$sdk_android_view_SubMenu|null;setIcon$$int(p0:number):$"
      "sdk_android_view_SubMenu|null;",
-     "$sdk_android_view_SubMenu", 416, 418, 0},
+     "$sdk_android_view_SubMenu", 424, 426, 0},
     {"android.view.Window.Callback",
      "dispatchGenericMotionEvent(p0:{$android_view_MotionEvent:never}|null):boolean;"
      "dispatchKeyEvent(p0:{$android_view_KeyEvent:never}|null):boolean;"
@@ -4235,7 +4234,7 @@ static const struct {
      "ActionMode_Callback|null):{$android_view_ActionMode:never}|null;"
      "onWindowStartingActionMode$$arity2(p0:$sdk_android_view_ActionMode_Callback|null,"
      "p1:number):{$android_view_ActionMode:never}|null;",
-     "", 418, 421, 0},
+     "", 426, 429, 0},
     {"android.view.WindowManager",
      "addView(p0:{$android_view_View:never}|null,p1:{$android_view_ViewGroup_"
      "LayoutParams:never}|null):void;removeView(p0:{$android_view_View:never}|null):"
@@ -4243,7 +4242,7 @@ static const struct {
      "ViewGroup_LayoutParams:never}|null):void;getDefaultDisplay():{$android_view_"
      "Display:never}|null;removeViewImmediate(p0:{$android_view_View:never}|null):"
      "void;",
-     "", 421, 421, 0},
+     "", 429, 429, 0},
     {"android.view.inspector.PropertyReader",
      "readBoolean(p0:number,p1:boolean):void;readByte(p0:number,p1:number):void;"
      "readChar(p0:number,p1:number):void;readColor$$int$$android$graphics$Color(p0:"
@@ -4254,7 +4253,7 @@ static const struct {
      "p1:number):void;readIntFlag(p0:number,p1:number):void;readLong(p0:number,p1:"
      "number):void;readObject(p0:number,p1:unknown):void;readResourceId(p0:number,p1:"
      "number):void;readShort(p0:number,p1:number):void;",
-     "$sdk_android_view_inspector_PropertyReader", 421, 421, 0},
+     "$sdk_android_view_inspector_PropertyReader", 429, 429, 0},
     {"javax.microedition.khronos.opengles.GL11",
      "glActiveTexture(p0:number):void;glAlphaFunc(p0:number,p1:number):void;"
      "glAlphaFuncx(p0:number,p1:number):void;glBindTexture(p0:number,p1:number):void;"
@@ -4407,7 +4406,7 @@ static const struct {
      "arity4(p0:number,p1:number,p2:number[],p3:number):void;glTexParameterxv$$arity3("
      "p0:number,p1:number,p2:{$java_nio_IntBuffer:never}|null):void;glVertexPointer$$"
      "int$$int$$int$$int(p0:number,p1:number,p2:number,p3:number):void;",
-     "", 421, 421, 0},
+     "", 429, 429, 0},
     {"javax.microedition.khronos.opengles.GL11Ext",
      "glCurrentPaletteMatrixOES(p0:number):void;glDrawTexfOES(p0:number,p1:number,p2:"
      "number,p3:number,p4:number):void;glDrawTexfvOES$$arity2(p0:number[],p1:number):"
@@ -4427,7 +4426,7 @@ static const struct {
      "number):void;glWeightPointerOES$$int$$int$$int$$int(p0:number,p1:number,p2:"
      "number,p3:number):void;glWeightPointerOES$$int$$int$$int$$java$nio$Buffer(p0:"
      "number,p1:number,p2:number,p3:{$java_nio_Buffer:never}|null):void;",
-     "", 421, 421, 0},
+     "", 429, 429, 0},
     {"javax.sql.RowSet",
      "absolute(p0:number):boolean;afterLast():void;beforeFirst():void;cancelRowUpdates("
      "):void;clearWarnings():void;close():void;deleteRow():void;findColumn(p0:string):"
@@ -4673,7 +4672,7 @@ static const struct {
      "number):void;setType(p0:number):void;setTypeMap(p0:$sdk_java_util_Map|null):void;"
      "setURL(p0:number,p1:{$java_net_URL:never}|null):void;setUrl(p0:string):void;"
      "setUsername(p0:string):void;",
-     "", 421, 431, 0},
+     "", 429, 439, 0},
     {"javax.xml.xpath.XPath",
      "compile(p0:string):$sdk_javax_xml_xpath_XPathExpression|null;evaluate$$String$$"
      "Object(p0:string,p1:unknown):string;evaluate$$String$$Object$$javax$xml$"
@@ -4688,21 +4687,21 @@ static const struct {
      "namespace_NamespaceContext|null):void;setXPathFunctionResolver(p0:$sdk_javax_xml_"
      "xpath_XPathFunctionResolver|null):void;setXPathVariableResolver(p0:$sdk_javax_"
      "xml_xpath_XPathVariableResolver|null):void;",
-     "$sdk_javax_xml_xpath_XPath", 431, 435, 0},
+     "$sdk_javax_xml_xpath_XPath", 439, 443, 0},
     {"javax.xml.xpath.XPathExpression",
      "evaluate$$Object(p0:unknown):string;evaluate$$Object$$javax$xml$namespace$QName("
      "p0:unknown,p1:{$javax_xml_namespace_QName:never}|null):unknown;evaluate$$org$xml$"
      "sax$InputSource(p0:{$org_xml_sax_InputSource:never}|null):string;evaluate$$org$"
      "xml$sax$InputSource$$javax$xml$namespace$QName(p0:{$org_xml_sax_InputSource:"
      "never}|null,p1:{$javax_xml_namespace_QName:never}|null):unknown;",
-     "$sdk_javax_xml_xpath_XPathExpression", 435, 435, 0},
+     "$sdk_javax_xml_xpath_XPathExpression", 443, 443, 0},
     {"org.apache.http.conn.ssl.X509HostnameVerifier",
      "verify$$arity3(p0:string,p1:string[],p2:string[]):void;verify$$String$$java$"
      "security$cert$X509Certificate(p0:string,p1:{$java_security_cert_X509Certificate:"
      "never}|null):void;verify$$String$$javax$net$ssl$SSLSession(p0:string,p1:$sdk_"
      "javax_net_ssl_SSLSession|null):boolean;verify$$String$$javax$net$ssl$SSLSocket("
      "p0:string,p1:{$javax_net_ssl_SSLSocket:never}|null):void;",
-     "", 435, 436, 0},
+     "", 443, 444, 0},
     {"org.xml.sax.Attributes",
      "getIndex$$arity1(p0:string):number;getIndex$$arity2(p0:string,p1:string):number;"
      "getLength():number;getLocalName(p0:number):string;getQName(p0:number):string;"
@@ -4710,7 +4709,7 @@ static const struct {
      "p0:string,p1:string):string;getURI(p0:number):string;getValue$$int(p0:number):"
      "string;getValue$$String(p0:string):string;getValue$$arity2(p0:string,p1:string):"
      "string;",
-     "$sdk_org_xml_sax_Attributes", 436, 436, 0},
+     "$sdk_org_xml_sax_Attributes", 444, 444, 0},
     {"org.xml.sax.ext.Attributes2",
      "getIndex$$arity1(p0:string):number;getIndex$$arity2(p0:string,p1:string):number;"
      "getLength():number;getLocalName(p0:number):string;getQName(p0:number):string;"
@@ -4721,7 +4720,7 @@ static const struct {
      "isDeclared$$arity2(p0:string,p1:string):boolean;isSpecified$$int(p0:number):"
      "boolean;isSpecified$$String(p0:string):boolean;isSpecified$$arity2(p0:string,p1:"
      "string):boolean;",
-     "", 436, 436, 0},
+     "", 444, 444, 0},
     {"java.io.DataOutput",
      "write$$byte$array(p0:number[]):void;write$$arity3(p0:number[],p1:number,p2:"
      "number):void;write$$int(p0:number):void;writeBoolean(p0:boolean):void;writeByte("
@@ -4729,7 +4728,7 @@ static const struct {
      "p0:string):void;writeDouble(p0:number):void;writeFloat(p0:number):void;writeInt("
      "p0:number):void;writeLong(p0:number):void;writeShort(p0:number):void;writeUTF(p0:"
      "string):void;",
-     "", 436, 436, 0},
+     "", 444, 444, 0},
     {"java.io.ObjectOutput",
      "writeBoolean(p0:boolean):void;writeByte(p0:number):void;writeBytes(p0:string):"
      "void;writeChar(p0:number):void;writeChars(p0:string):void;writeDouble(p0:number):"
@@ -4737,42 +4736,42 @@ static const struct {
      "void;writeShort(p0:number):void;writeUTF(p0:string):void;close():void;flush():"
      "void;write$$byte$array(p0:number[]):void;write$$arity3(p0:number[],p1:number,p2:"
      "number):void;write$$int(p0:number):void;writeObject(p0:unknown):void;",
-     "$sdk_java_io_ObjectOutput", 436, 436, 0},
+     "$sdk_java_io_ObjectOutput", 444, 444, 0},
     {"java.lang.Appendable",
      "append$$char(p0:number):$sdk_java_lang_Appendable|null;append$$CharSequence(p0:$"
      "JavaCharSequence):$sdk_java_lang_Appendable|null;append$$arity3(p0:$"
      "JavaCharSequence,p1:number,p2:number):$sdk_java_lang_Appendable|null;",
-     "$sdk_java_lang_Appendable", 436, 437, 0},
+     "$sdk_java_lang_Appendable", 444, 445, 0},
     {"java.lang.CharSequence",
      "charAt(p0:number):number;length():number;subSequence(p0:number,p1:number):$"
      "JavaCharSequence;toString():string;",
-     "", 437, 437, 0},
+     "", 445, 445, 0},
     {"java.lang.annotation.Annotation",
      "annotationType():{$java_lang_Class:never}|null;equals(p0:unknown):boolean;"
      "hashCode():number;toString():string;",
-     "$sdk_java_lang_annotation_Annotation", 437, 437, 0},
+     "$sdk_java_lang_annotation_Annotation", 445, 445, 0},
     {"java.nio.channels.GatheringByteChannel",
      "write$$java$nio$ByteBuffer(p0:{$java_nio_ByteBuffer:never}|null):number;close():"
      "void;isOpen():boolean;write$$java$nio$ByteBuffer$array(p0:({$java_nio_ByteBuffer:"
      "never}|null)[]|null):number;write$$arity3(p0:({$java_nio_ByteBuffer:never}|null)["
      "]|null,p1:number,p2:number):number;",
-     "", 437, 437, 0},
+     "", 445, 445, 0},
     {"java.nio.channels.ScatteringByteChannel",
      "read$$java$nio$ByteBuffer(p0:{$java_nio_ByteBuffer:never}|null):number;close():"
      "void;isOpen():boolean;read$$java$nio$ByteBuffer$array(p0:({$java_nio_ByteBuffer:"
      "never}|null)[]|null):number;read$$arity3(p0:({$java_nio_ByteBuffer:never}|null)[]"
      "|null,p1:number,p2:number):number;",
-     "", 437, 437, 0},
+     "", 445, 445, 0},
     {"java.security.Certificate",
      "decode(p0:{$java_io_InputStream:never}|null):void;encode(p0:{$java_io_"
      "OutputStream:never}|null):void;getFormat():string;getGuarantor():$sdk_java_"
      "security_Principal|null;getPrincipal():$sdk_java_security_Principal|null;"
      "getPublicKey():{$java_security_PublicKey:never}|null;toString(p0:boolean):"
      "string;",
-     "", 437, 438, 0},
+     "", 445, 446, 0},
     {"java.security.Principal",
      "equals(p0:unknown):boolean;getName():string;hashCode():number;toString():string;",
-     "$sdk_java_security_Principal", 438, 438, 0},
+     "$sdk_java_security_Principal", 446, 446, 0},
     {"java.security.acl.Acl",
      "addOwner(p0:$sdk_java_security_Principal|null,p1:$sdk_java_security_Principal|"
      "null):boolean;deleteOwner(p0:$sdk_java_security_Principal|null,p1:$sdk_java_"
@@ -4784,7 +4783,7 @@ static const struct {
      "null):$sdk_java_util_Enumeration|null;removeEntry(p0:$sdk_java_security_"
      "Principal|null,p1:$sdk_java_security_acl_AclEntry|null):boolean;setName(p0:$sdk_"
      "java_security_Principal|null,p1:string):void;toString():string;",
-     "", 438, 441, 0},
+     "", 446, 449, 0},
     {"java.security.acl.AclEntry",
      "addPermission(p0:{$java_security_acl_Permission:never}|null):boolean;"
      "checkPermission(p0:{$java_security_acl_Permission:never}|null):boolean;clone():"
@@ -4792,13 +4791,13 @@ static const struct {
      "permissions():$sdk_java_util_Enumeration|null;removePermission(p0:{$java_"
      "security_acl_Permission:never}|null):boolean;setNegativePermissions():void;"
      "setPrincipal(p0:$sdk_java_security_Principal|null):boolean;toString():string;",
-     "$sdk_java_security_acl_AclEntry", 441, 443, 0},
+     "$sdk_java_security_acl_AclEntry", 449, 451, 0},
     {"java.security.acl.Group",
      "equals(p0:unknown):boolean;getName():string;hashCode():number;toString():string;"
      "addMember(p0:$sdk_java_security_Principal|null):boolean;isMember(p0:$sdk_java_"
      "security_Principal|null):boolean;members():$sdk_java_util_Enumeration|null;"
      "removeMember(p0:$sdk_java_security_Principal|null):boolean;",
-     "", 443, 445, 0},
+     "", 451, 453, 0},
     {"java.sql.Blob",
      "free():void;getBinaryStream$$arity0():{$java_io_InputStream:never}|null;"
      "getBinaryStream$$arity2(p0:number,p1:number):{$java_io_InputStream:never}|null;"
@@ -4808,7 +4807,7 @@ static const struct {
      "OutputStream:never}|null;setBytes$$arity2(p0:number,p1:number[]):number;setBytes$"
      "$arity4(p0:number,p1:number[],p2:number,p3:number):number;truncate(p0:number):"
      "void;",
-     "$sdk_java_sql_Blob", 445, 446, 0},
+     "$sdk_java_sql_Blob", 453, 454, 0},
     {"java.sql.CallableStatement",
      "addBatch$$arity0():void;clearParameters():void;execute$$arity0():boolean;"
      "executeQuery$$arity0():$sdk_java_sql_ResultSet|null;executeUpdate$$arity0():"
@@ -4977,7 +4976,7 @@ static const struct {
      "sql_Timestamp:never}|null,p2:{$java_util_Calendar:never}|null):void;setURL$$"
      "String$$java$net$URL(p0:string,p1:{$java_net_URL:never}|null):void;wasNull():"
      "boolean;",
-     "$sdk_java_sql_CallableStatement", 446, 457, 0},
+     "$sdk_java_sql_CallableStatement", 454, 465, 0},
     {"java.sql.Clob",
      "free():void;getAsciiStream():{$java_io_InputStream:never}|null;"
      "getCharacterStream$$arity0():{$java_io_Reader:never}|null;getCharacterStream$$"
@@ -4988,7 +4987,7 @@ static const struct {
      "setCharacterStream(p0:number):{$java_io_Writer:never}|null;setString$$arity2(p0:"
      "number,p1:string):number;setString$$arity4(p0:number,p1:string,p2:number,p3:"
      "number):number;truncate(p0:number):void;",
-     "$sdk_java_sql_Clob", 457, 458, 0},
+     "$sdk_java_sql_Clob", 465, 466, 0},
     {"java.sql.Connection",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;clearWarnings():void;close():void;commit():void;"
@@ -5022,7 +5021,7 @@ static const struct {
      "boolean):void;setSavepoint$$arity0():$sdk_java_sql_Savepoint|null;setSavepoint$$"
      "arity1(p0:string):$sdk_java_sql_Savepoint|null;setTransactionIsolation(p0:number)"
      ":void;setTypeMap(p0:$sdk_java_util_Map|null):void;",
-     "$sdk_java_sql_Connection", 458, 469, 0},
+     "$sdk_java_sql_Connection", 466, 477, 0},
     {"java.sql.PreparedStatement",
      "addBatch$$arity1(p0:string):void;cancel():void;clearBatch():void;clearWarnings():"
      "void;close():void;execute$$arity1(p0:string):boolean;execute$$String$$int(p0:"
@@ -5090,7 +5089,7 @@ static const struct {
      "util_Calendar:never}|null):void;setURL(p0:number,p1:{$java_net_URL:never}|null):"
      "void;setUnicodeStream(p0:number,p1:{$java_io_InputStream:never}|null,p2:number):"
      "void;",
-     "$sdk_java_sql_PreparedStatement", 469, 479, 0},
+     "$sdk_java_sql_PreparedStatement", 477, 487, 0},
     {"java.sql.ResultSet",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;absolute(p0:number):boolean;afterLast():void;"
@@ -5239,11 +5238,11 @@ static const struct {
      "int$$java$sql$Timestamp(p0:number,p1:{$java_sql_Timestamp:never}|null):void;"
      "updateTimestamp$$String$$java$sql$Timestamp(p0:string,p1:{$java_sql_Timestamp:"
      "never}|null):void;wasNull():boolean;",
-     "$sdk_java_sql_ResultSet", 479, 488, 0},
+     "$sdk_java_sql_ResultSet", 487, 496, 0},
     {"java.sql.RowId",
      "equals(p0:unknown):boolean;getBytes():number[];hashCode():number;toString():"
      "string;",
-     "$sdk_java_sql_RowId", 488, 488, 0},
+     "$sdk_java_sql_RowId", 496, 496, 0},
     {"java.sql.Statement",
      "isWrapperFor(p0:{$java_lang_Class:never}|null):boolean;unwrap(p0:{$java_lang_"
      "Class:never}|null):unknown;addBatch(p0:string):void;cancel():void;clearBatch():"
@@ -5265,7 +5264,7 @@ static const struct {
      "boolean):void;setFetchDirection(p0:number):void;setFetchSize(p0:number):void;"
      "setMaxFieldSize(p0:number):void;setMaxRows(p0:number):void;setPoolable(p0:"
      "boolean):void;setQueryTimeout(p0:number):void;",
-     "$sdk_java_sql_Statement", 488, 490, 0},
+     "$sdk_java_sql_Statement", 496, 498, 0},
     {"java.text.AttributedCharacterIterator",
      "clone():unknown;current():number;first():number;getBeginIndex():number;"
      "getEndIndex():number;getIndex():number;last():number;next():number;previous():"
@@ -5278,7 +5277,7 @@ static const struct {
      "java$text$AttributedCharacterIterator$Attribute(p0:{$java_text_"
      "AttributedCharacterIterator_Attribute:never}|null):number;getRunStart$$java$util$"
      "Set(p0:$sdk_java_util_Set|null):number;",
-     "$sdk_java_text_AttributedCharacterIterator", 490, 492, 0},
+     "$sdk_java_text_AttributedCharacterIterator", 498, 500, 0},
     {"java.time.chrono.ChronoLocalDate",
      "adjustInto(p0:$sdk_java_time_temporal_Temporal|null):$sdk_java_time_temporal_"
      "Temporal|null;isSupported$$java$time$temporal$TemporalUnit(p0:$sdk_java_time_"
@@ -5290,7 +5289,7 @@ static const struct {
      "ChronoLocalDate|null):$sdk_java_time_chrono_ChronoPeriod|null;until$$arity2(p0:$"
      "sdk_java_time_temporal_Temporal|null,p1:$sdk_java_time_temporal_TemporalUnit|"
      "null):number;",
-     "$sdk_java_time_chrono_ChronoLocalDate", 492, 498, 0},
+     "$sdk_java_time_chrono_ChronoLocalDate", 500, 506, 0},
     {"java.time.chrono.ChronoLocalDateTime",
      "compareTo(p0:unknown):number;adjustInto(p0:$sdk_java_time_temporal_Temporal|null)"
      ":$sdk_java_time_temporal_Temporal|null;isSupported$$java$time$temporal$"
@@ -5305,7 +5304,7 @@ static const struct {
      "null;toLocalTime():{$java_time_LocalTime:never}|null;toString():string;with(p0:$"
      "sdk_java_time_temporal_TemporalField|null,p1:number):$sdk_java_time_chrono_"
      "ChronoLocalDateTime|null;",
-     "$sdk_java_time_chrono_ChronoLocalDateTime", 498, 504, 0},
+     "$sdk_java_time_chrono_ChronoLocalDateTime", 506, 512, 0},
     {"java.time.chrono.ChronoPeriod",
      "addTo(p0:$sdk_java_time_temporal_Temporal|null):$sdk_java_time_temporal_Temporal|"
      "null;equals(p0:unknown):boolean;get(p0:$sdk_java_time_temporal_TemporalUnit|null)"
@@ -5316,7 +5315,7 @@ static const struct {
      "chrono_ChronoPeriod|null;plus(p0:$sdk_java_time_temporal_TemporalAmount|null):$"
      "sdk_java_time_chrono_ChronoPeriod|null;subtractFrom(p0:$sdk_java_time_temporal_"
      "Temporal|null):$sdk_java_time_temporal_Temporal|null;toString():string;",
-     "$sdk_java_time_chrono_ChronoPeriod", 504, 510, 0},
+     "$sdk_java_time_chrono_ChronoPeriod", 512, 518, 0},
     {"java.time.chrono.ChronoZonedDateTime",
      "compareTo(p0:unknown):number;isSupported$$java$time$temporal$TemporalUnit(p0:$"
      "sdk_java_time_temporal_TemporalUnit|null):boolean;until(p0:$sdk_java_time_"
@@ -5334,7 +5333,7 @@ static const struct {
      "withZoneSameInstant(p0:{$java_time_ZoneId:never}|null):$sdk_java_time_chrono_"
      "ChronoZonedDateTime|null;withZoneSameLocal(p0:{$java_time_ZoneId:never}|null):$"
      "sdk_java_time_chrono_ChronoZonedDateTime|null;",
-     "$sdk_java_time_chrono_ChronoZonedDateTime", 510, 515, 0},
+     "$sdk_java_time_chrono_ChronoZonedDateTime", 518, 523, 0},
     {"java.time.chrono.Chronology",
      "compareTo(p0:$sdk_java_time_chrono_Chronology|null):number;date$$arity3(p0:"
      "number,p1:number,p2:number):$sdk_java_time_chrono_ChronoLocalDate|null;date$$"
@@ -5348,7 +5347,7 @@ static const struct {
      "ChronoField:never}|null):{$java_time_temporal_ValueRange:never}|null;resolveDate("
      "p0:$sdk_java_util_Map|null,p1:{$java_time_format_ResolverStyle:never}|null):$sdk_"
      "java_time_chrono_ChronoLocalDate|null;toString():string;",
-     "$sdk_java_time_chrono_Chronology", 515, 521, 0},
+     "$sdk_java_time_chrono_Chronology", 523, 529, 0},
     {"java.time.temporal.TemporalField",
      "adjustInto(p0:$sdk_java_time_temporal_Temporal|null,p1:number):$sdk_java_time_"
      "temporal_Temporal|null;getBaseUnit():$sdk_java_time_temporal_TemporalUnit|null;"
@@ -5358,14 +5357,14 @@ static const struct {
      "range():{$java_time_temporal_ValueRange:never}|null;rangeRefinedBy(p0:$sdk_java_"
      "time_temporal_TemporalAccessor|null):{$java_time_temporal_ValueRange:never}|null;"
      "toString():string;",
-     "$sdk_java_time_temporal_TemporalField", 521, 524, 0},
+     "$sdk_java_time_temporal_TemporalField", 529, 532, 0},
     {"java.time.temporal.TemporalUnit",
      "addTo(p0:$sdk_java_time_temporal_Temporal|null,p1:number):$sdk_java_time_"
      "temporal_Temporal|null;between(p0:$sdk_java_time_temporal_Temporal|null,p1:$sdk_"
      "java_time_temporal_Temporal|null):number;getDuration():{$java_time_Duration:"
      "never}|null;isDateBased():boolean;isDurationEstimated():boolean;isTimeBased():"
      "boolean;toString():string;",
-     "$sdk_java_time_temporal_TemporalUnit", 524, 525, 0},
+     "$sdk_java_time_temporal_TemporalUnit", 532, 533, 0},
     {"java.util.Deque",
      "clear():void;containsAll(p0:$sdk_java_util_Collection|null):boolean;equals(p0:"
      "unknown):boolean;hashCode():number;isEmpty():boolean;removeAll(p0:$sdk_java_util_"
@@ -5381,11 +5380,11 @@ static const struct {
      "unknown;remove$$arity1(p0:unknown):boolean;removeFirst():unknown;"
      "removeFirstOccurrence(p0:unknown):boolean;removeLast():unknown;"
      "removeLastOccurrence(p0:unknown):boolean;size():number;",
-     "", 525, 527, 0},
+     "", 533, 535, 0},
     {"java.util.Map.Entry",
      "equals(p0:unknown):boolean;getKey():unknown;getValue():unknown;hashCode():number;"
      "setValue(p0:unknown):unknown;",
-     "$sdk_java_util_Map_Entry", 527, 527, 0},
+     "$sdk_java_util_Map_Entry", 535, 535, 0},
     {"java.util.NavigableMap",
      "comparator():{$java_util_Comparator:never}|null;entrySet():$sdk_java_util_Set|"
      "null;firstKey():unknown;keySet():$sdk_java_util_Set|null;lastKey():unknown;"
@@ -5408,7 +5407,7 @@ static const struct {
      "p0:unknown,p1:unknown):$sdk_java_util_SortedMap|null;tailMap$$arity1(p0:unknown):"
      "$sdk_java_util_SortedMap|null;tailMap$$arity2(p0:unknown,p1:boolean):$sdk_java_"
      "util_NavigableMap|null;",
-     "$sdk_java_util_NavigableMap", 527, 534, 0},
+     "$sdk_java_util_NavigableMap", 535, 542, 0},
     {"java.util.NavigableSet",
      "comparator():{$java_util_Comparator:never}|null;first():unknown;last():unknown;"
      "add(p0:unknown):boolean;addAll(p0:$sdk_java_util_Collection|null):boolean;clear()"
@@ -5426,13 +5425,13 @@ static const struct {
      "NavigableSet|null;subSet$$arity2(p0:unknown,p1:unknown):$sdk_java_util_SortedSet|"
      "null;tailSet$$arity1(p0:unknown):$sdk_java_util_SortedSet|null;tailSet$$arity2("
      "p0:unknown,p1:boolean):$sdk_java_util_NavigableSet|null;",
-     "$sdk_java_util_NavigableSet", 534, 538, 0},
+     "$sdk_java_util_NavigableSet", 542, 546, 0},
     {"java.util.PrimitiveIterator.OfDouble", "hasNext():boolean;nextDouble():number;",
-     "$sdk_java_util_PrimitiveIterator_OfDouble", 538, 538, 0},
+     "$sdk_java_util_PrimitiveIterator_OfDouble", 546, 546, 0},
     {"java.util.PrimitiveIterator.OfInt", "hasNext():boolean;nextInt():number;",
-     "$sdk_java_util_PrimitiveIterator_OfInt", 538, 538, 0},
+     "$sdk_java_util_PrimitiveIterator_OfInt", 546, 546, 0},
     {"java.util.PrimitiveIterator.OfLong", "hasNext():boolean;nextLong():number;",
-     "$sdk_java_util_PrimitiveIterator_OfLong", 538, 538, 0},
+     "$sdk_java_util_PrimitiveIterator_OfLong", 546, 546, 0},
     {"java.util.Queue",
      "addAll(p0:$sdk_java_util_Collection|null):boolean;clear():void;contains(p0:"
      "unknown):boolean;containsAll(p0:$sdk_java_util_Collection|null):boolean;equals("
@@ -5442,7 +5441,7 @@ static const struct {
      "boolean;size():number;toArray$$arity0():unknown[];toArray$$arity1(p0:unknown[]):"
      "unknown[];add(p0:unknown):boolean;element():unknown;offer(p0:unknown):boolean;"
      "peek():unknown;poll():unknown;remove$$arity0():unknown;",
-     "", 538, 540, 0},
+     "", 546, 548, 0},
     {"java.util.SequencedCollection",
      "add(p0:unknown):boolean;addAll(p0:$sdk_java_util_Collection|null):boolean;clear()"
      ":void;contains(p0:unknown):boolean;containsAll(p0:$sdk_java_util_Collection|null)"
@@ -5451,7 +5450,7 @@ static const struct {
      "util_Collection|null):boolean;retainAll(p0:$sdk_java_util_Collection|null):"
      "boolean;size():number;toArray$$arity0():unknown[];toArray$$arity1(p0:unknown[]):"
      "unknown[];reversed():$sdk_java_util_SequencedCollection|null;",
-     "$sdk_java_util_SequencedCollection", 540, 543, 0},
+     "$sdk_java_util_SequencedCollection", 548, 551, 0},
     {"java.util.SequencedMap",
      "clear():void;containsKey(p0:unknown):boolean;containsValue(p0:unknown):boolean;"
      "entrySet():$sdk_java_util_Set|null;equals(p0:unknown):boolean;get(p0:unknown):"
@@ -5459,7 +5458,7 @@ static const struct {
      "p0:unknown,p1:unknown):unknown;putAll(p0:$sdk_java_util_Map|null):void;remove(p0:"
      "unknown):unknown;size():number;values():$sdk_java_util_Collection|null;reversed()"
      ":$sdk_java_util_SequencedMap|null;",
-     "$sdk_java_util_SequencedMap", 543, 547, 0},
+     "$sdk_java_util_SequencedMap", 551, 555, 0},
     {"java.util.SequencedSet",
      "add(p0:unknown):boolean;addAll(p0:$sdk_java_util_Collection|null):boolean;clear()"
      ":void;contains(p0:unknown):boolean;containsAll(p0:$sdk_java_util_Collection|null)"
@@ -5468,7 +5467,7 @@ static const struct {
      "util_Collection|null):boolean;retainAll(p0:$sdk_java_util_Collection|null):"
      "boolean;size():number;toArray$$arity0():unknown[];toArray$$arity1(p0:unknown[]):"
      "unknown[];reversed():$sdk_java_util_SequencedSet|null;",
-     "$sdk_java_util_SequencedSet", 547, 550, 0},
+     "$sdk_java_util_SequencedSet", 555, 558, 0},
     {"java.util.SortedMap",
      "clear():void;containsKey(p0:unknown):boolean;containsValue(p0:unknown):boolean;"
      "equals(p0:unknown):boolean;get(p0:unknown):unknown;hashCode():number;isEmpty():"
@@ -5479,7 +5478,7 @@ static const struct {
      "null;lastKey():unknown;subMap(p0:unknown,p1:unknown):$sdk_java_util_SortedMap|"
      "null;tailMap(p0:unknown):$sdk_java_util_SortedMap|null;values():$sdk_java_util_"
      "Collection|null;",
-     "$sdk_java_util_SortedMap", 550, 554, 0},
+     "$sdk_java_util_SortedMap", 558, 562, 0},
     {"java.util.SortedSet",
      "add(p0:unknown):boolean;addAll(p0:$sdk_java_util_Collection|null):boolean;clear()"
      ":void;contains(p0:unknown):boolean;containsAll(p0:$sdk_java_util_Collection|null)"
@@ -5491,25 +5490,25 @@ static const struct {
      "headSet(p0:unknown):$sdk_java_util_SortedSet|null;last():unknown;subSet(p0:"
      "unknown,p1:unknown):$sdk_java_util_SortedSet|null;tailSet(p0:unknown):$sdk_java_"
      "util_SortedSet|null;",
-     "$sdk_java_util_SortedSet", 554, 557, 0},
+     "$sdk_java_util_SortedSet", 562, 565, 0},
     {"java.util.Spliterator.OfDouble",
      "characteristics():number;estimateSize():number;tryAdvance$$java$util$function$"
      "Consumer(p0:{accept(value:unknown):void;}|null):boolean;tryAdvance$$java$util$"
      "function$DoubleConsumer(p0:{$java_util_function_DoubleConsumer:never}|null):"
      "boolean;trySplit():$sdk_java_util_Spliterator_OfDouble|null;",
-     "$sdk_java_util_Spliterator_OfDouble", 557, 558, 0},
+     "$sdk_java_util_Spliterator_OfDouble", 565, 566, 0},
     {"java.util.Spliterator.OfInt",
      "characteristics():number;estimateSize():number;tryAdvance$$java$util$function$"
      "Consumer(p0:{accept(value:unknown):void;}|null):boolean;tryAdvance$$java$util$"
      "function$IntConsumer(p0:{$java_util_function_IntConsumer:never}|null):boolean;"
      "trySplit():$sdk_java_util_Spliterator_OfInt|null;",
-     "$sdk_java_util_Spliterator_OfInt", 558, 559, 0},
+     "$sdk_java_util_Spliterator_OfInt", 566, 567, 0},
     {"java.util.Spliterator.OfLong",
      "characteristics():number;estimateSize():number;tryAdvance$$java$util$function$"
      "Consumer(p0:{accept(value:unknown):void;}|null):boolean;tryAdvance$$java$util$"
      "function$LongConsumer(p0:{$java_util_function_LongConsumer:never}|null):boolean;"
      "trySplit():$sdk_java_util_Spliterator_OfLong|null;",
-     "$sdk_java_util_Spliterator_OfLong", 559, 560, 0},
+     "$sdk_java_util_Spliterator_OfLong", 567, 568, 0},
     {"java.util.concurrent.BlockingDeque",
      "addAll(p0:$sdk_java_util_Collection|null):boolean;descendingIterator():$sdk_java_"
      "util_Iterator|null;getFirst():unknown;getLast():unknown;peekFirst():unknown;"
@@ -5538,7 +5537,7 @@ static const struct {
      "unknown):void;remove$$arity0():unknown;remove$$arity1(p0:unknown):boolean;"
      "removeFirstOccurrence(p0:unknown):boolean;removeLastOccurrence(p0:unknown):"
      "boolean;size():number;take():unknown;takeFirst():unknown;takeLast():unknown;",
-     "", 560, 562, 0},
+     "", 568, 570, 0},
     {"java.util.concurrent.BlockingQueue",
      "element():unknown;peek():unknown;poll$$arity0():unknown;remove$$arity0():unknown;"
      "addAll(p0:$sdk_java_util_Collection|null):boolean;clear():void;containsAll(p0:$"
@@ -5554,7 +5553,7 @@ static const struct {
      "java_util_concurrent_TimeUnit():void;name():string;ordinal():number;}|null):"
      "unknown;put(p0:unknown):void;remainingCapacity():number;remove$$arity1(p0:"
      "unknown):boolean;take():unknown;",
-     "", 562, 564, 0},
+     "", 570, 572, 0},
     {"java.util.concurrent.CompletionStage",
      "acceptEither(p0:$sdk_java_util_concurrent_CompletionStage|null,p1:{accept(value:"
      "unknown):void;}|null):$sdk_java_util_concurrent_CompletionStage|null;"
@@ -5627,7 +5626,7 @@ static const struct {
      "CompletionStage|null;whenCompleteAsync$$arity2(p0:{$java_util_function_"
      "BiConsumer:never}|null,p1:$sdk_java_util_concurrent_Executor|null):$sdk_java_"
      "util_concurrent_CompletionStage|null;",
-     "$sdk_java_util_concurrent_CompletionStage", 564, 566, 0},
+     "$sdk_java_util_concurrent_CompletionStage", 572, 574, 0},
     {"java.util.concurrent.ConcurrentMap",
      "clear():void;containsKey(p0:unknown):boolean;containsValue(p0:unknown):boolean;"
      "entrySet():$sdk_java_util_Set|null;equals(p0:unknown):boolean;get(p0:unknown):"
@@ -5637,7 +5636,7 @@ static const struct {
      "putIfAbsent(p0:unknown,p1:unknown):unknown;remove$$arity2(p0:unknown,p1:unknown):"
      "boolean;replace$$arity2(p0:unknown,p1:unknown):unknown;replace$$arity3(p0:"
      "unknown,p1:unknown,p2:unknown):boolean;",
-     "", 566, 569, 0},
+     "", 574, 577, 0},
     {"java.util.concurrent.ConcurrentNavigableMap",
      "ceilingEntry(p0:unknown):$sdk_java_util_Map_Entry|null;ceilingKey(p0:unknown):"
      "unknown;firstEntry():$sdk_java_util_Map_Entry|null;floorEntry(p0:unknown):$sdk_"
@@ -5664,7 +5663,7 @@ static const struct {
      "sdk_java_util_concurrent_ConcurrentNavigableMap|null;tailMap$$arity1(p0:unknown):"
      "$sdk_java_util_concurrent_ConcurrentNavigableMap|null;tailMap$$arity2(p0:unknown,"
      "p1:boolean):$sdk_java_util_concurrent_ConcurrentNavigableMap|null;",
-     "$sdk_java_util_concurrent_ConcurrentNavigableMap", 569, 575, 0},
+     "$sdk_java_util_concurrent_ConcurrentNavigableMap", 577, 583, 0},
     {"java.util.concurrent.ExecutorService",
      "execute(p0:{run():void;}|null):void;close():void;awaitTermination(p0:number,p1:{$"
      "java_util_concurrent_TimeUnit():void;name():string;ordinal():number;}|null):"
@@ -5679,7 +5678,7 @@ static const struct {
      "util_concurrent_Future|null;submit$$arity2(p0:{run():void;}|null,p1:unknown):$"
      "sdk_java_util_concurrent_Future|null;submit$$java$util$concurrent$Callable(p0:{"
      "call():unknown;}|null):$sdk_java_util_concurrent_Future|null;",
-     "", 575, 578, 0},
+     "", 583, 586, 0},
     {"java.util.concurrent.ScheduledExecutorService",
      "awaitTermination(p0:number,p1:{$java_util_concurrent_TimeUnit():void;name():"
      "string;ordinal():number;}|null):boolean;invokeAll$$arity1(p0:$sdk_java_util_"
@@ -5705,7 +5704,7 @@ static const struct {
      "concurrent_ScheduledFuture:never}|null;scheduleWithFixedDelay(p0:{run():void;}|"
      "null,p1:number,p2:number,p3:{$java_util_concurrent_TimeUnit():void;name():string;"
      "ordinal():number;}|null):{$java_util_concurrent_ScheduledFuture:never}|null;",
-     "", 578, 581, 0},
+     "", 586, 589, 0},
     {"java.util.concurrent.TransferQueue",
      "add(p0:unknown):boolean;contains(p0:unknown):boolean;drainTo$$arity1(p0:$sdk_"
      "java_util_Collection|null):number;drainTo$$arity2(p0:$sdk_java_util_Collection|"
@@ -5724,21 +5723,21 @@ static const struct {
      "hasWaitingConsumer():boolean;transfer(p0:unknown):void;tryTransfer$$arity1(p0:"
      "unknown):boolean;tryTransfer$$arity3(p0:unknown,p1:number,p2:{$java_util_"
      "concurrent_TimeUnit():void;name():string;ordinal():number;}|null):boolean;",
-     "", 581, 583, 0},
+     "", 589, 591, 0},
     {"java.util.jar.Pack200.Packer",
      "pack$$java$util$jar$JarFile$$java$io$OutputStream(p0:{$java_util_jar_JarFile:"
      "never}|null,p1:{$java_io_OutputStream:never}|null):void;pack$$java$util$jar$"
      "JarInputStream$$java$io$OutputStream(p0:{$java_util_jar_JarInputStream:never}|"
      "null,p1:{$java_io_OutputStream:never}|null):void;properties():$sdk_java_util_"
      "SortedMap|null;",
-     "", 583, 584, 0},
+     "", 591, 592, 0},
     {"java.util.jar.Pack200.Unpacker",
      "properties():$sdk_java_util_SortedMap|null;unpack$$java$io$File$$java$util$jar$"
      "JarOutputStream(p0:{$java_io_File:never}|null,p1:{$java_util_jar_JarOutputStream:"
      "never}|null):void;unpack$$java$io$InputStream$$java$util$jar$JarOutputStream(p0:{"
      "$java_io_InputStream:never}|null,p1:{$java_util_jar_JarOutputStream:never}|null):"
      "void;",
-     "", 584, 585, 0},
+     "", 592, 593, 0},
     {"java.util.random.RandomGenerator.SplittableGenerator",
      "rngs():$sdk_java_util_stream_Stream|null;nextLong():number;split$$arity0():$sdk_"
      "java_util_random_RandomGenerator_SplittableGenerator|null;split$$arity1(p0:$sdk_"
@@ -5749,13 +5748,13 @@ static const struct {
      "number):$sdk_java_util_stream_Stream|null;splits$$arity2(p0:number,p1:$sdk_java_"
      "util_random_RandomGenerator_SplittableGenerator|null):$sdk_java_util_stream_"
      "Stream|null;",
-     "$sdk_java_util_random_RandomGenerator_SplittableGenerator", 585, 587, 0},
+     "$sdk_java_util_random_RandomGenerator_SplittableGenerator", 593, 595, 0},
     {"java.util.stream.Collector",
      "accumulator():{$java_util_function_BiConsumer:never}|null;characteristics():$sdk_"
      "java_util_Set|null;combiner():{$java_util_function_BinaryOperator:never}|null;"
      "finisher():{$java_util_function_Function:never}|null;supplier():{$java_util_"
      "function_Supplier:never}|null;",
-     "$sdk_java_util_stream_Collector", 587, 588, 0},
+     "$sdk_java_util_stream_Collector", 595, 596, 0},
     {"java.util.stream.DoubleStream",
      "close():void;isParallel():boolean;onClose(p0:{run():void;}|null):$sdk_java_util_"
      "stream_DoubleStream|null;unordered():$sdk_java_util_stream_DoubleStream|null;"
@@ -5789,10 +5788,10 @@ static const struct {
      "null;spliterator():$sdk_java_util_Spliterator_OfDouble|null;sum():number;"
      "summaryStatistics():{$java_util_DoubleSummaryStatistics:never}|null;toArray():"
      "number[];",
-     "$sdk_java_util_stream_DoubleStream", 588, 594, 0},
+     "$sdk_java_util_stream_DoubleStream", 596, 602, 0},
     {"java.util.stream.DoubleStream.DoubleMapMultiConsumer",
      "accept(p0:number,p1:{$java_util_function_DoubleConsumer:never}|null):void;", "",
-     594, 594, 0},
+     602, 602, 0},
     {"java.util.stream.IntStream",
      "close():void;isParallel():boolean;onClose(p0:{run():void;}|null):$sdk_java_util_"
      "stream_IntStream|null;unordered():$sdk_java_util_stream_IntStream|null;allMatch("
@@ -5825,10 +5824,10 @@ static const struct {
      "IntStream|null;sorted():$sdk_java_util_stream_IntStream|null;spliterator():$sdk_"
      "java_util_Spliterator_OfInt|null;sum():number;summaryStatistics():{$java_util_"
      "IntSummaryStatistics:never}|null;toArray():number[];",
-     "$sdk_java_util_stream_IntStream", 594, 600, 0},
+     "$sdk_java_util_stream_IntStream", 602, 608, 0},
     {"java.util.stream.IntStream.IntMapMultiConsumer",
-     "accept(p0:number,p1:{$java_util_function_IntConsumer:never}|null):void;", "", 600,
-     600, 0},
+     "accept(p0:number,p1:{$java_util_function_IntConsumer:never}|null):void;", "", 608,
+     608, 0},
     {"java.util.stream.LongStream",
      "close():void;isParallel():boolean;onClose(p0:{run():void;}|null):$sdk_java_util_"
      "stream_LongStream|null;unordered():$sdk_java_util_stream_LongStream|null;"
@@ -5862,10 +5861,10 @@ static const struct {
      "spliterator():$sdk_java_util_Spliterator_OfLong|null;sum():number;"
      "summaryStatistics():{$java_util_LongSummaryStatistics:never}|null;toArray():"
      "number[];",
-     "$sdk_java_util_stream_LongStream", 600, 606, 0},
+     "$sdk_java_util_stream_LongStream", 608, 614, 0},
     {"java.util.stream.LongStream.LongMapMultiConsumer",
      "accept(p0:number,p1:{$java_util_function_LongConsumer:never}|null):void;", "",
-     606, 606, 0},
+     614, 614, 0},
     {"java.util.stream.Stream",
      "close():void;isParallel():boolean;iterator():$sdk_java_util_Iterator|null;"
      "onClose(p0:{run():void;}|null):$sdk_java_util_stream_BaseStream|null;parallel():$"
@@ -5903,8 +5902,8 @@ static const struct {
      "arity1(p0:{$java_util_Comparator:never}|null):$sdk_java_util_stream_Stream|null;"
      "toArray$$arity0():unknown[];toArray$$arity1(p0:{apply(value:number):unknown;}|"
      "null):unknown[];",
-     "$sdk_java_util_stream_Stream", 606, 614, 0},
-    {"java.lang.Iterable", "iterator():$sdk_java_util_Iterator|null;", "", 614, 615, 0},
+     "$sdk_java_util_stream_Stream", 614, 622, 0},
+    {"java.lang.Iterable", "iterator():$sdk_java_util_Iterator|null;", "", 622, 623, 0},
     {"javax.xml.datatype.DatatypeFactory",
      "abstract "
      "newDuration$$arity7(p0:boolean,p1:{$java_math_BigInteger:never}|null,p2:{$java_"
@@ -5923,7 +5922,7 @@ static const struct {
      "newXMLGregorianCalendar$$java$util$GregorianCalendar(p0:{$java_util_"
      "GregorianCalendar:never}|null):$sdk_javax_xml_datatype_XMLGregorianCalendar|"
      "null;",
-     "", 615, 617, 1},
+     "", 623, 625, 1},
     {"javax.xml.datatype.Duration",
      "abstract "
      "add(p0:$sdk_javax_xml_datatype_Duration|null):$sdk_javax_xml_datatype_Duration|"
@@ -5938,7 +5937,7 @@ static const struct {
      "null;abstract negate():$sdk_javax_xml_datatype_Duration|null;abstract "
      "normalizeWith(p0:{$java_util_Calendar:never}|null):$sdk_javax_xml_datatype_"
      "Duration|null;",
-     "$sdk_javax_xml_datatype_Duration", 617, 618, 1},
+     "$sdk_javax_xml_datatype_Duration", 625, 626, 1},
     {"javax.xml.datatype.XMLGregorianCalendar",
      "abstract add(p0:$sdk_javax_xml_datatype_Duration|null):void;abstract "
      "clear():void;abstract clone():unknown;abstract "
@@ -5965,7 +5964,7 @@ static const struct {
      "toGregorianCalendar$$arity3(p0:{$java_util_TimeZone:never}|null,p1:{$java_util_"
      "Locale:never}|null,p2:$sdk_javax_xml_datatype_XMLGregorianCalendar|null):{$java_"
      "util_GregorianCalendar:never}|null;abstract toXMLFormat():string;",
-     "$sdk_javax_xml_datatype_XMLGregorianCalendar", 618, 620, 1},
+     "$sdk_javax_xml_datatype_XMLGregorianCalendar", 626, 628, 1},
     {"javax.xml.parsers.DocumentBuilder",
      "abstract getDOMImplementation():$sdk_org_w3c_dom_DOMImplementation|null;abstract "
      "isNamespaceAware():boolean;abstract isValidating():boolean;abstract "
@@ -5974,14 +5973,14 @@ static const struct {
      "abstract "
      "setEntityResolver(p0:$sdk_org_xml_sax_EntityResolver|null):void;abstract "
      "setErrorHandler(p0:$sdk_org_xml_sax_ErrorHandler|null):void;",
-     "", 620, 624, 1},
+     "", 628, 632, 1},
     {"javax.xml.parsers.SAXParser",
      "abstract getParser():$sdk_org_xml_sax_Parser|null;abstract "
      "getProperty(p0:string):unknown;abstract "
      "getXMLReader():$sdk_org_xml_sax_XMLReader|null;abstract "
      "isNamespaceAware():boolean;abstract isValidating():boolean;abstract "
      "setProperty(p0:string,p1:unknown):void;",
-     "", 624, 626, 1},
+     "", 632, 634, 1},
     {"javax.xml.transform.Transformer",
      "abstract clearParameters():void;abstract "
      "getErrorListener():$sdk_javax_xml_transform_ErrorListener|null;abstract "
@@ -5996,7 +5995,7 @@ static const struct {
      "setURIResolver(p0:$sdk_javax_xml_transform_URIResolver|null):void;abstract "
      "transform(p0:$sdk_javax_xml_transform_Source|null,p1:$sdk_javax_xml_transform_"
      "Result|null):void;",
-     "$sdk_javax_xml_transform_Transformer", 626, 630, 1},
+     "$sdk_javax_xml_transform_Transformer", 634, 638, 1},
     {"javax.xml.transform.TransformerFactory",
      "abstract "
      "getAssociatedStylesheet(p0:$sdk_javax_xml_transform_Source|null,p1:string,p2:"
@@ -6014,7 +6013,7 @@ static const struct {
      "setErrorListener(p0:$sdk_javax_xml_transform_ErrorListener|null):void;abstract "
      "setFeature(p0:string,p1:boolean):void;abstract "
      "setURIResolver(p0:$sdk_javax_xml_transform_URIResolver|null):void;",
-     "", 630, 635, 1},
+     "", 638, 643, 1},
     {"javax.xml.transform.sax.SAXTransformerFactory",
      "abstract "
      "getAssociatedStylesheet(p0:$sdk_javax_xml_transform_Source|null,p1:string,p2:"
@@ -6044,11 +6043,11 @@ static const struct {
      ":$sdk_org_xml_sax_XMLFilter|null;abstract "
      "newXMLFilter$$javax$xml$transform$Templates(p0:$sdk_javax_xml_transform_"
      "Templates|null):$sdk_org_xml_sax_XMLFilter|null;",
-     "", 635, 643, 1},
+     "", 643, 651, 1},
     {"javax.xml.validation.Schema",
      "abstract newValidator():$sdk_javax_xml_validation_Validator|null;abstract "
      "newValidatorHandler():$sdk_javax_xml_validation_ValidatorHandler|null;",
-     "$sdk_javax_xml_validation_Schema", 643, 645, 1},
+     "$sdk_javax_xml_validation_Schema", 651, 653, 1},
     {"javax.xml.validation.SchemaFactory",
      "abstract getErrorHandler():$sdk_org_xml_sax_ErrorHandler|null;abstract "
      "getResourceResolver():$sdk_org_w3c_dom_ls_LSResourceResolver|null;abstract "
@@ -6058,15 +6057,15 @@ static const struct {
      "xml_validation_Schema|null;abstract "
      "setErrorHandler(p0:$sdk_org_xml_sax_ErrorHandler|null):void;abstract "
      "setResourceResolver(p0:$sdk_org_w3c_dom_ls_LSResourceResolver|null):void;",
-     "$sdk_javax_xml_validation_SchemaFactory", 645, 649, 1},
+     "$sdk_javax_xml_validation_SchemaFactory", 653, 657, 1},
     {"javax.xml.validation.SchemaFactoryLoader",
      "abstract newFactory(p0:string):$sdk_javax_xml_validation_SchemaFactory|null;", "",
-     649, 650, 1},
+     657, 658, 1},
     {"javax.xml.validation.TypeInfoProvider",
      "abstract getAttributeTypeInfo(p0:number):$sdk_org_w3c_dom_TypeInfo|null;abstract "
      "getElementTypeInfo():$sdk_org_w3c_dom_TypeInfo|null;abstract "
      "isIdAttribute(p0:number):boolean;abstract isSpecified(p0:number):boolean;",
-     "$sdk_javax_xml_validation_TypeInfoProvider", 650, 651, 1},
+     "$sdk_javax_xml_validation_TypeInfoProvider", 658, 659, 1},
     {"javax.xml.validation.Validator",
      "abstract getErrorHandler():$sdk_org_xml_sax_ErrorHandler|null;abstract "
      "getResourceResolver():$sdk_org_w3c_dom_ls_LSResourceResolver|null;abstract "
@@ -6076,7 +6075,7 @@ static const struct {
      "abstract "
      "validate(p0:$sdk_javax_xml_transform_Source|null,p1:$sdk_javax_xml_transform_"
      "Result|null):void;",
-     "$sdk_javax_xml_validation_Validator", 651, 655, 1},
+     "$sdk_javax_xml_validation_Validator", 659, 663, 1},
     {"javax.xml.validation.ValidatorHandler",
      "abstract characters(p0:number[],p1:number,p2:number):void;abstract "
      "endDocument():void;abstract "
@@ -6095,7 +6094,7 @@ static const struct {
      "setContentHandler(p0:$sdk_org_xml_sax_ContentHandler|null):void;abstract "
      "setErrorHandler(p0:$sdk_org_xml_sax_ErrorHandler|null):void;abstract "
      "setResourceResolver(p0:$sdk_org_w3c_dom_ls_LSResourceResolver|null):void;",
-     "$sdk_javax_xml_validation_ValidatorHandler", 655, 661, 1},
+     "$sdk_javax_xml_validation_ValidatorHandler", 663, 669, 1},
     {"javax.xml.xpath.XPathFactory",
      "abstract getFeature(p0:string):boolean;abstract "
      "isObjectModelSupported(p0:string):boolean;abstract "
@@ -6105,7 +6104,570 @@ static const struct {
      "void;abstract "
      "setXPathVariableResolver(p0:$sdk_javax_xml_xpath_XPathVariableResolver|null):"
      "void;",
-     "", 661, 664, 1},
+     "", 669, 672, 1},
+    {"android.content.Context",
+     "abstract "
+     "bindService(p0:{$android_content_Intent:never}|null,p1:$sdk_android_content_"
+     "ServiceConnection|null,p2:number):boolean;abstract "
+     "checkCallingOrSelfPermission(p0:string):number;abstract "
+     "checkCallingOrSelfUriPermission(p0:{$android_net_Uri:never}|null,p1:number):"
+     "number;abstract checkCallingPermission(p0:string):number;abstract "
+     "checkCallingUriPermission(p0:{$android_net_Uri:never}|null,p1:number):number;"
+     "abstract checkPermission(p0:string,p1:number,p2:number):number;abstract "
+     "checkSelfPermission(p0:string):number;abstract "
+     "checkUriPermission$$arity4(p0:{$android_net_Uri:never}|null,p1:number,p2:number,"
+     "p3:number):number;abstract "
+     "checkUriPermission$$arity6(p0:{$android_net_Uri:never}|null,p1:string,p2:string,"
+     "p3:number,p4:number,p5:number):number;abstract clearWallpaper():void;abstract "
+     "createConfigurationContext(p0:{$android_content_res_Configuration:never}|null):$"
+     "sdk_android_content_Context|null;abstract "
+     "createContextForSplit(p0:string):$sdk_android_content_Context|null;abstract "
+     "createDeviceProtectedStorageContext():$sdk_android_content_Context|null;abstract "
+     "createDisplayContext(p0:{$android_view_Display:never}|null):$sdk_android_content_"
+     "Context|null;abstract "
+     "createPackageContext(p0:string,p1:number):$sdk_android_content_Context|null;"
+     "abstract databaseList():string[];abstract "
+     "deleteDatabase(p0:string):boolean;abstract "
+     "deleteFile(p0:string):boolean;abstract "
+     "deleteSharedPreferences(p0:string):boolean;abstract "
+     "enforceCallingOrSelfPermission(p0:string,p1:string):void;abstract "
+     "enforceCallingOrSelfUriPermission(p0:{$android_net_Uri:never}|null,p1:number,p2:"
+     "string):void;abstract "
+     "enforceCallingPermission(p0:string,p1:string):void;abstract "
+     "enforceCallingUriPermission(p0:{$android_net_Uri:never}|null,p1:number,p2:string)"
+     ":void;abstract "
+     "enforcePermission(p0:string,p1:number,p2:number,p3:string):void;abstract "
+     "enforceUriPermission$$arity5(p0:{$android_net_Uri:never}|null,p1:number,p2:"
+     "number,p3:number,p4:string):void;abstract "
+     "enforceUriPermission$$arity7(p0:{$android_net_Uri:never}|null,p1:string,p2:"
+     "string,p3:number,p4:number,p5:number,p6:string):void;abstract "
+     "fileList():string[];abstract "
+     "getApplicationContext():$sdk_android_content_Context|null;abstract "
+     "getApplicationInfo():{$android_content_pm_ApplicationInfo:never}|null;abstract "
+     "getAssets():{$android_content_res_AssetManager:never}|null;abstract "
+     "getCacheDir():{$java_io_File:never}|null;abstract "
+     "getClassLoader():{$java_lang_ClassLoader:never}|null;abstract "
+     "getCodeCacheDir():{$java_io_File:never}|null;abstract "
+     "getContentResolver():{$android_content_ContentResolver:never}|null;abstract "
+     "getDataDir():{$java_io_File:never}|null;abstract "
+     "getDatabasePath(p0:string):{$java_io_File:never}|null;abstract "
+     "getDir(p0:string,p1:number):{$java_io_File:never}|null;abstract "
+     "getExternalCacheDir():{$java_io_File:never}|null;abstract "
+     "getExternalCacheDirs():({$java_io_File:never}|null)[];abstract "
+     "getExternalFilesDir(p0:string):{$java_io_File:never}|null;abstract "
+     "getExternalFilesDirs(p0:string):({$java_io_File:never}|null)[];abstract "
+     "getExternalMediaDirs():({$java_io_File:never}|null)[];abstract "
+     "getFileStreamPath(p0:string):{$java_io_File:never}|null;abstract "
+     "getFilesDir():{$java_io_File:never}|null;abstract "
+     "getMainLooper():{$android_os_Looper:never}|null;abstract "
+     "getNoBackupFilesDir():{$java_io_File:never}|null;abstract "
+     "getObbDir():{$java_io_File:never}|null;abstract "
+     "getObbDirs():({$java_io_File:never}|null)[];abstract "
+     "getPackageCodePath():string;abstract "
+     "getPackageManager():$sdk_android_content_pm_PackageManager|null;abstract "
+     "getPackageName():string;abstract getPackageResourcePath():string;abstract "
+     "getResources():{$android_content_res_Resources:never}|null;abstract "
+     "getSharedPreferences(p0:string,p1:number):$sdk_android_content_SharedPreferences|"
+     "null;abstract getSystemService(p0:string):unknown;abstract "
+     "getSystemServiceName(p0:{$java_lang_Class:never}|null):string;abstract "
+     "getTheme():{$android_content_res_Resources_Theme:never}|null;abstract "
+     "getWallpaper():{$android_graphics_drawable_Drawable:never}|null;abstract "
+     "getWallpaperDesiredMinimumHeight():number;abstract "
+     "getWallpaperDesiredMinimumWidth():number;abstract "
+     "grantUriPermission(p0:string,p1:{$android_net_Uri:never}|null,p2:number):void;"
+     "abstract isDeviceProtectedStorage():boolean;abstract "
+     "moveDatabaseFrom(p0:$sdk_android_content_Context|null,p1:string):boolean;"
+     "abstract "
+     "moveSharedPreferencesFrom(p0:$sdk_android_content_Context|null,p1:string):"
+     "boolean;abstract "
+     "openFileInput(p0:string):{$java_io_FileInputStream:never}|null;abstract "
+     "openFileOutput(p0:string,p1:number):{$java_io_FileOutputStream:never}|null;"
+     "abstract "
+     "openOrCreateDatabase$$arity3(p0:string,p1:number,p2:$sdk_android_database_sqlite_"
+     "SQLiteDatabase_CursorFactory|null):{$android_database_sqlite_SQLiteDatabase:"
+     "never}|null;abstract "
+     "openOrCreateDatabase$$arity4(p0:string,p1:number,p2:$sdk_android_database_sqlite_"
+     "SQLiteDatabase_CursorFactory|null,p3:$sdk_android_database_DatabaseErrorHandler|"
+     "null):{$android_database_sqlite_SQLiteDatabase:never}|null;abstract "
+     "peekWallpaper():{$android_graphics_drawable_Drawable:never}|null;abstract "
+     "registerReceiver$$arity2(p0:{$android_content_BroadcastReceiver:never}|null,p1:{$"
+     "android_content_IntentFilter:never}|null):{$android_content_Intent:never}|null;"
+     "abstract "
+     "registerReceiver$$arity3(p0:{$android_content_BroadcastReceiver:never}|null,p1:{$"
+     "android_content_IntentFilter:never}|null,p2:number):{$android_content_Intent:"
+     "never}|null;abstract "
+     "registerReceiver$$arity4(p0:{$android_content_BroadcastReceiver:never}|null,p1:{$"
+     "android_content_IntentFilter:never}|null,p2:string,p3:{$android_os_Handler:never}"
+     "|null):{$android_content_Intent:never}|null;abstract "
+     "registerReceiver$$arity5(p0:{$android_content_BroadcastReceiver:never}|null,p1:{$"
+     "android_content_IntentFilter:never}|null,p2:string,p3:{$android_os_Handler:never}"
+     "|null,p4:number):{$android_content_Intent:never}|null;abstract "
+     "removeStickyBroadcast(p0:{$android_content_Intent:never}|null):void;abstract "
+     "removeStickyBroadcastAsUser(p0:{$android_content_Intent:never}|null,p1:{$android_"
+     "os_UserHandle:never}|null):void;abstract "
+     "revokeUriPermission$$arity2(p0:{$android_net_Uri:never}|null,p1:number):void;"
+     "abstract "
+     "revokeUriPermission$$arity3(p0:string,p1:{$android_net_Uri:never}|null,p2:number)"
+     ":void;abstract "
+     "sendBroadcast$$arity1(p0:{$android_content_Intent:never}|null):void;abstract "
+     "sendBroadcast$$arity2(p0:{$android_content_Intent:never}|null,p1:string):void;"
+     "abstract "
+     "sendBroadcastAsUser$$arity2(p0:{$android_content_Intent:never}|null,p1:{$android_"
+     "os_UserHandle:never}|null):void;abstract "
+     "sendBroadcastAsUser$$arity3(p0:{$android_content_Intent:never}|null,p1:{$android_"
+     "os_UserHandle:never}|null,p2:string):void;abstract "
+     "sendOrderedBroadcast$$arity2(p0:{$android_content_Intent:never}|null,p1:string):"
+     "void;abstract "
+     "sendOrderedBroadcast$$arity7(p0:{$android_content_Intent:never}|null,p1:string,"
+     "p2:{$android_content_BroadcastReceiver:never}|null,p3:{$android_os_Handler:never}"
+     "|null,p4:number,p5:string,p6:{$android_os_Bundle:never}|null):void;abstract "
+     "sendOrderedBroadcastAsUser(p0:{$android_content_Intent:never}|null,p1:{$android_"
+     "os_UserHandle:never}|null,p2:string,p3:{$android_content_BroadcastReceiver:never}"
+     "|null,p4:{$android_os_Handler:never}|null,p5:number,p6:string,p7:{$android_os_"
+     "Bundle:never}|null):void;abstract "
+     "sendStickyBroadcast(p0:{$android_content_Intent:never}|null):void;abstract "
+     "sendStickyBroadcastAsUser(p0:{$android_content_Intent:never}|null,p1:{$android_"
+     "os_UserHandle:never}|null):void;abstract "
+     "sendStickyOrderedBroadcast(p0:{$android_content_Intent:never}|null,p1:{$android_"
+     "content_BroadcastReceiver:never}|null,p2:{$android_os_Handler:never}|null,p3:"
+     "number,p4:string,p5:{$android_os_Bundle:never}|null):void;abstract "
+     "sendStickyOrderedBroadcastAsUser(p0:{$android_content_Intent:never}|null,p1:{$"
+     "android_os_UserHandle:never}|null,p2:{$android_content_BroadcastReceiver:never}|"
+     "null,p3:{$android_os_Handler:never}|null,p4:number,p5:string,p6:{$android_os_"
+     "Bundle:never}|null):void;abstract setTheme(p0:number):void;abstract "
+     "setWallpaper$$android$graphics$Bitmap(p0:{$android_graphics_Bitmap:never}|null):"
+     "void;abstract "
+     "setWallpaper$$java$io$InputStream(p0:{$java_io_InputStream:never}|null):void;"
+     "abstract "
+     "startActivities$$arity1(p0:({$android_content_Intent:never}|null)[]|null):void;"
+     "abstract "
+     "startActivities$$arity2(p0:({$android_content_Intent:never}|null)[]|null,p1:{$"
+     "android_os_Bundle:never}|null):void;abstract "
+     "startActivity$$arity1(p0:{$android_content_Intent:never}|null):void;abstract "
+     "startActivity$$arity2(p0:{$android_content_Intent:never}|null,p1:{$android_os_"
+     "Bundle:never}|null):void;abstract "
+     "startForegroundService(p0:{$android_content_Intent:never}|null):{$android_"
+     "content_ComponentName:never}|null;abstract "
+     "startInstrumentation(p0:{$android_content_ComponentName:never}|null,p1:string,p2:"
+     "{$android_os_Bundle:never}|null):boolean;abstract "
+     "startIntentSender$$arity5(p0:{$android_content_IntentSender:never}|null,p1:{$"
+     "android_content_Intent:never}|null,p2:number,p3:number,p4:number):void;abstract "
+     "startIntentSender$$arity6(p0:{$android_content_IntentSender:never}|null,p1:{$"
+     "android_content_Intent:never}|null,p2:number,p3:number,p4:number,p5:{$android_os_"
+     "Bundle:never}|null):void;abstract "
+     "startService(p0:{$android_content_Intent:never}|null):{$android_content_"
+     "ComponentName:never}|null;abstract "
+     "stopService(p0:{$android_content_Intent:never}|null):boolean;abstract "
+     "unbindService(p0:$sdk_android_content_ServiceConnection|null):void;abstract "
+     "unregisterReceiver(p0:{$android_content_BroadcastReceiver:never}|null):void;",
+     "$sdk_android_content_Context", 672, 678, 1},
+    {"android.content.pm.PackageManager",
+     "abstract addPackageToPreferred(p0:string):void;abstract "
+     "addPermission(p0:{$android_content_pm_PermissionInfo:never}|null):boolean;"
+     "abstract "
+     "addPermissionAsync(p0:{$android_content_pm_PermissionInfo:never}|null):boolean;"
+     "abstract "
+     "addPreferredActivity(p0:{$android_content_IntentFilter:never}|null,p1:number,p2:("
+     "{$android_content_ComponentName:never}|null)[]|null,p3:{$android_content_"
+     "ComponentName:never}|null):void;abstract "
+     "canRequestPackageInstalls():boolean;abstract "
+     "canonicalToCurrentPackageNames(p0:string[]):string[];abstract "
+     "checkPermission(p0:string,p1:string):number;abstract "
+     "checkSignatures$$int$$int(p0:number,p1:number):number;abstract "
+     "checkSignatures$$String$$String(p0:string,p1:string):number;abstract "
+     "clearInstantAppCookie():void;abstract "
+     "clearPackagePreferredActivities(p0:string):void;abstract "
+     "currentToCanonicalPackageNames(p0:string[]):string[];abstract "
+     "extendVerificationTimeout(p0:number,p1:number,p2:number):void;abstract "
+     "getActivityBanner$$android$content$ComponentName(p0:{$android_content_"
+     "ComponentName:never}|null):{$android_graphics_drawable_Drawable:never}|null;"
+     "abstract "
+     "getActivityBanner$$android$content$Intent(p0:{$android_content_Intent:never}|"
+     "null):{$android_graphics_drawable_Drawable:never}|null;abstract "
+     "getActivityIcon$$android$content$ComponentName(p0:{$android_content_"
+     "ComponentName:never}|null):{$android_graphics_drawable_Drawable:never}|null;"
+     "abstract "
+     "getActivityIcon$$android$content$Intent(p0:{$android_content_Intent:never}|null):"
+     "{$android_graphics_drawable_Drawable:never}|null;abstract "
+     "getActivityInfo(p0:{$android_content_ComponentName:never}|null,p1:number):{$"
+     "android_content_pm_ActivityInfo:never}|null;abstract "
+     "getActivityLogo$$android$content$ComponentName(p0:{$android_content_"
+     "ComponentName:never}|null):{$android_graphics_drawable_Drawable:never}|null;"
+     "abstract "
+     "getActivityLogo$$android$content$Intent(p0:{$android_content_Intent:never}|null):"
+     "{$android_graphics_drawable_Drawable:never}|null;abstract "
+     "getAllPermissionGroups(p0:number):$sdk_java_util_List|null;abstract "
+     "getApplicationBanner$$android$content$pm$ApplicationInfo(p0:{$android_content_pm_"
+     "ApplicationInfo:never}|null):{$android_graphics_drawable_Drawable:never}|null;"
+     "abstract "
+     "getApplicationBanner$$String(p0:string):{$android_graphics_drawable_Drawable:"
+     "never}|null;abstract getApplicationEnabledSetting(p0:string):number;abstract "
+     "getApplicationIcon$$android$content$pm$ApplicationInfo(p0:{$android_content_pm_"
+     "ApplicationInfo:never}|null):{$android_graphics_drawable_Drawable:never}|null;"
+     "abstract "
+     "getApplicationIcon$$String(p0:string):{$android_graphics_drawable_Drawable:never}"
+     "|null;abstract "
+     "getApplicationInfo(p0:string,p1:number):{$android_content_pm_ApplicationInfo:"
+     "never}|null;abstract "
+     "getApplicationLabel(p0:{$android_content_pm_ApplicationInfo:never}|null):$"
+     "JavaCharSequence;abstract "
+     "getApplicationLogo$$android$content$pm$ApplicationInfo(p0:{$android_content_pm_"
+     "ApplicationInfo:never}|null):{$android_graphics_drawable_Drawable:never}|null;"
+     "abstract "
+     "getApplicationLogo$$String(p0:string):{$android_graphics_drawable_Drawable:never}"
+     "|null;abstract "
+     "getChangedPackages(p0:number):{$android_content_pm_ChangedPackages:never}|null;"
+     "abstract "
+     "getComponentEnabledSetting(p0:{$android_content_ComponentName:never}|null):"
+     "number;abstract "
+     "getDefaultActivityIcon():{$android_graphics_drawable_Drawable:never}|null;"
+     "abstract "
+     "getDrawable(p0:string,p1:number,p2:{$android_content_pm_ApplicationInfo:never}|"
+     "null):{$android_graphics_drawable_Drawable:never}|null;abstract "
+     "getInstalledApplications(p0:number):$sdk_java_util_List|null;abstract "
+     "getInstalledPackages(p0:number):$sdk_java_util_List|null;abstract "
+     "getInstallerPackageName(p0:string):string;abstract "
+     "getInstantAppCookie():number[];abstract "
+     "getInstantAppCookieMaxBytes():number;abstract "
+     "getInstrumentationInfo(p0:{$android_content_ComponentName:never}|null,p1:number):"
+     "{$android_content_pm_InstrumentationInfo:never}|null;abstract "
+     "getLaunchIntentForPackage(p0:string):{$android_content_Intent:never}|null;"
+     "abstract "
+     "getLeanbackLaunchIntentForPackage(p0:string):{$android_content_Intent:never}|"
+     "null;abstract getNameForUid(p0:number):string;abstract "
+     "getPackageGids$$arity1(p0:string):number[];abstract "
+     "getPackageGids$$arity2(p0:string,p1:number):number[];abstract "
+     "getPackageInfo$$android$content$pm$VersionedPackage$$int(p0:{$android_content_pm_"
+     "VersionedPackage:never}|null,p1:number):{$android_content_pm_PackageInfo:never}|"
+     "null;abstract "
+     "getPackageInfo$$String$$int(p0:string,p1:number):{$android_content_pm_"
+     "PackageInfo:never}|null;abstract "
+     "getPackageInstaller():{$android_content_pm_PackageInstaller:never}|null;abstract "
+     "getPackageUid(p0:string,p1:number):number;abstract "
+     "getPackagesForUid(p0:number):string[];abstract "
+     "getPackagesHoldingPermissions(p0:string[],p1:number):$sdk_java_util_List|null;"
+     "abstract "
+     "getPermissionGroupInfo(p0:string,p1:number):{$android_content_pm_"
+     "PermissionGroupInfo:never}|null;abstract "
+     "getPermissionInfo(p0:string,p1:number):{$android_content_pm_PermissionInfo:never}"
+     "|null;abstract "
+     "getPreferredActivities(p0:$sdk_java_util_List|null,p1:$sdk_java_util_List|null,"
+     "p2:string):number;abstract "
+     "getPreferredPackages(p0:number):$sdk_java_util_List|null;abstract "
+     "getProviderInfo(p0:{$android_content_ComponentName:never}|null,p1:number):{$"
+     "android_content_pm_ProviderInfo:never}|null;abstract "
+     "getReceiverInfo(p0:{$android_content_ComponentName:never}|null,p1:number):{$"
+     "android_content_pm_ActivityInfo:never}|null;abstract "
+     "getResourcesForActivity(p0:{$android_content_ComponentName:never}|null):{$"
+     "android_content_res_Resources:never}|null;abstract "
+     "getResourcesForApplication$$android$content$pm$ApplicationInfo(p0:{$android_"
+     "content_pm_ApplicationInfo:never}|null):{$android_content_res_Resources:never}|"
+     "null;abstract "
+     "getResourcesForApplication$$String(p0:string):{$android_content_res_Resources:"
+     "never}|null;abstract "
+     "getServiceInfo(p0:{$android_content_ComponentName:never}|null,p1:number):{$"
+     "android_content_pm_ServiceInfo:never}|null;abstract "
+     "getSharedLibraries(p0:number):$sdk_java_util_List|null;abstract "
+     "getSystemAvailableFeatures():({$android_content_pm_FeatureInfo:never}|null)[];"
+     "abstract getSystemSharedLibraryNames():string[];abstract "
+     "getText(p0:string,p1:number,p2:{$android_content_pm_ApplicationInfo:never}|null):"
+     "$JavaCharSequence;abstract "
+     "getUserBadgedDrawableForDensity(p0:{$android_graphics_drawable_Drawable:never}|"
+     "null,p1:{$android_os_UserHandle:never}|null,p2:{$android_graphics_Rect:never}|"
+     "null,p3:number):{$android_graphics_drawable_Drawable:never}|null;abstract "
+     "getUserBadgedIcon(p0:{$android_graphics_drawable_Drawable:never}|null,p1:{$"
+     "android_os_UserHandle:never}|null):{$android_graphics_drawable_Drawable:never}|"
+     "null;abstract "
+     "getUserBadgedLabel(p0:$JavaCharSequence,p1:{$android_os_UserHandle:never}|null):$"
+     "JavaCharSequence;abstract "
+     "getXml(p0:string,p1:number,p2:{$android_content_pm_ApplicationInfo:never}|null):$"
+     "sdk_android_content_res_XmlResourceParser|null;abstract "
+     "hasSystemFeature$$arity1(p0:string):boolean;abstract "
+     "hasSystemFeature$$arity2(p0:string,p1:number):boolean;abstract "
+     "isInstantApp$$arity0():boolean;abstract "
+     "isInstantApp$$arity1(p0:string):boolean;abstract "
+     "isPermissionRevokedByPolicy(p0:string,p1:string):boolean;abstract "
+     "isSafeMode():boolean;abstract "
+     "queryBroadcastReceivers(p0:{$android_content_Intent:never}|null,p1:number):$sdk_"
+     "java_util_List|null;abstract "
+     "queryContentProviders(p0:string,p1:number,p2:number):$sdk_java_util_List|null;"
+     "abstract "
+     "queryInstrumentation(p0:string,p1:number):$sdk_java_util_List|null;abstract "
+     "queryIntentActivities(p0:{$android_content_Intent:never}|null,p1:number):$sdk_"
+     "java_util_List|null;abstract "
+     "queryIntentActivityOptions(p0:{$android_content_ComponentName:never}|null,p1:({$"
+     "android_content_Intent:never}|null)[]|null,p2:{$android_content_Intent:never}|"
+     "null,p3:number):$sdk_java_util_List|null;abstract "
+     "queryIntentContentProviders(p0:{$android_content_Intent:never}|null,p1:number):$"
+     "sdk_java_util_List|null;abstract "
+     "queryIntentServices(p0:{$android_content_Intent:never}|null,p1:number):$sdk_java_"
+     "util_List|null;abstract "
+     "queryPermissionsByGroup(p0:string,p1:number):$sdk_java_util_List|null;abstract "
+     "removePackageFromPreferred(p0:string):void;abstract "
+     "removePermission(p0:string):void;abstract "
+     "resolveActivity(p0:{$android_content_Intent:never}|null,p1:number):{$android_"
+     "content_pm_ResolveInfo:never}|null;abstract "
+     "resolveContentProvider(p0:string,p1:number):{$android_content_pm_ProviderInfo:"
+     "never}|null;abstract "
+     "resolveService(p0:{$android_content_Intent:never}|null,p1:number):{$android_"
+     "content_pm_ResolveInfo:never}|null;abstract "
+     "setApplicationCategoryHint(p0:string,p1:number):void;abstract "
+     "setApplicationEnabledSetting(p0:string,p1:number,p2:number):void;abstract "
+     "setComponentEnabledSetting(p0:{$android_content_ComponentName:never}|null,p1:"
+     "number,p2:number):void;abstract "
+     "setInstallerPackageName(p0:string,p1:string):void;abstract "
+     "updateInstantAppCookie(p0:number[]):void;abstract "
+     "verifyPendingInstall(p0:number,p1:number):void;",
+     "$sdk_android_content_pm_PackageManager", 678, 680, 1},
+    {"android.webkit.WebSettings",
+     "abstract enableSmoothTransition():boolean;abstract "
+     "getAllowContentAccess():boolean;abstract getAllowFileAccess():boolean;abstract "
+     "getAllowFileAccessFromFileURLs():boolean;abstract "
+     "getAllowUniversalAccessFromFileURLs():boolean;abstract "
+     "getBlockNetworkImage():boolean;abstract getBlockNetworkLoads():boolean;abstract "
+     "getBuiltInZoomControls():boolean;abstract getCacheMode():number;abstract "
+     "getCursiveFontFamily():string;abstract getDatabaseEnabled():boolean;abstract "
+     "getDatabasePath():string;abstract getDefaultFixedFontSize():number;abstract "
+     "getDefaultFontSize():number;abstract "
+     "getDefaultTextEncodingName():string;abstract "
+     "getDefaultZoom():{$android_webkit_WebSettings_ZoomDensity:never}|null;abstract "
+     "getDisabledActionModeMenuItems():number;abstract "
+     "getDisplayZoomControls():boolean;abstract "
+     "getDomStorageEnabled():boolean;abstract getFantasyFontFamily():string;abstract "
+     "getFixedFontFamily():string;abstract "
+     "getJavaScriptCanOpenWindowsAutomatically():boolean;abstract "
+     "getJavaScriptEnabled():boolean;abstract "
+     "getLayoutAlgorithm():{$android_webkit_WebSettings_LayoutAlgorithm:never}|null;"
+     "abstract getLightTouchEnabled():boolean;abstract "
+     "getLoadWithOverviewMode():boolean;abstract "
+     "getLoadsImagesAutomatically():boolean;abstract "
+     "getMediaPlaybackRequiresUserGesture():boolean;abstract "
+     "getMinimumFontSize():number;abstract getMinimumLogicalFontSize():number;abstract "
+     "getMixedContentMode():number;abstract getOffscreenPreRaster():boolean;abstract "
+     "getPluginState():{$android_webkit_WebSettings_PluginState:never}|null;abstract "
+     "getSafeBrowsingEnabled():boolean;abstract "
+     "getSansSerifFontFamily():string;abstract getSaveFormData():boolean;abstract "
+     "getSavePassword():boolean;abstract getSerifFontFamily():string;abstract "
+     "getStandardFontFamily():string;abstract getTextZoom():number;abstract "
+     "getUseWideViewPort():boolean;abstract getUserAgentString():string;abstract "
+     "setAllowContentAccess(p0:boolean):void;abstract "
+     "setAllowFileAccess(p0:boolean):void;abstract "
+     "setAllowFileAccessFromFileURLs(p0:boolean):void;abstract "
+     "setAllowUniversalAccessFromFileURLs(p0:boolean):void;abstract "
+     "setBlockNetworkImage(p0:boolean):void;abstract "
+     "setBlockNetworkLoads(p0:boolean):void;abstract "
+     "setBuiltInZoomControls(p0:boolean):void;abstract "
+     "setCacheMode(p0:number):void;abstract "
+     "setCursiveFontFamily(p0:string):void;abstract "
+     "setDatabaseEnabled(p0:boolean):void;abstract "
+     "setDatabasePath(p0:string):void;abstract "
+     "setDefaultFixedFontSize(p0:number):void;abstract "
+     "setDefaultFontSize(p0:number):void;abstract "
+     "setDefaultTextEncodingName(p0:string):void;abstract "
+     "setDefaultZoom(p0:{$android_webkit_WebSettings_ZoomDensity:never}|null):void;"
+     "abstract setDisabledActionModeMenuItems(p0:number):void;abstract "
+     "setDisplayZoomControls(p0:boolean):void;abstract "
+     "setDomStorageEnabled(p0:boolean):void;abstract "
+     "setEnableSmoothTransition(p0:boolean):void;abstract "
+     "setFantasyFontFamily(p0:string):void;abstract "
+     "setFixedFontFamily(p0:string):void;abstract "
+     "setGeolocationDatabasePath(p0:string):void;abstract "
+     "setGeolocationEnabled(p0:boolean):void;abstract "
+     "setJavaScriptCanOpenWindowsAutomatically(p0:boolean):void;abstract "
+     "setJavaScriptEnabled(p0:boolean):void;abstract "
+     "setLayoutAlgorithm(p0:{$android_webkit_WebSettings_LayoutAlgorithm:never}|null):"
+     "void;abstract setLightTouchEnabled(p0:boolean):void;abstract "
+     "setLoadWithOverviewMode(p0:boolean):void;abstract "
+     "setLoadsImagesAutomatically(p0:boolean):void;abstract "
+     "setMediaPlaybackRequiresUserGesture(p0:boolean):void;abstract "
+     "setMinimumFontSize(p0:number):void;abstract "
+     "setMinimumLogicalFontSize(p0:number):void;abstract "
+     "setMixedContentMode(p0:number):void;abstract "
+     "setNeedInitialFocus(p0:boolean):void;abstract "
+     "setOffscreenPreRaster(p0:boolean):void;abstract "
+     "setPluginState(p0:{$android_webkit_WebSettings_PluginState:never}|null):void;"
+     "abstract "
+     "setRenderPriority(p0:{$android_webkit_WebSettings_RenderPriority:never}|null):"
+     "void;abstract setSafeBrowsingEnabled(p0:boolean):void;abstract "
+     "setSansSerifFontFamily(p0:string):void;abstract "
+     "setSaveFormData(p0:boolean):void;abstract "
+     "setSavePassword(p0:boolean):void;abstract "
+     "setSerifFontFamily(p0:string):void;abstract "
+     "setStandardFontFamily(p0:string):void;abstract "
+     "setSupportMultipleWindows(p0:boolean):void;abstract "
+     "setSupportZoom(p0:boolean):void;abstract setTextZoom(p0:number):void;abstract "
+     "setUseWideViewPort(p0:boolean):void;abstract "
+     "setUserAgentString(p0:string):void;abstract "
+     "supportMultipleWindows():boolean;abstract supportZoom():boolean;",
+     "", 680, 680, 1},
+    {"android.app.FragmentTransaction",
+     "abstract "
+     "add$$android$app$Fragment$$String(p0:{$android_app_Fragment:never}|null,p1:"
+     "string):$sdk_android_app_FragmentTransaction|null;abstract "
+     "add$$int$$android$app$Fragment(p0:number,p1:{$android_app_Fragment:never}|null):$"
+     "sdk_android_app_FragmentTransaction|null;abstract "
+     "add$$arity3(p0:number,p1:{$android_app_Fragment:never}|null,p2:string):$sdk_"
+     "android_app_FragmentTransaction|null;abstract "
+     "addSharedElement(p0:{$android_view_View:never}|null,p1:string):$sdk_android_app_"
+     "FragmentTransaction|null;abstract "
+     "addToBackStack(p0:string):$sdk_android_app_FragmentTransaction|null;abstract "
+     "attach(p0:{$android_app_Fragment:never}|null):$sdk_android_app_"
+     "FragmentTransaction|null;abstract commit():number;abstract "
+     "commitAllowingStateLoss():number;abstract commitNow():void;abstract "
+     "commitNowAllowingStateLoss():void;abstract "
+     "detach(p0:{$android_app_Fragment:never}|null):$sdk_android_app_"
+     "FragmentTransaction|null;abstract "
+     "disallowAddToBackStack():$sdk_android_app_FragmentTransaction|null;abstract "
+     "hide(p0:{$android_app_Fragment:never}|null):$sdk_android_app_FragmentTransaction|"
+     "null;abstract isAddToBackStackAllowed():boolean;abstract "
+     "isEmpty():boolean;abstract "
+     "remove(p0:{$android_app_Fragment:never}|null):$sdk_android_app_"
+     "FragmentTransaction|null;abstract "
+     "replace$$arity2(p0:number,p1:{$android_app_Fragment:never}|null):$sdk_android_"
+     "app_FragmentTransaction|null;abstract "
+     "replace$$arity3(p0:number,p1:{$android_app_Fragment:never}|null,p2:string):$sdk_"
+     "android_app_FragmentTransaction|null;abstract "
+     "runOnCommit(p0:{run():void;}|null):$sdk_android_app_FragmentTransaction|null;"
+     "abstract "
+     "setBreadCrumbShortTitle$$int(p0:number):$sdk_android_app_FragmentTransaction|"
+     "null;abstract "
+     "setBreadCrumbShortTitle$$CharSequence(p0:$JavaCharSequence):$sdk_android_app_"
+     "FragmentTransaction|null;abstract "
+     "setBreadCrumbTitle$$int(p0:number):$sdk_android_app_FragmentTransaction|null;"
+     "abstract "
+     "setBreadCrumbTitle$$CharSequence(p0:$JavaCharSequence):$sdk_android_app_"
+     "FragmentTransaction|null;abstract "
+     "setCustomAnimations$$arity2(p0:number,p1:number):$sdk_android_app_"
+     "FragmentTransaction|null;abstract "
+     "setCustomAnimations$$arity4(p0:number,p1:number,p2:number,p3:number):$sdk_"
+     "android_app_FragmentTransaction|null;abstract "
+     "setPrimaryNavigationFragment(p0:{$android_app_Fragment:never}|null):$sdk_android_"
+     "app_FragmentTransaction|null;abstract "
+     "setReorderingAllowed(p0:boolean):$sdk_android_app_FragmentTransaction|null;"
+     "abstract "
+     "setTransition(p0:number):$sdk_android_app_FragmentTransaction|null;abstract "
+     "setTransitionStyle(p0:number):$sdk_android_app_FragmentTransaction|null;abstract "
+     "show(p0:{$android_app_Fragment:never}|null):$sdk_android_app_FragmentTransaction|"
+     "null;",
+     "$sdk_android_app_FragmentTransaction", 680, 681, 1},
+    {"android.net.http.BidirectionalStream",
+     "abstract cancel():void;abstract flush():void;abstract "
+     "getHeaders():$sdk_android_net_http_HeaderBlock|null;abstract "
+     "getHttpMethod():string;abstract getPriority():number;abstract "
+     "getTrafficStatsTag():number;abstract getTrafficStatsUid():number;abstract "
+     "hasTrafficStatsTag():boolean;abstract hasTrafficStatsUid():boolean;abstract "
+     "isDelayRequestHeadersUntilFirstFlushEnabled():boolean;abstract "
+     "isDone():boolean;abstract "
+     "read(p0:{$java_nio_ByteBuffer:never}|null):void;abstract start():void;abstract "
+     "write(p0:{$java_nio_ByteBuffer:never}|null,p1:boolean):void;",
+     "$sdk_android_net_http_BidirectionalStream", 681, 682, 1},
+    {"android.webkit.CookieManager",
+     "abstract acceptCookie():boolean;abstract "
+     "acceptThirdPartyCookies(p0:{$android_webkit_WebView:never}|null):boolean;"
+     "abstract flush():void;abstract getCookie(p0:string):string;abstract "
+     "hasCookies():boolean;abstract removeAllCookie():void;abstract "
+     "removeAllCookies(p0:$sdk_android_webkit_ValueCallback|null):void;abstract "
+     "removeExpiredCookie():void;abstract removeSessionCookie():void;abstract "
+     "removeSessionCookies(p0:$sdk_android_webkit_ValueCallback|null):void;abstract "
+     "setAcceptCookie(p0:boolean):void;abstract "
+     "setAcceptThirdPartyCookies(p0:{$android_webkit_WebView:never}|null,p1:boolean):"
+     "void;abstract setCookie$$arity2(p0:string,p1:string):void;abstract "
+     "setCookie$$arity3(p0:string,p1:string,p2:$sdk_android_webkit_ValueCallback|null):"
+     "void;",
+     "", 682, 683, 1},
+    {"android.net.http.UrlResponseInfo",
+     "abstract getHeaders():$sdk_android_net_http_HeaderBlock|null;abstract "
+     "getHttpStatusCode():number;abstract getHttpStatusText():string;abstract "
+     "getNegotiatedProtocol():string;abstract getReceivedByteCount():number;abstract "
+     "getUrl():string;abstract getUrlChain():$sdk_java_util_List|null;abstract "
+     "wasCached():boolean;",
+     "$sdk_android_net_http_UrlResponseInfo", 683, 685, 1},
+    {"android.webkit.ServiceWorkerWebSettings",
+     "abstract getAllowContentAccess():boolean;abstract "
+     "getAllowFileAccess():boolean;abstract getBlockNetworkLoads():boolean;abstract "
+     "getCacheMode():number;abstract setAllowContentAccess(p0:boolean):void;abstract "
+     "setAllowFileAccess(p0:boolean):void;abstract "
+     "setBlockNetworkLoads(p0:boolean):void;abstract setCacheMode(p0:number):void;",
+     "", 685, 685, 1},
+    {"android.webkit.WebViewDatabase",
+     "abstract clearFormData():void;abstract "
+     "clearHttpAuthUsernamePassword():void;abstract "
+     "clearUsernamePassword():void;abstract "
+     "getHttpAuthUsernamePassword(p0:string,p1:string):string[];abstract "
+     "hasFormData():boolean;abstract hasHttpAuthUsernamePassword():boolean;abstract "
+     "hasUsernamePassword():boolean;abstract "
+     "setHttpAuthUsernamePassword(p0:string,p1:string,p2:string,p3:string):void;",
+     "", 685, 685, 1},
+    {"android.webkit.ClientCertRequest",
+     "abstract cancel():void;abstract getHost():string;abstract "
+     "getKeyTypes():string[];abstract getPort():number;abstract "
+     "getPrincipals():($sdk_java_security_Principal|null)[];abstract "
+     "ignore():void;abstract "
+     "proceed(p0:{$java_security_PrivateKey:never}|null,p1:({$java_security_cert_"
+     "X509Certificate:never}|null)[]|null):void;",
+     "", 685, 686, 1},
+    {"android.app.job.JobScheduler",
+     "abstract cancel(p0:number):void;abstract cancelAll():void;abstract "
+     "enqueue(p0:{$android_app_job_JobInfo:never}|null,p1:{$android_app_job_"
+     "JobWorkItem:never}|null):number;abstract "
+     "getAllPendingJobs():$sdk_java_util_List|null;abstract "
+     "getPendingJob(p0:number):{$android_app_job_JobInfo:never}|null;abstract "
+     "schedule(p0:{$android_app_job_JobInfo:never}|null):number;",
+     "", 686, 687, 1},
+    {"android.net.http.UploadDataSink",
+     "abstract onReadError(p0:{$java_lang_Exception:never}|null):void;abstract "
+     "onReadSucceeded(p0:boolean):void;abstract "
+     "onRewindError(p0:{$java_lang_Exception:never}|null):void;abstract "
+     "onRewindSucceeded():void;",
+     "", 687, 687, 1},
+    {"android.text.SegmentFinder",
+     "abstract nextEndBoundary(p0:number):number;abstract "
+     "nextStartBoundary(p0:number):number;abstract "
+     "previousEndBoundary(p0:number):number;abstract "
+     "previousStartBoundary(p0:number):number;",
+     "", 687, 687, 1},
+    {"android.webkit.PermissionRequest",
+     "abstract deny():void;abstract getOrigin():{$android_net_Uri:never}|null;abstract "
+     "getResources():string[];abstract grant(p0:string[]):void;",
+     "", 687, 687, 1},
+    {"android.hardware.BatteryState",
+     "abstract getCapacity():number;abstract getStatus():number;abstract "
+     "isPresent():boolean;",
+     "", 687, 687, 1},
+    {"android.speech.tts.UtteranceProgressListener",
+     "abstract onDone(p0:string):void;abstract onError(p0:string):void;abstract "
+     "onStart(p0:string):void;",
+     "", 687, 687, 1},
+    {"android.text.ClipboardManager",
+     "abstract getText():$JavaCharSequence;abstract hasText():boolean;abstract "
+     "setText(p0:$JavaCharSequence):void;",
+     "", 687, 687, 1},
+    {"android.transition.TransitionPropagation",
+     "abstract "
+     "captureValues(p0:{$android_transition_TransitionValues:never}|null):void;"
+     "abstract getPropagationProperties():string[];abstract "
+     "getStartDelay(p0:{$android_view_ViewGroup:never}|null,p1:{$android_transition_"
+     "Transition:never}|null,p2:{$android_transition_TransitionValues:never}|null,p3:{$"
+     "android_transition_TransitionValues:never}|null):number;",
+     "", 687, 687, 1},
+    {"android.webkit.SafeBrowsingResponse",
+     "abstract backToSafety(p0:boolean):void;abstract "
+     "proceed(p0:boolean):void;abstract showInterstitial(p0:boolean):void;",
+     "", 687, 687, 1},
+    {"android.webkit.TracingController",
+     "abstract isTracing():boolean;abstract "
+     "start(p0:{$android_webkit_TracingConfig:never}|null):void;abstract "
+     "stop(p0:{$java_io_OutputStream:never}|null,p1:$sdk_java_util_concurrent_Executor|"
+     "null):boolean;",
+     "", 687, 688, 1},
+    {"android.app.FragmentContainer",
+     "abstract onFindViewById(p0:number):{$android_view_View:never}|null;abstract "
+     "onHasView():boolean;",
+     "", 688, 688, 1},
+    {"android.net.http.HeaderBlock",
+     "abstract getAsList():$sdk_java_util_List|null;abstract "
+     "getAsMap():$sdk_java_util_Map|null;",
+     "$sdk_android_net_http_HeaderBlock", 688, 690, 1},
     {"java.lang.Runnable", "run():void;", "", 0, 0, 0},
     {"java.util.concurrent.Callable", "call():unknown;", "", 0, 0, 0},
     {"java.util.function.Consumer", "accept(value:unknown):void;", "", 0, 0, 0},
@@ -6113,46 +6675,47 @@ static const struct {
 };
 
 static const unsigned android_callback_edges[] = {
-    6,   800, 800, 30,  270, 800, 58,  56,  264, 761, 798, 63,  69,  69,  69,  69,  69,
-    69,  264, 82,  83,  799, 800, 82,  800, 81,  798, 90,  93,  90,  92,  798, 821, 839,
-    128, 126, 798, 798, 143, 144, 143, 144, 149, 761, 150, 149, 145, 149, 798, 164, 798,
-    798, 798, 798, 799, 798, 539, 539, 539, 540, 265, 267, 264, 264, 799, 267, 291, 761,
-    817, 796, 800, 798, 798, 799, 798, 761, 803, 618, 345, 344, 797, 803, 803, 344, 364,
-    806, 382, 363, 363, 383, 384, 382, 807, 382, 382, 798, 394, 393, 393, 805, 367, 805,
-    417, 431, 430, 433, 432, 264, 444, 446, 447, 447, 448, 451, 810, 449, 799, 806, 382,
-    382, 90,  382, 90,  90,  90,  382, 492, 530, 798, 264, 528, 761, 798, 531, 534, 545,
-    827, 547, 752, 545, 827, 555, 834, 834, 552, 561, 834, 836, 558, 556, 556, 797, 888,
-    565, 595, 567, 817, 615, 564, 888, 817, 615, 798, 572, 578, 578, 578, 589, 591, 594,
-    595, 596, 600, 601, 589, 594, 595, 596, 601, 588, 587, 582, 589, 590, 584, 584, 585,
-    595, 579, 581, 584, 589, 590, 591, 594, 595, 596, 598, 599, 601, 589, 594, 595, 596,
-    601, 579, 589, 594, 595, 596, 600, 601, 589, 594, 595, 596, 601, 595, 589, 594, 595,
-    596, 601, 595, 589, 594, 595, 596, 601, 589, 594, 595, 596, 601, 589, 594, 595, 596,
-    599, 601, 595, 603, 604, 605, 608, 581, 589, 595, 603, 606, 591, 595, 603, 581, 595,
-    604, 817, 615, 609, 615, 611, 612, 613, 614, 610, 611, 613, 614, 618, 610, 611, 613,
-    614, 624, 631, 820, 646, 640, 640, 641, 798, 823, 648, 644, 798, 663, 767, 657, 666,
-    800, 657, 666, 800, 668, 797, 684, 795, 668, 674, 687, 797, 800, 676, 680, 798, 678,
-    676, 677, 678, 679, 798, 684, 686, 690, 800, 800, 798, 695, 800, 827, 709, 797, 800,
-    800, 713, 713, 713, 713, 836, 799, 834, 836, 834, 799, 738, 739, 731, 831, 833, 735,
-    837, 740, 731, 831, 833, 735, 837, 737, 740, 742, 564, 565, 799, 747, 845, 747, 845,
-    846, 845, 747, 747, 846, 798, 748, 758, 767, 760, 763, 764, 772, 773, 798, 780, 881,
-    781, 881, 782, 881, 881, 797, 801, 785, 875, 789, 788, 877, 879, 881, 823, 795, 676,
-    677, 678, 679, 797, 796, 797, 796, 797, 798, 754, 796, 799, 800, 796, 797, 801, 3,
-    761, 803, 340, 805, 382, 807, 382, 807, 382, 807, 367, 806, 382, 731, 831, 833, 735,
-    736, 837, 740, 838, 799, 557, 562, 815, 573, 574, 545, 821, 827, 827, 829, 752, 827,
-    752, 827, 752, 831, 731, 831, 833, 834, 734, 735, 836, 736, 837, 740, 799, 833, 731,
-    831, 832, 833, 732, 835, 740, 741, 838, 742, 799, 731, 831, 833, 834, 734, 735, 836,
-    736, 837, 740, 731, 831, 833, 735, 736, 837, 740, 838, 799, 834, 836, 799, 800, 840,
-    842, 844, 747, 845, 846, 840, 841, 843, 747, 845, 846, 842, 844, 747, 750, 846, 798,
-    841, 843, 747, 845, 846, 840, 844, 746, 748, 798, 799, 747, 748, 846, 747, 796, 797,
-    796, 848, 799, 849, 850, 800, 858, 796, 797, 850, 859, 796, 797, 796, 797, 855, 796,
-    799, 856, 800, 796, 797, 857, 796, 799, 800, 858, 796, 797, 859, 860, 861, 862, 796,
-    797, 796, 797, 865, 761, 796, 799, 800, 796, 848, 799, 850, 800, 867, 796, 798, 767,
-    796, 798, 767, 796, 797, 858, 858, 873, 881, 800, 851, 860, 875, 877, 879, 881, 852,
-    861, 875, 877, 879, 881, 853, 862, 875, 877, 879, 881, 797, 801, 785, 874, 875, 877,
-    879, 881, 797, 884, 885, 884, 884, 885, 584, 589, 613, 614, 616, 618, 563, 564, 565,
-    568, 563, 565, 567, 888, 568, 563, 565, 567, 888, 568, 570, 571, 617, 895, 896, 565,
-    891, 607, 614, 892, 600, 564, 565, 607, 614, 894, 607, 817, 610, 614, 615, 814, 573,
-    574};
+    6,   800, 800, 901, 30,  270, 800, 58,  56,  264, 761, 798, 63,  69,  69,  69,  69,
+    69,  69,  264, 82,  83,  799, 800, 82,  800, 81,  798, 90,  93,  90,  92,  798, 821,
+    839, 128, 126, 798, 798, 143, 144, 143, 144, 149, 761, 150, 149, 145, 149, 798, 164,
+    798, 798, 798, 902, 919, 904, 798, 904, 799, 798, 539, 539, 539, 540, 265, 267, 264,
+    264, 799, 267, 291, 761, 817, 796, 800, 798, 798, 799, 798, 761, 803, 618, 345, 344,
+    797, 803, 803, 344, 364, 806, 382, 898, 363, 898, 363, 383, 384, 382, 807, 382, 382,
+    798, 394, 393, 393, 805, 367, 805, 417, 431, 430, 433, 432, 264, 444, 446, 447, 447,
+    448, 451, 810, 449, 898, 799, 806, 382, 382, 90,  382, 90,  90,  90,  382, 492, 530,
+    798, 264, 528, 761, 798, 531, 534, 545, 827, 547, 752, 545, 827, 555, 834, 834, 552,
+    561, 834, 836, 558, 556, 556, 797, 888, 565, 595, 567, 817, 615, 564, 888, 817, 615,
+    798, 572, 578, 578, 578, 589, 591, 594, 595, 596, 600, 601, 589, 594, 595, 596, 601,
+    588, 587, 582, 589, 590, 584, 584, 585, 595, 579, 581, 584, 589, 590, 591, 594, 595,
+    596, 598, 599, 601, 589, 594, 595, 596, 601, 579, 589, 594, 595, 596, 600, 601, 589,
+    594, 595, 596, 601, 595, 589, 594, 595, 596, 601, 595, 589, 594, 595, 596, 601, 589,
+    594, 595, 596, 601, 589, 594, 595, 596, 599, 601, 595, 603, 604, 605, 608, 581, 589,
+    595, 603, 606, 591, 595, 603, 581, 595, 604, 817, 615, 609, 615, 611, 612, 613, 614,
+    610, 611, 613, 614, 618, 610, 611, 613, 614, 624, 631, 820, 646, 640, 640, 641, 798,
+    823, 648, 644, 798, 663, 767, 657, 666, 800, 657, 666, 800, 668, 797, 684, 795, 668,
+    674, 687, 797, 800, 676, 680, 798, 678, 676, 677, 678, 679, 798, 684, 686, 690, 800,
+    800, 798, 695, 800, 827, 709, 797, 800, 800, 713, 713, 713, 713, 836, 799, 834, 836,
+    834, 799, 738, 739, 731, 831, 833, 735, 837, 740, 731, 831, 833, 735, 837, 737, 740,
+    742, 564, 565, 799, 747, 845, 747, 845, 846, 845, 747, 747, 846, 798, 748, 758, 767,
+    760, 763, 764, 772, 773, 798, 780, 881, 781, 881, 782, 881, 881, 797, 801, 785, 875,
+    789, 788, 877, 879, 881, 823, 795, 676, 677, 678, 679, 797, 796, 797, 796, 797, 798,
+    754, 796, 799, 800, 796, 797, 801, 3,   761, 803, 340, 805, 382, 807, 382, 807, 382,
+    807, 367, 806, 382, 731, 831, 833, 735, 736, 837, 740, 838, 799, 557, 562, 815, 573,
+    574, 545, 821, 827, 827, 829, 752, 827, 752, 827, 752, 831, 731, 831, 833, 834, 734,
+    735, 836, 736, 837, 740, 799, 833, 731, 831, 832, 833, 732, 835, 740, 741, 838, 742,
+    799, 731, 831, 833, 834, 734, 735, 836, 736, 837, 740, 731, 831, 833, 735, 736, 837,
+    740, 838, 799, 834, 836, 799, 800, 840, 842, 844, 747, 845, 846, 840, 841, 843, 747,
+    845, 846, 842, 844, 747, 750, 846, 798, 841, 843, 747, 845, 846, 840, 844, 746, 748,
+    798, 799, 747, 748, 846, 747, 796, 797, 796, 848, 799, 849, 850, 800, 858, 796, 797,
+    850, 859, 796, 797, 796, 797, 855, 796, 799, 856, 800, 796, 797, 857, 796, 799, 800,
+    858, 796, 797, 859, 860, 861, 862, 796, 797, 796, 797, 865, 761, 796, 799, 800, 796,
+    848, 799, 850, 800, 867, 796, 798, 767, 796, 798, 767, 796, 797, 858, 858, 873, 881,
+    800, 851, 860, 875, 877, 879, 881, 852, 861, 875, 877, 879, 881, 853, 862, 875, 877,
+    879, 881, 797, 801, 785, 874, 875, 877, 879, 881, 797, 884, 885, 884, 884, 885, 584,
+    589, 613, 614, 616, 618, 563, 564, 565, 568, 563, 565, 567, 888, 568, 563, 565, 567,
+    888, 568, 570, 571, 617, 895, 896, 565, 891, 607, 614, 892, 600, 564, 565, 607, 614,
+    894, 607, 817, 610, 614, 615, 814, 573, 574, 898, 80,  81,  899, 91,  93,  87,  798,
+    901, 919, 459, 919, 798, 827, 798, 761, 798, 799};
 
 static const struct {
   unsigned owner;
@@ -7464,6 +8027,71 @@ static const struct {
     {890, "newXMLFilter", "XMLFilter", 1, "javax.xml.transform.Templates"},
     {892, "newSchema", "Schema", 0, ""},
     {892, "newSchema", "Schema", 1, ""},
+    {898, "checkUriPermission", "int", 4, ""},
+    {898, "checkUriPermission", "int", 6, ""},
+    {898, "enforceUriPermission", "void", 5, ""},
+    {898, "enforceUriPermission", "void", 7, ""},
+    {898, "openOrCreateDatabase", "SQLiteDatabase", 3, ""},
+    {898, "openOrCreateDatabase", "SQLiteDatabase", 4, ""},
+    {898, "registerReceiver", "Intent", 2, ""},
+    {898, "registerReceiver", "Intent", 3, ""},
+    {898, "registerReceiver", "Intent", 4, ""},
+    {898, "registerReceiver", "Intent", 5, ""},
+    {898, "revokeUriPermission", "void", 2, ""},
+    {898, "revokeUriPermission", "void", 3, ""},
+    {898, "sendBroadcast", "void", 1, ""},
+    {898, "sendBroadcast", "void", 2, ""},
+    {898, "sendBroadcastAsUser", "void", 2, ""},
+    {898, "sendBroadcastAsUser", "void", 3, ""},
+    {898, "sendOrderedBroadcast", "void", 2, ""},
+    {898, "sendOrderedBroadcast", "void", 7, ""},
+    {898, "setWallpaper", "void", 1, "android.graphics.Bitmap"},
+    {898, "setWallpaper", "void", 1, "java.io.InputStream"},
+    {898, "startActivities", "void", 1, ""},
+    {898, "startActivities", "void", 2, ""},
+    {898, "startActivity", "void", 1, ""},
+    {898, "startActivity", "void", 2, ""},
+    {898, "startIntentSender", "void", 5, ""},
+    {898, "startIntentSender", "void", 6, ""},
+    {899, "checkSignatures", "int", 2, "int,int"},
+    {899, "checkSignatures", "int", 2, "String,String"},
+    {899, "getActivityBanner", "Drawable", 1, "android.content.ComponentName"},
+    {899, "getActivityBanner", "Drawable", 1, "android.content.Intent"},
+    {899, "getActivityIcon", "Drawable", 1, "android.content.ComponentName"},
+    {899, "getActivityIcon", "Drawable", 1, "android.content.Intent"},
+    {899, "getActivityLogo", "Drawable", 1, "android.content.ComponentName"},
+    {899, "getActivityLogo", "Drawable", 1, "android.content.Intent"},
+    {899, "getApplicationBanner", "Drawable", 1, "android.content.pm.ApplicationInfo"},
+    {899, "getApplicationBanner", "Drawable", 1, "String"},
+    {899, "getApplicationIcon", "Drawable", 1, "android.content.pm.ApplicationInfo"},
+    {899, "getApplicationIcon", "Drawable", 1, "String"},
+    {899, "getApplicationLogo", "Drawable", 1, "android.content.pm.ApplicationInfo"},
+    {899, "getApplicationLogo", "Drawable", 1, "String"},
+    {899, "getPackageGids", "int[]", 1, ""},
+    {899, "getPackageGids", "int[]", 2, ""},
+    {899, "getPackageInfo", "PackageInfo", 2,
+     "android.content.pm.VersionedPackage,int"},
+    {899, "getPackageInfo", "PackageInfo", 2, "String,int"},
+    {899, "getResourcesForApplication", "Resources", 1,
+     "android.content.pm.ApplicationInfo"},
+    {899, "getResourcesForApplication", "Resources", 1, "String"},
+    {899, "hasSystemFeature", "boolean", 1, ""},
+    {899, "hasSystemFeature", "boolean", 2, ""},
+    {899, "isInstantApp", "boolean", 0, ""},
+    {899, "isInstantApp", "boolean", 1, ""},
+    {901, "add", "FragmentTransaction", 2, "android.app.Fragment,String"},
+    {901, "add", "FragmentTransaction", 2, "int,android.app.Fragment"},
+    {901, "add", "FragmentTransaction", 3, ""},
+    {901, "replace", "FragmentTransaction", 2, ""},
+    {901, "replace", "FragmentTransaction", 3, ""},
+    {901, "setBreadCrumbShortTitle", "FragmentTransaction", 1, "int"},
+    {901, "setBreadCrumbShortTitle", "FragmentTransaction", 1, "CharSequence"},
+    {901, "setBreadCrumbTitle", "FragmentTransaction", 1, "int"},
+    {901, "setBreadCrumbTitle", "FragmentTransaction", 1, "CharSequence"},
+    {901, "setCustomAnimations", "FragmentTransaction", 2, ""},
+    {901, "setCustomAnimations", "FragmentTransaction", 4, ""},
+    {903, "setCookie", "void", 2, ""},
+    {903, "setCookie", "void", 3, ""},
 };
 
 static const struct {
@@ -7487,8 +8115,7 @@ static const struct {
      "{$android_animation_ValueAnimator:never}|null"},
     {"android.app.ActionBar.Tab", "{$android_app_ActionBar_Tab:never}|null"},
     {"android.app.Activity", "{$android_app_Activity:never}|null"},
-    {"android.app.FragmentTransaction",
-     "{$android_app_FragmentTransaction:never}|null"},
+    {"android.app.Fragment", "{$android_app_Fragment:never}|null"},
     {"android.app.Notification.Action.Builder",
      "{$android_app_Notification_Action_Builder:never}|null"},
     {"android.app.Notification.Builder",
@@ -7507,24 +8134,51 @@ static const struct {
      "{$android_app_backup_BackupDataInputStream:never}|null"},
     {"android.app.backup.BackupDataOutput",
      "{$android_app_backup_BackupDataOutput:never}|null"},
+    {"android.app.job.JobInfo", "{$android_app_job_JobInfo:never}|null"},
+    {"android.app.job.JobWorkItem", "{$android_app_job_JobWorkItem:never}|null"},
     {"android.app.permissionui.LocationButtonRequest",
      "{$android_app_permissionui_LocationButtonRequest:never}|null"},
     {"android.bluetooth.BluetoothDevice",
      "{$android_bluetooth_BluetoothDevice:never}|null"},
+    {"android.content.BroadcastReceiver",
+     "{$android_content_BroadcastReceiver:never}|null"},
     {"android.content.ComponentName", "{$android_content_ComponentName:never}|null"},
     {"android.content.ContentResolver",
      "{$android_content_ContentResolver:never}|null"},
-    {"android.content.Context", "{$android_content_Context:never}|null"},
     {"android.content.Entity", "{$android_content_Entity:never}|null"},
     {"android.content.Intent", "{$android_content_Intent:never}|null"},
+    {"android.content.IntentFilter", "{$android_content_IntentFilter:never}|null"},
     {"android.content.IntentSender", "{$android_content_IntentSender:never}|null"},
     {"android.content.Loader", "{$android_content_Loader:never}|null"},
+    {"android.content.pm.ActivityInfo",
+     "{$android_content_pm_ActivityInfo:never}|null"},
     {"android.content.pm.ApplicationInfo",
      "{$android_content_pm_ApplicationInfo:never}|null"},
+    {"android.content.pm.ChangedPackages",
+     "{$android_content_pm_ChangedPackages:never}|null"},
+    {"android.content.pm.FeatureInfo", "{$android_content_pm_FeatureInfo:never}|null"},
+    {"android.content.pm.InstrumentationInfo",
+     "{$android_content_pm_InstrumentationInfo:never}|null"},
+    {"android.content.pm.PackageInfo", "{$android_content_pm_PackageInfo:never}|null"},
+    {"android.content.pm.PackageInstaller",
+     "{$android_content_pm_PackageInstaller:never}|null"},
+    {"android.content.pm.PermissionGroupInfo",
+     "{$android_content_pm_PermissionGroupInfo:never}|null"},
+    {"android.content.pm.PermissionInfo",
+     "{$android_content_pm_PermissionInfo:never}|null"},
+    {"android.content.pm.ProviderInfo",
+     "{$android_content_pm_ProviderInfo:never}|null"},
+    {"android.content.pm.ResolveInfo", "{$android_content_pm_ResolveInfo:never}|null"},
+    {"android.content.pm.ServiceInfo", "{$android_content_pm_ServiceInfo:never}|null"},
+    {"android.content.pm.VersionedPackage",
+     "{$android_content_pm_VersionedPackage:never}|null"},
+    {"android.content.res.AssetManager",
+     "{$android_content_res_AssetManager:never}|null"},
     {"android.content.res.Configuration",
      "{$android_content_res_Configuration:never}|null"},
     {"android.content.res.Resources.Theme",
      "{$android_content_res_Resources_Theme:never}|null"},
+    {"android.content.res.Resources", "{$android_content_res_Resources:never}|null"},
     {"android.database.CharArrayBuffer",
      "{$android_database_CharArrayBuffer:never}|null"},
     {"android.database.ContentObserver",
@@ -7650,15 +8304,10 @@ static const struct {
     {"android.net.MacAddress", "{$android_net_MacAddress:never}|null"},
     {"android.net.NetworkInfo", "{$android_net_NetworkInfo:never}|null"},
     {"android.net.Uri", "{$android_net_Uri:never}|null"},
-    {"android.net.http.BidirectionalStream",
-     "{$android_net_http_BidirectionalStream:never}|null"},
-    {"android.net.http.HeaderBlock", "{$android_net_http_HeaderBlock:never}|null"},
     {"android.net.http.HttpException", "{$android_net_http_HttpException:never}|null"},
     {"android.net.http.Proxy.HttpConnectCallback.Request",
      "{$android_net_http_Proxy_HttpConnectCallback_Request:never}|null"},
     {"android.net.http.UrlRequest", "{$android_net_http_UrlRequest:never}|null"},
-    {"android.net.http.UrlResponseInfo",
-     "{$android_net_http_UrlResponseInfo:never}|null"},
     {"android.net.ipsec.ike.ChildSessionConfiguration",
      "{$android_net_ipsec_ike_ChildSessionConfiguration:never}|null"},
     {"android.net.ipsec.ike.IkeSessionConfiguration",
@@ -7684,12 +8333,14 @@ static const struct {
     {"android.os.Bundle", "{$android_os_Bundle:never}|null"},
     {"android.os.CancellationSignal", "{$android_os_CancellationSignal:never}|null"},
     {"android.os.Handler", "{$android_os_Handler:never}|null"},
+    {"android.os.Looper", "{$android_os_Looper:never}|null"},
     {"android.os.Message", "{$android_os_Message:never}|null"},
     {"android.os.Parcel", "{$android_os_Parcel:never}|null"},
     {"android.os.ParcelFileDescriptor",
      "{$android_os_ParcelFileDescriptor:never}|null"},
     {"android.os.RemoteCallbackList", "{$android_os_RemoteCallbackList:never}|null"},
     {"android.os.ResultReceiver", "{$android_os_ResultReceiver:never}|null"},
+    {"android.os.UserHandle", "{$android_os_UserHandle:never}|null"},
     {"android.os.strictmode.Violation",
      "{$android_os_strictmode_Violation:never}|null"},
     {"android.preference.Preference", "{$android_preference_Preference:never}|null"},
@@ -7729,6 +8380,8 @@ static const struct {
     {"android.text.Layout", "{$android_text_Layout:never}|null"},
     {"android.text.TextPaint", "{$android_text_TextPaint:never}|null"},
     {"android.transition.Transition", "{$android_transition_Transition:never}|null"},
+    {"android.transition.TransitionValues",
+     "{$android_transition_TransitionValues:never}|null"},
     {"android.view.ActionMode", "{$android_view_ActionMode:never}|null"},
     {"android.view.ActionProvider", "{$android_view_ActionProvider:never}|null"},
     {"android.view.Choreographer.FrameData",
@@ -7799,6 +8452,15 @@ static const struct {
      "{$android_view_textservice_SentenceSuggestionsInfo:never}|null"},
     {"android.view.textservice.SuggestionsInfo",
      "{$android_view_textservice_SuggestionsInfo:never}|null"},
+    {"android.webkit.TracingConfig", "{$android_webkit_TracingConfig:never}|null"},
+    {"android.webkit.WebSettings.LayoutAlgorithm",
+     "{$android_webkit_WebSettings_LayoutAlgorithm:never}|null"},
+    {"android.webkit.WebSettings.PluginState",
+     "{$android_webkit_WebSettings_PluginState:never}|null"},
+    {"android.webkit.WebSettings.RenderPriority",
+     "{$android_webkit_WebSettings_RenderPriority:never}|null"},
+    {"android.webkit.WebSettings.ZoomDensity",
+     "{$android_webkit_WebSettings_ZoomDensity:never}|null"},
     {"android.webkit.WebView", "{$android_webkit_WebView:never}|null"},
     {"android.widget.AbsListView", "{$android_widget_AbsListView:never}|null"},
     {"android.widget.AdapterView", "{$android_widget_AdapterView:never}|null"},
@@ -7825,6 +8487,8 @@ static const struct {
      "{$android_window_SplashScreenView:never}|null"},
     {"java.io.File", "{$java_io_File:never}|null"},
     {"java.io.FileDescriptor", "{$java_io_FileDescriptor:never}|null"},
+    {"java.io.FileInputStream", "{$java_io_FileInputStream:never}|null"},
+    {"java.io.FileOutputStream", "{$java_io_FileOutputStream:never}|null"},
     {"java.io.IOException", "{$java_io_IOException:never}|null"},
     {"java.io.InputStream", "{$java_io_InputStream:never}|null"},
     {"java.io.OutputStream", "{$java_io_OutputStream:never}|null"},
@@ -7834,6 +8498,7 @@ static const struct {
     {"java.lang.Boolean", "{$java_lang_Boolean:never}|null"},
     {"java.lang.Class", "{$java_lang_Class:never}|null"},
     {"java.lang.ClassLoader", "{$java_lang_ClassLoader:never}|null"},
+    {"java.lang.Exception", "{$java_lang_Exception:never}|null"},
     {"java.lang.Number", "{$java_lang_Number:never}|null"},
     {"java.lang.StackTraceElement", "{$java_lang_StackTraceElement:never}|null"},
     {"java.lang.Thread", "{$java_lang_Thread:never}|null"},
