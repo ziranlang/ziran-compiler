@@ -1805,7 +1805,8 @@ static void mapped_member(Frontend *f, Type *object, Node *prop, Type *key, Type
     object->symbol_index = frontend_union(f, object->symbol_index, value);
     object->readonly_symbol_index |= !!(prop->flags & F_READONLY);
   } else {
-    source_diagnostic(prop->source, prop->start, "TS2322: invalid mapped property key");
+    source_diagnostic(prop->source, prop->d ? prop->d->start : prop->a->start,
+                      "TS2322: invalid mapped property key");
   }
 }
 
@@ -4134,7 +4135,17 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                             prop->text);
           continue;
         }
+        size_t before_keys = f->arena.diagnostic_count;
         Type *keys = frontend_type(f, scope, prop->a);
+        if (prop->a->kind == N_TYPE_INDEX && keys->kind == TYPE_ANY &&
+            f->arena.diagnostic_count != before_keys && !prop->d) {
+          /* The recovery type of an invalid indexed access is not an open
+           * string domain. Keep later reads subject to key validation. */
+          source_diagnostic(prop->source, prop->a->start,
+                            "TS2322: Mapped property keys must be assignable to "
+                            "string, number or symbol.");
+          continue;
+        }
         /* A filtered keyof is still a valid index of the original object. */
         if (prop->a->kind == N_TYPE_INTERSECTION &&
             (keys->kind == ZX_STRING || keys->kind == ZX_NUMBER ||
