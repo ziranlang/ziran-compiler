@@ -79,7 +79,10 @@ struct Check {
   LoopWrite *loop_writes;
   LoopVariable *loop_breaks, *loop_repeats; /* Of the loop that such a jump leaves. */
   FunctionMember *function_members;
-  Node *array_target; /* Receiver of a write or length access. */
+  Node *write_target;            /* Simple assignment target. */
+  Scope *skip_constructor_reads; /* Unevaluated query or separately checked field
+                                    initializer. */
+  Node *array_target;            /* Receiver of a write or length access. */
   Node *tuple_parameters;
   Type *tuple_context;
   Type *result, *expected_result, *yield_context, *context_only;

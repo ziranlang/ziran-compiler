@@ -295,6 +295,7 @@ static Node *function_body(Parser *p, Node *function, int generator, int express
   int outer_yield_scope = p->yield_scope;
   p->yield_scope = YIELD_BODY;
   int outer_namespace = p->namespace_body;
+  int outer_receiver = p->namespace_receiver;
   int outer_enum = p->enum_initializer;
   if (!(function->flags & F_ARROW)) {
     p->enum_initializer = 0;
@@ -310,6 +311,10 @@ static Node *function_body(Parser *p, Node *function, int generator, int express
   }
   p->async_body = !!(function->flags & F_ASYNC);
   p->generator = generator ? function : NULL;
+  /* Arrows inherit the namespace receiver, but their statements still
+   * follow function-body grammar. */
+  p->namespace_receiver =
+      (function->flags & F_ARROW) && (outer_namespace || outer_receiver);
   p->namespace_body = p->computed_name = 0;
   /* Function bodies reset the static block context, loop stack and
    * statement nesting of the surrounding code. */
@@ -347,6 +352,7 @@ static Node *function_body(Parser *p, Node *function, int generator, int express
   p->yield_scope = outer_yield_scope;
   p->async_body = outer_async;
   p->namespace_body = outer_namespace;
+  p->namespace_receiver = outer_receiver;
   p->enum_initializer = outer_enum;
   p->computed_name = outer_computed;
   p->static_block = outer_static;
@@ -2438,7 +2444,7 @@ static Node *primary(Parser *p) {
   if (token_is(l, "this") && p->enum_initializer) {
     source_diagnostic(l->source, n->start,
                       "TS2332: 'this' cannot be referenced in current location.");
-  } else if (token_is(l, "this") && p->namespace_body) {
+  } else if (token_is(l, "this") && (p->namespace_body || p->namespace_receiver)) {
     source_diagnostic(l->source, n->start,
                       "TS2331: 'this' cannot be referenced in a namespace body.");
     n->flags |= F_NAMESPACE;

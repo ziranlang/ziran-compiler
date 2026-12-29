@@ -3744,7 +3744,23 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   case N_TYPE_QUERY: {
     int array_constructor = 0, promise_base = 0;
     if (n->a) {
-      t = check_property(f, frontend_type(f, scope, n->a), n->text);
+      Type *object = frontend_type(f, scope, n->a);
+      if (f->inferring_returns && object->kind == TYPE_UNION) {
+        /* A returned local may have a typeof this.path annotation inside a
+         * guard. Infer the member type now and check nullability when the
+         * body checker reaches the declaration with its flow facts. */
+        Node *root = n->a;
+        while (root->a) {
+          root = root->a;
+        }
+        if (root->kind == N_TYPE_QUERY && !strcmp(root->text, "this")) {
+          Type *present = check_without(f, check_without(f, object, ZX_NULL), ZX_VOID);
+          if (present) {
+            object = present;
+          }
+        }
+      }
+      t = check_property(f, object, n->text);
       /* Parameter properties may follow a typeof this.member query in source
        * order. Their parameter types are known before the shape is complete. */
       if (!t && !n->a->a && !strcmp(n->a->text, "this") && scope->field_outer) {
@@ -7499,6 +7515,12 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           f->checking ? source_diagnostic : source_error;
       int receiver = missing_receiver(scope, n->text);
       Symbol *type_name = frontend_find(scope, n->text, 1);
+      /* The implicit UI Element type does not supply a DOM constructor
+       * when the selected libraries exclude the DOM. Respect local types. */
+      if (f->exclude_dom && type_name && type_name->scope == f->builtins &&
+          !strcmp(n->text, "Element")) {
+        type_name = NULL;
+      }
       if (n->flags & F_SHORTHAND) {
         report(n->source, n->start,
                "TS18004: No value exists in scope for the shorthand property '%s'. "
@@ -7528,8 +7550,8 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       } else if (!strcmp(n->text, "this")) {
         /* Top-level module code and its arrows share an undefined receiver.
          * Ordinary functions introduce a new receiver even without a type. */
-        for (Scope *outer = scope; outer && !(n->flags & F_NAMESPACE);
-             outer = outer->parent) {
+        Scope *outer = scope;
+        for (; outer && !(n->flags & F_NAMESPACE); outer = outer->parent) {
           if (outer->owner && outer->owner->kind == N_FUNCTION &&
               !(outer->owner->flags & F_ARROW)) {
             break;
@@ -7541,6 +7563,15 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
               return n->type = frontend_primitive(f, TYPE_ANY);
             }
             return n->type = frontend_undefined(f);
+          }
+        }
+        if (!outer && !frontend_javascript_source(n->source)) {
+          /* Signature inference can visit an arrow default before the body
+           * checker reports the capture at the original this expression. */
+          Node global = *n;
+          global.symbol = frontend_find(f->builtins, "globalThis", 0);
+          if (global.symbol) {
+            return n->type = frontend_infer(f, scope, &global);
           }
         }
         /* Return inference precedes contextual typing of a function. Leave

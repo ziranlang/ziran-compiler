@@ -2247,6 +2247,8 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   const char *previous_member = NULL;
   int member_group = 0, previous_static = 0;
   int outer_derived = p->derived, outer_namespace = p->namespace_body;
+  int outer_receiver = p->namespace_receiver;
+  p->namespace_receiver = 0;
   PrivateSlot *outer_slots = p->private_slots;
   p->private_slots = NULL;
   int outer_this = p->this_type_context, outer_enum = p->enum_initializer;
@@ -2305,8 +2307,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     /* Member decorators are evaluated in the surrounding class context. */
     p->derived = outer_derived;
     p->namespace_body = outer_namespace;
+    p->namespace_receiver = outer_receiver;
     ClassDecorator *element_decorators = class_decorators(p, &keys, &last_key);
-    p->namespace_body = 0;
+    p->namespace_body = p->namespace_receiver = 0;
     p->derived = base != NULL;
     ClassModifiers modifiers = class_modifiers(p);
     int is_static = modifiers.is_static;
@@ -3480,6 +3483,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
   p->enum_initializer = outer_enum;
   p->derived = outer_derived;
   p->namespace_body = outer_namespace;
+  p->namespace_receiver = outer_receiver;
   if (p->ambient) {
     if (!name) {
       source_syntax_error(l->source, factory->start, "TS1003: Identifier expected.");

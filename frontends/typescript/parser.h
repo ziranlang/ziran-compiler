@@ -21,8 +21,8 @@ typedef struct {
   struct CoverInitializer *cover_initializers;
   unsigned depth, for_head_depth, unit;
   size_t missing_expression;
-  int ambient, class_depth, derived, computed_name, namespace_body, enum_initializer,
-      async_body, class_field;
+  int ambient, class_depth, derived, computed_name, namespace_body, namespace_receiver,
+      enum_initializer, async_body, class_field;
 
   enum { PARAM_NORMAL, PARAM_ASYNC, PARAM_ASYNC_ARROW } async_parameters;
 

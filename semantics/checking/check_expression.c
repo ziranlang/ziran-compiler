@@ -6242,6 +6242,28 @@ static Symbol *function_member(Check *c, Type *object, const char *name) {
   return field;
 }
 
+static void check_constructor_read(Check *c, Node *access, Type *type) {
+  Node *fn = c->execution ? c->execution->owner : NULL;
+  if (!fn || fn->kind != N_FUNCTION || !(fn->flags & F_CLASS) || !fn->annotation ||
+      !access->name_start || access->a->kind != N_NAME ||
+      strcmp(access->a->text, "this") || c->unreachable || access == c->write_target ||
+      c->execution == c->skip_constructor_reads || check_assigned(c, access) ||
+      permits_unassigned(type, frontend_undefined(c->frontend))) {
+    return;
+  }
+  for (Node *field = fn->annotation->items; field; field = field->next) {
+    if (field->text && !strcmp(field->text, access->text) && field->annotation &&
+        !field->b && !field->c &&
+        !(field->flags & (F_DEFINITE | F_OPTIONAL | F_AMBIENT | F_ABSTRACT |
+                          F_PARAMETER_PROPERTY | F_TYPE_ONLY | F_METHOD_NAME))) {
+      source_diagnostic(access->source, access->name_start,
+                        "TS2565: Property '%s' is used before being assigned.",
+                        access->text);
+      return;
+    }
+  }
+}
+
 static void check_function_member_read(Check *c, Node *access, Type *object) {
   Symbol *field = function_member(c, object, access->text);
   if (!field || field->declaration->kind != N_GET || access->a->kind != N_NAME ||
@@ -6334,6 +6356,33 @@ static Type *spread_result(Check *c, Node *array, Node *tuple, Type *expected) {
     }
   }
   return diagnosed ? expected : source;
+}
+
+/* A function installed on a prototype receives the instance for both
+ * direct writes and short-circuiting assignments. */
+static Type *assignment_context(Check *c, Node *n, Type *target) {
+  if (!target || n->b->kind != N_FUNCTION || !(n->b->flags & F_ORDINARY_FUNCTION) ||
+      (n->a->kind != N_GET && n->a->kind != N_INDEX)) {
+    return target;
+  }
+  Node *base = n->a->a;
+  if (target->kind == TYPE_ANY && base->type && base->type->kind == TYPE_ANY) {
+    Type *context = primitive(c, ZX_FUNCTION);
+    *context = *frontend_infer(c->frontend, c->scope, n->b);
+    context->receiver = base->type;
+    context->implicit_receiver = 0;
+    return context;
+  }
+  if (target->kind == ZX_FUNCTION && (!target->receiver || target->implicit_receiver) &&
+      base->kind == N_GET && !strcmp(base->text, "prototype") && base->type &&
+      base->type->syntax && (base->type->syntax->flags & F_CLASS)) {
+    Type *context = primitive(c, ZX_FUNCTION);
+    *context = *target;
+    context->receiver = base->type;
+    context->implicit_receiver = 0;
+    return context;
+  }
+  return target;
 }
 
 static Type *check_part(Check *c, Node *n, Type *expected) {
@@ -6954,6 +7003,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     }
     check_function_member_read(c, n, object);
     t = property(c, n, object, n->text);
+    check_constructor_read(c, n, t);
     if (!c->const_context) {
       t = frontend_member_value(c->frontend, object, t);
     }
@@ -7449,8 +7499,11 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                         n->a->a->kind == N_BINARY)) {
       c->array_target = n->a->a;
     }
+    Node *outer_write = c->write_target;
+    c->write_target = !strcmp(op, "=") ? n->a : NULL;
     Type *a = write_var ? frontend_symbol_type(c->frontend, n->a->symbol)
                         : check_expression(c, n->a, context);
+    c->write_target = outer_write;
     c->array_target = saved_target;
     if (write_index && n->a->b->type && frontend_kind(n->a->b->type) != ZX_NUMBER) {
       /* A nonnumeric key does not contribute an element to the array. */
@@ -7523,7 +7576,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         if (op[0] != '?') {
           check_narrow(&branch, n->a, op[0] == '&');
         }
-        Type *right = check_expression(&branch, n->b, a);
+        Type *right = check_expression(&branch, n->b, assignment_context(c, n, a));
         require_type(n->a, right, a);
         Type *written = right;
         // Keep contextual element and field types when initializing an
@@ -7569,19 +7622,13 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       }
       Node *empty = write_var ? check_evolving_literal(n->a) : NULL;
       Type *context = empty ? NULL : a;
-      if (context && context->kind == ZX_FUNCTION && n->b->kind == N_FUNCTION &&
-          (n->b->flags & F_ORDINARY_FUNCTION) &&
-          (!context->receiver || context->implicit_receiver) &&
-          (n->a->kind == N_GET || n->a->kind == N_INDEX) && n->a->a->kind == N_GET &&
-          !strcmp(n->a->a->text, "prototype") && n->a->a->type &&
-          n->a->a->type->syntax && (n->a->a->type->syntax->flags & F_CLASS)) {
-        /* A function installed on a class prototype receives the instance. */
-        context = primitive(c, ZX_FUNCTION);
-        *context = *a;
-        context->receiver = n->a->a->type;
-        context->implicit_receiver = 0;
+      context = assignment_context(c, n, context);
+      Scope *initializer = c->skip_constructor_reads;
+      if (n->flags & F_FIELD_VALUE) {
+        c->skip_constructor_reads = c->execution;
       }
       t = check_expression(c, n->b, context);
+      c->skip_constructor_reads = initializer;
       if ((n->flags & F_FIELD_VALUE) && symbol_initializer(n->b, n->annotation, a)) {
         t = n->b->type = a;
       }
@@ -8588,6 +8635,20 @@ static void check_redeclaration(Check *c, Node *n, Type *previous, Type *next) {
                      same_mapped_utility(c, n->annotation, first->annotation))) {
     identical = 1;
   }
+  /* An inferred instance receiver is polymorphic even when its apparent
+   * type is the class. An explicit this parameter fixes its own type. */
+  if (identical && !first->annotation && first->b && first->b->kind == N_NAME &&
+      !strcmp(first->b->text, "this") && first->b->symbol && n->annotation &&
+      n->annotation->kind == N_TYPE_NAME && strcmp(n->annotation->text, "this") &&
+      next->kind == ZX_OBJECT && next->syntax && (next->syntax->flags & F_CLASS)) {
+    Node *owner = first->b->symbol->scope->owner;
+    Node *param = first->b->symbol->declaration;
+    if (owner && owner->kind == N_FUNCTION &&
+        ((owner->flags & F_CLASS) ||
+         (param && param->kind == N_PARAM && param->start == owner->start))) {
+      identical = 0;
+    }
+  }
   if (!identical || declaration_key(first) != declaration_key(n) ||
       (next->kind == ZX_FUNCTION && previous->kind == ZX_FUNCTION &&
        next->arity != previous->arity)) {
@@ -8621,6 +8682,37 @@ static void check_heritage_arguments(Check *c, Node *binding) {
   }
 }
 
+/* A local typeof this query observes the receiver and property narrowings
+ * at the declaration. Keep the expression out of the emitted syntax tree. */
+static Type *binding_type(Check *c, Node *query) {
+  if (query->kind == N_TYPE_QUERY && !query->items && !(query->flags & F_CONSTRUCT)) {
+    Node *root = query;
+    while (root->a) {
+      root = root->a;
+    }
+    if (root->kind == N_TYPE_QUERY && !strcmp(root->text, "this")) {
+      Node *path = NULL;
+      Node **tail = &path;
+      for (Node *part = query; part; part = part->a) {
+        Node *read = source_node(part->source, part->a ? N_GET : N_NAME, root->start);
+        read->text = part->text;
+        read->name_start = part->start;
+        read->flags = part->flags & F_NAMESPACE;
+        *tail = read;
+        tail = &read->a;
+        if (!part->a) {
+          read->symbol = frontend_find(c->scope, "this", 0);
+        }
+      }
+      Check local = *c;
+      /* A type query never reads the constructor's field at runtime. */
+      local.skip_constructor_reads = local.execution;
+      return query->type = check_expression(&local, path, NULL);
+    }
+  }
+  return frontend_type(c->frontend, c->scope, query);
+}
+
 void check_binding(Check *c, Node *n) {
   size_t before = c->frontend->arena.diagnostic_count;
   if (n->a->kind == N_NAME && n->a->symbol && n->a->symbol->declaration == n &&
@@ -8638,8 +8730,7 @@ void check_binding(Check *c, Node *n) {
   if (heritage) {
     check_heritage_arguments(c, n);
   }
-  Type *declared =
-           n->annotation ? frontend_type(c->frontend, c->scope, n->annotation) : NULL,
+  Type *declared = n->annotation ? binding_type(c, n->annotation) : NULL,
        *value = class_key_reference(n->a) ? check_member_name(c, n->b, declared)
                                           : check_expression(c, n->b, declared);
   if ((n->flags & F_AMBIENT) && n->annotation && n->annotation->kind == N_TYPE_OBJECT) {

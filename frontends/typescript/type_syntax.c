@@ -704,6 +704,11 @@ static Node *type_atom(Parser *p) {
       }
       return n;
     }
+    if ((p->namespace_body || p->namespace_receiver) && token_is(l, "this")) {
+      source_diagnostic(l->source, n->start,
+                        "TS2331: 'this' cannot be referenced in a namespace body.");
+      n->flags |= F_NAMESPACE;
+    }
     n->text = parse_name(p);
     while (token_take(l, ".")) {
       Node *member = source_node(l->source, N_TYPE_QUERY, l->token.start);
