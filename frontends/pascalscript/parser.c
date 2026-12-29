@@ -163,24 +163,9 @@ static Value variable(Parser *p, Binding *b) {
 static Value expression(Parser *p, int min);
 static void statement(Parser *p);
 
-static Value indexed(Parser *p, Value v) {
-  while (take(p, "[")) {
-    Value idx = expression(p, 1);
-    check(p, &integer, idx.type);
-    need(p, "]");
-    if (v.type == &string) {
-      v = value(&string, fmt(p, "%s[(%s)-1]", v.code, idx.code));
-      continue;
-    }
-    if (!v.type->element) {
-      fail(p, "expected array");
-    }
-    Text box =
-        fmt(p, "%s[$index(%s,%d,%d)]", v.code, idx.code, v.type->low, v.type->count);
-    v = (Value){v.type->element, fmt(p, "%s.v", box), v.box ? box : NULL};
-  }
-  return v;
-}
+static Kind *type(Parser *p);
+static Value writable(Parser *p);
+#include "aggregates.h"
 
 static Value call(Parser *p, Binding *b) {
   Text args = "";
@@ -206,31 +191,7 @@ static Value call(Parser *p, Binding *b) {
   return value(b->type, fmt(p, "%s(%s)", b->id, args));
 }
 
-static Value builtin(Parser *p, Text n) {
-  need(p, "(");
-  Value a = expression(p, 1);
-  need(p, ")");
-  if (eq(n, "length") && (a.type == &string || a.type->element)) {
-    return value(&integer, fmt(p, "(%s).length", a.code));
-  }
-  if (eq(n, "inttostr") && a.type == &integer) {
-    return value(&string, fmt(p, "String(%s)", a.code));
-  }
-  if (eq(n, "abs") && numeric(a.type)) {
-    return value(a.type, fmt(p, "Math.abs(%s)", a.code));
-  }
-  if (eq(n, "trunc") && numeric(a.type)) {
-    return value(&integer, fmt(p, "Math.trunc(%s)", a.code));
-  }
-  if (eq(n, "ord") && a.type == &boolean) {
-    return value(&integer, fmt(p, "(%s?1:0)", a.code));
-  }
-  if ((eq(n, "high") || eq(n, "low")) && a.type->element) {
-    return value(&integer,
-                 fmt(p, "%d", a.type->low + (eq(n, "high") ? a.type->count - 1 : 0)));
-  }
-  fail(p, fmt(p, "unknown function or invalid argument to %s", n));
-}
+#include "builtins.h"
 
 static void missing(Parser *p, Text identifier) {
   if (at(p, ".")) {
@@ -538,36 +499,10 @@ static void statement(Parser *p) {
   p->depth--;
 }
 
-static int bound(Parser *p) {
-  int sign = take(p, "-") ? -1 : 1;
-  PsToken *t = p->tok;
-  if (t->kind != TOK_NUMBER || t->number > 1000000000 || t->number != (int)t->number) {
-    fail(p, "expected integer array bound");
-  }
-  p->tok++;
-  return sign * (int)t->number;
-}
-
 static Kind *type(Parser *p) {
-  if (take(p, "array")) {
-    need(p, "[");
-    int lo = bound(p);
-    need(p, "..");
-    int hi = bound(p);
-    need(p, "]");
-    need(p, "of");
-    if (hi < lo || hi - lo >= 1000000) {
-      fail(p, "invalid array bounds");
-    }
-    enter(p);
-    Kind *e = type(p);
-    p->depth--;
-    if (e->element) {
-      fail(p, "nested arrays unsupported");
-    }
-    Kind *t = source_alloc(p->src->arena, sizeof *t);
-    *t = (Kind){"array", fmt(p, "{v:%s}[]", e->normalized), "[]", e, lo, hi - lo + 1};
-    return t;
+  Kind *aggregate = aggregate_type(p);
+  if (aggregate) {
+    return aggregate;
   }
   Text n = name(p);
   Binding *b = find(p, n);
@@ -659,59 +594,7 @@ static void declarations(Parser *p) {
   }
 }
 
-static void routine(Parser *p) {
-  int function = take(p, "function");
-  if (!function) {
-    need(p, "procedure");
-  }
-  Binding *r = declare(p, name(p));
-  p->scope = p->routine = r;
-  r->routine = 1;
-  emit(p, fmt(p, "function %s(", r->id));
-  Binding **tail = &r->params;
-  if (take(p, "(") && !take(p, ")")) {
-    do {
-      int readonly = take(p, "const"),
-          ref = !readonly && (take(p, "var") || take(p, "out"));
-      Binding *args = group(p);
-      for (Binding *a = args; a; a = a->next) {
-        if (a->type->element && !readonly && !ref) {
-          fail(p, "array parameter requires const or var");
-        }
-        a->readonly = readonly;
-        a->reference = ref;
-        emit(p,
-             fmt(p, "%s%s:{v:%s}", r->params ? "," : "", a->id, a->type->normalized));
-        *tail = a;
-        tail = &a->next;
-      }
-    } while (take(p, ";"));
-    need(p, ")");
-  }
-  if (function) {
-    need(p, ":");
-    r->type = type(p);
-  } else {
-    r->type = &nothing;
-  }
-  need(p, ";");
-  emit(p, fmt(p, "):%s{\n", r->type->normalized));
-  if (function) {
-    p->result = declare(p, "result");
-    p->result->type = r->type;
-    storage(p, p->result, r->type->initial);
-  }
-  declarations(p);
-  need(p, "begin");
-  sequence(p, "end");
-  need(p, ";");
-  if (function) {
-    emit(p, fmt(p, "return %s.v;", p->result->id));
-  }
-  emit(p, "}\n");
-  p->names = r;
-  p->scope = p->routine = p->result = NULL;
-}
+#include "routines.h"
 
 Node *pascalscript_parse(Source *source) {
   size_t count;
