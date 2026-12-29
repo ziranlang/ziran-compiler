@@ -292,6 +292,21 @@ static Text primary(Parser *p) {
     return library_call(p, lib);
   }
 
+  if (at(p, "[") && same(p->tok->next->text, "]") &&
+      same(p->tok->next->next->text, "byte") &&
+      same(p->tok->next->next->next->text, "(")) {
+    pop(p);
+    pop(p);
+    pop(p);
+    p->libraries |= BYTES;
+    p->collections = 1;
+    return format(p, "$bytes(%s)", arguments(p));
+  }
+  if (take(p, "string")) {
+    p->libraries |= BYTES;
+    p->collections = 1;
+    return format(p, "$string(%s)", arguments(p));
+  }
   if (take(p, "make")) {
     need(p, "(");
     if (at(p, "[") || at(p, "map")) {
@@ -402,6 +417,10 @@ static Text primary(Parser *p) {
     need(p, "(");
     Text v = expression(p, 1);
     need(p, ")");
+    if (same(field, "length")) {
+      p->libraries |= UTF;
+      return format(p, "$byteLen(%s)", v);
+    }
     return format(p, "(%s).%s", v, field);
   }
   Text ref = id(p);

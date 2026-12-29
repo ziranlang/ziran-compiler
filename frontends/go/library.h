@@ -19,7 +19,9 @@ typedef struct {
   Text body;
 } LibraryFunction;
 
+#include "text_helpers.h"
 static const LibraryFunction library[] = {
+#include "text_calls.h"
     {"cmp", "Compare", 2, ORDER, "return $compare(a,b);"},
     {"cmp", "Less", 2, ORDER, "return $compare(a,b)<0;"},
     {"cmp", "Or", -1, ORDER,
@@ -142,6 +144,7 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 }
 
 static void library_helpers(Parser *p) {
+  text_helpers(p);
   if (p->libraries & (ORDER | SEQUENCES | TEXT | BYTES)) {
     emit(p, "function $compare(a:any,b:any):number{if(a!==a)return "
             "b!==b?0:-1;if(b!==b)return 1;return a<b?-1:a>b?1:0;}");
