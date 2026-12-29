@@ -6078,7 +6078,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       t = array_read(c, n, t, declared);
     } else if (n->kind == N_GET || n->kind == N_INDEX) {
       /* A known member type does not bypass the read of its receiver. */
-      check_part(c, n->a, NULL);
+      Type *receiver = check_part(c, n->a, NULL);
+      if (n->kind == N_GET && receiver->kind == TYPE_NEVER) {
+        t = property(c, n, receiver, n->text);
+      }
       if (n->kind == N_INDEX) {
         check_expression(c, n->b, NULL);
       }
