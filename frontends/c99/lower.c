@@ -4936,21 +4936,25 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   uint32_t current = TEMP(&e, GLOBAL_GET, module, SLOT_STATIC_BLOCK);
   uint32_t missing = typed_compare(&e, ZX01_I32, 0, current, linear_word_const(&e, 0));
   uint32_t ready = EMIT(&e, BRANCH, missing, 0);
+  /* Each store publishes its closure before the next definition. Use one
+   * temporary for the whole run so the register and flow tables stay small. */
+  uint32_t closure = fresh(&e);
   static const int helpers[] = {HELPER_VALUE_BIND, HELPER_VALUE_PARTIAL,
                                 HELPER_BIND_METHOD};
   for (size_t i = 0; i < sizeof helpers / sizeof *helpers; i++) {
     if (c->helper_mask & (1u << helpers[i])) {
       uint32_t offset = helper_offset(c, helpers[i]);
-      uint32_t closure = TEMP(&e, CLOSURE, c->function_base + offset);
+      EMIT(&e, CLOSURE, closure, c->function_base + offset);
       EMIT(&e, GLOBAL_SET, module, SLOT_HELPERS + offset, closure);
     }
   }
   for (CFn *fn = c->functions; fn; fn = fn->next) {
     if (fn->defined && fn->needs_closure) {
-      uint32_t closure = TEMP(&e, CLOSURE, (uint32_t)fn->index);
+      EMIT(&e, CLOSURE, closure, (uint32_t)fn->index);
       EMIT(&e, GLOBAL_SET, module, (uint32_t)fn->slot, closure);
     }
   }
+  e.registers = closure;
   uint32_t one = linear_word_const(&e, 1);
   uint32_t bytes = linear_word_const(&e, (uint32_t)m->static_bytes);
   e.static_reg = fresh(&e);
