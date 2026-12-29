@@ -4296,9 +4296,11 @@ static Node *parse_statement_body(Parser *p) {
       source_diagnostic(l->source, n->start,
                         "TS1203: Export assignment cannot be used when targeting "
                         "ECMAScript modules. Consider using 'export default' instead.");
-      n->kind = N_EXPORT;
+      /* Keep checking the right-hand side of a rejected export assignment. */
+      n->kind = N_EXPR;
       n->flags = F_EXPORT;
-      parse_expression(p, 2);
+      n->text = "=";
+      n->a = parse_expression(p, 2);
       parse_semicolon(p);
       return n;
     }
@@ -4362,6 +4364,11 @@ static Node *parse_statement_body(Parser *p) {
       n->flags = F_EXPORT | F_DEFAULT;
       if (token_is(l, "class")) {
         n->flags |= F_CLASS;
+        Lexer name = *l;
+        lex_next(&name);
+        n->name_start = name.token.kind == TOK_NAME && !token_is(&name, "extends")
+                            ? name.token.start
+                            : l->token.start;
       }
       n->a = parse_expression(p, 2);
       parse_semicolon(p);
@@ -5544,7 +5551,8 @@ static void module_binding(Node *target) {
 }
 
 static void module_declarations(Node *root) {
-  Node *previous = NULL;
+  Node *previous = NULL, *assignment = NULL;
+  int other_exports = 0;
   for (Node *item = root->items; item; item = item->next) {
     if (item->kind == N_VARIABLES) {
       for (Node *binding = item->items; binding; binding = binding->next) {
@@ -5552,6 +5560,12 @@ static void module_declarations(Node *root) {
       }
     } else if (item->kind == N_FUNCTION) {
       module_binding(item);
+    }
+    if (item->kind == N_EXPR && (item->flags & F_EXPORT) && item->text &&
+        !strcmp(item->text, "=")) {
+      assignment = item;
+    } else if (item->flags & F_EXPORT) {
+      other_exports = 1;
     }
     if ((item->flags & (F_DEFAULT | F_EXPORT)) != (F_DEFAULT | F_EXPORT) ||
         (item->kind != N_EXPORT && item->kind != N_FUNCTION) ||
@@ -5567,10 +5581,27 @@ static void module_declarations(Node *root) {
           function && declarations
               ? "TS2323: Cannot redeclare exported variable 'default'."
               : "TS2528: A module cannot have multiple default exports.";
-      source_diagnostic(previous->source, previous->start, "%s", message);
-      source_diagnostic(item->source, item->start, "%s", message);
+      size_t prior = previous->name_start ? previous->name_start : previous->start;
+      size_t current = item->name_start ? item->name_start : item->start;
+      source_diagnostic(previous->source, prior, "%s", message);
+      source_diagnostic(item->source, current, "%s", message);
+      if (declarations && previous->kind != item->kind) {
+        const char *fn = "TS2814: Function with bodies can only merge with classes "
+                         "that are ambient.";
+        const char *cls =
+            "TS2813: Class declaration cannot implement overload list for 'default'.";
+        source_diagnostic(previous->source, prior, "%s",
+                          previous->kind == N_FUNCTION ? fn : cls);
+        source_diagnostic(item->source, current, "%s",
+                          item->kind == N_FUNCTION ? fn : cls);
+      }
     }
     previous = item;
+  }
+  if (assignment && other_exports) {
+    source_diagnostic(assignment->source, assignment->start,
+                      "TS2309: An export assignment cannot be used in a module with "
+                      "other exported elements.");
   }
 }
 

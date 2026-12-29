@@ -1249,6 +1249,10 @@ static void merge_namespace(Scope *scope, Node *list, Node *n) {
         "TS2652: Merged declaration '%s' cannot include a default export declaration. "
         "Consider adding a separate 'export default %s' declaration instead.",
         previous->name, previous->name);
+    source_diagnostic(
+        binding->source, binding->a->start,
+        "TS2652: Merged declaration '%s' cannot include a default export declaration.",
+        previous->name);
   }
   /* Namespace value exports and own class statics occupy the same space.
    * Private locals, type-only exports and instance members do not collide. */

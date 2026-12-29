@@ -130,6 +130,13 @@ Symbol *frontend_declare(Frontend *f, Scope *scope, const char *name, Node *node
        s = scope->buckets ? s->bucket_next : s->next) {
     if (s->is_type == is_type && !strcmp(s->name, name)) {
       Node *first = s->declaration;
+      /* The module pass reports duplicate default exports at both source
+       * declarations. Do not collide again on the synthetic alias. */
+      if (!is_type && first && node && !strcmp(name, "default") &&
+          (first->flags & node->flags & F_DEFAULT) &&
+          !frontend_javascript_source(node->source)) {
+        return frontend_declare(f, frontend_scope(f, scope, NULL), name, node, 0);
+      }
       if (is_type && first && first->kind == N_TYPE_PARAMETER && node &&
           node->kind == N_TYPE_PARAMETER) {
         if (first != node) {
@@ -166,6 +173,15 @@ Symbol *frontend_declare(Frontend *f, Scope *scope, const char *name, Node *node
             node->kind == N_INTERFACE))) {
         if (first == node) {
           return s;
+        }
+        if (first->kind == N_INTERFACE && node->kind == N_INTERFACE &&
+            first->source == node->source &&
+            ((first->flags ^ node->flags) & F_EXPORT) &&
+            !(scope->owner && (scope->owner->flags & F_AMBIENT))) {
+          const char *message = "TS2395: Individual declarations in merged declaration "
+                                "'%s' must be all exported or all local.";
+          source_diagnostic(first->source, first->name_start, message, name);
+          source_diagnostic(node->source, node->name_start, message, name);
         }
         if (!merge_parameters(first, node)) {
           /* Check this body against its own parameters, even after an invalid
