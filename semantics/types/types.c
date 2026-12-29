@@ -3730,8 +3730,10 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         break;
       }
       if (t->kind != ZX_ARRAY) {
-        source_error(n->source, n->start,
-                     "TS2574: a rest element must be an array type");
+        source_diagnostic(n->source, n->start,
+                          "TS2574: a rest element must be an array type");
+        t = frontend_primitive(f, TYPE_ANY);
+        break;
       }
       t = t->element;
     } else {
@@ -3876,6 +3878,19 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           item->kind == N_TYPE_TUPLE_ITEM && (item->flags & F_REST) && item->a
               ? frontend_type(f, scope, item->a)
               : NULL;
+      /* Spreading the alias itself requires its length during expansion.
+       * Ordinary recursive slots, including arrays of the alias, are legal. */
+      if (spread && item->a->kind == N_TYPE_NAME) {
+        Symbol *alias = frontend_resolve(frontend_find(scope, item->a->text, 1));
+        if (alias && alias->checking && alias->declaration &&
+            alias->declaration->kind == N_TYPE && alias->declaration->annotation == n) {
+          source_diagnostic(n->source, alias->declaration->name_start,
+                            "TS2456: Type alias '%s' circularly references itself.",
+                            alias->name);
+          item->type = frontend_primitive(f, TYPE_ANY);
+          continue;
+        }
+      }
       int flatten = spread && spread->kind == ZX_ARRAY && spread->syntax &&
                     spread->syntax->kind == N_TYPE_TUPLE;
       /* A parameter can later be instantiated with a finite tuple. Only

@@ -963,19 +963,24 @@ static Node *type_atom(Parser *p) {
           *l = look;
           lex_next(l);
         }
-        if (named && token_is(l, "...")) {
+        int misplaced_rest = named && token_is(l, "...");
+        if (misplaced_rest) {
           source_diagnostic(l->source, l->token.start,
                             "TS5087: Place '...' before the tuple element name.");
           lex_next(l);
           spread = 1;
         }
+        size_t type_start = l->token.start;
         Node *item = parse_type(p);
         int maybe = named ? question : token_take(l, "?");
         if (named && token_is(l, "?")) {
-          source_diagnostic(l->source, l->token.start,
-                            "TS5086: Place '?' after the tuple element name.");
+          source_diagnostic(
+              l->source, type_start,
+              misplaced_rest
+                  ? "TS17019: '?' at the end of a type is not valid TypeScript syntax."
+                  : "TS5086: Place '?' after the tuple element name.");
           lex_next(l);
-          maybe = 1;
+          maybe = !misplaced_rest;
         }
         /* Spreads of tuple types and variadic type parameters need not be
          * unbounded rest elements. Resolve those constraints with the type. */
