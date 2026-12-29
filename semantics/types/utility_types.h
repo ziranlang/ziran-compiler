@@ -227,6 +227,12 @@ static Type *utility_members(Frontend *f, Node *use, Type *base, Type *keys) {
     return out;
   }
   if (!strcmp(use->text, "Pick")) {
+    if (keys->syntax && keys->syntax->kind == N_TYPE_PARAMETER && keys->element &&
+        base->kind == ZX_OBJECT &&
+        check_assignable(keys->element, type_keys(f, base, use, 0), 0)) {
+      out->syntax = use;
+      return out;
+    }
     if (base->syntax &&
         (base->syntax->kind == N_TYPE_PARAMETER ||
          base->syntax->kind == N_TYPE_INTERSECTION) &&

@@ -134,14 +134,42 @@ typedef enum {
 
 /* Bind the complete argument list before evaluating constraints. A bound
  * can refer to the parameter itself or to a later parameter in the list. */
+/* A homomorphic constraint maps each union constituent separately. The
+ * common keys of a union alone can be empty, losing every checked slot. */
+static Type *mapped_constraint(Frontend *f, Scope *scope, Node *param, Type *value) {
+  if (value->kind == TYPE_UNION) {
+    Type *left = mapped_constraint(f, scope, param, value->element);
+    Type *right = mapped_constraint(f, scope, param, value->result);
+    return frontend_union(f, left, right);
+  }
+  Scope *local = frontend_scope(f, scope, param);
+  frontend_declare(f, local, param->text, param, 1)->type = value;
+  return frontend_type(f, local, copy_type_syntax(f, param->annotation));
+}
+
 static int check_type_arguments(Frontend *f, Scope *scope, Node *params, Node *args,
                                 ArgumentCheck mode) {
   for (; params && args; params = params->next, args = args->next) {
     if (!params->annotation) {
       continue;
     }
-    Type *bound = frontend_type(f, scope, copy_type_syntax(f, params->annotation));
     Type *value = frontend_find(scope, params->text, 1)->type;
+    Node *map =
+        params->annotation->kind == N_TYPE_OBJECT ? params->annotation->items : NULL;
+    int self_map = map && !map->next && (map->flags & F_MAPPED) && !map->d &&
+                   map->a->kind == N_TYPE_KEYOF && map->a->a->kind == N_TYPE_NAME &&
+                   !strcmp(map->a->a->text, params->text);
+    if (self_map && value->kind == TYPE_INDEXED && value->result->syntax &&
+        value->result->syntax->kind == N_TYPE_PARAMETER && value->result->element) {
+      Type *possible = frontend_indexed(f, value->element, value->result->element);
+      if (possible) {
+        value = possible;
+      }
+    }
+    Type *bound =
+        self_map && value->kind == TYPE_UNION
+            ? mapped_constraint(f, scope, params, value)
+            : frontend_type(f, scope, copy_type_syntax(f, params->annotation));
     if (mode == PROBE_ARGUMENTS) {
       if (!satisfies_constraint(value, bound)) {
         return 0;
@@ -466,6 +494,17 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
       continue;
     }
     if (same_type_arguments(p, use->items)) {
+      /* An array mapping materializes its slots eagerly. Re-entering the
+       * same mapping for a slot without consuming input cannot terminate. */
+      if (map && (map->flags & F_MAPPED) && !map->d && map->a->kind == N_TYPE_KEYOF &&
+          map->annotation && map->annotation->source == use->source &&
+          map->annotation->start == use->start && use->items &&
+          use->items->type->kind == ZX_ARRAY) {
+        source_diagnostic(
+            p->use->source, p->use->start,
+            "TS2589: Type instantiation is excessively deep and possibly infinite.");
+        return frontend_primitive(f, TYPE_ANY);
+      }
       if (!p->result) {
         p->result = frontend_primitive(f, TYPE_UNKNOWN);
       }
@@ -830,6 +869,19 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
     Type *a = infer_argument_path(f, scope, pattern, param, value->element, path);
     Type *b = infer_argument_path(f, scope, pattern, param, value->result, path);
     return frontend_union(f, a, b);
+  }
+  /* Infer the selected subset from a Pick argument. Invalid candidates
+   * fall back to the bound so excess keys are reported at their source. */
+  if (pattern->kind == N_TYPE_NAME && !strcmp(pattern->text, "Pick") &&
+      pattern->items && pattern->items->next &&
+      bare_parameter(pattern->items->next, param) && value->kind == ZX_OBJECT) {
+    Symbol *pick = frontend_find(scope, pattern->text, 1);
+    if (!pick || pick->scope == f->library || pick->scope == f->builtins) {
+      Type *base = frontend_type(f, scope, copy_type_syntax(f, pattern->items));
+      Type *keys = type_keys(f, value, pattern, 0);
+      Type *bound = type_keys(f, base, pattern, 0);
+      return check_assignable(keys, bound, 0) ? keys : bound;
+    }
   }
   /* Record<K,V> is a mapped type. Its keys and property values provide
    * separate candidates, including when the argument is itself a Record. */

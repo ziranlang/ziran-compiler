@@ -132,7 +132,10 @@ int check_missing_properties(Node *node, Type *value, Type *expected) {
   /* A structural object can be iterable without implementing the array
    * interface. The missing array members are reported together. */
   if (expected->kind == ZX_ARRAY && !expected->syntax && !expected->numeric_view &&
-      value->kind == ZX_OBJECT && !value->library_name && !value->number_index &&
+      value->kind == ZX_OBJECT && !value->library_name &&
+      (!value->number_index ||
+       (value->syntax && value->syntax->kind == N_TYPE_OBJECT && value->syntax->items &&
+        (value->syntax->items->flags & F_MAPPED))) &&
       !(value->syntax && value->syntax->kind == N_TYPE_PARAMETER)) {
     source_diagnostic(node->source, node->start,
                       "TS2740: The value is missing required array members.");
@@ -7008,7 +7011,9 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                           "TS7015: index expression is not of type number");
       } else if (!t && key->syntax &&
                  (key->syntax->kind == N_TYPE_KEYOF ||
-                  (key_context && key->syntax->kind == N_TYPE_PARAMETER))) {
+                  (key->syntax->kind == N_TYPE_PARAMETER &&
+                   (key_context || (key->syntax->annotation &&
+                                    key->syntax->annotation->kind == N_TYPE_KEYOF))))) {
         source_diagnostic(n->source, n->start,
                           "TS2536: Type cannot be used to index this object.");
       } else if (!t && object->syntax && object->syntax->kind == N_OBJECT &&
@@ -7997,6 +8002,11 @@ void check_iteration(Check *c, Node *n) {
       /* A mapped object preserves its generic domain until keys are remapped. */
       value->syntax = map->a->type->syntax;
       value->element = map->a->type->element;
+    } else if (map && map->kind == N_TYPE_NAME && !strcmp(map->text, "Pick") &&
+               map->items && map->items->next && map->items->next->type) {
+      Type *keys = map->items->next->type;
+      value->syntax = keys->syntax;
+      value->element = keys->element;
     } else if (source->syntax && source->syntax->kind == N_TYPE_PARAMETER) {
       /* for-in produces the string component of keyof T. */
       value->syntax = source_node(n->source, N_TYPE_KEYOF, n->start);
@@ -8240,6 +8250,14 @@ static int same_declaration_type(Check *c, Type *left, Type *right, unsigned dep
   if (left->kind != TYPE_UNION && right->kind != TYPE_UNION) {
     if (left->kind == TYPE_ANY || right->kind == TYPE_ANY) {
       return left->kind == right->kind;
+    }
+    Node *a = left->syntax, *b = right->syntax;
+    if (a && b && a->kind == N_PROPERTY && b->kind == N_PROPERTY &&
+        (a->flags & b->flags & F_MAPPED) && a->type && b->type) {
+      return !((a->flags ^ b->flags) &
+               (F_OPTIONAL | F_DEFINITE | F_READONLY | F_REMOVE_READONLY)) &&
+             same_declaration_type(c, a->type, b->type, depth + 1) &&
+             same_declaration_type(c, a->a->type, b->a->type, depth + 1);
     }
     if (left->kind == ZX_ARRAY && right->kind == ZX_ARRAY && left->element &&
         right->element && !(left->syntax && left->syntax->kind == N_TYPE_TUPLE) &&

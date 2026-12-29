@@ -244,6 +244,10 @@ Type *check_context_property(Frontend *f, Type *t, const char *name) {
 }
 
 Type *check_index(Frontend *f, Type *object, Type *key) {
+  if (object->kind == TYPE_INDEXED && key->syntax &&
+      key->syntax->kind == N_TYPE_PARAMETER) {
+    return frontend_indexed(f, object, key);
+  }
   /* Resolve dependent mapped keys before splitting keyof or erasing a
    * parameter to its constraint. Remapped names have a different domain. */
   Node *map = object->syntax;
@@ -283,7 +287,8 @@ Type *check_index(Frontend *f, Type *object, Type *key) {
   if (object->syntax &&
       (object->syntax->kind == N_TYPE_PARAMETER ||
        (object->syntax->kind == N_TYPE_NAME &&
-        !strcmp(object->syntax->text, "Pick"))) &&
+        (!strcmp(object->syntax->text, "Pick") ||
+         !strcmp(object->syntax->text, "Record")))) &&
       key->syntax &&
       (key->syntax->kind == N_TYPE_PARAMETER || key->syntax->kind == N_TYPE_KEYOF)) {
     return frontend_indexed(f, object, key);

@@ -23,12 +23,14 @@ immediate-assignment.ts TS2454@4:38 TS2454@4:56
 iteration-circular-return.ts TS7023@2:3 TS7022@9:10
 literal-branches-correlated.ts TS2322@2:1 TS2322@3:1 TS2322@11:11 TS2322@12:17
 map-entry-inference.ts TS2769@6:11 TS2769@12:6
+mapped-cycle-errors.ts TS2589@2:17 TS2502@7:3 TS2615@7:10
 mapped-invalid-domain.ts TS2536@2:43 TS2322@2:51 TS2536@2:51
 mapped-key-origin-errors.ts TS2322@4:9 TS2322@10:9 TS7053@14:10 TS2536@20:19 TS2339@26:26
 mapped-missing-template.ts TS7039@1:22
 mapped-projection-constraint.ts TS2344@2:30
 mapped-projection-write.ts TS2322@5:5
 mapped-projection.ts TS2344@1:45
+mapped-views-errors.ts TS2322@9:3 TS2542@10:3 TS2403@12:7 TS2740@17:7 TS2344@18:23
 member-recovery-delete.ts TS2790@4:10
 method-context-initializer.ts TS2339@10:8 TS2322@12:7
 module-export-diagnostics-assignment.ts TS1203@1:1 TS2309@1:1 TS2304@1:10

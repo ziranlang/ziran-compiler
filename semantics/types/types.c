@@ -1952,6 +1952,17 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
       }
     }
   }
+  /* An instantiated domain can contain undefined from an optional slot.
+   * Only property keys emit members. The generic declaration checks the
+   * domain and indexed value once, before substitution. */
+  if (f->expansions && !prop->d && prop->a->kind == N_TYPE_NAME &&
+      (key->kind == ZX_VOID || key->kind == ZX_OBJECT)) {
+    Symbol *domain = frontend_find(scope, prop->a->text, 1);
+    if (domain && domain->declaration &&
+        (domain->declaration->kind == N_TYPE_PARAMETER || prop->a->items)) {
+      return;
+    }
+  }
   Type *value = frontend_type(f, local, copy_type_syntax(f, prop->annotation));
   mapped_member(f, object, prop, name, value, optional);
 }
@@ -2350,6 +2361,48 @@ static Type *infer_constant(Frontend *, Scope *, Node *);
 #include "generic_types.h"
 #include "utility_types.h"
 #include "member_types.h"
+
+/* Filtering on T[P] forces the value of each property during key
+ * computation. Follow the active alias applications back to the field
+ * whose annotation is waiting for that very domain. */
+static void check_mapped_cycle(Frontend *f, Scope *scope, Node *prop) {
+  GenericExpansion *filter = f->expansions;
+  Node *test = prop->annotation;
+  if (!filter || !filter->use || prop->a->kind != N_TYPE_KEYOF || !test ||
+      test->kind != N_TYPE_CONDITIONAL) {
+    return;
+  }
+  Node *read = test->a->kind == N_TYPE_INDEX ? test->a : test->b;
+  if (read->kind != N_TYPE_INDEX || !bare_parameter(read->b, prop->text)) {
+    return;
+  }
+  Type *input = frontend_type(f, scope, prop->a->a);
+  if (!input->syntax || input->syntax->kind != N_TYPE_OBJECT ||
+      frontend_type(f, scope, read->a) != input) {
+    return;
+  }
+  for (GenericExpansion *p = filter->previous; p; p = p->previous) {
+    Node *body = p->declaration ? p->declaration->annotation : NULL;
+    Node *outer = body && body->kind == N_TYPE_OBJECT ? body->items : NULL;
+    if (!p->use || !outer || !(outer->flags & F_MAPPED) ||
+        outer->a->start != filter->use->start ||
+        outer->a->source != filter->use->source) {
+      continue;
+    }
+    for (Node *field = input->syntax->items; field; field = field->next) {
+      if (field->annotation == p->use) {
+        source_diagnostic(field->source, field->start,
+                          "TS2502: '%s' is referenced in its own type annotation.",
+                          field->text);
+        source_diagnostic(p->use->source, p->use->start,
+                          "TS2615: Type of property '%s' circularly references itself "
+                          "in a mapped type.",
+                          field->text);
+        return;
+      }
+    }
+  }
+}
 
 static void set_index_type(Type *object, Type *key, Type *value, int readonly) {
   if (key->kind == TYPE_UNION) {
@@ -3255,7 +3308,16 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       Type *key = frontend_type(f, scope, n->items);
       Type *value = frontend_type(f, scope, n->items->next);
       t = frontend_primitive(f, ZX_OBJECT);
-      record_keys(f, t, key, value);
+      if (key->syntax && key->syntax->kind == N_TYPE_PARAMETER) {
+        t->syntax = n;
+      } else if (n->items->kind != N_TYPE_INFER && !frontend_property_key(key) &&
+                 key->kind != TYPE_INDEXED) {
+        source_diagnostic(
+            n->source, n->items->start,
+            "TS2344: Record keys must be assignable to string, number or symbol.");
+      } else {
+        record_keys(f, t, key, value);
+      }
       return n->type = t;
     }
     /* The unqualified DOM interface and an explicit Ziran UI import share a
@@ -4151,6 +4213,18 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (input->syntax && input->syntax->kind == N_TYPE_PARAMETER) {
         input = input->element;
       }
+      /* Only the parameter declared by this mapping supplies the shape of
+       * an any argument. An intervening unconstrained alias loses that bound. */
+      if (input && input->kind == TYPE_ANY && prop->a->a->kind == N_TYPE_NAME) {
+        Symbol *binding = frontend_find(scope, prop->a->a->text, 1);
+        Node *param = binding ? binding->declaration : NULL;
+        if (param && param->kind == N_TYPE_PARAMETER && param->annotation &&
+            (param->annotation->kind == N_TYPE_ARRAY ||
+             param->annotation->kind == N_TYPE_TUPLE)) {
+          input = array(f, input);
+          input->readonly_array = !!(param->annotation->flags & F_READONLY);
+        }
+      }
       if (input && input->kind == ZX_ARRAY) {
         Type *number = frontend_primitive(f, ZX_NUMBER);
         if (input->syntax && input->syntax->kind == N_TYPE_TUPLE) {
@@ -4295,6 +4369,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                             prop->text);
           continue;
         }
+        check_mapped_cycle(f, scope, prop);
         size_t before_keys = f->arena.diagnostic_count;
         Type *keys = frontend_type(f, scope, prop->a);
         if (prop->a->kind == N_TYPE_INDEX && keys->kind == TYPE_ANY &&
@@ -4333,7 +4408,22 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
             keys = bound;
           }
         }
+        if (prop->a->kind == N_TYPE_INFER && keys->kind == TYPE_UNKNOWN) {
+          keys = property_key_union(f);
+        }
         map_type_keys(f, scope, t, prop, keys, keys);
+        /* keyof includes named members even when a string index absorbs
+         * the literal keys in the displayed union. */
+        if (!prop->d && prop->a->kind == N_TYPE_KEYOF &&
+            prop->a->a->type->kind == ZX_OBJECT && prop->a->a->type->element) {
+          for (Symbol *member = prop->a->a->type->properties; member;
+               member = member->next) {
+            Type *literal =
+                frontend_literal(f, &(Node){.text = member->name},
+                                 member->numeric_key ? ZX_NUMBER : ZX_STRING);
+            map_type_keys(f, scope, t, prop, literal, literal);
+          }
+        }
         continue;
       }
       if (prop->d) {

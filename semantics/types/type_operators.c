@@ -193,6 +193,10 @@ static int key_subset(Type *source, Type *target, unsigned depth) {
     return 1;
   }
   Node *a = source->syntax, *b = target->syntax;
+  if (source->kind == TYPE_INDEXED && target->kind == TYPE_INDEXED &&
+      source->element == target->element && source->result == target->result) {
+    return 1;
+  }
   if (a && a->kind == N_PROPERTY && (a->flags & F_MAPPED) && a->a &&
       a->a->kind == N_TYPE_KEYOF && a->a->a && a->d &&
       frontend_filters_keys(a->d, a->text)) {
@@ -281,12 +285,23 @@ Type *frontend_indexed(Frontend *f, Type *object, Type *key) {
         (bound->element->kind == TYPE_UNION ||
          (object->syntax && object->syntax->kind == N_TYPE_PARAMETER)) &&
         frontend_key_subset(constraint->a->type, object)) {
+      if (object->syntax && object->syntax->kind == N_TYPE_PARAMETER &&
+          object->element && object->element->kind == ZX_OBJECT &&
+          object->element->element && bound->element && !bound->element->syntax) {
+        return frontend_indexed(f, object->element, bound->element);
+      }
       Type *read = frontend_primitive(f, TYPE_INDEXED);
       read->element = object;
       read->result = key;
       return read;
     }
     bound = bound->element;
+  }
+  if (object->syntax && object->syntax->kind == N_TYPE_NAME &&
+      !strcmp(object->syntax->text, "Record") && object->syntax->items &&
+      object->syntax->items->next &&
+      check_assignable(key, object->syntax->items->type, 0)) {
+    return object->syntax->items->next->type;
   }
   /* A deferred Pick<T, K> retains the indexed access T[K] in a generic
    * body. Other keys must still be checked against the projected set. */

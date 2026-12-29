@@ -614,6 +614,44 @@ static int mapped_presence(Type *type) {
   return !strcmp(type->mapped_presence->text, "Partial") ? -1 : 1;
 }
 
+/* A direct T[P] projection relates its domain contravariantly and its
+ * indexed values covariantly. Utilities represent the same operation on T. */
+typedef struct {
+  Type *base, *keys;
+  int presence, nonnull;
+} Projection;
+
+static int projection(Type *type, Projection *out) {
+  Node *map = type->syntax;
+  if (!map) {
+    return 0;
+  }
+  if (map->kind == N_TYPE_PARAMETER) {
+    *out = (Projection){.base = type, .presence = mapped_presence(type)};
+    return 1;
+  }
+  if (map->kind != N_PROPERTY || !(map->flags & F_MAPPED) || map->d || !map->type ||
+      !map->annotation) {
+    return 0;
+  }
+  Node *value = map->annotation;
+  int nonnull =
+      value->kind == N_TYPE_NAME && !strcmp(value->text, "NonNullable") && value->items;
+  if (nonnull) {
+    value = value->items;
+  }
+  if (value->kind != N_TYPE_INDEX || value->b->kind != N_TYPE_NAME ||
+      strcmp(value->b->text, map->text) || map->type->kind != TYPE_INDEXED) {
+    return 0;
+  }
+  *out = (Projection){map->type->element, map->a->type,
+                      (map->flags & F_OPTIONAL)   ? -1
+                      : (map->flags & F_DEFINITE) ? 1
+                                                  : 0,
+                      nonnull};
+  return 1;
+}
+
 /* A structural view of a primitive or a list uses the same method signatures as a
  * property read. The relation owns only the temporary built-in signatures,
  * never the declarations or the source type. */
@@ -839,6 +877,32 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
   }
   if (to->kind == TYPE_NEVER && from->kind != TYPE_UNION) {
     return 0;
+  }
+  if (depth < 64 && ((from->syntax && from->syntax->kind == N_PROPERTY) ||
+                     (to->syntax && to->syntax->kind == N_PROPERTY))) {
+    Projection a, b;
+    int target = projection(to, &b);
+    if (target && projection(from, &a)) {
+      if (a.presence < b.presence || a.nonnull < b.nonnull) {
+        return 0;
+      }
+      if (a.keys && b.keys && !assignable(b.keys, a.keys, depth + 1, path)) {
+        return 0;
+      }
+      if (a.keys && !b.keys &&
+          (!a.keys->syntax || a.keys->syntax->kind != N_TYPE_KEYOF ||
+           !frontend_key_subset(b.base, a.keys->syntax->a->type))) {
+        return 0;
+      }
+      if (a.base->syntax && a.base->syntax == b.base->syntax) {
+        return 1;
+      }
+      return assignable(a.base, b.base, depth + 1, path);
+    }
+    if (target && b.keys && b.presence >= 0 && frontend_empty_structure(from) &&
+        from->kind == ZX_OBJECT) {
+      return 0;
+    }
   }
   if (to->syntax && to->syntax->kind == N_TYPE_PARAMETER) {
     Type *spread = single_variadic(from);

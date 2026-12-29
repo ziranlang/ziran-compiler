@@ -77,6 +77,9 @@ static int readonly_key(Type *object, Type *key, const char *name) {
 }
 
 int frontend_readonly_index(Type *object, Node *access) {
+  if (object->mapped_readonly && access->kind == N_INDEX) {
+    return 1;
+  }
   if (object->kind != TYPE_UNION && frontend_kind(object) != ZX_STRING &&
       !object->readonly_string_index && !object->readonly_number_index &&
       !object->readonly_symbol_index) {
