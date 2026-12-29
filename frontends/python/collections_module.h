@@ -1038,6 +1038,12 @@
      "    if (code) Object.assign(call, {code, name: code.co_name, file: "
      "code.co_filename, first: code.co_firstlineno});\n"
      "  }\n"
+     "  const active = $weak($coroutineInfo)?.current;\n"
+     "  if (active) {\n"
+     "    for (let i = calls.length - 1; i >= 0; --i) {\n"
+     "      if (calls[i].code === active.f_code) { calls[i].frame = active; break; }\n"
+     "    }\n"
+     "  }\n"
      "  const parent = $weak($syncCallers)?.stack;\n"
      "  return parent?.length ? parent.concat(calls) : calls;\n"
      "}\n"},

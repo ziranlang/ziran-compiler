@@ -104,7 +104,7 @@ typedef struct Python {
   int converts;
   /* Something reads where an error was raised. */
   int names_traces, uses_code, generator_state, generator_frames, coroutine_info,
-      uses_cells, checks_recursion;
+      in_coroutine, uses_cells, checks_recursion;
   const char *outer_name;
   /* Nothing can read the annotations of functions, so they are left out. The names that
    * the program reads then tell which imported types it needs. */
@@ -2212,7 +2212,9 @@ static void collect_globals(Python *p, Tree *n) {
   if (*read && !strchr(read, ' ')) {
     p->uses_cells |= !strcmp(read, "__closure__");
     p->checks_recursion |= !strcmp(read, "setrecursionlimit");
-    p->coroutine_info |= listed(" CoroutineType cr_code cr_origin ", read);
+    p->coroutine_info |= listed(
+        " CoroutineType cr_code cr_origin cr_frame cr_running cr_suspended cr_await ",
+        read);
     if (!strcmp(read, "gi_frame")) {
       p->names_traces = p->uses_code = p->generator_state = p->generator_frames = 1;
     }
@@ -3829,22 +3831,32 @@ static void expr(Python *p, Tree *n) {
   } else if (is(n, "Await") || is(n, "Yield") || is(n, "YieldFrom")) {
     int cancellable = is(n, "Await") && p->async_entry;
     p->awaits_cancellable |= cancellable;
+    int tracked = is(n, "Await") && p->in_coroutine;
+    if (tracked) {
+      emit(p, "$cr.at(%u,", line_at(p->source, n->offset));
+    }
     emit(p, cancellable          ? "(await $cancellable("
             : is(n, "Await")     ? "(await "
             : is(n, "Yield")     ? "((yield "
             : p->generator_state ? "(yield* $generatorState.delegate("
                                  : "(yield* $yieldFrom(");
     int position = p->generator_frames && !is(n, "Await") && !p->module->library;
+    if (tracked) {
+      emit(p, "$cr.wait(%u,", line_at(p->source, n->offset));
+    }
     if (position) {
       emit(p, "$generatorFrames.at(%u,", line_at(p->source, n->offset));
     }
     expr(p, value);
-    if (position) {
+    if (position || tracked) {
       emit(p, ")");
     }
     emit(p, is(n, "Yield")                      ? ")??null)"
             : cancellable || is(n, "YieldFrom") ? "))"
                                                 : ")");
+    if (tracked) {
+      emit(p, ")");
+    }
   } else if (is(n, "JoinedStr")) {
     emit(p, "[ ");
     list(p, field(n, "values"));
@@ -4286,7 +4298,7 @@ static void define(Python *p, Tree *n, int method) {
       emit(p, "return $coroutineInfo($codes%u.get(%zu),async function", p->module->id,
            n->offset);
       traced_name(p, n);
-      emit(p, "(){");
+      emit(p, "($cr){try{");
     } else {
       emit(p, "return $awaiting.coroutine(async()=>{");
     }
@@ -4319,6 +4331,8 @@ static void define(Python *p, Tree *n, int method) {
   p->scope = &local;
   unsigned loop = p->loop;
   p->loop = 0;
+  int outer_coroutine = p->in_coroutine;
+  p->in_coroutine = async && !generator && p->coroutine_info && !p->module->library;
   p->boxed = boxed;
   p->outer_name = qualified(p, own_name, ".<locals>.");
   int index = 0;
@@ -4361,6 +4375,10 @@ static void define(Python *p, Tree *n, int method) {
   if (guarded) {
     emit(p, "}finally{$recursion.depth--;}");
   }
+  if (p->in_coroutine) {
+    emit(p, "}finally{$cr.finish();}");
+  }
+  p->in_coroutine = outer_coroutine;
   p->boxed = outer_box;
   p->class_id = class_id;
   p->outer_name = outer_name;
@@ -5850,6 +5868,10 @@ static void block(Python *p, Tree *body) {
      * before the assignment of the resulting function or class. */
     Tree *decorator = field(n, "decorator_list");
     mark(p, decorator ? decorator : n);
+    /* The first statement in an exception handler also resumes a coroutine. */
+    if (p->in_coroutine) {
+      emit(p, "$cr.at(%u);", line_at(p->source, n->offset));
+    }
     unsigned id = ++p->serial;
     Tree *v = field(n, "value"), *t = field(n, "target");
     if (is(n, "Pass") || is(n, "Global") || is(n, "Nonlocal")) {
