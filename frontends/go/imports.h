@@ -30,7 +30,7 @@ static void imports(Parser *p) {
       }
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
       if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
-                      "errors unicode/utf8 bytes")) {
+                      "errors unicode unicode/utf8 bytes")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
@@ -71,6 +71,9 @@ static Text library_call(Parser *p, GoImport *i) {
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  if (same(i->path, "unicode") && word(member, "TurkishCase AzeriCase")) {
+    return format(p, "'%s'", member);
+  }
   if (same(i->path, "sort") && word(member, "IntSlice Float64Slice StringSlice")) {
     p->libraries |= SEQUENCES;
     p->collections = 1;

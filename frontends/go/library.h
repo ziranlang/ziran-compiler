@@ -9,7 +9,8 @@ enum {
   TEXT = 32,
   UTF = 64,
   BYTES = 128,
-  MATH = 256
+  MATH = 256,
+  RUNES = 512 | BYTES | SEQUENCES
 };
 
 typedef struct {
@@ -20,9 +21,11 @@ typedef struct {
 } LibraryFunction;
 
 #include "text_helpers.h"
+#include "rune_helpers.h"
 #include "sequence_helpers.h"
 static const LibraryFunction library[] = {
 #include "text_calls.h"
+#include "rune_calls.h"
 #include "sequence_calls.h"
     {"cmp", "Compare", 2, ORDER, "return $compare(a,b);"},
     {"cmp", "Less", 2, ORDER, "return $compare(a,b)<0;"},
@@ -147,6 +150,9 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 
 static void library_helpers(Parser *p) {
   text_helpers(p);
+  if ((p->libraries & RUNES) == RUNES) {
+    rune_helpers(p);
+  }
   if (p->libraries & (ORDER | SEQUENCES | TEXT | BYTES)) {
     emit(p, "function $compare(a:any,b:any):number{if(a!==a)return "
             "b!==b?0:-1;if(b!==b)return 1;return a<b?-1:a>b?1:0;}");
