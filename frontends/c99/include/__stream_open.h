@@ -1,6 +1,68 @@
 #ifndef ZIRAN_C99_STREAM_OPEN_H
 #define ZIRAN_C99_STREAM_OPEN_H
 
+#include <__ssize.h>
+#include <limits.h>
+
+static inline ssize_t getdelim(char **line, size_t *capacity, int delimiter, FILE *f) {
+  if (!line || !capacity) {
+    errno = EINVAL;
+    f->error = 1;
+    return -1;
+  }
+  if (ferror(f)) {
+    return -1;
+  }
+  if (f->channel != 1 && !f->readable) {
+    errno = EBADF;
+    f->error = 1;
+    return -1;
+  }
+  size_t n = 0;
+  for (;;) {
+    if (!*line || (n < SSIZE_MAX && n + 1 >= *capacity)) {
+      size_t next = *line && *capacity ? *capacity : 64;
+      while (next <= n + 1) {
+        if (next > (size_t)SSIZE_MAX / 2) {
+          next = (size_t)SSIZE_MAX + 1;
+          break;
+        }
+        next *= 2;
+      }
+      char *p = realloc(*line, next);
+      if (!p) {
+        errno = ENOMEM;
+        f->error = 1;
+        return -1;
+      }
+      *line = p;
+      *capacity = next;
+    }
+    int c = fgetc(f);
+    if (c == EOF) {
+      if (!n || ferror(f)) {
+        return -1;
+      }
+      break;
+    }
+    if (n == SSIZE_MAX) {
+      errno = EOVERFLOW;
+      f->error = 1;
+      return -1;
+    }
+    (*line)[n++] = (char)c;
+    if (c == (unsigned char)delimiter) {
+      break;
+    }
+  }
+  (*line)[n] = 0;
+  return (ssize_t)n;
+}
+
+static inline ssize_t getline(char **line, size_t *capacity, FILE *f) {
+  return getdelim(line, capacity, '\n', f);
+}
+
 /* A stream belongs to the image thread. Each successful recursive
  * acquisition must be released separately. */
 static inline void flockfile(FILE *f) {

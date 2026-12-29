@@ -57,59 +57,6 @@ static inline size_t fwrite_unlocked(const void *src, size_t size, size_t count,
   return fwrite(src, size, count, f);
 }
 
-#include <__ssize.h>
-
-static inline ssize_t getdelim(char **line, size_t *capacity, int delimiter, FILE *f) {
-  if (!line || !capacity) {
-    errno = EINVAL;
-    f->error = 1;
-    return -1;
-  }
-  size_t n = 0;
-  for (;;) {
-    if (!*line || n + 1 >= *capacity) {
-      size_t next = *line && *capacity ? *capacity : 64;
-      while (next <= n + 1) {
-        if (next > (size_t)INT_MAX / 2) {
-          next = (size_t)INT_MAX + 1;
-          break;
-        }
-        next *= 2;
-      }
-      char *p = realloc(*line, next);
-      if (!p) {
-        errno = ENOMEM;
-        f->error = 1;
-        return -1;
-      }
-      *line = p;
-      *capacity = next;
-    }
-    int c = fgetc(f);
-    if (c == EOF) {
-      if (!n || ferror(f)) {
-        return -1;
-      }
-      break;
-    }
-    if (n == INT_MAX) {
-      errno = EOVERFLOW;
-      f->error = 1;
-      return -1;
-    }
-    (*line)[n++] = (char)c;
-    if (c == (unsigned char)delimiter) {
-      break;
-    }
-  }
-  (*line)[n] = 0;
-  return (ssize_t)n;
-}
-
-static inline ssize_t getline(char **line, size_t *capacity, FILE *f) {
-  return getdelim(line, capacity, '\n', f);
-}
-
 /* long is already 64 bits. fseek rejects offsets outside the image's
  * addressable file range before updating the position. */
 #include <__file_types.h>
