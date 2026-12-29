@@ -6192,7 +6192,7 @@ static int unknown_global(Check *c, Node *receiver, const char *key) {
   }
   Symbol *s = frontend_find(object->scope, key, 0);
   if (!s) {
-    return 1;
+    return frontend_window_handler(c->frontend, key) == NULL;
   }
   return s->scope != c->frontend->builtins && s->declaration &&
                  s->declaration->kind != N_FUNCTION && !(s->declaration->flags & F_VAR)

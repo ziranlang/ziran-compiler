@@ -139,9 +139,12 @@ Type *check_property(Frontend *f, Type *t, const char *name) {
       return t;
     }
     Symbol *s = frontend_find(t->scope, name, 0);
-    if (!s || (s->scope != f->builtins && s->declaration &&
-               s->declaration->kind != N_FUNCTION &&
-               !(s->declaration->flags & (F_VAR | F_NAMESPACE)))) {
+    if (!s) {
+      return frontend_window_handler(f, name);
+    }
+    if (s->scope != f->builtins && s->declaration &&
+        s->declaration->kind != N_FUNCTION &&
+        !(s->declaration->flags & (F_VAR | F_NAMESPACE))) {
       return NULL;
     }
     Node value = {.kind = N_NAME,

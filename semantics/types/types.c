@@ -6451,6 +6451,99 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
   }
 }
 
+static Type *event_handler_type(Frontend *f, Type *global, const char *name,
+                                Type *event) {
+  Type *fn = frontend_primitive(f, ZX_FUNCTION);
+  fn->result = frontend_primitive(f, TYPE_ANY);
+  fn->required = 1;
+  if (!strcmp(name, "error")) {
+    /* OnErrorEventHandler also receives script error locations. */
+    Type *text = frontend_primitive(f, ZX_STRING);
+    Type *number = frontend_primitive(f, ZX_NUMBER);
+    Type *undefined = frontend_undefined(f);
+    Node usage = {.text = "Event"};
+    fn->arity = 5;
+    fn->parameters = source_alloc(&f->arena, fn->arity * sizeof *fn->parameters);
+    fn->parameters[0] =
+        frontend_union(f, frontend_library_type(f, f->library, &usage), text);
+    fn->parameters[1] = frontend_union(f, text, undefined);
+    fn->parameters[2] = fn->parameters[3] = frontend_union(f, number, undefined);
+    fn->parameters[4] = frontend_union(f, error_type(f, ZX_BUILTIN_ERROR), undefined);
+  } else {
+    fn->receiver = global;
+    fn->arity = 1;
+    fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
+    fn->parameters[0] = event;
+  }
+  Type *handler = frontend_union(f, fn, frontend_primitive(f, ZX_NULL));
+  int optional = !strncmp(name, "touch", 5);
+  if (optional) {
+    handler = frontend_union(f, handler, frontend_undefined(f));
+  }
+  return handler;
+}
+
+/* lib.dom declares only a subset of listener names as Window properties. Keep
+ * these separate from Document's own handlers and from arbitrary expandos. */
+Type *frontend_window_handler(Frontend *f, const char *key) {
+  if (f->exclude_dom || strncmp(key, "on", 2)) {
+    return NULL;
+  }
+  const char *name = key + 2;
+  if (!strncmp(name, "composition", 11) || !strcmp(name, "focusin") ||
+      !strcmp(name, "focusout")) {
+    return NULL;
+  }
+  Node map = {.text = "GlobalEventHandlersEventMap"};
+  Type *events = frontend_library_type(f, f->library, &map);
+  Type *event = NULL;
+  for (Symbol *member = events ? events->properties : NULL; member;
+       member = member->next) {
+    if (!strcmp(name, member->name)) {
+      event = member->type;
+      break;
+    }
+  }
+  if (!event) {
+    static const char *const own[] = {"afterprint",
+                                      "beforeprint",
+                                      "beforeunload",
+                                      "devicemotion",
+                                      "deviceorientation",
+                                      "deviceorientationabsolute",
+                                      "gamepadconnected",
+                                      "gamepaddisconnected",
+                                      "hashchange",
+                                      "languagechange",
+                                      "message",
+                                      "messageerror",
+                                      "offline",
+                                      "online",
+                                      "orientationchange",
+                                      "pagehide",
+                                      "pagereveal",
+                                      "pageshow",
+                                      "pageswap",
+                                      "popstate",
+                                      "rejectionhandled",
+                                      "storage",
+                                      "unhandledrejection",
+                                      "unload"};
+    size_t i = 0;
+    while (i < sizeof own / sizeof *own && strcmp(name, own[i])) {
+      i++;
+    }
+    if (i == sizeof own / sizeof *own) {
+      return NULL;
+    }
+    event = frontend_primitive(f, TYPE_ANY);
+    event->name = "WebIDL";
+  }
+  Type *window = frontend_primitive(f, TYPE_ANY);
+  window->name = "WebIDL";
+  return event_handler_type(f, window, name, event);
+}
+
 /* GlobalEventHandlers shares its event types with addEventListener, but
  * composition and bubbling focus events only have listener registrations. */
 static void document_handlers(Frontend *f, Type *document) {
@@ -6471,33 +6564,8 @@ static void document_handlers(Frontend *f, Type *document) {
     size_t size = strlen(name) + 3;
     char *key = source_alloc(&f->arena, size);
     snprintf(key, size, "on%s", name);
-    Type *fn = frontend_primitive(f, ZX_FUNCTION);
-    fn->result = any;
-    fn->required = 1;
-    if (!strcmp(name, "error")) {
-      /* OnErrorEventHandler also receives script error locations. */
-      Type *text = frontend_primitive(f, ZX_STRING);
-      Type *number = frontend_primitive(f, ZX_NUMBER);
-      Type *undefined = frontend_undefined(f);
-      usage.text = "Event";
-      fn->arity = 5;
-      fn->parameters = source_alloc(&f->arena, fn->arity * sizeof *fn->parameters);
-      fn->parameters[0] =
-          frontend_union(f, frontend_library_type(f, f->library, &usage), text);
-      fn->parameters[1] = frontend_union(f, text, undefined);
-      fn->parameters[2] = fn->parameters[3] = frontend_union(f, number, undefined);
-      fn->parameters[4] = frontend_union(f, error_type(f, ZX_BUILTIN_ERROR), undefined);
-    } else {
-      fn->receiver = global;
-      fn->arity = 1;
-      fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
-      fn->parameters[0] = event->type;
-    }
-    Type *handler = frontend_union(f, fn, null);
+    Type *handler = event_handler_type(f, global, name, event->type);
     int optional = !strncmp(name, "touch", 5);
-    if (optional) {
-      handler = frontend_union(f, handler, frontend_undefined(f));
-    }
     property(f, global, key, handler, optional);
     property(f, document, key, handler, optional);
   }

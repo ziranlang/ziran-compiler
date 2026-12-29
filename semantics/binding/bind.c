@@ -2279,6 +2279,16 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
         }
       }
     }
+    /* Unqualified handler reads and assignments use the same live property as
+     * globalThis.onclick. Resolve through the realm, even with a local window. */
+    if (!n->symbol && !frontend_javascript(m) && !(m->tree->flags & F_WEB_SCRIPT) &&
+        frontend_window_handler(f, n->text)) {
+      n->kind = N_GET;
+      n->name_start = n->start;
+      n->a = realm_name(n, f->builtins, "globalThis");
+      note_page_name(f, m, frontend_find(f->builtins, "window", 0), 0);
+      return;
+    }
     if (!n->symbol && frontend_javascript(m) && !m->script &&
         strcmp(n->text, "super")) {
       /* A missing name fails at GetValue, which may be skipped or caught. */
