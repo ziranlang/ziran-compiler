@@ -8,14 +8,17 @@ static void log_helpers(Parser *p) {
        "'+$padded(t.$go_Month(),2)+'/'+$padded(t.$go_Day(),2)+' "
        "';if(flags&6){s+=$padded(t.$go_Hour(),2)+':'+$padded(t.$go_Minute(),2)+':'+$"
        "padded(t.$go_Second(),2);if(flags&4)s+='.'+$padded(Math.floor(t.ns/"
-       "1000),6);s+=' ';}}if(flags&24)throw 'log source locations require frame "
-       "information';if(flags&64)s+=prefix;s+=msg;if(!s.endsWith('\\n'))s+='\\n';"
+       "1000),6);s+=' ';}}if(flags&24){const frames=$task().frames;const "
+       "caller=frames[frames.length-depth];let "
+       "file=caller?caller.file:'???';if(flags&16)file=file.slice(file.lastIndexOf('/"
+       "')+1);s+=file+':'+(caller?caller.line:0)+': "
+       "';}if(flags&64)s+=prefix;s+=msg;if(!s.endsWith('\\n'))s+='\\n';"
        "return dst.$go_Write($bytes(s))[1];};return "
        "{$go_Flags:()=>flags,$go_SetFlags:(v:number)=>{flags=v;},$go_Prefix:()=>prefix,"
        "$go_SetPrefix:(v:string)=>{prefix=v;},$go_Writer:()=>dst,$go_SetOutput:(v:any)="
-       ">{dst=v;},$go_Output:output,$go_Print:(...v:any[])=>{output(2,$sprint(v,false))"
-       ";},$go_Printf:(...v:any[])=>{output(2,$sprintf(v,[]));},$go_Println:(...v:any[]"
-       ")=>{output(2,$sprint(v,true));}};}"
+       ">{dst=v;},$go_Output:output,$go_Print:(...v:any[])=>{output(1,$sprint(v,false))"
+       ";},$go_Printf:(...v:any[])=>{output(1,$sprintf(v,[]));},$go_Println:(...v:any[]"
+       ")=>{output(1,$sprint(v,true));}};}"
        "const $defaultLog=$logger($stderr,'',3);function "
-       "$logPanic(s:string):void{$defaultLog.$go_Output(2,s);$panic(s);}");
+       "$logPanic(s:string):void{$defaultLog.$go_Output(1,s);$panic(s);}");
 }

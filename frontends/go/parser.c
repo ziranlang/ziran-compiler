@@ -12,6 +12,7 @@ typedef struct GoToken GoToken;
 struct GoToken {
   Text text;
   size_t offset;
+  unsigned line;
   GoToken *next;
 };
 
@@ -30,7 +31,7 @@ typedef struct {
   struct NumericBinding *numbers, *scope_start;
   unsigned libraries;
   unsigned char *adapters;
-  int main, printed, results, frames, profile_records;
+  int main, printed, results, frames, runtime, profile_records;
   unsigned pc;
 } Parser;
 
@@ -102,6 +103,8 @@ static GoToken *lex(Source *src) {
   Text s = src->text;
   size_t n = src->length, i = 0;
   GoToken head = {0}, *last = &head;
+  size_t counted = 0;
+  unsigned line = 1;
   int semi = 0;
   while (1) {
     size_t start = i;
@@ -134,7 +137,10 @@ static GoToken *lex(Source *src) {
       }
     }
     GoToken *t = source_alloc(src->arena, sizeof *t);
-    *t = (GoToken){.offset = start};
+    while (counted < start) {
+      line += s[counted++] == '\n';
+    }
+    *t = (GoToken){.offset = start, .line = line};
     if (newline) {
       if (!semi) {
         if (start < n) {
@@ -751,18 +757,10 @@ static void expression_switch(Parser *p) {
   emit(p, "}}\n");
 }
 
-static unsigned source_line(Parser *p) {
-  unsigned line = 1;
-  for (size_t i = 0; i < p->tok->offset; i++) {
-    line += p->src->text[i] == '\n';
-  }
-  return line;
-}
-
 static void statement(Parser *p) {
   enter(p);
   if (p->frames) {
-    emit(p, format(p, "$location(%u,%u);", ++p->pc, source_line(p)));
+    emit(p, format(p, "$location(%u,%u);", ++p->pc, p->tok->line));
   }
   NumericBinding *scope = p->numbers;
   int scoped = at(p, "if") || at(p, "for") || at(p, "switch");
@@ -1001,7 +999,7 @@ static int signature_body(Parser *p, int main, int count, int literal, Text fn) 
     *end = 0;
     Text symbol = fn ? (!strncmp(fn, "$go_", 4) ? fn + 4 : fn) : "func";
     emit(p, format(p, "{$enter('main.%s','%s',%u,%u);try", symbol, path, ++p->pc,
-                   source_line(p)));
+                   p->tok->line));
   }
   if (deferred) {
     emit(p, "{const $deferred:(()=>void)[]=[];let $caught:any=null;try");
@@ -1157,7 +1155,11 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
     file_imports(&probe, &files[i], tokens[i]);
     for (GoImport *item = probe.imports; item; item = item->next) {
       if (same(item->path, "runtime")) {
+        p->runtime = 1;
+      }
+      if (word(item->path, "runtime log")) {
         p->frames = 1;
+        p->channels = 1;
       }
     }
   }
@@ -1165,7 +1167,7 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
   for (size_t i = 0; i <= count; i++) {
     parse_file(p, &files[i], tokens[i]);
   }
-  if (p->frames) {
+  if (p->runtime) {
     p->libraries |= RUNTIME;
     if (p->profile_records) {
       p->libraries |= PROFILING;
@@ -1198,7 +1200,7 @@ Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_t count
     if ((p->libraries & JSON_IO) == JSON_IO) {
       emit(p, format(p, "import * as $json from '%s/modules/json/reader.c';\n", root));
     }
-    if (p->frames) {
+    if (p->runtime) {
       emit(p,
            format(p, "import * as $inspect from '%s/modules/process/inspection.c';\n",
                   root));

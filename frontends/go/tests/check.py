@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory(prefix='go-zx-') as tmp:
     helpers = HERE / 'package/helpers.go'
     compare(scratch, entry, helpers)
     compare(scratch, helpers, entry)
+    compare(scratch, HERE / "logging/main.go", HERE / "logging/report.go")
     reject(b'duplicate Go source', entry, entry)
     invalid = scratch / 'invalid.go'
     invalid.write_text('package another\n')

@@ -73,7 +73,8 @@ static Text imported_type(Parser *p) {
     return NULL;
   }
   Text member = p->tok->next->next->text;
-  if ((same(i->path, "runtime") &&
+  if ((same(i->path, "log") && same(member, "Logger")) ||
+      (same(i->path, "runtime") &&
        word(member, "Frame Frames Func StackRecord MemProfileRecord BlockProfileRecord "
                     "MemStats Cleanup")) ||
       (word(i->path, "os io/fs") &&

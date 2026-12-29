@@ -15,9 +15,11 @@ static void runtime_helpers(Parser *p) {
   } else {
     emit(p, "function $trackSlice(a:any,width:number):any{return a;}");
   }
-  emit(p, "const $goRoot=$envValue('GOROOT');const $nCPU=$inspect.cpuCount();let "
-          "$maxCPU=Number($envValue('GOMAXPROCS'));if(!($maxCPU>0))$maxCPU=$nCPU;let "
-          "$gcCycles=0;const $cgo:any={calls:0};");
+  if (p->runtime) {
+    emit(p, "const $goRoot=$envValue('GOROOT');const $nCPU=$inspect.cpuCount();let "
+            "$maxCPU=Number($envValue('GOMAXPROCS'));if(!($maxCPU>0))$maxCPU=$nCPU;let "
+            "$gcCycles=0;const $cgo:any={calls:0};");
+  }
   emit(p,
        "const $pcs:any[]=[];const $tasks:any[]=[{id:1,frames:[],locks:0}];let "
        "$nextTask=1;"
@@ -31,8 +33,13 @@ static void runtime_helpers(Parser *p) {
        "line:line});$location(entry,line);}"
        "function $leave():void{$task().frames.pop();}"
        "function $location(pc:number,line:number):void{const f=$task().frames;const "
-       "x=f[f.length-1];x.pc=pc;x.line=line;if(!$pcs[pc])$pcs[pc]={name:x.name,file:x."
-       "file,entry:x.entry,line:line};");
+       "x=f[f.length-1];x.pc=pc;x.line=line;");
+  if (!p->runtime) {
+    emit(p, "}");
+    return;
+  }
+  emit(p, "if(!$pcs[pc])$pcs[pc]={name:x.name,file:x."
+          "file,entry:x.entry,line:line};");
   if ((p->libraries & PROFILING) == PROFILING) {
     emit(p, "$sample(pc);");
   }
