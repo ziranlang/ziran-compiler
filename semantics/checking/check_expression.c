@@ -2511,6 +2511,13 @@ static Type *function(Check *c, Node *n, Type *expected) {
     if (contextual) {
       value = t->parameters[i] =
           expected->parameters[i < expected->arity ? i : expected->arity - 1];
+      /* Keep the whole tuple in the body and its element union in the call signature.
+       */
+      if ((p->flags & F_REST) && expected->syntax == n && value->syntax &&
+          value->syntax->kind == N_TYPE_TUPLE) {
+        p->type = value;
+        value = t->parameters[i] = value->element;
+      }
       if (expected->rest && i + 1 >= expected->arity && !(p->flags & F_REST) &&
           value->kind == TYPE_UNION && check_tuple_alternatives(value)) {
         if (i + 1 == expected->arity) {
@@ -3379,18 +3386,12 @@ static Type *check_invalid_call(Check *c, Node *call) {
   return primitive(c, TYPE_ANY);
 }
 
-/* For an immediately invoked function, the argument list supplies the
- * contextual parameter types before the body is checked. A rest parameter
- * takes the union of the remaining argument types, never for an empty list. */
+/* An immediate call supplies positional context. Expand fixed tuples without
+ * changing the call tree or evaluating the arguments during checking. */
 static Type *invocation_context(Check *c, Node *fn, Node *arguments) {
   if (fn->type_parameters || (fn->flags & (F_CLASS | F_GENERATOR)) ||
       !(fn->flags & (F_ARROW | F_ORDINARY_FUNCTION))) {
     return NULL;
-  }
-  for (Node *arg = arguments; arg; arg = arg->next) {
-    if (arg->flags & F_SPREAD) {
-      return NULL;
-    }
   }
   Node *first = fn->items;
   if (first && first->a->kind == N_NAME && !strcmp(first->a->text, "this")) {
@@ -3409,23 +3410,48 @@ static Type *invocation_context(Check *c, Node *fn, Node *arguments) {
   context->arity = argument_count(first);
   context->parameters =
       source_alloc(&c->frontend->arena, context->arity * sizeof *context->parameters);
-  Node *arg = arguments;
+  context->syntax = fn;
+  Node *arg = arguments, *slot = NULL;
   size_t i = 0;
   for (Node *p = first; p; p = p->next, i++) {
     Type *value = NULL;
-    int rest = p->flags & F_REST;
-    while (arg) {
-      if (!p->annotation && !p->b) {
-        Type *actual = frontend_infer(c->frontend, c->scope, arg);
-        value = check_union(c->frontend, value, frontend_widen(c->frontend, actual));
+    int infer_param = !p->annotation && !p->b;
+    Node *tuple = (p->flags & F_REST) && infer_param
+                      ? source_node(p->source, N_TYPE_TUPLE, p->start)
+                      : NULL;
+    Node **tail = tuple ? &tuple->items : NULL;
+    while (slot || arg) {
+      if (!slot && (arg->flags & F_SPREAD)) {
+        Type *spread = frontend_infer(c->frontend, c->scope, arg->a);
+        if (!spread->syntax || spread->syntax->kind != N_TYPE_TUPLE || spread->rest) {
+          return NULL;
+        }
+        slot = spread->syntax->items;
+        arg = arg->next;
+        continue;
       }
-      arg = arg->next;
-      if (!rest) {
+      if (infer_param) {
+        Type *actual = slot ? slot->type : frontend_infer(c->frontend, c->scope, arg);
+        value = frontend_widen(c->frontend, actual);
+        if (tuple) {
+          *tail = source_node(p->source, N_TYPE_NAME, p->start);
+          (*tail)->type = value;
+          tail = &(*tail)->next;
+        }
+      }
+      if (slot) {
+        slot = slot->next;
+      } else {
+        arg = arg->next;
+      }
+      if (!tuple) {
         break;
       }
     }
-    if (!value) {
-      value = rest ? primitive(c, TYPE_NEVER) : frontend_undefined(c->frontend);
+    if (tuple) {
+      value = frontend_type(c->frontend, c->scope, tuple);
+    } else if (!value) {
+      value = frontend_undefined(c->frontend);
     }
     if (p->flags & F_OPTIONAL) {
       value = check_union(c->frontend, value, frontend_undefined(c->frontend));

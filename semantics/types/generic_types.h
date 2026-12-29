@@ -2053,16 +2053,18 @@ Type *frontend_call_signatures(Frontend *f, Node *call, Type *target) {
   return target;
 }
 
-static Type *argument_tuple(Frontend *f, Scope *scope, Node *origin, Node *items) {
+static Type *argument_tuple(Frontend *f, Scope *scope, Node *origin, Node *items,
+                            int widen) {
   Node *tuple = source_node(origin->source, N_TYPE_TUPLE, origin->start);
   Node **tail = &tuple->items;
   for (Node *item = items; item; item = item->next) {
     if (item->flags & F_SPREAD) {
       return NULL;
     }
-    Type *literal = argument_literal(f, item);
+    Type *literal = widen ? NULL : argument_literal(f, item);
     *tail = source_node(origin->source, N_TYPE_NAME, item->start);
-    (*tail)->type = literal ? literal : frontend_infer(f, scope, item);
+    Type *value = literal ? literal : frontend_infer(f, scope, item);
+    (*tail)->type = widen ? frontend_widen(f, value) : value;
     tail = &(*tail)->next;
   }
   return frontend_type(f, scope, tuple);
@@ -2087,7 +2089,7 @@ static Type *call_rest(Frontend *f, Scope *scope, Node *call, size_t prefix,
   }
   Type *args = item && !item->next && (item->flags & F_SPREAD)
                    ? frontend_infer(f, scope, item->a)
-                   : argument_tuple(f, scope, call, item);
+                   : argument_tuple(f, scope, call, item, 0);
   Type *selected = args ? rest_alternative(rest, args) : NULL;
   if (!selected && !prefix && !item && call->kind == N_CALL && f->checking) {
     /* No argument node exists for the ordinary argument comparison. */
@@ -2112,8 +2114,8 @@ static Type *infer_const_argument(Frontend *f, Scope *scope, Node *formal, Node 
       (pattern->kind != N_TYPE_NAME || strcmp(pattern->text, param->text))) {
     return NULL;
   }
-  Type *tuple =
-      argument_tuple(f, scope, formal, formal->flags & F_REST ? actual : actual->items);
+  Type *tuple = argument_tuple(f, scope, formal,
+                               formal->flags & F_REST ? actual : actual->items, 0);
   if (tuple && (!param->annotation || (param->annotation->flags & F_READONLY))) {
     tuple->readonly_array = 1;
     tuple->syntax->flags |= F_READONLY;
@@ -2538,7 +2540,7 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
         if (p->flags & F_REST) {
           if (p->annotation && p->annotation->kind == N_TYPE_UNION &&
               frontend_kind(p->annotation->type) == ZX_ARRAY) {
-            Type *tuple = argument_tuple(f, scope, p, actual);
+            Type *tuple = argument_tuple(f, scope, p, actual, 0);
             if (tuple) {
               value = infer_argument(f, decl->scope, p->annotation, param->text, tuple);
               break;
@@ -2570,7 +2572,17 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
         if (!actual) {
           break;
         }
-        Type *source = inference_value(f, scope, actual);
+        /* A tuple constraint makes a fresh array literal positional before
+         * inference. Ordinary mutable elements still widen independently. */
+        Type *source = NULL;
+        if (actual->kind == N_ARRAY && !actual->b && param->annotation &&
+            param->annotation->kind == N_TYPE_TUPLE &&
+            bare_parameter(p->annotation, param->text)) {
+          source = argument_tuple(f, scope, actual, actual->items, 1);
+        }
+        if (!source) {
+          source = inference_value(f, scope, actual);
+        }
         if (p->annotation && p->annotation->kind == N_TYPE_FUNCTION &&
             needs_callback_context(actual)) {
           int depends = 0;

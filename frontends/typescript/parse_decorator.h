@@ -277,6 +277,11 @@ static Node *apply_decorators(ClassDecorator *list, Node *member, const char *ki
   const char *initial = accessor ? class_temp(member, "Initial") : target;
   Node *binding = class_binding(class_node(member, N_NAME, initial), value);
   binding->flags = 0;
+  /* The generated temporary is where the original initializer is checked.
+   * Preserve its field context before decorator callbacks run. */
+  if (field && value->kind != N_UNDEFINED) {
+    binding->items->annotation = member->annotation;
+  }
   if (!field && !accessor) {
     parse_append(steps, tail, binding);
   }
