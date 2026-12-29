@@ -40,9 +40,15 @@ typedef struct {
 
 typedef struct Loop Loop;
 
+typedef struct {
+  uint32_t *labels;
+  Words jumps;
+} GeneratorDispatch;
+
 struct Loop {
   Loop *parent;
   Words breaks, continues;
+  GeneratorDispatch *dispatch;
   const char *label;
   int tries, is_switch, label_only;
 };
@@ -6096,6 +6102,13 @@ static void statement(Function *f, Node *n, int global) {
         push(&matches, EMIT(f, BRANCH, different, 0));
       }
     }
+    /* The generated switch has dense state numbers in construction order,
+     * which can differ from the numeric order of the cases. */
+    GeneratorDispatch dispatch = {0};
+    if (n->flags & F_GENERATOR) {
+      scope.dispatch = &dispatch;
+      dispatch.labels = resize(NULL, matches.count, sizeof *dispatch.labels);
+    }
     uint32_t unmatched = EMIT(f, JUMP, 0);
     size_t label = 0;
     int has_default = 0;
@@ -6103,6 +6116,13 @@ static void statement(Function *f, Node *n, int global) {
       if (item->kind == N_CASE) {
         if (item->a) {
           output(f)->code[matches.data[label++]].args[1] = output(f)->length;
+          if (scope.dispatch) {
+            uint32_t state = (uint32_t)item->a->number;
+            if (state >= matches.count) {
+              source_error(n->source, n->start, "invalid generator state label");
+            }
+            dispatch.labels[state] = output(f)->length;
+          }
         } else {
           output(f)->code[unmatched].args[0] = output(f)->length;
           has_default = 1;
@@ -6114,6 +6134,15 @@ static void statement(Function *f, Node *n, int global) {
     if (!has_default) {
       output(f)->code[unmatched].args[0] = output(f)->length;
     }
+    for (size_t i = 0; i < dispatch.jumps.count; i++) {
+      uint32_t *target = output(f)->code[dispatch.jumps.data[i]].args;
+      if (*target >= matches.count) {
+        source_error(n->source, n->start, "invalid generator state target");
+      }
+      *target = dispatch.labels[*target];
+    }
+    free(dispatch.labels);
+    free(dispatch.jumps.data);
     free(matches.data);
     patch_loop(f, &scope, output(f)->length);
     return;
@@ -6298,6 +6327,17 @@ static void statement(Function *f, Node *n, int global) {
   }
   case N_BREAK:
   case N_CONTINUE: {
+    if (n->flags & F_GENERATOR) {
+      Loop *scope = f->loop;
+      while (scope && !scope->dispatch) {
+        scope = scope->parent;
+      }
+      if (!scope || scope->tries != f->tries) {
+        source_error(n->source, n->start, "invalid generator state transition");
+      }
+      push(&scope->dispatch->jumps, EMIT(f, JUMP, (uint32_t)n->number));
+      return;
+    }
     Loop *target = control_target(f, n->kind == N_BREAK, n->text);
     if (!target) {
       source_error(n->source, n->start, "no enclosing target for control statement");

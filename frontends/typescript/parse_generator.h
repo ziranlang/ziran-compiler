@@ -6,7 +6,7 @@
 typedef struct {
   Node *at, *body, *locals, *dispatch, *tail;
   int states, async, delegates, temps;
-  int waits; /* An async generator of ECMAScript waits for what it is given. */
+  int ecma_async; /* ECMAScript queues requests and awaits yielded values. */
 } Generator;
 
 /* Where `break NAME` and `continue NAME` go. */
@@ -82,9 +82,12 @@ static Node *gen_param(Generator *g, const char *name, const char *type) {
 }
 
 static Node *gen_jump(Generator *g, int destination) {
-  Node *set = gen_assign(g, "#pc", gen_number(g, destination));
-  set->next = gen_node(g, N_CONTINUE, NULL);
-  return set;
+  /* Internal edges go straight to the next case. Only suspension and dynamic
+   * transfers (exception handlers and finalizers) need a stored #pc. */
+  Node *jump = gen_node(g, N_CONTINUE, NULL);
+  jump->flags |= F_GENERATOR;
+  jump->number = destination;
+  return jump;
 }
 
 static Node *gen_await(Generator *g, Node *value) {
@@ -109,7 +112,7 @@ static Node *gen_record(Generator *g, Node *value, int next) {
   if (!value) {
     value = gen_node(g, N_UNDEFINED, NULL);
   }
-  if (g->waits && next) {
+  if (g->ecma_async && next) {
     value = gen_await(g, value);
   }
   /* Evaluate first, so a throwing expression never leaves a resumable pc. */
@@ -133,7 +136,7 @@ static Node *gen_complete(Generator *g, GeneratorFlow flow, Node *value) {
 /* Resolve a return in the active exception region, before entering finally.
  * An already saved completion passes through subsequent finalizers as-is. */
 static Node *gen_leave(Generator *g, GeneratorFlow flow, Node *value) {
-  return gen_complete(g, flow, g->waits && value ? gen_await(g, value) : value);
+  return gen_complete(g, flow, g->ecma_async && value ? gen_await(g, value) : value);
 }
 
 static Node *gen_throw(Generator *g, const char *name) {
@@ -1416,8 +1419,14 @@ static Node *gen_method(Generator *g, const char *name, int operation) {
   fn->flags = F_ARROW;
   fn->items = gen_param(g, "#input", "any");
   fn->items->flags = F_OPTIONAL;
-  if (g->async) {
+  if (g->ecma_async) {
     fn->a = gen_queued(g, operation);
+  } else if (g->async) {
+    /* Python's outer request object rejects concurrent resumes before calling
+     * this private iterator. It needs neither a queue nor its finalizer. */
+    Node *ret = gen_node(g, N_RETURN, NULL);
+    ret->a = gen_request(g, operation);
+    fn->a = gen_block(g, ret);
   } else {
     Node *guard = gen_node(g, N_IF, NULL);
     guard->a = gen_name(g, "#running");
@@ -1440,7 +1449,7 @@ static Node *gen_method(Generator *g, const char *name, int operation) {
 static void generator_body(Node *fn) {
   Generator g = {.at = fn, .async = !!(fn->flags & F_ASYNC)};
   const char *extension = strrchr(fn->source->path, '.');
-  g.waits = g.async && !(extension && !strcmp(extension, ".py"));
+  g.ecma_async = g.async && !(extension && !strcmp(extension, ".py"));
   g.body = gen_block(&g, NULL);
   g.dispatch = gen_block(&g, NULL);
   GeneratorFlow root = {0};
@@ -1471,10 +1480,17 @@ static void generator_body(Node *fn) {
   /* A caught exception transfers to the handler active at the suspension
    * point. An uncaught exception closes the iterator permanently. */
   Node *dispatch = gen_node(&g, N_SWITCH, NULL);
+  dispatch->flags |= F_GENERATOR;
   dispatch->a = gen_name(&g, "#pc");
   dispatch->b = g.dispatch;
+  /* Keep ordinary state transitions inside a single protected call. Only an
+   * exception needs to leave the dispatch loop and re-enter at #handler. */
+  Node *states = gen_node(&g, N_WHILE, NULL);
+  states->a = gen_node(&g, N_BOOL, NULL);
+  states->a->number = 1;
+  states->b = gen_block(&g, dispatch);
   Node *attempt = gen_node(&g, N_TRY, NULL);
-  attempt->a = gen_block(&g, dispatch);
+  attempt->a = gen_block(&g, states);
   attempt->b = gen_name(&g, "#caught");
   Node *recover = gen_node(&g, N_IF, NULL);
   recover->a = gen_name(&g, "#handler");
@@ -1500,7 +1516,7 @@ static void generator_body(Node *fn) {
     }
   }
   Node *run = loop;
-  if (g.async) {
+  if (g.ecma_async) {
     Node *less = gen_node(&g, N_BINARY, "-");
     less->a = gen_name(&g, "#busy");
     less->b = gen_number(&g, 1);
@@ -1510,10 +1526,10 @@ static void generator_body(Node *fn) {
   }
   parse_append(&frame.body->items, &frame.locals, run);
   parse_append(&g.body->items, &g.locals, step);
-  if (g.async) {
+  if (g.ecma_async) {
     gen_local(&g, "#queue", NULL, NULL);
     gen_local(&g, "#busy", gen_number(&g, 0), gen_node(&g, N_TYPE_NAME, "number"));
-  } else {
+  } else if (!g.async) {
     gen_local(&g, "#running", gen_node(&g, N_BOOL, NULL),
               gen_node(&g, N_TYPE_NAME, "boolean"));
   }
