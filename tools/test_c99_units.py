@@ -24,6 +24,17 @@ def main():
                 assert result.returncode != 0 and error in result.stderr, result.stderr[:1000]
 
         entry = work / 'main.c'
+        # Ordinary escapes and conditional operators precede the first real
+        # trigraph. The resulting backslash splices across a CRLF boundary.
+        entry.write_bytes(b'const char *s = 1 ? "a\\n" : "b";\n'
+                          b'??=define SUM 10 ??/\r\n+ 5\n'
+                          b'%:define JOIN(a,b) a %:%: b\n'
+                          b'int main(void) <% int JOIN(va,l)<:1:> = <%SUM%>;\n'
+                          b'int n = val<:0:>; n <<= 2; n >>= 1; n %= 19; n *= 3; n /= 3;\n'
+                          b'n += 2; n -= 2; n |= 4; n &= 15; n ^= 4; ++n; --n;\n'
+                          b'return !(n == 11 && n >= 1 && n <= 12 && n != 0) || s[1] != 10; %>')
+        invoke('build', entry, '-o', 'punctuation.zx')
+        invoke('run', 'punctuation.zx')
         # The first two spellings collide at 0x33147883 in the byte index.
         # Force several growths, then look up the first literal again in code.
         literals = ','.join(f'"item{i:04d}"' for i in range(1024))

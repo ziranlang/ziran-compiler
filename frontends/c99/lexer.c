@@ -380,14 +380,29 @@ unsigned c99_scalar(C99 *c, const char *bytes, size_t length, size_t *index) {
  * removed newlines to the end of the logical line, outside all its tokens. */
 static const char *logical_lines(C99 *c, const char *text, size_t *length) {
   const char *codes = "=/'()!<>-", *replacements = "#\\^[]|{}~";
-  /* Most source files have neither trigraphs nor spliced lines. A quoted
-   * literal may refer to the original bytes throughout preprocessing. */
-  if (!memchr(text, '?', *length) && !memchr(text, '\\', *length)) {
+  /* A question mark in a conditional or an ordinary string escape needs
+   * no translation. Only copy the input once an actual edit is required. */
+  size_t first = 0;
+  while (first < *length) {
+    char ch = text[first];
+    if (ch == '?' && *length - first >= 3 && text[first + 1] == '?' &&
+        text[first + 2] && strchr(codes, text[first + 2])) {
+      break;
+    }
+    if (ch == '\\' && *length - first >= 2 &&
+        (text[first + 1] == '\n' || (text[first + 1] == '\r' && *length - first >= 3 &&
+                                     text[first + 2] == '\n'))) {
+      break;
+    }
+    first++;
+  }
+  if (first == *length) {
     return text;
   }
   char *result = source_alloc(&c->frontend->arena, *length + 1);
-  size_t out = 0, spliced = 0;
-  for (size_t i = 0; i < *length;) {
+  memcpy(result, text, first);
+  size_t out = first, spliced = 0;
+  for (size_t i = first; i < *length;) {
     char ch = text[i++];
     if (ch == '?' && i + 1 < *length && text[i] == '?' && text[i + 1]) {
       const char *code = strchr(codes, text[i + 1]);
@@ -518,8 +533,8 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       token(c, word->kind, word->text, name_length, start);
       continue;
     }
-    if (isdigit((unsigned char)ch) ||
-        (ch == '.' && i + 1 < length && isdigit((unsigned char)text[i + 1]))) {
+    if (first - '0' < 10u ||
+        (ch == '.' && i + 1 < length && (unsigned char)text[i + 1] - '0' < 10u)) {
       size_t start = i;
       int is_float = 0;
       if (ch == '0' && i + 1 < length && (text[i + 1] == 'x' || text[i + 1] == 'X')) {
@@ -536,12 +551,12 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
           if (i < length && (text[i] == '+' || text[i] == '-')) {
             i++;
           }
-          while (i < length && isdigit((unsigned char)text[i])) {
+          while (i < length && (unsigned char)text[i] - '0' < 10u) {
             i++;
           }
         }
       } else {
-        while (i < length && (isdigit((unsigned char)text[i]) || text[i] == '.')) {
+        while (i < length && ((unsigned char)text[i] - '0' < 10u || text[i] == '.')) {
           if (text[i] == '.') {
             is_float = 1;
           }
@@ -552,10 +567,10 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
           if (ahead < length && (text[ahead] == '+' || text[ahead] == '-')) {
             ahead++;
           }
-          if (ahead < length && isdigit((unsigned char)text[ahead])) {
+          if (ahead < length && (unsigned char)text[ahead] - '0' < 10u) {
             is_float = 1;
             i = ahead;
-            while (i < length && isdigit((unsigned char)text[i])) {
+            while (i < length && (unsigned char)text[i] - '0' < 10u) {
               i++;
             }
           }
@@ -625,58 +640,68 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
       continue;
     }
 
-    /* Punctuation, longest first. */
+    /* Group by first byte, longest first within each group. Index zero
+     * skips the search entirely for single-byte delimiters. */
     static const struct {
       char spelling[5];
       int kind;
-    } operators[] = {{"%:%:", C_TOK_HASH_HASH},
-                     {"<:", '['},
-                     {":>", ']'},
-                     {"<%", '{'},
-                     {"%>", '}'},
-                     {"%:", '#'},
-                     {"<<=", C_TOK_SHIFT_LEFT_ASSIGN},
-                     {">>=", C_TOK_SHIFT_RIGHT_ASSIGN},
-                     {"...", C_TOK_ELLIPSIS},
-                     {"->", C_TOK_ARROW},
-                     {"++", C_TOK_INCREMENT},
-                     {"--", C_TOK_DECREMENT},
-                     {"<<", C_TOK_SHIFT_LEFT},
-                     {">>", C_TOK_SHIFT_RIGHT},
-                     {"&&", C_TOK_LOGICAL_AND},
-                     {"||", C_TOK_LOGICAL_OR},
-                     {"==", C_TOK_EQUAL},
-                     {"!=", C_TOK_NOT_EQUAL},
-                     {"<=", C_TOK_LESS_EQUAL},
-                     {">=", C_TOK_GREATER_EQUAL},
-                     {"+=", C_TOK_PLUS_ASSIGN},
-                     {"-=", C_TOK_MINUS_ASSIGN},
-                     {"*=", C_TOK_STAR_ASSIGN},
-                     {"/=", C_TOK_SLASH_ASSIGN},
-                     {"%=", C_TOK_PERCENT_ASSIGN},
-                     {"&=", C_TOK_AND_ASSIGN},
-                     {"|=", C_TOK_OR_ASSIGN},
-                     {"^=", C_TOK_XOR_ASSIGN},
-                     {"##", C_TOK_HASH_HASH}};
+    } operators[] = {
+        {"", 0},
+        {"!=", C_TOK_NOT_EQUAL},
+        {"##", C_TOK_HASH_HASH},
+        {"%:%:", C_TOK_HASH_HASH},
+        {"%>", '}'},
+        {"%:", '#'},
+        {"%=", C_TOK_PERCENT_ASSIGN},
+        {"&&", C_TOK_LOGICAL_AND},
+        {"&=", C_TOK_AND_ASSIGN},
+        {"*=", C_TOK_STAR_ASSIGN},
+        {"++", C_TOK_INCREMENT},
+        {"+=", C_TOK_PLUS_ASSIGN},
+        {"->", C_TOK_ARROW},
+        {"--", C_TOK_DECREMENT},
+        {"-=", C_TOK_MINUS_ASSIGN},
+        {"...", C_TOK_ELLIPSIS},
+        {"/=", C_TOK_SLASH_ASSIGN},
+        {":>", ']'},
+        {"<:", '['},
+        {"<%", '{'},
+        {"<<=", C_TOK_SHIFT_LEFT_ASSIGN},
+        {"<<", C_TOK_SHIFT_LEFT},
+        {"<=", C_TOK_LESS_EQUAL},
+        {"==", C_TOK_EQUAL},
+        {">>=", C_TOK_SHIFT_RIGHT_ASSIGN},
+        {">>", C_TOK_SHIFT_RIGHT},
+        {">=", C_TOK_GREATER_EQUAL},
+        {"^=", C_TOK_XOR_ASSIGN},
+        {"||", C_TOK_LOGICAL_OR},
+        {"|=", C_TOK_OR_ASSIGN},
+    };
 
-    /* Only these second bytes occur in a multibyte punctuator. */
-    int matched = 0;
-    if (i + 1 < length && text[i + 1] && strchr(":>%<.+-&|=#", text[i + 1])) {
-      for (size_t k = 0; k < sizeof operators / sizeof *operators; k++) {
-        if (operators[k].spelling[0] != ch || operators[k].spelling[1] != text[i + 1]) {
+    static const unsigned char start[128] = {
+        ['!'] = 1,  ['#'] = 2,  ['%'] = 3,  ['&'] = 7,  ['*'] = 9,
+        ['+'] = 10, ['-'] = 12, ['.'] = 15, ['/'] = 16, [':'] = 17,
+        ['<'] = 18, ['='] = 23, ['>'] = 24, ['^'] = 27, ['|'] = 28};
+    size_t k = first < 128 ? start[first] : 0;
+    if (k && i + 1 < length) {
+      int matched = 0;
+      for (; k < sizeof operators / sizeof *operators && operators[k].spelling[0] == ch;
+           k++) {
+        const char *op = operators[k].spelling;
+        if (op[1] != text[i + 1]) {
           continue;
         }
-        size_t n = strlen(operators[k].spelling);
-        if (i + n <= length && !memcmp(operators[k].spelling, text + i, n)) {
-          token(c, operators[k].kind, operators[k].spelling, n, i);
-          i += n;
+        size_t n = !op[2] ? 2 : !op[3] ? 3 : 4;
+        if (n == 2 || (n <= length - i && !memcmp(op + 2, text + i + 2, n - 2))) {
+          token(c, operators[k].kind, op, n, i);
           matched = 1;
+          i += n;
           break;
         }
       }
-    }
-    if (matched) {
-      continue;
+      if (matched) {
+        continue;
+      }
     }
     token(c, (unsigned char)ch, source_punctuation(&c->frontend->arena, text + i, 1), 1,
           i);
