@@ -3705,7 +3705,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (!strcmp(name, "IteratorObject") || !strcmp(name, "AsyncIteratorObject")) {
         return n->type = iteration_protocol(f, scope, n, async, 0, n->items);
       }
-      if (!strcmp(name, "ArrayIterator") || !strcmp(name, "Intl.SegmentIterator")) {
+      if (!strcmp(name, "ArrayIterator") || !strcmp(name, "Intl.SegmentIterator") ||
+          (!f->exclude_dom && !strcmp(name, "MediaKeyStatusMapIterator"))) {
         if (!n->items || n->items->next) {
           source_error(n->source, n->start, "TS2314: %s requires one type argument",
                        name);

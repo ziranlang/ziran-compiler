@@ -383,6 +383,17 @@
     "\"devicechange\": Event;"
     "}"
 },
+{"MediaKeySessionEventMap", 0,
+    "{"
+    "\"keystatuseschange\": Event;"
+    "\"message\": MediaKeyMessageEvent;"
+    "}"
+},
+{"PictureInPictureWindowEventMap", 0,
+    "{"
+    "\"resize\": Event;"
+    "}"
+},
 {"FileReaderEventMap", 0,
     "{"
     "\"abort\": __lib.FileReaderEventMapProgressEvent;"
@@ -574,6 +585,20 @@
     "start(index: number): number;"
     "}"
 },
+{"MediaKeySystemAccess", 0,
+    "{"
+    "readonly keySystem: string;"
+    "createMediaKeys(): Promise<MediaKeys>;"
+    "getConfiguration(): MediaKeySystemConfiguration;"
+    "}"
+},
+{"MediaKeys", 0,
+    "{"
+    "createSession(sessionType?: MediaKeySessionType): MediaKeySession;"
+    "getStatusForPolicy(policy?: MediaKeysPolicy): Promise<MediaKeyStatus>;"
+    "setServerCertificate(serverCertificate: BufferSource): Promise<boolean>;"
+    "}"
+},
 {"ViewTransition", 0,
     "{"
     "readonly finished: Promise<void>;"
@@ -664,6 +689,18 @@
     "getCueById(id: string): TextTrackCue | null;"
     "[index: number]: TextTrackCue;"
     "\"[Symbol.iterator]\"(): ArrayIterator<TextTrackCue>;"
+    "}"
+},
+{"MediaKeyStatusMap", 0,
+    "{"
+    "readonly size: number;"
+    "get(keyId: BufferSource): MediaKeyStatus | undefined;"
+    "has(keyId: BufferSource): boolean;"
+    "forEach(callbackfn: (value: MediaKeyStatus, key: BufferSource, parent: MediaKeyStatusMap) => void, thisArg?: any): void;"
+    "\"[Symbol.iterator]\"(): MediaKeyStatusMapIterator<[BufferSource, MediaKeyStatus]>;"
+    "entries(): MediaKeyStatusMapIterator<[BufferSource, MediaKeyStatus]>;"
+    "keys(): MediaKeyStatusMapIterator<BufferSource>;"
+    "values(): MediaKeyStatusMapIterator<MediaKeyStatus>;"
     "}"
 },
 {"NavigationHistoryEntry", 0,
@@ -813,6 +850,34 @@
     "dispatchEvent(event: Event): boolean;"
     "addEventListener(type: string, listener: (ev: BlobEvent | ErrorEvent | Event) => void, options?: boolean | AddEventListenerOptions): void;"
     "removeEventListener(type: string, listener: (ev: BlobEvent | ErrorEvent | Event) => void, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
+{"MediaKeySession", 0,
+    "{"
+    "readonly closed: Promise<MediaKeySessionClosedReason>;"
+    "readonly expiration: number;"
+    "readonly keyStatuses: MediaKeyStatusMap;"
+    "onkeystatuseschange: ((this: MediaKeySession, ev: Event) => any) | null;"
+    "onmessage: ((this: MediaKeySession, ev: MediaKeyMessageEvent) => any) | null;"
+    "readonly sessionId: string;"
+    "close(): Promise<void>;"
+    "generateRequest(initDataType: string, initData: BufferSource): Promise<void>;"
+    "load(sessionId: string): Promise<boolean>;"
+    "remove(): Promise<void>;"
+    "update(response: BufferSource): Promise<void>;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: Event | MediaKeyMessageEvent) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: Event | MediaKeyMessageEvent) => void, options?: boolean | EventListenerOptions): void;"
+    "}"
+},
+{"PictureInPictureWindow", 0,
+    "{"
+    "readonly height: number;"
+    "onresize: ((this: PictureInPictureWindow, ev: Event) => any) | null;"
+    "readonly width: number;"
+    "dispatchEvent(event: Event): boolean;"
+    "addEventListener(type: string, listener: (ev: Event) => void, options?: boolean | AddEventListenerOptions): void;"
+    "removeEventListener(type: string, listener: (ev: Event) => void, options?: boolean | EventListenerOptions): void;"
     "}"
 },
 {"FontFaceSet", 0,
@@ -1658,6 +1723,34 @@
     "readonly BUBBLING_PHASE: 3;"
     "}"
 },
+{"MediaKeyMessageEvent", 0,
+    "{"
+    "readonly message: ArrayBuffer;"
+    "readonly messageType: \"individualization-request\" | \"license-release\" | \"license-renewal\" | \"license-request\";"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
 {"__lib.FileReaderEventMapProgressEvent", 0,
     "{"
     "readonly lengthComputable: boolean;"
@@ -2002,6 +2095,33 @@
     "{"
     "readonly command: string;"
     "readonly source: Element | null;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"PictureInPictureEvent", 0,
+    "{"
+    "readonly pictureInPictureWindow: PictureInPictureWindow;"
     "readonly bubbles: boolean;"
     "cancelBubble: boolean;"
     "readonly cancelable: boolean;"
@@ -3633,6 +3753,26 @@
     "type?: string;"
     "}"
 },
+{"MediaKeyMessageEventInit", 0,
+    "{"
+    "message: ArrayBuffer;"
+    "messageType: \"individualization-request\" | \"license-release\" | \"license-renewal\" | \"license-request\";"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
+{"MediaKeySystemConfiguration", 0,
+    "{"
+    "audioCapabilities?: MediaKeySystemMediaCapability[];"
+    "distinctiveIdentifier?: \"required\" | \"optional\" | \"not-allowed\";"
+    "initDataTypes?: (string)[];"
+    "label?: string;"
+    "persistentState?: \"required\" | \"optional\" | \"not-allowed\";"
+    "sessionTypes?: (string)[];"
+    "videoCapabilities?: MediaKeySystemMediaCapability[];"
+    "}"
+},
 {"MediaKeySystemMediaCapability", 0,
     "{"
     "contentType?: string;"
@@ -4035,6 +4175,14 @@
     "imageHeight?: number;"
     "imageWidth?: number;"
     "redEyeReduction?: boolean;"
+    "}"
+},
+{"PictureInPictureEventInit", 0,
+    "{"
+    "pictureInPictureWindow: PictureInPictureWindow;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
     "}"
 },
 {"PlaneLayout", 0,
@@ -4681,7 +4829,7 @@
 },
 {"SpeechRecognitionErrorEventInit", 0,
     "{"
-    "error: \"aborted\" | \"audio-capture\" | \"language-not-supported\" | \"network\" | \"no-speech\" | \"not-allowed\" | \"phrases-not-supported\" | \"service-not-allowed\";"
+    "error: \"not-allowed\" | \"aborted\" | \"audio-capture\" | \"language-not-supported\" | \"network\" | \"no-speech\" | \"phrases-not-supported\" | \"service-not-allowed\";"
     "message?: string;"
     "bubbles?: boolean;"
     "cancelable?: boolean;"
@@ -5345,8 +5493,8 @@
 {"ServiceWorkerUpdateViaCache", 0, "\"all\" | \"none\" | \"imports\""},
 {"ShadowRootMode", 0, "\"closed\" | \"open\""},
 {"SlotAssignmentMode", 0, "\"manual\" | \"named\""},
-{"SpeechRecognitionErrorCode", 0, "\"aborted\" | \"audio-capture\" | \"language-not-supported\" | \"network\" | \"no-speech\" | \"not-allowed\" | \"phrases-not-supported\" | \"service-not-allowed\""},
-{"SpeechSynthesisErrorCode", 0, "\"network\" | \"not-allowed\" | \"audio-busy\" | \"audio-hardware\" | \"canceled\" | \"interrupted\" | \"invalid-argument\" | \"language-unavailable\" | \"synthesis-failed\" | \"synthesis-unavailable\" | \"text-too-long\" | \"voice-unavailable\""},
+{"SpeechRecognitionErrorCode", 0, "\"not-allowed\" | \"aborted\" | \"audio-capture\" | \"language-not-supported\" | \"network\" | \"no-speech\" | \"phrases-not-supported\" | \"service-not-allowed\""},
+{"SpeechSynthesisErrorCode", 0, "\"not-allowed\" | \"network\" | \"audio-busy\" | \"audio-hardware\" | \"canceled\" | \"interrupted\" | \"invalid-argument\" | \"language-unavailable\" | \"synthesis-failed\" | \"synthesis-unavailable\" | \"text-too-long\" | \"voice-unavailable\""},
 {"TaskPriority", 0, "\"background\" | \"user-blocking\" | \"user-visible\""},
 {"TextTrackKind", 0, "\"metadata\" | \"captions\" | \"chapters\" | \"descriptions\" | \"subtitles\""},
 {"TextTrackMode", 0, "\"hidden\" | \"disabled\" | \"showing\""},
