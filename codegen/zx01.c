@@ -3016,14 +3016,21 @@ static int only_returns(const CleanOp *ops, const CleanBlock *block) {
 
 /* Work on final typed SSA once, independent of source-language lowering.
  * Assign new IDs only after liveness so late dominating definitions survive. */
-static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
+static void clean_body(Graph *body, Graph *lines, Linkage *link) {
   uint32_t blocks = body->words[0], values = 0, count = 0;
-  CleanBlock *bs = calloc(blocks, sizeof *bs);
-  CleanOp *ops = calloc(body->size, sizeof *ops);
-  ZxSsaBlock *cfg = calloc(blocks, sizeof *cfg);
-  if (!bs || !ops || !cfg) {
-    zx_error("out of memory");
+  /* Control-flow analysis is finished. Its allocation starts at malloc
+   * alignment and can hold the pointer-bearing records first, then edges.
+   * Each instruction consumes at least one word. Initialize only used rows. */
+  uint64_t bytes = (uint64_t)body->size * sizeof(CleanOp) +
+                   (uint64_t)blocks * (sizeof(CleanBlock) + sizeof(ZxSsaBlock));
+  if (bytes > (UINT32_MAX & ~3u)) {
+    zx_error("ZX01 cleanup records too large");
   }
+  link->control.size = 0;
+  CleanOp *ops = (CleanOp *)reserve(&link->control, (bytes + 3) / 4);
+  CleanBlock *bs = (CleanBlock *)(ops + body->size);
+  ZxSsaBlock *cfg = (ZxSsaBlock *)(bs + blocks);
+  Graph *scratch = &link->scratch;
   uint32_t *src = body->words + 1;
   for (uint32_t b = 0; b < blocks; b++) {
     CleanBlock *block = &bs[b];
@@ -3037,6 +3044,7 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
     for (uint32_t j = 0; j < block->count; j++) {
       uint32_t header = *src++;
       CleanOp *op = &ops[count++];
+      op->live = 0;
       op->op = header & 255;
       op->type = (header >> 8) & 255;
       op->n = header >> 16;
@@ -3051,6 +3059,7 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
   }
   for (uint32_t b = 0; b < blocks; b++) {
     CleanOp *term = &ops[bs[b].start + bs[b].count - 1];
+    cfg[b].count = 0;
     if (term->op == ZX01_SCOPE_EXIT && only_returns(ops, bs + term->a[0])) {
       term->op = ZX01_JUMP;
     }
@@ -3373,9 +3382,6 @@ remap:
   }
   body->size = out - body->words;
   free(outlived);
-  free(cfg);
-  free(ops);
-  free(bs);
 }
 
 #undef CLEAN_VALUE
@@ -3432,9 +3438,9 @@ static void emit_lines(LineTable *table) {
 }
 
 /* Serialize only after all counts, operands and aliases are resolved. */
-static void emit_body(Graph *image, Graph *body, LineTable *table, Graph *scratch) {
+static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link) {
   ENCODE_BEGIN(clean);
-  clean_body(body, &table->lines, scratch);
+  clean_body(body, &table->lines, link);
   ENCODE_END(clean);
   emit_lines(table);
   const uint32_t *src = body->words;
@@ -3746,7 +3752,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     lower_function(&lower);
     ENCODE_END(lower);
     ENCODE_BEGIN(emit);
-    emit_body(g, &body, &listing, &link.scratch);
+    emit_body(g, &body, &listing, &link);
     ENCODE_END(emit);
   }
   for (int set = 0; set < 2; set++) {
@@ -3779,7 +3785,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
           if (!set) {
             push(&body, 0);
           }
-          emit_body(g, &body, &listing, &link.scratch);
+          emit_body(g, &body, &listing, &link);
         }
       }
       free(map);
