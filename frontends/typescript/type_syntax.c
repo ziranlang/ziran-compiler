@@ -540,6 +540,22 @@ Node *parse_type_parameters(Parser *p) {
       param->flags |= F_CONST;
       param->name_start = l->token.start;
     }
+    /* A variance modifier is followed by a binding identifier. Distinguish
+     * a reserved name from a missing closing angle bracket. */
+    Lexer name = *l;
+    while (token_is(&name, "in") || token_is(&name, "out")) {
+      Lexer next = name;
+      lex_next(&next);
+      if (next.token.kind != TOK_NAME || token_is(&next, "extends")) {
+        break;
+      }
+      name = next;
+    }
+    if (parse_keyword(&name) && !token_is(&name, "const")) {
+      source_error(l->source, name.token.start,
+                   "TS1359: Identifier expected. '%s' is a reserved word here.",
+                   name.token.text);
+    }
     param->text = parse_name(p);
     if (token_take(l, "extends")) {
       param->annotation = parse_type(p);
@@ -716,9 +732,10 @@ static Node *type_atom(Parser *p) {
       member->a = n;
       n = member;
     }
+    size_t arguments_start = l->token.start;
     if (!l->token.line_break_before && token_take(l, "<")) {
       if (token_take(l, ">")) {
-        source_diagnostic(l->source, n->start,
+        source_diagnostic(l->source, arguments_start,
                           "TS1099: Type argument list cannot be empty.");
         return type_suffix(p, n);
       }

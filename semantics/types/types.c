@@ -2768,19 +2768,29 @@ int check_receiver_value(Node *expr) {
   return receiver_value(expr, &budget);
 }
 
-/* A class-like value can have several construct signatures. Heritage selects
- * by the number of type arguments before any super call supplies values.
- * Keep the whole selected overload set for a forwarding constructor. */
-static Type *specialized_signatures(Frontend *f, Scope *scope, Node *query,
-                                    Type *value) {
-  int heritage = query->kind == N_TYPE_QUERY;
+static Type *specialized_array(Frontend *f, Scope *scope, Node *argument) {
+  Type *item = frontend_type(f, scope, argument);
+  Type *result = array(f, item);
+  Type *t =
+      library_function(f, result, 0, frontend_primitive(f, ZX_NUMBER), NULL, NULL);
+  t->next = library_function(f, result, 0, item, NULL, NULL);
+  t->next->rest = 1;
+  t->constructor = t->next->constructor = 1;
+  t->callable_constructor = t->next->callable_constructor = 1;
+  t->implicit_receiver = t->next->implicit_receiver = 0;
+  return t;
+}
+
+/* Specialize all arity-compatible signatures. Within a union, a plain
+ * object survives unchanged, but every callable branch must match. */
+static Type *specialized_branch(Frontend *f, Scope *scope, Node *query, Type *value,
+                                int heritage, int *matched) {
   if (!heritage && value->kind == TYPE_UNION) {
-    Type *second = specialized_signatures(f, scope, query, value->result);
-    return check_union(f, specialized_signatures(f, scope, query, value->element),
-                       second);
+    Type *left = specialized_branch(f, scope, query, value->element, 0, matched);
+    Type *right = specialized_branch(f, scope, query, value->result, 0, matched);
+    return left && right ? check_union(f, left, right) : NULL;
   }
-  if (!heritage &&
-      (value->kind == ZX_VOID || value->kind == ZX_NULL || value->kind == TYPE_NEVER)) {
+  if (!heritage && value->kind != ZX_FUNCTION) {
     return value;
   }
   Node name = {.kind = N_NAME,
@@ -2806,6 +2816,7 @@ static Type *specialized_signatures(Frontend *f, Scope *scope, Node *query,
     Type *match = generic ? instantiate_signature(f, scope, &call, sig, NULL, NULL,
                                                   CALL_ARGUMENTS)
                           : sig;
+    *matched = 1;
     if (match->kind != ZX_FUNCTION) {
       return match;
     }
@@ -2822,9 +2833,17 @@ static Type *specialized_signatures(Frontend *f, Scope *scope, Node *query,
     *tail = copy;
     tail = &copy->next;
   }
-  if (!first) {
+  return first;
+}
+
+static Type *specialized_signatures(Frontend *f, Scope *scope, Node *query,
+                                    Type *value) {
+  int heritage = query->kind == N_TYPE_QUERY && (query->flags & F_CONSTRUCT);
+  int matched = 0;
+  Type *result = specialized_branch(f, scope, query, value, heritage, &matched);
+  if (!result || !matched) {
     source_diagnostic(
-        query->source, query->start,
+        query->source, heritage ? query->start : query->items->start,
         heritage
             ? "TS2508: No base constructor has the specified number of type arguments."
             : "TS2635: Type has no signatures accepting these type arguments.");
@@ -2833,7 +2852,7 @@ static Type *specialized_signatures(Frontend *f, Scope *scope, Node *query,
     }
     return frontend_primitive(f, TYPE_ANY);
   }
-  return first;
+  return result;
 }
 
 /* The members of a union or an intersection nest to the left, one step for each.
@@ -3822,37 +3841,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                (t->next || n->items || (t->syntax && t->syntax->type_parameters))) {
       t = specialized_signatures(f, scope, n, t);
     } else if (t && n->items) {
-      /* Specialize a type query using the same explicit arguments as a call. */
-      Node target = {.kind = N_NAME,
-                     .source = n->source,
-                     .start = n->start,
-                     .text = n->text,
-                     .annotation = n->items};
-      Node call = {
-          .kind = N_CALL, .source = n->source, .start = n->start, .a = &target};
       if (t->kind == TYPE_ANY && (n->flags & F_CONSTRUCT)) {
         for (Node *arg = n->items; arg; arg = arg->next) {
           frontend_type(f, scope, arg);
         }
       } else if (array_constructor && !n->items->next) {
-        Type *item = frontend_type(f, scope, n->items);
-        Type *result = array(f, item);
-        t = library_function(f, result, 0, frontend_primitive(f, ZX_NUMBER), NULL,
-                             NULL);
-        t->next = library_function(f, result, 0, item, NULL, NULL);
-        t->next->rest = 1;
-        t->constructor = t->next->constructor = 1;
-        t->callable_constructor = t->next->callable_constructor = 1;
-        t->implicit_receiver = t->next->implicit_receiver = 0;
-      } else if (t->kind == ZX_FUNCTION && t->syntax && t->syntax->type_parameters) {
-        t = frontend_instantiate_call(f, scope, &call, t, NULL);
+        t = specialized_array(f, scope, n->items);
       } else {
-        source_diagnostic(
-            n->source, n->items->start,
-            "TS2635: Type has no signatures accepting these type arguments.");
-        for (Node *arg = n->items; arg; arg = arg->next) {
-          frontend_type(f, scope, arg);
-        }
+        t = specialized_signatures(f, scope, n, t);
       }
     }
     if (!t) {
@@ -7768,7 +7764,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
   }
   case N_NON_NULL:
     if (n->items) {
-      t = specialized_signatures(f, scope, n, frontend_infer(f, scope, n->a));
+      t = !n->items->next && frontend_builtin(n->a) == ZX_BUILTIN_ARRAY
+              ? specialized_array(f, scope, n->items)
+              : specialized_signatures(f, scope, n, frontend_infer(f, scope, n->a));
       break;
     }
     t = check_without(f, check_without(f, frontend_infer(f, scope, n->a), ZX_NULL),

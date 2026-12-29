@@ -4,6 +4,7 @@
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 PACKAGE = Path(__file__).resolve().parent.parent
 TOOLS = PACKAGE.parents[1] / "tools/frontend_package.py"
@@ -42,6 +43,19 @@ def verify(compiler, runner, validator, package, output, env):
     return results
 
 
+def rejected_sources(package, output):
+    yield from sorted((package / "tests/reject").glob("*.ts"))
+    # Keep malformed syntax out of the formatter's TypeScript inputs.
+    with tempfile.TemporaryDirectory(dir=output) as folder:
+        for name, text in (
+            ("empty-query.ts", "declare function f<T>(): T;\ntype A = typeof f<>;"),
+            ("reserved-parameter.ts", "type Broken<out in> = {};"),
+        ):
+            source = Path(folder) / name
+            source.write_text(text + "\n")
+            yield source
+
+
 def verify_diagnostics(compiler, package, output, env, results):
     # Preserve source positions for fixtures compared with the pinned tsc.
     expectations = {}
@@ -53,7 +67,7 @@ def verify_diagnostics(compiler, package, output, env, results):
     for source in sorted((package / "tests/checking").glob("*.ts")):
         subprocess.run([str(compiler), "check", str(source)], env=env, check=True)
         results[f"{source.parent.name}/{source.stem}"] = {"checked": True}
-    for source in sorted((package / "tests/reject").glob("*.ts")):
+    for source in rejected_sources(package, output):
         expected = expectations.pop(source.name, None)
         if expected is None:
             first = source.read_text().splitlines()[0]
