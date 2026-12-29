@@ -48,6 +48,27 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def input_digests(inputs):
+    # A shared checkout can change while a portable rebuild is in flight.
+    # Track source contents, including local headers, without copying the tree.
+    paths = {ROOT / path for path in inputs}
+    paths.update((ROOT / 'Makefile', ROOT / 'src/compiler/tools/sources.list'))
+    for directory in {path.parent for path in paths}:
+        for path in directory.iterdir():
+            if path.suffix in ('.h', '.inc', '.def') and path.is_file():
+                paths.add(path)
+    return {str(path.relative_to(ROOT)): digest(path) for path in paths if path.is_file()}
+
+
+def check_inputs(inputs, initial):
+    current = input_digests(inputs)
+    changed = sorted(path for path in initial.keys() | current.keys()
+                     if initial.get(path) != current.get(path))
+    if changed:
+        raise SystemExit('bootstrap inputs changed during the run (' + str(len(changed)) +
+                         ' files), rerun with stable sources:\n' + '\n'.join(changed[:12]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -70,12 +91,15 @@ def main():
         raise SystemExit(f'build the independent reader first: {READER}')
     with tempfile.TemporaryDirectory(prefix='ziran-bootstrap-') as directory:
         work = Path(directory)
+        initial = input_digests(inputs)
         compiler = [HOST]
         hashes = []
         for stage in range(1, 4):
             image = work / f'compiler-{stage}.zx'
-            subprocess.run([*compiler, 'build', *options, '--target', 'zx', '-o', image],
-                           cwd=ROOT, env=env, check=True)
+            result = subprocess.run([*compiler, 'build', *options, '--target', 'zx', '-o', image],
+                                    cwd=ROOT, env=env)
+            check_inputs(inputs, initial)
+            result.check_returncode()
             subprocess.run([READER, image], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
             hashes.append(digest(image))
             print(f'stage {stage}  {image.stat().st_size} bytes  {hashes[-1]}', flush=True)
