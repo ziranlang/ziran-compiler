@@ -3317,78 +3317,78 @@ static void clean_body(Graph *body, Graph *lines, Graph *scratch) {
     }
     block_map[b] = merge ? kept - 1 : kept++;
   }
-  Graph out = {0};
-  push(&out, kept);
+  /* Every transformation preserves order and can only remove words. Compact
+   * the graph in place, never writing past the record being consumed. */
+  uint32_t *out = body->words;
+  *out++ = kept;
   lines->size = 0;
-  size_t instruction_count = 0;
-  Graph args = {0};
+  uint32_t *instruction_count = NULL;
   for (uint32_t b = 0; b < blocks; b++) {
     if (!b || block_map[b] != block_map[b - 1]) {
-      size_t params = out.size;
-      push(&out, 0);
+      uint32_t *params = out++;
+      *params = 0;
       for (uint32_t k = 0; k < bs[b].params; k++) {
         uint32_t v = bs[b].first + k;
         if (!b || (alias[v] == v && live[v])) {
-          out.words[params]++;
-          push(&out, bs[b].types[k]);
+          (*params)++;
+          *out++ = bs[b].types[k];
         }
       }
-      instruction_count = out.size;
-      push(&out, 0);
+      instruction_count = out++;
+      *instruction_count = 0;
     }
     for (uint32_t j = bs[b].start; j < bs[b].start + bs[b].count; j++) {
       CleanOp *op = &ops[j];
       if (!op->live) {
         continue;
       }
-      out.words[instruction_count]++;
+      (*instruction_count)++;
       push(lines, clean_silent(op) ? 0 : op->line);
-      /* Only edges can lose arguments during remapping. Ordinary instructions
-       * have a known width, so write operands straight into the output. */
-      int edge = j + 1 == bs[b].start + bs[b].count && cfg[b].count;
-      if (edge) {
-        args.size = 0;
+      /* Remap before moving: later intrinsic roles still need operand zero.
+       * For edges the write index never overtakes the next unread argument. */
+      uint32_t n = op->n;
+      if (j + 1 == bs[b].start + bs[b].count && cfg[b].count) {
         uint32_t at = op->op == ZX01_BRANCH ? 1 : 0;
+        n = at;
         if (at) {
-          push(&args, map[clean_alias(alias, op->a[0])]);
+          op->a[0] = map[clean_alias(alias, op->a[0])];
         }
         for (uint32_t e = 0; e < cfg[b].count; e++) {
-          uint32_t target = op->a[at], n = op->a[at + 1];
-          push(&args, block_map[target]);
-          size_t arity = args.size;
-          push(&args, 0);
-          for (uint32_t k = 0; k < n; k++) {
+          uint32_t target = op->a[at], arity = op->a[at + 1];
+          op->a[n++] = block_map[target];
+          uint32_t *kept_args = &op->a[n++];
+          *kept_args = 0;
+          for (uint32_t k = 0; k < arity; k++) {
             uint32_t v = bs[target].first + k;
             if (alias[v] == v && live[v]) {
-              args.words[arity]++;
-              push(&args, map[clean_alias(alias, op->a[at + 2 + k])]);
+              (*kept_args)++;
+              op->a[n++] = map[clean_alias(alias, op->a[at + 2 + k])];
             }
           }
-          at += 2 + n;
+          at += 2 + arity;
         }
-      }
-      uint32_t n = edge ? (uint32_t)args.size : op->n;
-      uint32_t *dst = reserve(&out, 1 + (n >= UINT16_MAX) + n);
-      *dst++ = lower_header(op->op, op->type, n);
-      if (n >= UINT16_MAX) {
-        *dst++ = n;
-      }
-      if (edge) {
-        memcpy(dst, args.words, n * sizeof *dst);
       } else {
-        for (uint32_t k = 0; k < op->n; k++) {
-          dst[k] = clean_value(op, k) ? map[clean_alias(alias, op->a[k])] : op->a[k];
+        for (uint32_t k = 0; k < n; k++) {
+          if (clean_value(op, k)) {
+            op->a[k] = map[clean_alias(alias, op->a[k])];
+          }
         }
       }
+      *out++ = lower_header(op->op, op->type, n);
+      if (n >= UINT16_MAX) {
+        *out++ = n;
+      }
+      if (n && out != op->a) {
+        memmove(out, op->a, n * sizeof *out);
+      }
+      out += n;
     }
   }
-  free(args.words);
+  body->size = out - body->words;
   free(outlived);
   free(cfg);
   free(ops);
   free(bs);
-  free(body->words);
-  *body = out;
 }
 
 /* The table of lines: a list for each function, which is empty when none is known. */
