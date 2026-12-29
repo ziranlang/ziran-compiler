@@ -293,7 +293,7 @@ struct CVar {
   const char *name;
   CType *type;
   CExpr *init;
-  uint64_t name_hash; /* parser's scope index; declaration order stays in next */
+  uint32_t name_hash; /* parser's scope index; declaration order stays in next */
   int storage;        /* 0 automatic, 1 static, 2 extern, 3 typedef, 4 enum constant */
   long long enum_value;
   int slot; /* byte offset in static storage or a resumable automatic frame */

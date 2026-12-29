@@ -109,7 +109,10 @@ static void scope_index(C99 *c, CScope *scope, CVar *var) {
     size_t capacity = scope->name_capacity ? scope->name_capacity * 2 : 32;
     CVar **slots = node_memory(c, capacity * sizeof *slots);
     for (CVar *v = scope->vars; v; v = v->next) {
-      v->name_hash = name_hash(v->name);
+      /* Only the first table and the new declaration need fresh hashes. */
+      if (!scope->name_capacity || v == var) {
+        v->name_hash = name_hash(v->name);
+      }
       size_t at = v->name_hash & (capacity - 1);
       while (slots[at]) {
         at = (at + 1) & (capacity - 1);

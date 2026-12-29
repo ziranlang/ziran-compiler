@@ -4,10 +4,10 @@
 #include "c99.h"
 #include <string.h>
 
-static uint64_t name_hash(const char *name) {
-  uint64_t hash = UINT64_C(14695981039346656037);
+static uint32_t name_hash(const char *name) {
+  uint32_t hash = UINT32_C(2166136261);
   for (const unsigned char *at = (const unsigned char *)name; *at; at++) {
-    hash = (hash ^ *at) * UINT64_C(1099511628211);
+    hash = (hash ^ *at) * UINT32_C(16777619);
   }
   return hash;
 }
@@ -17,7 +17,7 @@ static CVar *scope_var(C99 *c, CScope *scope, const char *name) {
     c->name_lookups++;
   }
   if (scope->name_capacity) {
-    uint64_t hash = name_hash(name);
+    uint32_t hash = name_hash(name);
     size_t at = hash & (scope->name_capacity - 1);
     for (CVar *v; (v = scope->name_slots[at]);
          at = (at + 1) & (scope->name_capacity - 1)) {

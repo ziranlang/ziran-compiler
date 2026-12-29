@@ -411,6 +411,17 @@ int main(void) {
 """)
         invoke('build', entry, '-o', 'rounded.zx')
         invoke('run', 'rounded.zx')
+        # These identifiers share a 32-bit FNV-1a hash. Keep both visible
+        # across scope growth, member indexing, and nested shadowing.
+        entry.write_text('struct Pair { int costarring, liquid; };\n'
+                         'int main(void) { int costarring = 3, liquid = 5;\n' +
+                         ''.join(f'int local_{i} = {i};\n' for i in range(128)) +
+                         'struct Pair p = {costarring, liquid};\n'
+                         '{ int liquid = 7; if (costarring + liquid != 10) return 1; }\n'
+                         'return p.costarring != 3 || p.liquid != 5 || liquid != 5 || '
+                         'local_8 + local_80 != 88; }\n')
+        invoke('build', entry, '-o', 'scope-growth.zx')
+        invoke('run', 'scope-growth.zx')
         # Cross the short linear-scan threshold. A missing definition and a
         # duplicate still have to be diagnosed after the bucket lookup.
         unit.write_text(''.join(f'int lookup_{i}(void) {{ return {i}; }}\n' for i in range(160)))
