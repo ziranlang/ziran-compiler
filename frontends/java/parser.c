@@ -88,7 +88,7 @@ typedef struct {
   unsigned gatt_modes, health_units, graphics, rfc822;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
-  int print_geometry;
+  int print_geometry, segments;
   int java_text;
   int objects;
   int network_values;
@@ -228,6 +228,7 @@ static void expression(Java *j, const char *target);
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "android_callbacks.h"
 #include "android_sdk.h"
+#include "android_segments.h"
 #include "rs_vectors.h"
 
 const char *java_sdk_binary_name(const char *canonical) {
@@ -694,6 +695,13 @@ static void qualified_imports(Java *j) {
   if (java_profile() == JAVA_JDK) {
     return;
   }
+  if (uses_segment_wildcard(j)) {
+    Name *members = NULL;
+    binding(j, segment_finder, "SegmentFinder", j->l.token.start, &members);
+    declare(j, &j->declared_types, "SegmentFinder", segment_finder, 0);
+    j->declared_types->members = members;
+    segment_nested_type(j, &j->declared_types->nested);
+  }
   Lexer scan = j->l;
   while (scan.token.kind != TOK_END) {
     if (!sdk_package(&scan)) {
@@ -712,7 +720,7 @@ static void qualified_imports(Java *j) {
       if (lookup(j->android_qualified, name) || !sdk_public_type(name)) {
         continue;
       }
-      int contract = 0;
+      int contract = prescribed_type(name);
       for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
            i++) {
         if (!strcmp(name, android_callbacks[i].name)) {
@@ -751,6 +759,8 @@ static void path(Java *j, int imported) {
       declare(j, &j->imports, name, NULL, 0);
       if (java_profile() != JAVA_JDK && !strcmp(name, print_attributes)) {
         print_nested_types(j, &j->declared_types);
+      } else if (java_profile() != JAVA_JDK && !strcmp(name, segment_finder)) {
+        segment_nested_type(j, &j->declared_types);
       }
       expect(j, ";");
       return;
@@ -831,6 +841,8 @@ static void path(Java *j, int imported) {
     j->declared_types->members = members;
     if (java_profile() != JAVA_JDK && !strcmp(name, print_attributes)) {
       print_nested_types(j, &j->declared_types->nested);
+    } else if (java_profile() != JAVA_JDK && !strcmp(name, segment_finder)) {
+      segment_nested_type(j, &j->declared_types->nested);
     }
   } else {
     j->package = name;
@@ -979,6 +991,9 @@ static const char *mapped_type(Java *j, const char *base) {
       !strcmp(bean_import->type, "java.util.regex.MatchResult") &&
       lookup(j->android_types, base)) {
     return base;
+  }
+  if (prescribed_type(bean_import ? bean_import->type : base)) {
+    return enable_segments(j);
   }
   int geometry = print_geometry(bean_import ? bean_import->type : base);
   if (geometry) {
@@ -1937,6 +1952,16 @@ static const char *sdk_constructor(Java *j) {
   int graphics = graphics_kind(j, owner);
   if (graphics && token_is(&look, "(")) {
     graphics_constructor(j, graphics, look);
+    return owner;
+  }
+  if (prescribed_type(owner) && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    write_word(j, format(j, "new %s", enable_segments(j)));
+    if (argument_list(j, NULL) != 1) {
+      error(j, "PrescribedSegmentFinder requires one array of boundaries");
+    }
     return owner;
   }
   int geometry = print_geometry(owner);
@@ -5112,6 +5137,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   emit_rs_vectors(&j);
   emit_icu_units(&j);
+  if (j.segments) {
+    wrap(&j, 0, segment_support, "");
+  }
   emit_print_geometry(&j);
   emit_health_units(&j);
   emit_graphics(&j);
