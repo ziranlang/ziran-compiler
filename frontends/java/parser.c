@@ -78,7 +78,8 @@ typedef struct {
   int xml_stax;
   int xml_stax_io;
   int xml_sax;
-  int xml_dom, dom_css;
+  int xml_dom, dom_css, dom_html;
+  Name *html_elements;
   int archives;
   int xml_data;
   int xml_path;
@@ -1001,6 +1002,7 @@ static void enable_management(Java *j);
 #include "xml_sax.h"
 #include "xml_dom.h"
 #include "dom_css.h"
+#include "dom_html.h"
 #include "xml_transform.h"
 #include "archives.h"
 #include "xml_bindings.h"
@@ -1043,6 +1045,10 @@ static const char *imported_type(Java *j, const char *name) {
   if (owner && !strcmp(owner, "org.w3c.dom.css.CSS2Properties")) {
     j->dom_css = 1;
     return "$CSS2Properties";
+  }
+  const char *html = dom_html_type(j, owner);
+  if (html) {
+    return html;
   }
   const char *visitor = source_visitor_type(j, owner);
   if (visitor) {
@@ -5369,6 +5375,7 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
         write_word(j, adapter);
       } else if (parent && parent->type &&
                  (ui_delegate_type(parent->type) || synth_type(parent->type) ||
+                  !strcmp(parent->type, "javax.imageio.metadata.IIOMetadataNode") ||
                   !strcmp(parent->type, "javax.swing.filechooser.FileView"))) {
         write_word(j, mapped_type(j, base));
       } else if (parent && parent->type &&
@@ -5751,6 +5758,12 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.rows) {
     j.sql_errors = j.throwables = 1;
     wrap(&j, 0, row_support, "");
+  }
+  if (j.dom_html) {
+    for (Name *e = j.html_elements; e; e = e->next) {
+      wrap(&j, 0, e->type, "");
+    }
+    wrap(&j, 0, dom_html_element, "");
   }
   if (j.dom_css) {
     wrap(&j, 0, dom_css_properties, "");

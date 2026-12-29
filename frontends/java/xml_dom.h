@@ -57,9 +57,11 @@ static const char *xml_dom_type(const char *owner) {
     if (!strcmp(name, "DOMImplementation")) {
       return "$DomImpl";
     }
+    if (!strcmp(name, "Attr")) {
+      return "$DomAttr";
+    }
     static const char *const nodes[] = {"Node",
                                         "Element",
-                                        "Attr",
                                         "Document",
                                         "DocumentType",
                                         "DocumentFragment",
@@ -612,8 +614,7 @@ static const char xml_dom_support[] =
     "this.name;}getTagName():string{return this.name;}getNodeType():number{return "
     "this.kind;} "
     "getNodeValue():any{return "
-    "this.value;}setNodeValue(v:any){if(this.kind===2)this.setValue(v===null?'':v);"
-    "else if(this.value!==null)this.setData(v===null?'':v);}"
+    "this.value;}setNodeValue(v:any){if(this.value!==null)this.setData(v===null?'':v);}"
     " "
     "getOwnerDocument():any{return this.doc;}getParentNode():any{return "
     "this.parent;}getOwnerElement():any{return this.owner;} "
@@ -640,7 +641,7 @@ static const char xml_dom_support[] =
     "$DomNode(this,1,n);}createElementNS(u:any,n:string):any{return "
     "this.createElement(n).qualified(u,n);} "
     "createAttribute(n:string):any{return new "
-    "$DomNode(this,2,n,'');}createAttributeNS(u:any,n:string):any{return "
+    "$DomAttr(this,n,'');}createAttributeNS(u:any,n:string):any{return "
     "this.createAttribute(n).qualified(u,n);} "
     "createTextNode(v:string):any{return new "
     "$DomNode(this,3,'#text',v);}createComment(v:string):any{return new "
@@ -715,11 +716,6 @@ static const char xml_dom_support[] =
     "if(v)this.appendChild(this.doc.createTextNode(v));}} "
     "getAttributes():any{return this.kind===1?new "
     "$DomList(this,1):null;}hasAttributes():boolean{return this.attrs.length>0;} "
-    "getValue():string{return "
-    "this.value;}setValue(v:string){let "
-    "old=this.value;this.value=v;if(this.owner!==null)this.owner.attributeChange(this,"
-    "old,v,1);}getSpecified():boolean{return "
-    "true;}isId():boolean{return this.id;} "
     "getAttributeNode(n:string):any{for(let "
     "i=0;i<this.attrs.length;i++)if(this.attrs[i].name===n)return this.attrs[i];return "
     "null;} "
@@ -815,7 +811,8 @@ static const char xml_dom_support[] =
     "x.configure(c);}} "
     "normalizeDocument(){this.configure(this.getDomConfig());this.normalize();} "
 
-    "copyTo(d:any,deep:boolean):any{let c=new "
+    "copyTo(d:any,deep:boolean):any{let c=this.kind===2?new "
+    "$DomAttr(d,this.name,this.value):new "
     "$DomNode(d,this.kind,this.name,this.value);c.uri=this.uri;c.prefix=this.prefix;c."
     "local=this.local;c.id=this.id;c.pub=this.pub;c.sys=this.sys; "
     "if(this.kind===9)d=c;for(let "
@@ -876,6 +873,15 @@ static const char xml_dom_support[] =
     "Error('NOT_SUPPORTED_ERR');let old=this.getUserData(k);let "
     "i=this.keys.indexOf(k);if(i<0){this.keys.push(k);this.values.push(v);}else "
     "this.values[i]=v;return old;} "
+    "} "
+    "class $DomAttr extends $DomNode { "
+    "constructor(d:any,n:string,v:string){super(d,2,n,v);} "
+    "setNodeValue(v:any){this.setValue(v===null?'':v);} "
+    "getValue():string{return "
+    "this.value;}setValue(v:string){let "
+    "old=this.value;this.value=v;if(this.owner!==null)this.owner.attributeChange(this,"
+    "old,v,1);}getSpecified():boolean{return "
+    "true;}isId():boolean{return this.id;} "
     "} "
     "class $DomSource { "
     "node:any;system:any;constructor(n:any=null,s:any=null){this.node=n;this.system=s;}"
