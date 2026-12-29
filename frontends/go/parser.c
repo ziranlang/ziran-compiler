@@ -144,7 +144,9 @@ static GoToken *lex(Source *src) {
         }
       } else if (isdigit(c) || (c == '.' && i < n && isdigit((unsigned char)s[i]))) {
         while (i < n && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '.' ||
-                         ((s[i] == '-' || s[i] == '+') && strchr("eEpP", s[i - 1])))) {
+                         ((s[i] == '-' || s[i] == '+') &&
+                          strchr(c == '0' && strchr("xX", s[start + 1]) ? "pP" : "eE",
+                                 s[i - 1])))) {
           i++;
         }
         semi = 1;
@@ -277,6 +279,8 @@ static Text arguments(Parser *p) {
   return args;
 }
 
+#include "literals.h"
+
 static Text primary(Parser *p) {
   Text s = p->tok->text;
   if (take(p, "(")) {
@@ -288,17 +292,23 @@ static Text primary(Parser *p) {
     pop(p);
     return format(p, "(%s%s)", same(s, "^") ? "~" : s, expression(p, 6));
   }
-  if (*s == '"' || word(s, "true false")) {
+  if (*s == '"' || *s == '`') {
+    return string_literal(p, pop(p));
+  }
+  if (*s == 39) {
+    return rune(p, pop(p) + 1);
+  }
+  if (word(s, "true false")) {
     return pop(p);
   }
-  if (isdigit((unsigned char)*s)) {
-    pop(p);
-    char *end;
-    unsigned long long v = strtoull(s, &end, 0);
-    if (*end || v > 9007199254740991ULL) {
-      fail(p, "unsupported integer literal");
-    }
-    return format(p, "%llu", v);
+  if (isdigit((unsigned char)*s) || *s == '.') {
+    return number(p, pop(p));
+  }
+  if (take(p, "int")) {
+    need(p, "(");
+    Text v = expression(p, 1);
+    need(p, ")");
+    return format(p, "Math.trunc(%s)", v);
   }
   Text ref = id(p);
   if (at(p, "(")) {
