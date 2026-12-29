@@ -4592,9 +4592,9 @@ static void typed_fill(TypedEmitter *t, uint32_t to, uint32_t byte, uint32_t byt
    its module table fixed while code runs. */
 static uint32_t typed_slot(TypedEmitter *t, uint32_t module, uint32_t slot,
                            uint32_t field) {
-  /* The runtime helper recovers the module globals table with the target's
-   * own struct layout, and the slot address is a %Value GEP resolved per
-   * target. No host offsets or strides reach the IR. */
+  /* zx_ir_typed_memory made the table of each module's slots. Both addresses resolve
+   * per target; no host offsets or strides reach the IR. */
+  uint32_t field_at = typed_temp(t), table = typed_temp(t), entry = typed_temp(t);
   uint32_t globals = typed_temp(t), at = typed_temp(t);
   char module_text[32];
   snprintf(module_text, sizeof module_text, "%u", module);
@@ -4604,10 +4604,16 @@ static uint32_t typed_slot(TypedEmitter *t, uint32_t module, uint32_t slot,
                  module);
     snprintf(module_text, sizeof module_text, "%%t%u", reference);
   }
-  typed_printf(t->out,
-               "  %%t%u = call ptr @zx_ir_typed_globals(ptr %%mem, i32 %s)\n"
-               "  %%t%u = getelementptr %%Value, ptr %%t%u, i32 %u, i32 %u\n",
-               globals, module_text, at, globals, slot, field);
+  typed_printf(
+      t->out,
+      "  %%t%u = getelementptr {ptr, i32, i32, i32, i32, ptr, ptr}, ptr %%mem, "
+      "i32 0, i32 6\n"
+      "  %%t%u = load ptr, ptr %%t%u, !tbaa !2, !invariant.load !17\n"
+      "  %%t%u = getelementptr ptr, ptr %%t%u, i32 %s\n"
+      "  %%t%u = load ptr, ptr %%t%u, !tbaa !2, !invariant.load !17\n"
+      "  %%t%u = getelementptr %%Value, ptr %%t%u, i32 %u, i32 %u\n",
+      field_at, table, field_at, entry, table, module_text, globals, entry, at, globals,
+      slot, field);
   return at;
 }
 
@@ -6730,8 +6736,6 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden ptr @zx_ir_typed_enter(ptr,i32)\n"
         "declare hidden void @zx_ir_call_checked(ptr,ptr,i32,ptr,i32)\n"
         "declare i32 @llvm.fptoui.sat.i32.f64(double)\n"
-        "declare hidden ptr @zx_ir_typed_globals(ptr,i32) nounwind "
-        "willreturn memory(none)\n"
         "declare hidden void @zx_ir_memory_copy(ptr,i32,i32,i32)\n"
         "declare i1 @llvm.is.constant.i32(i32)\ndeclare void "
         "@llvm.memmove.p0.p0.i64(ptr,ptr,i64,i1)\n"
@@ -6757,7 +6761,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "!9 = !{!\"zx header\", !0, i64 0}\n!10 = !{!9, !9, i64 0}\n"
         "!11 = !{!\"zx element\", !0, i64 0}\n!12 = !{!11, !11, i64 0}\n"
         "!13 = !{!\"zx item\", !0, i64 0}\n!14 = !{!13, !13, i64 0}\n"
-        "!15 = !{!\"zx stack\", !0, i64 0}\n!16 = !{!15, !15, i64 0}\n",
+        "!15 = !{!\"zx stack\", !0, i64 0}\n!16 = !{!15, !15, i64 0}\n!17 = !{}\n",
         out);
 #define ZX_COMPILED_OPS
 #define ZX_INSTRUCTION(name, id, count, ...)                                           \

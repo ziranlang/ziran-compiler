@@ -83,13 +83,26 @@ unsigned zx_ir_typed_calls(Context *ctx) {
   return 512;
 }
 
-Context *zx_ir_typed_memory(Context *ctx) {
-  return ctx;
+/* The start of the runtime's ZxMemory, with the slots of the one module that runs. */
+void *zx_ir_typed_memory(Context *ctx) {
+  static Value global = {1, 42};
+  static Value *globals[3];
+
+  static struct {
+    unsigned char *base;
+    uint32_t stack, stack_limit, stack_bytes, size;
+    unsigned char *ref_grains;
+    Value **globals;
+  } memory = {.globals = globals};
+
+  globals[1] = ctx->variant ? NULL : &global;
+  globals[2] = ctx->variant ? &global : NULL;
+  return &memory;
 }
 
-Context *zx_ir_typed_enter(Context *ctx, uint32_t id) {
+void *zx_ir_typed_enter(Context *ctx, uint32_t id) {
   (void)id;
-  return ctx;
+  return zx_ir_typed_memory(ctx);
 }
 
 void zx_ir_call_checked(Context *ctx, Value *result, uint32_t id, const Value *args,
@@ -100,12 +113,6 @@ void zx_ir_call_checked(Context *ctx, Value *result, uint32_t id, const Value *a
   (void)args;
   (void)count;
   abort();
-}
-
-Value *zx_ir_typed_globals(Context *ctx, unsigned module) {
-  assert(module == (ctx->variant ? 2u : 1u));
-  static Value global = {1, 42};
-  return &global;
 }
 
 void zx_ir_typed_trap(void *memory, unsigned trap, unsigned line, unsigned id) {

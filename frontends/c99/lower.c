@@ -3358,12 +3358,12 @@ static uint32_t linear_argument(Emit *e, CExpr *args, size_t index, CType *type)
 
 /* Whether a jump is pending in MODULE, as a branch condition. */
 static uint32_t jumping(Emit *e, uint32_t module) {
-  return typed_compare(e, ZX01_I32, 1, TEMP(e, GLOBAL_GET, module, SLOT_JUMPING),
-                       linear_word_const(e, 0));
+  return typed_compare(e, ZX01_I64, 1, TEMP(e, GLOBAL_GET, module, SLOT_JUMPING),
+                       typed_const(e, ZX01_I64, 0));
 }
 
 static void set_jumping(Emit *e, uint32_t module, uint32_t pending) {
-  EMIT(e, GLOBAL_SET, module, SLOT_JUMPING, linear_word_const(e, pending));
+  EMIT(e, GLOBAL_SET, module, SLOT_JUMPING, typed_const(e, ZX01_I64, pending));
 }
 
 /* setjmp saves the frame, the number of this activation and the site in the jmp_buf.
@@ -3834,6 +3834,7 @@ struct CJumpFlow {
 static CFn *named_function(C99 *c, CVar *var);
 static void linear_return(Emit *e, CExpr *expr);
 
+#include "record_fields.h"
 #include "inline.h"
 
 /* A numeric entry returns an exact signed or unsigned word as a double.
@@ -3890,11 +3891,12 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   uint32_t destination = sret ? record_place(e, result) : 0;
   /* Both call forms take a callee, an optional result address, the fixed
    * arguments and at most one pointer to the variadic argument area. */
-  uint32_t local[8];
-  if (signature->param_count > SIZE_MAX / sizeof *local - 3) {
+  uint32_t local[24];
+  if (signature->param_count > SIZE_MAX / sizeof *local / SPLIT_FIELDS - 3) {
     zx_error("too many call arguments");
   }
-  size_t capacity = 1 + sret + signature->param_count + !!signature->variadic;
+  size_t capacity =
+      1 + sret + signature->param_count * SPLIT_FIELDS + !!signature->variadic;
   uint32_t *words = capacity <= sizeof local / sizeof *local
                         ? local
                         : resize_array(NULL, capacity, sizeof *words);
@@ -3919,10 +3921,16 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
                 (e->m->view_unit || e->m->page_unit ? 0 : LEAF_LOADS);
   CExpr *leaf = direct && owner == e->m->module ? scalar_leaf(direct, options) : NULL;
   int body = !leaf && owner == e->m->module && inlines(e, direct);
+  int split = !leaf && !body && direct && splits_records(e, direct);
   CExpr *item = x->args;
   for (size_t i = 0; item && i < signature->param_count; ++i, item = item->next) {
     CType *parameter = signature->params[i];
     uint32_t v = linear_value(e, item);
+    CObject fields;
+    if (split && split_record(e, parameter, &fields)) {
+      count += field_values(e, v, &fields, words + count);
+      continue;
+    }
     if (parameter->kind == C_RECORD && !new_record(item)) {
       uint32_t copy = linear_frame(e, parameter);
       linear_copy(e, copy, v, c99_sizeof(e->m->c, parameter));
@@ -4002,6 +4010,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
        e->m->view_unit || e->m->page_unit || e->m->alt_unit)) {
     if (direct && separate_files(e->m->c, owner->c99)) {
       separate_jump(e, owner->c99);
+    } else if (direct && never_returns(e->m->c, direct, 4)) {
+      words_push(&e->unwind, jump(e));
+      return sret ? destination : value;
     }
     uint32_t normal = EMIT(e, BRANCH, jumping(e, e->m->shared_module), 0);
     words_push(&e->unwind, jump(e));
@@ -4762,10 +4773,12 @@ static unsigned char linear_tag(Emit *e, CType *t) {
   return kind == ZX01_DYN ? 255 : (unsigned char)(ZX01_TYPED_TAG | kind);
 }
 
-static size_t linear_arity(CFn *fn) {
+static size_t linear_arity(Emit *e, CFn *fn) {
   size_t count = fn->type->base->kind == C_RECORD;
+  int split = splits_records(e, fn);
   for (CVar *v = fn->params; v; v = v->next) {
-    count++;
+    CObject fields;
+    count += split && split_record(e, v->type, &fields) ? fields.count : 1;
   }
   return count;
 }
@@ -4784,7 +4797,7 @@ static void emit_linear_body(CModule *m, CFn *fn) {
                                                  : linear_tag(&e, result)};
   e.static_reg = fresh(&e);
   e.frame_reg = fresh(&e);
-  size_t arity = linear_arity(fn);
+  size_t arity = linear_arity(&e, fn);
   if (fn->reads_arguments && !shared_value_entry(fn)) {
     c99_error(m->c, fn->line, fn->file,
               "a function using zxv_arguments must take and return zx_value");
@@ -4802,7 +4815,24 @@ static void emit_linear_body(CModule *m, CFn *fn) {
     e.sret_reg = fresh(&e);
     move(&e, e.sret_reg, TEMP(&e, LOCAL_GET, position++));
   }
+  int split = splits_records(&e, fn);
   for (CVar *v = fn->params; v; v = v->next, position++) {
+    CObject fields;
+    if (split && split_record(&e, v->type, &fields)) {
+      v->reg = fresh(&e);
+      move(&e, v->reg, linear_frame(&e, v->type));
+      for (uint32_t i = 0; i < fields.count; i++) {
+        const CField *field = &fields.fields[i];
+        out->parameters[position] =
+            (unsigned char)(ZX01_TYPED_TAG | field_type(field->load));
+        uint32_t at = linear_offset(&e, v->reg, field->offset);
+        EMIT(&e, TYPED_STORE, field_store(field->load), at,
+             TEMP(&e, LOCAL_GET, position));
+        position++;
+      }
+      position--;
+      continue;
+    }
     out->parameters[position] =
         fn->number_entry ? ZX01_TYPED_TAG | ZX01_F64 : linear_tag(&e, v->type);
     uint32_t incoming = fn->reads_arguments ? TEMP(&e, ARGUMENT, position)
@@ -4878,7 +4908,7 @@ static void emit_linear_entry(CModule *m, CFn *fn) {
                                  ? ZX01_TYPED_TAG | ZX01_F64
                                  : 255};
   CType *real = c99_int_type(C_DOUBLE);
-  size_t arity = linear_arity(fn);
+  size_t arity = linear_arity(&e, fn);
   out->arity = out->locals = (uint32_t)arity;
   out->parameters = resize_array(NULL, arity ? arity : 1, 1);
   uint32_t local[8];
@@ -6908,6 +6938,8 @@ void c99_lower(C99 *c) {
   memset(zm->types, 0, zm->slots);
   zm->types[SLOT_STATIC_BLOCK] = ZX01_I32;
   memset(zm->types + SLOT_JUMP_FRAME, ZX01_I32, SLOT_HELPERS - SLOT_JUMP_FRAME);
+  /* Read after every call that may jump. Only an i64 slot is stored as it is. */
+  zm->types[SLOT_JUMPING] = ZX01_I64;
   for (CStatic *s = mod->statics; s; s = s->next) {
     if (s->var && s->var->pointer_slot) {
       uint32_t kind = linear_kind(&(Emit){.m = mod}, s->var->type);

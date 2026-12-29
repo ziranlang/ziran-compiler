@@ -139,7 +139,7 @@ static GoString go_describe(GoCode code, void *data);
 static void go_trace_value(GoAny value);
 
 /* Memory comes from zeroed blocks. Nothing is returned yet. */
-static char *go_block, *go_block_end;
+static int64_t go_block, go_block_end; /* Addresses. */
 
 static void *go_new_block(int64_t size) {
   if (size > 65536) {
@@ -151,15 +151,15 @@ static void *go_new_block(int64_t size) {
     return p;
   }
   int64_t room = 1048576;
-  go_block = calloc(1, (size_t)room);
+  go_block = (int64_t)(uintptr_t)calloc(1, (size_t)room);
   if (!go_block) {
     fputs("fatal error: out of memory\n", stderr);
     exit(2);
   }
   go_block_end = go_block + room;
-  void *p = go_block;
+  int64_t at = go_block;
   go_block += size;
-  return p;
+  return (void *)(uintptr_t)at;
 }
 
 static inline void *go_new(int64_t size) {
@@ -170,9 +170,9 @@ static inline void *go_new(int64_t size) {
   if (size > go_block_end - go_block) {
     return go_new_block(size);
   }
-  void *p = go_block;
+  int64_t at = go_block;
   go_block += size;
-  return p;
+  return (void *)(uintptr_t)at;
 }
 
 static inline void go_move(void *to, const void *from, int64_t n) {
@@ -225,7 +225,7 @@ static void go_defer(GoFrame *f, GoFunc *call) {
   f->deferred = d;
 }
 
-static void go_panic(GoAny value) {
+static _Noreturn void go_panic(GoAny value) {
   if (!go_frame) {
     go_flush();
     fputs("panic: ", stderr);
@@ -239,14 +239,14 @@ static void go_panic(GoAny value) {
 
 static const GoType *const go_error_type; /* runtime.errorString */
 
-static void go_panic_text(const char *text) {
+static _Noreturn void go_panic_text(const char *text) {
   GoString *s = go_new(sizeof *s);
   *s = GO_TEXT(text, (int64_t)strlen(text));
   go_panic((GoAny){go_error_type, s});
 }
 
 /* A failure that the program cannot recover from. */
-static void go_fatal(const char *text) {
+static _Noreturn void go_fatal(const char *text) {
   go_flush();
   fprintf(stderr, "fatal error: %s\n", text);
   exit(2);
@@ -284,17 +284,17 @@ static void go_unreachable(void) {
   go_panic_text("unreachable");
 }
 
-static void go_nil(void) {
+static _Noreturn void go_nil(void) {
   go_panic_text("runtime error: invalid memory address or nil pointer dereference");
 }
 
-static void go_make_failed(int64_t n, int64_t limit, int64_t size) {
+static _Noreturn void go_make_failed(int64_t n, int64_t limit, int64_t size) {
   go_panic_text(n < 0 || n > 2147483647 / size
                     ? "runtime error: makeslice: len out of range"
                     : "runtime error: makeslice: cap out of range");
 }
 
-static void go_index(int64_t i, int64_t n) {
+static _Noreturn void go_index(int64_t i, int64_t n) {
   char *text = go_new(96);
   if (i < 0) {
     snprintf(text, 96, "runtime error: index out of range [%lld]", (long long)i);
@@ -305,7 +305,7 @@ static void go_index(int64_t i, int64_t n) {
   go_panic_text(text);
 }
 
-static void go_slice_failed(int64_t low, int64_t high, int64_t size) {
+static _Noreturn void go_slice_failed(int64_t low, int64_t high, int64_t size) {
   char *text = go_new(96);
   if (high < 0 || high > size) {
     snprintf(text, 96,
@@ -532,7 +532,7 @@ static GoComplex go_complex_div(GoComplex n, GoComplex m) {
 static const char *go_format(const char *format, const char *a, const char *b,
                              const char *c);
 
-static void go_type_failed(const char *format, const GoType *t) {
+static _Noreturn void go_type_failed(const char *format, const GoType *t) {
   go_panic_text(go_format(format, (const char *)t->name.p, "", ""));
 }
 
@@ -892,7 +892,7 @@ static const char *go_format(const char *format, const char *a, const char *b,
   return text;
 }
 
-static void go_assert_failed(GoAny value, const GoType *from, const GoType *wanted) {
+static _Noreturn void go_assert_failed(GoAny value, const GoType *from, const GoType *wanted) {
   const char *want = (const char *)wanted->name.p, *source = (const char *)from->name.p;
   if (!value.t) {
     go_panic_text(go_format("interface conversion: %s is nil, not %s",
