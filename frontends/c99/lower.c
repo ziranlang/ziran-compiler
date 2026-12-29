@@ -3536,7 +3536,7 @@ static int leaf_builtin(const char *name) {
   return 0;
 }
 
-enum { LEAF_CALLS = 1, LEAF_LOADS = 2 };
+enum { LEAF_CALLS = 1, LEAF_LOADS = 2, LEAF_CHAIN = 4 };
 
 static CExpr *little_endian_word(CExpr *x);
 
@@ -3558,7 +3558,8 @@ static int leaf_expression(CExpr *x, int *budget, int options) {
     /* Check each link back to the argument, including volatile pointers
      * and pointed-to objects. Page and view hooks can call user code. */
     return (options & LEAF_LOADS) && x->op &&
-           (x->a->kind == CX_NAME || x->a->kind == CX_MEMBER) &&
+           (x->a->kind == CX_NAME ||
+            ((options & LEAF_CHAIN) && x->a->kind == CX_MEMBER)) &&
            x->a->type->kind == C_POINTER &&
            !(x->a->type->base->qualifiers & C_QUAL_VOLATILE) &&
            !(x->type->qualifiers & C_QUAL_VOLATILE) && !linear_aggregate(x->type) &&
@@ -3569,6 +3570,16 @@ static int leaf_expression(CExpr *x, int *budget, int options) {
     return (x->op == '!' || x->op == '-' || x->op == '+' || x->op == '~') &&
            leaf_expression(x->a, budget, options);
   case CX_BINARY:
+    /* Nested field comparisons can feed the caller's condition directly.
+     * Plain chains were slower inline in the interpreter's read loop. */
+    if ((x->a->kind == CX_MEMBER || x->b->kind == CX_MEMBER) &&
+        typed_comparison(x->op)) {
+      return leaf_expression(x->a, budget,
+                             x->a->kind == CX_MEMBER ? options | LEAF_CHAIN
+                                                     : options) &&
+             leaf_expression(x->b, budget,
+                             x->b->kind == CX_MEMBER ? options | LEAF_CHAIN : options);
+    }
     /* A recognized word assembles into one checked load. Its base must
      * itself be a read-only argument, just as for a direct field read. */
     if (x->op == '|' && (options & LEAF_LOADS)) {
