@@ -389,6 +389,16 @@
     "\"message\": MediaKeyMessageEvent;"
     "}"
 },
+{"GPUDeviceEventMap", 0,
+    "{"
+    "\"uncapturederror\": GPUUncapturedErrorEvent;"
+    "}"
+},
+{"PaymentResponseEventMap", 0,
+    "{"
+    "\"payerdetailchange\": PaymentRequestUpdateEvent;"
+    "}"
+},
 {"PictureInPictureWindowEventMap", 0,
     "{"
     "\"resize\": Event;"
@@ -1906,6 +1916,60 @@
     "readonly BUBBLING_PHASE: 3;"
     "}"
 },
+{"GPUUncapturedErrorEvent", 0,
+    "{"
+    "readonly error: GPUError;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
+{"PaymentRequestUpdateEvent", 0,
+    "{"
+    "updateWith: (detailsPromise: PaymentDetailsUpdate | PromiseLike<PaymentDetailsUpdate>) => void;"
+    "readonly bubbles: boolean;"
+    "cancelBubble: boolean;"
+    "readonly cancelable: boolean;"
+    "readonly composed: boolean;"
+    "readonly currentTarget: EventTarget | null;"
+    "readonly defaultPrevented: boolean;"
+    "readonly eventPhase: number;"
+    "readonly isTrusted: boolean;"
+    "returnValue: boolean;"
+    "readonly srcElement: EventTarget | null;"
+    "readonly target: EventTarget | null;"
+    "readonly timeStamp: number;"
+    "readonly type: string;"
+    "composedPath: () => EventTarget[];"
+    "initEvent: (type: string, bubbles?: boolean | undefined, cancelable?: boolean | undefined) => void;"
+    "preventDefault: () => void;"
+    "stopImmediatePropagation: () => void;"
+    "stopPropagation: () => void;"
+    "readonly NONE: 0;"
+    "readonly CAPTURING_PHASE: 1;"
+    "readonly AT_TARGET: 2;"
+    "readonly BUBBLING_PHASE: 3;"
+    "}"
+},
 {"__lib.FileReaderEventMapProgressEvent", 0,
     "{"
     "readonly lengthComputable: boolean;"
@@ -2184,6 +2248,11 @@
     "readonly screenX: number;"
     "readonly screenY: number;"
     "readonly target: EventTarget;"
+    "}"
+},
+{"GPUError", 0,
+    "{"
+    "readonly message: string;"
     "}"
 },
 {"StorageEvent", 0,
@@ -3631,6 +3700,14 @@
     "label?: string;"
     "}"
 },
+{"GPUUncapturedErrorEventInit", 0,
+    "{"
+    "error: GPUError;"
+    "bubbles?: boolean;"
+    "cancelable?: boolean;"
+    "composed?: boolean;"
+    "}"
+},
 {"GPUVertexAttribute", 0,
     "{"
     "format: \"uint16\" | \"uint32\" | \"float16\" | \"float16x2\" | \"float16x4\" | \"float32\" | \"float32x2\" | \"float32x3\" | \"float32x4\" | \"sint16\" | \"sint16x2\" | \"sint16x4\" | \"sint32\" | \"sint32x2\" | \"sint32x3\" | \"sint32x4\" | \"sint8\" | \"sint8x2\" | \"sint8x4\" | \"snorm16\" | \"snorm16x2\" | \"snorm16x4\" | \"snorm8\" | \"snorm8x2\" | \"snorm8x4\" | \"uint16x2\" | \"uint16x4\" | \"uint32x2\" | \"uint32x3\" | \"uint32x4\" | \"uint8\" | \"uint8x2\" | \"uint8x4\" | \"unorm10-10-10-2\" | \"unorm16\" | \"unorm16x2\" | \"unorm16x4\" | \"unorm8\" | \"unorm8x2\" | \"unorm8x4\" | \"unorm8x4-bgra\";"
@@ -4291,6 +4368,32 @@
     "value: string;"
     "}"
 },
+{"PaymentDetailsModifier", 0,
+    "{"
+    "additionalDisplayItems?: PaymentItem[];"
+    "data?: any;"
+    "supportedMethods: string;"
+    "total?: PaymentItem;"
+    "}"
+},
+{"PaymentDetailsUpdate", 0,
+    "{"
+    "error?: string;"
+    "paymentMethodErrors?: any;"
+    "shippingAddressErrors?: AddressErrors;"
+    "total?: PaymentItem;"
+    "displayItems?: PaymentItem[];"
+    "modifiers?: PaymentDetailsModifier[];"
+    "shippingOptions?: PaymentShippingOption[];"
+    "}"
+},
+{"PaymentItem", 0,
+    "{"
+    "amount: PaymentCurrencyAmount;"
+    "label: string;"
+    "pending?: boolean;"
+    "}"
+},
 {"PaymentOptions", 0,
     "{"
     "requestPayerEmail?: boolean;"
@@ -4305,6 +4408,14 @@
     "bubbles?: boolean;"
     "cancelable?: boolean;"
     "composed?: boolean;"
+    "}"
+},
+{"PaymentShippingOption", 0,
+    "{"
+    "amount: PaymentCurrencyAmount;"
+    "id: string;"
+    "label: string;"
+    "selected?: boolean;"
     "}"
 },
 {"PerformanceObserverInit", 0,
