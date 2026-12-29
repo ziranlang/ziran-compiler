@@ -424,6 +424,7 @@ _Noreturn void c99_error(C99 *c, size_t line, const char *file, const char *form
                          ...);
 void c99_free_headers(Frontend *f);
 void c99_preprocess(C99 *c);
+void c99_main_arguments(C99 *c);
 CType *c99_new_type(C99 *c, int kind);
 CType *c99_int_type(int kind);
 int c99_is_complex(CType *);

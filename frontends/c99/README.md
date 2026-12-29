@@ -7,6 +7,12 @@ compiler core, codegen emitter and runtime headers, never on another frontend.
 Guest headers under `include/` are read at compile time from the compiler root;
 they are not part of the host archive.
 
+`int main(int argc, char **argv)` receives the process service's argument words,
+including the program name and any empty arguments. The vector ends with a null
+pointer. Strings are writable UTF-8 and remain valid through exit handlers.
+`getprogname()` starts with the basename of the first word. `main(void)` does
+not request arguments. Use `./ziran run program.zx -- arg1 arg2` in the SDK.
+
 Use this compiler checkout and its pinned SDK dependencies, with Git, Python
 3.12+, Make, a GNU11 C compiler, `ar` and `nm` available:
 

@@ -1410,6 +1410,28 @@ static CTok *header_tokens(C99 *c, const char *path, char *text, size_t length,
   return h->tokens;
 }
 
+/* This compiler-owned entry runs outside the application's macro namespace.
+ * Use the regular header reader so overlays and include fingerprints still
+ * cover the startup code. No directives or macro expansion are needed. */
+void c99_main_arguments(C99 *c) {
+  Frontend *f = c->frontend;
+  const char *path = package_path(&f->arena, f->compiler_root,
+                                  "src/compiler/frontends/c99/include/__main_args.h");
+  char *text = read_file(c, path);
+  if (!text) {
+    c99_error(c, c->line, c->file, "cannot read C entry header %s", path);
+  }
+  size_t count;
+  CTok *tokens = header_tokens(c, path, text, strlen(text), &count, NULL);
+  const CTok **input = source_alloc(&f->arena, (count + 1) * sizeof *input);
+  static const CTok end = {.kind = C_TOK_END};
+  for (size_t i = 0; i < count; i++) {
+    input[i] = tokens + i;
+  }
+  input[count] = &end;
+  c->at = input;
+}
+
 void c99_free_headers(Frontend *f) {
   while (f->c99_headers) {
     struct C99HeaderTokens *h = f->c99_headers;

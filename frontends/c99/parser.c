@@ -2814,11 +2814,8 @@ void c99_frontend(C99 *c) {
   c->uses_value_api = 0;
 }
 
-/* The ZX launcher supplies no application arguments. Adapt the two-argument
- * hosted form with an ordinary call to the original function. Its C signature
- * and any calls made from C stay intact. argv[0] is the required null sentinel.
- * A main that returns a status or is used by C code gets the same entry, so one
- * place ends the program and a call from C still returns. */
+/* Keep main callable with its original C signature. The zero-parameter ZX
+ * entry owns startup and termination, including the final exit status. */
 static void adapt_main(C99 *c) {
   CVar *var = lookup(c, "main");
   if (!var || !var->function || var->storage == 1) {
@@ -2833,6 +2830,22 @@ static void adapt_main(C99 *c) {
                   type->params[1]->base->base->kind != C_CHAR))) {
     return;
   }
+  var->function->is_static = 1;
+  var->function->name = "__c_main";
+  if (!plain) {
+    c99_main_arguments(c);
+    while (CURRENT_KIND(c) != C_TOK_END) {
+      external_declaration(c);
+    }
+    CVar *start = lookup(c, "__c_start_main");
+    if (!start || !start->function || !start->function->defined) {
+      c99_error(c, var->line, var->file, "missing C argument entry");
+    }
+    CFn *entry = start->function;
+    entry->name = "main";
+    entry->is_static = 0;
+    return;
+  }
   CExpr *callee = new_expr(c, CX_NAME);
   callee->text = var->name;
   callee->type = type;
@@ -2840,14 +2853,6 @@ static void adapt_main(C99 *c) {
   CExpr *call = new_expr(c, CX_CALL);
   call->a = callee;
   call->type = type->base;
-  if (!plain) {
-    call->args = new_expr(c, CX_INT);
-    call->args->type = type->params[0];
-    CExpr *argv = new_expr(c, CX_COMPOUND);
-    argv->type = argv->cast = array_of(c, type->params[1]->base, 1);
-    argv->b = new_expr(c, CX_INITIALIZER);
-    call->args->next = argv;
-  }
   CStmt *body = new_stmt(c, CS_RETURN);
   body->expr = call;
   CFn *entry = node_memory(c, sizeof *entry);
@@ -2859,8 +2864,6 @@ static void adapt_main(C99 *c) {
                  .defined = 1,
                  .body = body,
                  .next = c->functions};
-  var->function->is_static = 1;
-  var->function->name = "__c_main";
   c->functions = entry;
 }
 

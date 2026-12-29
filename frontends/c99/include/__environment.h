@@ -2,7 +2,7 @@
 #define ZIRAN_C99_ENVIRONMENT_H
 #include <string.h>
 
-/* ZX starts a standalone C image without argv. Like Bionic, setprogname
+/* Two-argument main initializes this from argv[0]. Like Bionic, setprogname
  * retains a pointer to the basename in the caller's string. */
 const char *__progname;
 

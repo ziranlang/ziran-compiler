@@ -18,6 +18,10 @@ def native_output(package, output, source="tests/main.c"):
         return subprocess.check_output([str(program)], text=True)
 
 
+def main_args_output(package, output):
+    return native_output(package, output, "tests/main_args.c")
+
+
 def static_values_output(package, output):
     return ("types 6 6 6 6\n"
             "calls 17 23 31 32\n"
@@ -54,6 +58,7 @@ def sys_types_output(package, output):
 
 
 FIXTURES = (("c99-frontend", "tests/main.c", native_output),
+            ("c99-main-args", "tests/main_args.c", main_args_output),
             ("c99-errno", "tests/errno_values.c", errno_output),
             ("c99-sys-types", "tests/sys_types.c", sys_types_output),
             ("c99-pipe-size", "tests/pipe_size.c", pipe_size_output),
