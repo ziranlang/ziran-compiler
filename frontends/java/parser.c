@@ -86,7 +86,7 @@ typedef struct {
   int bits;
   int hex_format;
   unsigned gatt_modes;
-  int bluetooth_address, view_size, icu_versions;
+  int bluetooth_address, view_size, icu_versions, text_utils;
   int java_text;
   int objects;
   int network_values;
@@ -4957,6 +4957,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
   }
   if (j.icu_versions) {
     wrap(&j, 0, icu_version_support, "");
+  }
+  if (j.text_utils) {
+    wrap(&j, 0, text_utils_support, "");
   }
   emit_bluetooth(&j);
   emit_view_size(&j);
