@@ -868,6 +868,52 @@ static Type *single_variadic(Type *type) {
   return items && !items->next ? variadic_parameter(items) : NULL;
 }
 
+static int implements_promise_like(Type *from, Type *to, unsigned depth,
+                                   const TypePair *path) {
+  /* PromiseLike requires just then. Compare its callback and result as a
+   * method, independently of the receiver check at a call or await. */
+  Type any = {.kind = TYPE_ANY};
+  /* The caller chooses the two result types. A fixed return such as
+   * PromiseLike<number> cannot satisfy every choice. Erase only the
+   * implementation method's own variables, preserving the enclosing T. */
+  Node success = {.kind = N_TYPE_PARAMETER}, failure = {.kind = N_TYPE_PARAMETER};
+  Type a = {.kind = TYPE_UNKNOWN, .syntax = &success};
+  Type b = {.kind = TYPE_UNKNOWN, .syntax = &failure};
+  Type output = {.kind = TYPE_UNION, .element = &a, .result = &b};
+  Type result = {.kind = TYPE_PROMISE, .name = "PromiseLike", .element = &output};
+  Type eventual_a = {.kind = TYPE_PROMISE, .name = "PromiseLike", .element = &a};
+  Type eventual_b = {.kind = TYPE_PROMISE, .name = "PromiseLike", .element = &b};
+  Type fulfilled = {.kind = TYPE_UNION, .element = &a, .result = &eventual_a};
+  Type rejected = {.kind = TYPE_UNION, .element = &b, .result = &eventual_b};
+  Type accept = {.kind = ZX_FUNCTION,
+                 .arity = 1,
+                 .required = 1,
+                 .parameters = &to->element,
+                 .result = &fulfilled};
+  Type *reason = &any;
+  Type reject = {.kind = ZX_FUNCTION,
+                 .arity = 1,
+                 .required = 1,
+                 .parameters = &reason,
+                 .result = &rejected};
+  Type *parameters[] = {&accept, &reject};
+  Type then = {.kind = ZX_FUNCTION,
+               .method_signature = 1,
+               .arity = 2,
+               .parameters = parameters,
+               .result = &result};
+  Symbol method = {.name = "then", .type = &then};
+  Type shape = {.kind = ZX_OBJECT, .properties = &method};
+  for (Symbol *field = from->properties; field; field = field->next) {
+    if (field->type && !strcmp(field->name, "then")) {
+      Node *decl = field->type->syntax;
+      TypePair pair = {from, to, path, decl ? decl->type_parameters : NULL};
+      return assignable(from, &shape, depth + 1, &pair);
+    }
+  }
+  return 0;
+}
+
 static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path) {
   if (!from || !to) {
     return 0;
@@ -1265,6 +1311,15 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
       return 1;
     }
   }
+  if (to->kind == TYPE_PROMISE) {
+    if (from->kind == TYPE_PROMISE) {
+      return (!from->name || to->name) &&
+             assignable(from->element, to->element, depth + 1, path);
+    }
+    if (to->name && from->kind == ZX_OBJECT) {
+      return implements_promise_like(from, to, depth, path);
+    }
+  }
   if (from->kind != to->kind) {
     return 0;
   }
@@ -1390,9 +1445,6 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     if (to->syntax && to->syntax->kind == N_TYPE_TUPLE) {
       return 1;
     }
-    return assignable(from->element, to->element, depth + 1, path);
-  }
-  if (from->kind == TYPE_PROMISE && to->kind == TYPE_PROMISE) {
     return assignable(from->element, to->element, depth + 1, path);
   }
   if (from->kind == ZX_FUNCTION) {

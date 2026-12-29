@@ -169,15 +169,23 @@ Type *frontend_kept(Frontend *f, Type *t) {
 
 static Symbol *property(Frontend *, Type *, const char *, Type *, int);
 
-Type *frontend_promise(Frontend *f, Type *element) {
+Type *frontend_promise_type(Frontend *f, Type *element, int like) {
   Type *t = frontend_primitive(f, TYPE_PROMISE);
   t->element = element ? element : frontend_primitive(f, TYPE_UNKNOWN);
   Type *reaction = frontend_primitive(f, TYPE_ANY);
   reaction->name = "WebIDL";
   property(f, t, "then", reaction, 0);
+  if (like) {
+    t->name = "PromiseLike";
+    return t;
+  }
   property(f, t, "catch", reaction, 0);
   property(f, t, "finally", reaction, 0);
   return t;
+}
+
+Type *frontend_promise(Frontend *f, Type *element) {
+  return frontend_promise_type(f, element, 0);
 }
 
 static Type *array(Frontend *f, Type *element) {
@@ -3367,8 +3375,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         (!s || s->scope == f->library || s->scope == f->builtins ||
          (!s->scope->owner && s->declaration && s->declaration->kind == N_INTERFACE &&
           !(s->declaration->flags & (F_NAMESPACE | F_EXPORT))))) {
-      return n->type = frontend_promise(f, n->items ? frontend_type(f, scope, n->items)
-                                                    : NULL);
+      return n->type = frontend_promise_type(
+                 f, n->items ? frontend_type(f, scope, n->items) : NULL,
+                 !strcmp(name, "PromiseLike"));
     }
     if (!strcmp(name, "Array") || !strcmp(name, "ReadonlyArray")) {
       t = array(f, frontend_type(f, scope, n->items));

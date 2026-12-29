@@ -1019,7 +1019,7 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
     return candidate;
   }
   if (pattern->kind == N_TYPE_NAME && value->kind == TYPE_PROMISE &&
-      !strcmp(pattern->text, "Promise")) {
+      (!strcmp(pattern->text, "Promise") || !strcmp(pattern->text, "PromiseLike"))) {
     return infer_argument_path(f, scope, pattern->items, param, value->element, path);
   }
   // An array union, including arrays from distinct JSON records, contributes

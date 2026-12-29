@@ -200,6 +200,8 @@ Type *frontend_primitive(Frontend *, int);
 Type *frontend_undefined(Frontend *);
 Type *frontend_inferred_generator(Frontend *, Type *item, Type *end);
 Type *frontend_promise(Frontend *, Type *element);
+/* TYPE_PROMISE has a name only for the narrower PromiseLike interface. */
+Type *frontend_promise_type(Frontend *, Type *element, int like);
 Type *frontend_awaited(Frontend *, Type *value);
 Type *frontend_collection(Frontend *, const char *, Type *, Type *);
 /* What a collection made from an argument reads: PART gets each written pair or other

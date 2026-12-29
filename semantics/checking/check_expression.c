@@ -143,10 +143,12 @@ int check_missing_properties(Node *node, Type *value, Type *expected) {
   }
   int open_mapping = (value->mapped_presence || value->mapped_readonly) &&
                      value->element && value->element->kind == TYPE_UNKNOWN;
-  if ((expected->kind == ZX_OBJECT ||
+  int promises = expected->kind == TYPE_PROMISE && value->kind == TYPE_PROMISE;
+  if ((promises || expected->kind == ZX_OBJECT ||
        (expected->kind == ZX_ARRAY && value->kind == ZX_ARRAY && !expected->syntax)) &&
       (!expected->library_name || node->kind == N_OBJECT) &&
-      (open_mapping || value->kind == ZX_OBJECT || value->kind == ZX_ARRAY) &&
+      (promises || open_mapping || value->kind == ZX_OBJECT ||
+       value->kind == ZX_ARRAY) &&
       (!(node->flags & F_GENERATOR) || node->kind == N_ARRAY) && !value->library_name &&
       !(expected->syntax && expected->syntax->kind == N_TYPE_INTERSECTION) &&
       (open_mapping || !(value->syntax && value->syntax->kind == N_TYPE_PARAMETER)) &&
@@ -3640,7 +3642,7 @@ static Type *promise_reaction(Check *c, Node *n, Type *receiver, Type *context) 
     }
     result = fulfilled ? returned : check_union(f, result, returned);
   }
-  return frontend_promise(f, result);
+  return frontend_promise_type(f, result, receiver->name != NULL);
 }
 
 static int check_nongeneric_arguments(Node *node, Type *callee) {
@@ -4671,8 +4673,9 @@ static Type *call(Check *c, Node *n, Type *context) {
     }
     const char *method = member->text;
     if (receiver->kind == TYPE_PROMISE && !member->annotation &&
-        (!strcmp(method, "then") || !strcmp(method, "catch") ||
-         !strcmp(method, "finally")) &&
+        (!strcmp(method, "then") ||
+         (!receiver->name &&
+          (!strcmp(method, "catch") || !strcmp(method, "finally")))) &&
         argument_count(n->items) <= (!strcmp(method, "then") ? 2u : 1u)) {
       return promise_reaction(c, n, receiver, context);
     }

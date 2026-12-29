@@ -56,6 +56,7 @@ partial-rest-errors.ts TS2345@11:10 TS2345@12:16 TS2554@13:1 TS2345@14:16 TS2554
 pattern-order-binding.ts TS2322@3:7
 pattern-order-receiver.ts TS2322@1:7
 pattern-order.ts TS2322@4:7
+promise-like-contract.ts TS2420@1:7 TS2322@8:7 TS2739@10:7 TS2739@11:7 TS2339@12:6 TS2339@13:6 TS2322@17:7 TS2322@30:7 TS2684@31:1 TS1320@34:3 TS2322@42:7
 receiver-contracts.ts TS2344@14:14 TS2322@27:1 TS2322@39:7 TS2339@44:10 TS1320@53:3 TS1320@54:3 TS1320@65:3
 required-member-flow.ts TS2339@2:7 TS2339@3:7 TS2339@4:57 TS2339@7:14 TS2339@8:12
 reserved-parameter.ts TS1359@1:17
