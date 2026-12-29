@@ -86,7 +86,7 @@ typedef struct {
   int bits;
   int hex_format;
   unsigned gatt_modes, health_units, health_goals, graphics, rfc822, sparse,
-      rs_matrices, half, rs_packer, style_spans;
+      rs_matrices, half, rs_packer, style_spans, speech;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
   Name *icu_units, *rs_vectors, *paper_sizes;
   int print_geometry, segments, spans, goal_bases;
@@ -230,6 +230,7 @@ static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "android_callbacks.h"
 #include "android_sdk.h"
 #include "android_styles.h"
+#include "android_speech.h"
 #include "android_segments.h"
 #include "android_sparse.h"
 #include "rs_vectors.h"
@@ -779,6 +780,7 @@ static void path(Java *j, int imported) {
     if (imported && !is_static && take(j, "*")) {
       declare(j, &j->imports, name, NULL, 0);
       goal_imports(j, &j->declared_types, name);
+      speech_imports(j, &j->declared_types, name);
       if (java_profile() != JAVA_JDK &&
           (!strcmp(name, print_attributes) || !strcmp(name, print_document) ||
            !strcmp(name, "android.print"))) {
@@ -865,7 +867,9 @@ static void path(Java *j, int imported) {
     binding(j, name, simple, at, &members);
     declare(j, &j->declared_types, simple, name, 0);
     j->declared_types->members = members;
-    if (goal_base(name) >= 0) {
+    if (!strcmp(name, tts_owner)) {
+      speech_imports(j, &j->declared_types->nested, name);
+    } else if (goal_base(name) >= 0) {
       goal_imports(j, &j->declared_types->nested, name);
     } else if (java_profile() != JAVA_JDK &&
                (!strcmp(name, print_attributes) || !strcmp(name, print_document))) {
@@ -1042,6 +1046,10 @@ static const char *mapped_type(Java *j, const char *base) {
     j->calendar |= 1;
     j->amounts = 1;
     return "($Duration|null)";
+  }
+  int speech = speech_kind(imported_owner);
+  if (speech) {
+    return speech_type(j, speech);
   }
   const ExerciseGoal *goal = exercise_goal(imported_owner);
   if (goal) {
@@ -1903,6 +1911,10 @@ static const char *type_test(Java *j, const char *name) {
   if (style) {
     return format(j, "value instanceof %s", style_type(j, style));
   }
+  int speech = speech_kind(owner);
+  if (speech) {
+    return format(j, "value instanceof %s", speech_type(j, speech));
+  }
   const ExerciseGoal *goal = exercise_goal(owner);
   if (goal) {
     return format(j, "value instanceof %s", goal_type(j, goal));
@@ -2074,6 +2086,11 @@ static const char *sdk_constructor(Java *j) {
   const StyleSpan *style = style_span(j, owner);
   if (style && token_is(&look, "(")) {
     style_constructor(j, style, look);
+    return owner;
+  }
+  int speech = speech_kind(owner);
+  if (speech && token_is(&look, "(")) {
+    speech_constructor(j, owner, speech, look);
     return owner;
   }
   int span = span_kind(owner);
@@ -3073,6 +3090,16 @@ static const char *operand(Java *j) {
         Name *ref = lookup(j->android_types, kind);
         if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
           write_word(j, "!");
+        }
+      }
+      if (instance && j->speech && token_is(&j->l, "(")) {
+        Name *binding = lookup(j->declared_types, kind);
+        const char *owner = binding ? binding->type : kind;
+        int speech = speech_kind(owner);
+        const char *result = speech ? speech_member(j, speech, owner, name) : NULL;
+        if (result) {
+          kind = result;
+          continue;
         }
       }
       if (instance && j->style_spans && token_is(&j->l, "(")) {
@@ -4201,7 +4228,7 @@ static void statement_body(Java *j) {
               rs_packer(j, owner) || rs_matrix(j, owner) || print_geometry(owner) ||
               icu_unit_type(owner) || half_owner(j, owner) || graphics_kind(j, owner) ||
               rfc822_kind(j, owner) || style_span(j, owner) || health_unit(j, owner) ||
-              exercise_goal(owner) || goal_base(owner) >= 0)) ||
+              speech_kind(owner) || exercise_goal(owner) || goal_base(owner) >= 0)) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner) ||
               sparse_array(j, owner)))) {
@@ -5232,6 +5259,11 @@ Node *java_parse(Frontend *frontend, Source *source) {
   /* A tag can be used solely as a getSpans filter. Register it before
    * emitting numeric and formatting helpers needed by the span class. */
   for (Name *literal = j.literals; literal; literal = literal->next) {
+    Name *binding = lookup(j.declared_types, literal->name);
+    int speech = speech_kind(binding ? binding->type : literal->name);
+    if (speech) {
+      speech_type(&j, speech);
+    }
     const StyleSpan *style = style_span(&j, literal->name);
     if (style) {
       style_type(&j, style);
@@ -5439,6 +5471,9 @@ Node *java_parse(Frontend *frontend, Source *source) {
     }
   }
   emit_graphics(&j);
+  if (j.speech) {
+    emit_speech(&j);
+  }
   if (j.style_spans) {
     emit_style_spans(&j);
   }
