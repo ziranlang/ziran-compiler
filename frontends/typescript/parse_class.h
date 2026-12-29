@@ -2230,6 +2230,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                                 ? &inputs
                                 : NULL;
   Node *constructor = NULL, *keys = NULL, *last_key = NULL;
+  Node *invalid_this_keys[2] = {NULL, NULL};
   size_t constructor_start = 0;
   /* Decorate static methods, instance methods, static fields, then instance fields. */
   Node *decorations[4] = {0}, *last_decoration[4] = {0};
@@ -2600,6 +2601,15 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
           member->source, member->name_start,
           "TS1166: A computed property name in a class property declaration "
           "must have a simple literal type or a unique symbol type.");
+      if (member->d->kind == N_GET) {
+        /* This key is illegal. Do not bind its receiver to an enclosing class
+         * while lowering the key. Resolve the access after the class body. */
+        Node *key = member->d;
+        key->next = invalid_this_keys[is_static];
+        invalid_this_keys[is_static] = key;
+        member->d = class_node(key, N_STRING, member->text);
+        member->d->text_length = strlen(member->text);
+      }
     }
     if (automatic && is_method) {
       source_error(l->source, member->start, "an auto-accessor must be a field");
@@ -3330,6 +3340,20 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     }
   }
   for (int is_static = 0; is_static < 2; is_static++) {
+    class_field_reads(invalid_this_keys[is_static],
+                      is_static ? statics->items : shape->items,
+                      is_static ? name : NULL, NULL, 0);
+    for (Node *key = invalid_this_keys[is_static]; key; key = key->next) {
+      Node *property = is_static ? statics->items : shape->items;
+      while (property && (!property->text || strcmp(property->text, key->text))) {
+        property = property->next;
+      }
+      if (!property && !base) {
+        source_diagnostic(key->source, key->name_start,
+                          "TS2339: Property '%s' does not exist on this type.",
+                          key->text);
+      }
+    }
     for (Node *member = is_static ? statics->items : shape->items; member;
          member = member->next) {
       member->flags |= F_CLASS_MEMBER;
