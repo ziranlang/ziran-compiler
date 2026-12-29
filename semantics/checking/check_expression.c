@@ -4575,6 +4575,7 @@ static Type *call(Check *c, Node *n, Type *context) {
       return value;
     }
   }
+  Node *last_checked = NULL;
   if (!target) {
     Type *callee = NULL;
     if (context && n->a->kind == N_FUNCTION && (n->a->flags & F_GENERATOR)) {
@@ -4595,6 +4596,23 @@ static Type *call(Check *c, Node *n, Type *context) {
       if (invocation.function != n->a) {
         invocation.context = invocation_context(c, invocation.function, n->items);
       }
+      /* Arguments execute before the body. Check through the last assignment
+       * whose prefix needs no parameter context, preserving source order. */
+      for (Node *arg = n->items; arg; arg = arg->next) {
+        if ((arg->flags & F_SPREAD) || arg->kind == N_FUNCTION ||
+            arg->kind == N_ARRAY || arg->kind == N_OBJECT ||
+            arg->kind == N_CONDITIONAL) {
+          break;
+        }
+        if (arg->kind == N_BINARY && !strcmp(arg->text, "=")) {
+          last_checked = arg;
+        }
+      }
+      for (Node *arg = n->items; last_checked && arg != last_checked->next;
+           arg = arg->next) {
+        check_expression(c, arg, NULL);
+      }
+      invocation.exits.entry = c->flow;
       c->invocation = &invocation;
     }
     target = check_part(c, n->a, callee);
@@ -4975,7 +4993,10 @@ static Type *call(Check *c, Node *n, Type *context) {
     if (invalid_arguments && a->kind == N_OBJECT) {
       c->context_only = hint;
     }
-    Type *value = check_expression(c, a, hint);
+    Type *value = last_checked ? a->type : check_expression(c, a, hint);
+    if (a == last_checked) {
+      last_checked = NULL;
+    }
     c->context_only = prior;
     /* Report one incompatibility per call. A more specific error inside a
      * contextual object or array already identifies the offending value. */
