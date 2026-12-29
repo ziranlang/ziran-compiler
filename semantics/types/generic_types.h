@@ -2651,6 +2651,37 @@ static int returns_parameter(const Node *annotation, const Type *result,
              : bare_parameter(annotation, param);
 }
 
+/* The initial inference of an arrow precedes the enclosing call's type
+ * arguments. Re-evaluate expression operators with the now known tuple
+ * slots, leaving the original nodes available for contextual checking. */
+static Node *tuple_callback_expression(Frontend *f, Node *expr, Node *params,
+                                       Type *tuple) {
+  if (!expr) {
+    return NULL;
+  }
+  if (expr->kind == N_NAME) {
+    size_t i = 0;
+    for (Node *p = params; p && i < tuple->arity; p = p->next, i++) {
+      if (!p->annotation && !(p->flags & F_REST) && p->a && p->a->kind == N_NAME &&
+          !strcmp(p->a->text, expr->text)) {
+        Node *slot = source_node(expr->source, N_NAME, expr->start);
+        slot->type = frontend_index_type(f, tuple, i);
+        return slot;
+      }
+    }
+  }
+  if (expr->kind != N_BINARY && expr->kind != N_CONDITIONAL) {
+    return expr;
+  }
+  Node *copy = source_node(expr->source, expr->kind, expr->start);
+  *copy = *expr;
+  copy->type = NULL;
+  copy->a = tuple_callback_expression(f, expr->a, params, tuple);
+  copy->b = tuple_callback_expression(f, expr->b, params, tuple);
+  copy->c = tuple_callback_expression(f, expr->c, params, tuple);
+  return copy;
+}
+
 /* In (...args: [...A, ...B]) the following ...a: A tells us how many
  * callback parameters belong to A. An open rest remains available in B
  * even after some of its elements have been supplied. */
@@ -2726,42 +2757,44 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
           /* Preserve argument positions when inferring [...T, Last]. The
            * suffix is not an inference candidate for the variadic prefix.
            * A callback without parameter types gets its input from T's bound. */
+          Node *rest = NULL;
+          size_t prefix = 0;
           if (p->annotation && p->annotation->kind == N_TYPE_TUPLE) {
-            Node *rest = p->annotation->items;
-            size_t prefix = 0;
+            rest = p->annotation->items;
             while (rest &&
                    !(rest->kind == N_TYPE_TUPLE_ITEM && (rest->flags & F_REST))) {
               rest = rest->next;
               prefix++;
             }
-            if (rest && rest->next && bare_parameter(rest->a, param->text)) {
-              Type *args = argument_tuple(f, scope, p, actual, 1);
-              if (args) {
-                value = tuple_middle(f, args, rest, prefix);
-                Type *bound =
-                    param->annotation ? inferred_bound(f, local, param) : NULL;
-                if (bound && bound->kind == ZX_ARRAY && bound->element &&
-                    bound->element->kind == ZX_FUNCTION) {
-                  Node *arg = actual;
-                  for (size_t i = 0; arg && i < prefix; i++) {
-                    arg = arg->next;
-                  }
-                  Node *tuple = value->syntax;
-                  int changed = 0;
-                  for (Node *slot = tuple->items; arg && slot;
-                       slot = slot->next, arg = arg->next) {
-                    if (needs_callback_context(arg)) {
-                      slot->type = bound->element;
-                      changed = 1;
-                    }
-                  }
-                  if (changed) {
-                    tuple->type = NULL;
-                    value = frontend_type(f, scope, tuple);
+          }
+          if ((rest && rest->next && bare_parameter(rest->a, param->text)) ||
+              (bare_parameter(p->annotation, param->text) && param->annotation &&
+               param->annotation->kind == N_TYPE_ARRAY)) {
+            Type *args = argument_tuple(f, scope, p, actual, 1);
+            if (args) {
+              value = rest ? tuple_middle(f, args, rest, prefix) : args;
+              Type *bound = param->annotation ? inferred_bound(f, local, param) : NULL;
+              if (bound && bound->kind == ZX_ARRAY && bound->element &&
+                  bound->element->kind == ZX_FUNCTION) {
+                Node *arg = actual;
+                for (size_t i = 0; arg && i < prefix; i++) {
+                  arg = arg->next;
+                }
+                Node *tuple = value->syntax;
+                int changed = 0;
+                for (Node *slot = tuple->items; arg && slot;
+                     slot = slot->next, arg = arg->next) {
+                  if (needs_callback_context(arg)) {
+                    slot->type = bound->element;
+                    changed = 1;
                   }
                 }
-                break;
+                if (changed) {
+                  tuple->type = NULL;
+                  value = frontend_type(f, scope, tuple);
+                }
               }
+              break;
             }
           }
           if (p->annotation && p->annotation->kind == N_TYPE_UNION &&
@@ -2868,10 +2901,28 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
             depends |= bare_parameter(input->annotation, param->text);
           }
           if (!depends) {
+            Node *input = p->annotation->items;
+            Type *output = source->kind == ZX_FUNCTION
+                               ? callback_result(local, p->annotation, source)
+                               : NULL;
+            if (actual->kind == N_FUNCTION && !actual->annotation &&
+                !(actual->flags & F_ASYNC) && actual->a && actual->a->kind != N_BLOCK &&
+                input && (input->flags & F_REST) && input->annotation &&
+                input->annotation->kind == N_TYPE_NAME) {
+              Symbol *binding = frontend_find(local, input->annotation->text, 1);
+              Type *tuple = binding && binding->scope == local ? binding->type : NULL;
+              if (tuple && tuple->syntax && tuple->syntax->kind == N_TYPE_TUPLE &&
+                  !tuple->rest) {
+                Node *body =
+                    tuple_callback_expression(f, actual->a, actual->items, tuple);
+                if (body != actual->a) {
+                  output = frontend_infer(f, actual->scope, body);
+                }
+              }
+            }
             Type *candidate =
                 source->kind == ZX_FUNCTION
-                    ? infer_argument(f, local, p->annotation->a, param->text,
-                                     callback_result(local, p->annotation, source))
+                    ? infer_argument(f, local, p->annotation->a, param->text, output)
                     : infer_argument(f, local, p->annotation, param->text, source);
             if (candidate && (!deferred || candidate->kind == ZX_NULL ||
                               candidate->kind == ZX_VOID || deferred->kind == ZX_NULL ||
