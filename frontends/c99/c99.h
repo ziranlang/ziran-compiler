@@ -360,6 +360,7 @@ struct CFn {
   int reads_arguments; /* calls zxv_arguments: no fixed arity in the image */
   struct CJumpFlow *jump_flow; /* closed executable call graph */
   int only_reads;              /* READS_: see only_reads.h */
+  int inline_cost;             /* see inline.h; 0 before it is known */
   CFn *next;
 };
 

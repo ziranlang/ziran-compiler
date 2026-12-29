@@ -231,6 +231,31 @@ static int writes_first(uint32_t op) {
   }
 }
 
+/* The first operand of OP that is a register it reads. The others before it are numbers
+ * such as types, slots and functions. */
+static uint32_t first_read(uint32_t op) {
+  switch (op) {
+  case ZX_OP_TYPED_CONVERT:
+    return 4;
+  case ZX_OP_TYPED_COMPARE:
+    return 3;
+  case ZX_OP_GLOBAL_GET:
+  case ZX_OP_GLOBAL_SET:
+    return op == ZX_OP_GLOBAL_GET ? UINT32_MAX : 2;
+  case ZX_OP_TYPED_UNBOX:
+  case ZX_OP_DIRECT:
+  case ZX_OP_CLOSURE:
+    return 2;
+  case ZX_OP_NUMBER:
+  case ZX_OP_BOOLEAN:
+  case ZX_OP_STRING:
+  case ZX_OP_BUILTIN:
+    return UINT32_MAX;
+  default:
+    return (uint32_t)writes_first(op);
+  }
+}
+
 /* The address in REG goes somewhere that this pass does not follow. */
 static void lose_address(CFields *f, uint32_t reg) {
   if (reg == f->e->frame_reg) {
@@ -393,9 +418,9 @@ static void check_instruction(CFields *f, uint32_t i) {
     return;
   default: {
     int64_t received = received_object(f, i);
-    /* An operand can be a plain number that equals a register. That only keeps an
-     * object in memory. */
-    for (uint32_t k = (uint32_t)writes_first(op->op); k < op->count; k++) {
+    /* An operand that first_read does not know can be a plain number that equals a
+     * register. That only keeps an object in memory. */
+    for (uint32_t k = first_read(op->op); k < op->count; k++) {
       if (a[k] < f->base && !(received >= 0 && k == 2)) {
         lose_address(f, a[k]);
       }

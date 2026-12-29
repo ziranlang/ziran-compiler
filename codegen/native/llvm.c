@@ -3957,6 +3957,8 @@ typedef struct {
   uint32_t block, type, value;
 } TypedValue;
 
+typedef struct WideValue WideValue;
+
 typedef struct {
   TypedText *out;
   const ZxFunction *f;
@@ -3964,7 +3966,9 @@ typedef struct {
   const NativeCalls *calls;
   unsigned char *slots; /* bit per type for each register */
   TypedValue *values;
-  uint32_t *only; /* See typed_definitions. */
+  uint32_t *only;  /* See typed_definitions. */
+  WideValue *wide; /* See wide_math.h. */
+  uint32_t wide_count;
   int leaf;
   uint32_t block; /* First instruction plus one. Zero disables forwarding. */
   uint32_t pc, next, line, id;
@@ -4038,6 +4042,8 @@ static int typed_known(const TypedEmitter *t, uint32_t reg, uint32_t type,
   return 1;
 }
 
+#include "wide_math.h"
+
 /* The size of the stack frame at a register, or 0. */
 static uint32_t typed_frame_size(const TypedEmitter *t, uint32_t reg) {
   uint32_t at = t->only[reg];
@@ -4089,6 +4095,9 @@ static uint32_t typed_load(TypedEmitter *t, uint32_t reg, uint32_t type) {
                  : type == ZX01_I64 ? "  %%t%u = add i64 0, %llu\n"
                                     : "  %%t%u = bitcast i64 %llu to double\n",
                  v, (unsigned long long)bits);
+    if (type == ZX01_I64 || type == ZX01_I32) {
+      wide_note(t, v, (WideValue){.kind = WIDE_CONST, .k = bits});
+    }
     return v;
   }
   TypedValue *known = t->values + reg;
@@ -4385,6 +4394,12 @@ static uint32_t typed_convert(TypedEmitter *t, uint32_t mode, uint32_t from,
   uint32_t result = typed_temp(t);
   typed_printf(t->out, "  %%t%u = %s %s %%t%u to %s\n", result, casts[mode],
                typed_ir(from), x, typed_ir(to));
+  if (from == ZX01_I32 && to == ZX01_I64 && wide_value(t, x)->kind == WIDE_CONST) {
+    uint32_t word = (uint32_t)wide_value(t, x)->k;
+    wide_note(t, result,
+              (WideValue){.kind = WIDE_CONST,
+                          .k = mode == 1 ? (uint64_t)(int64_t)(int32_t)word : word});
+  }
   return result;
 }
 
@@ -5039,6 +5054,9 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
         v = a[1] == ZX01_F32 || a[1] == ZX01_F64
                 ? typed_float_op(&t, a[1], a[2], x, y)
                 : typed_integer_op(&t, a[1], a[2], x, y);
+        if (a[1] == ZX01_I64) {
+          v = wide_operation(&t, a[2], x, y, v);
+        }
       }
       typed_store(&t, a[0], a[1], v);
       break;
@@ -5239,6 +5257,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     }
   }
   free(t.values);
+  free(t.wide);
   free(t.only);
   if (regions) {
     typed_region_end(&body, f, region_start, f->length, terminated);

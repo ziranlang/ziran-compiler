@@ -207,6 +207,8 @@ struct CLabelNode {
 
 typedef struct Emit Emit;
 
+typedef struct CInline CInline;
+
 struct Emit {
   CodeBuffer code;
   Frontend *frontend;
@@ -220,6 +222,7 @@ struct Emit {
   size_t line;
   CLoopCtx *loops;
   CLoopCtx *switch_ctx;
+  CInline *inlined; /* The functions that are being lowered into this one. */
   CLabelNode *labels, *gotos;
   uint32_t frame;
   CWords unwind, continuations;
@@ -3828,6 +3831,11 @@ struct CJumpFlow {
   int may_jump;
 };
 
+static CFn *named_function(C99 *c, CVar *var);
+static void linear_return(Emit *e, CExpr *expr);
+
+#include "inline.h"
+
 /* A numeric entry returns an exact signed or unsigned word as a double.
  * Forward that register when the next statement immediately passes the
  * assigned local to another entry with the same interpretation. No write,
@@ -3905,6 +3913,12 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   if (sret) {
     words[count++] = direct ? destination : linear_box(e, destination, linear_word());
   }
+  /* A call-free scalar expression cannot initiate a longjmp. Keep the normal
+   * dispatcher for operations that could run a user callback. */
+  int options = (e->m->nonlocal_jumps ? 0 : LEAF_CALLS) |
+                (e->m->view_unit || e->m->page_unit ? 0 : LEAF_LOADS);
+  CExpr *leaf = direct && owner == e->m->module ? scalar_leaf(direct, options) : NULL;
+  int body = !leaf && owner == e->m->module && inlines(e, direct);
   CExpr *item = x->args;
   for (size_t i = 0; item && i < signature->param_count; ++i, item = item->next) {
     CType *parameter = signature->params[i];
@@ -3916,9 +3930,9 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     } else if (parameter->kind != C_RECORD) {
       v = typed_cast(e, v, item->type, parameter);
     }
-    words[count++] = !direct                ? linear_abi_box(e, v, parameter)
-                     : direct->number_entry ? number_argument(e, v, parameter)
-                                            : v;
+    words[count++] = !direct                         ? linear_abi_box(e, v, parameter)
+                     : direct->number_entry && !body ? number_argument(e, v, parameter)
+                                                     : v;
   }
   if (signature->variadic) {
     /* Each argument starts at an eight-byte boundary, as stdarg.h expects. */
@@ -3939,15 +3953,12 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     words[count++] = direct ? base : linear_box(e, base, linear_word());
   }
   uint32_t value;
-  /* A call-free scalar expression cannot initiate a longjmp. Keep the normal
-   * dispatcher for operations that could run a user callback. */
-  int options = (e->m->nonlocal_jumps ? 0 : LEAF_CALLS) |
-                (e->m->view_unit || e->m->page_unit ? 0 : LEAF_LOADS);
-  CExpr *leaf =
-      direct && owner == e->m->module && count == direct->type->param_count + 1
-          ? scalar_leaf(direct, options)
-          : NULL;
-  if (leaf) {
+  if (count != signature->param_count + 1) {
+    leaf = NULL;
+  }
+  if (body) {
+    value = inline_call(e, direct, words + 1 + sret, destination);
+  } else if (leaf) {
     uint32_t saved[3];
     size_t i = 0;
     for (CVar *p = direct->params; p; p = p->next) {
@@ -3986,7 +3997,7 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
   if (words != local) {
     free(words);
   }
-  if (!leaf && e->m->nonlocal_jumps && e->fn->body &&
+  if (!leaf && !body && e->m->nonlocal_jumps && e->fn->body &&
       (!direct || !direct->jump_flow || direct->jump_flow->may_jump ||
        e->m->view_unit || e->m->page_unit || e->m->alt_unit)) {
     if (direct && separate_files(e->m->c, owner->c99)) {
@@ -4598,8 +4609,8 @@ static void linear_return(Emit *e, CExpr *expr) {
   if (expr && result->kind != C_VOID) {
     if (result->kind == C_RECORD) {
       /* Every caller passes storage that only it knows. */
-      linear_record(e, e->sret_reg, expr, result);
-      v = e->sret_reg;
+      v = e->inlined ? e->inlined->sret : e->sret_reg;
+      linear_record(e, v, expr, result);
     } else {
       v = typed_cast(e, linear_value(e, expr), expr->type, result);
     }
@@ -4608,8 +4619,15 @@ static void linear_return(Emit *e, CExpr *expr) {
       linear_value(e, expr);
     }
     v = result->kind == C_VOID     ? undefined_value(e)
-        : result->kind == C_RECORD ? e->sret_reg
+        : result->kind == C_RECORD ? (e->inlined ? e->inlined->sret : e->sret_reg)
                                    : linear_zero(e, result);
+  }
+  if (e->inlined) {
+    if (result->kind != C_RECORD) {
+      move(e, e->inlined->result, v);
+    }
+    words_push(&e->inlined->exits, jump(e));
+    return;
   }
   normal_termination(e);
   /* Returning from main is a call to exit. Zero ends the program as usual. */
@@ -6788,6 +6806,9 @@ void c99_lower(C99 *c) {
     if (scope_var(parsed, parsed->file_scope, "__zxv_c_setjmp")) {
       mod->nonlocal_jumps = 1;
     }
+  }
+  if (mod->nonlocal_jumps) {
+    unit_jumps(c);
   }
   /* Statics first: file-scope storage and every string literal in bodies. */
   size_t static_count = 0;

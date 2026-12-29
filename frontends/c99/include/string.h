@@ -12,7 +12,13 @@ int strncmp(const char *, const char *, size_t);
 
 static inline int memcmp(const void *left, const void *right, size_t length) {
   const unsigned char *a = left, *b = right;
-  for (size_t at = 0; at < length; at++) {
+  size_t at = 0;
+  /* Skip equal words. A load may start at any address. */
+  while (length - at >= 8 && *(const unsigned long long *)(const void *)(a + at) ==
+                                 *(const unsigned long long *)(const void *)(b + at)) {
+    at += 8;
+  }
+  for (; at < length; at++) {
     if (a[at] != b[at]) {
       return a[at] < b[at] ? -1 : 1;
     }
