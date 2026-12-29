@@ -406,6 +406,30 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
   if (!check_type_arity(decl, use, use->items)) {
     return frontend_primitive(f, TYPE_ANY);
   }
+  /* Resolve primitive leaves before the recursive expansion guard. A
+   * homomorphic alias maps each constituent of its source independently. */
+  Node *body = decl->annotation;
+  Node *map = body && body->kind == N_TYPE_OBJECT ? body->items : NULL;
+  if (map && (map->flags & F_MAPPED) && !map->next && !map->d &&
+      map->a->kind == N_TYPE_KEYOF && map->a->a->kind == N_TYPE_NAME &&
+      decl->type_parameters && !decl->type_parameters->annotation && use->items &&
+      !strcmp(map->a->a->text, decl->type_parameters->text)) {
+    Type *input = use->items->type;
+    if (input->kind == TYPE_UNION) {
+      Node *left = copy_type_syntax(f, use), *right = copy_type_syntax(f, use);
+      left->items->type = input->element;
+      right->items->type = input->result;
+      Type *a = instantiate_alias(f, scope, s, left);
+      Type *b = instantiate_alias(f, scope, s, right);
+      return frontend_union(f, a, b);
+    }
+    if ((input->kind == TYPE_LITERAL || input->kind == ZX_STRING ||
+         input->kind == ZX_NUMBER || input->kind == ZX_BOOLEAN ||
+         input->kind == ZX_VOID || input->kind == ZX_NULL ||
+         input->kind == TYPE_SYMBOL || input->kind == TYPE_BIGINT)) {
+      return input;
+    }
+  }
   GenericExpansion *growing = NULL;
   for (GenericExpansion *p = f->expansions; p; p = p->previous) {
     if (p->declaration != decl) {
@@ -833,6 +857,57 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
     return infer_argument_path(
         f, scope, pattern->kind == N_TYPE_ARRAY ? pattern->a : pattern->items, param,
         frontend_element(f, value), path);
+  }
+  /* Reverse { [P in keyof T]: Wrapper<T[P]> } one slot at a time. The
+   * wrapper's ordinary inference handles aliases and structural matches. */
+  if (pattern->kind == N_TYPE_OBJECT && pattern->items &&
+      (pattern->items->flags & F_MAPPED) && !pattern->items->next &&
+      (value->kind == ZX_ARRAY || value->kind == ZX_OBJECT)) {
+    Node *prop = pattern->items, *wrapper = prop->annotation;
+    Node *index = wrapper && wrapper->kind == N_TYPE_NAME ? wrapper->items : NULL;
+    if (!prop->d && prop->a->kind == N_TYPE_KEYOF &&
+        bare_parameter(prop->a->a, param) && index && !index->next &&
+        index->kind == N_TYPE_INDEX && bare_parameter(index->a, param) &&
+        bare_parameter(index->b, prop->text)) {
+      Node slot = *wrapper;
+      slot.items = index->a;
+      if (value->kind == ZX_ARRAY) {
+        if (!value->syntax || value->syntax->kind != N_TYPE_TUPLE) {
+          Type *item =
+              infer_argument_path(f, scope, &slot, param, value->element, path);
+          return item ? array(f, item) : NULL;
+        }
+        Node *tuple = source_node(pattern->source, N_TYPE_TUPLE, pattern->start);
+        tuple->flags = value->syntax->flags;
+        Node **tail = &tuple->items;
+        for (Node *p = value->syntax->items; p; p = p->next) {
+          Type *item = infer_argument_path(f, scope, &slot, param, p->type, path);
+          if (!item) {
+            return NULL;
+          }
+          *tail = source_node(
+              pattern->source,
+              p->kind == N_TYPE_TUPLE_ITEM ? N_TYPE_TUPLE_ITEM : N_TYPE_NAME, p->start);
+          (*tail)->flags = p->flags;
+          (*tail)->type = item;
+          tail = &(*tail)->next;
+        }
+        return frontend_type(f, scope, tuple);
+      }
+      Type *record = frontend_primitive(f, ZX_OBJECT);
+      for (Symbol *p = value->properties; p; p = p->next) {
+        Type *item = infer_argument_path(f, scope, &slot, param, p->type, path);
+        if (!item) {
+          return NULL;
+        }
+        property(f, record, p->name, item, p->optional);
+      }
+      record->element =
+          infer_argument_path(f, scope, &slot, param, value->element, path);
+      if (record->properties || record->element) {
+        return record;
+      }
+    }
   }
   if (pattern->kind == N_TYPE_OBJECT &&
       (value->kind == ZX_OBJECT || value->kind == ZX_FUNCTION)) {

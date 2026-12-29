@@ -7402,6 +7402,46 @@ static void remember_iteration(Check *c, Node *target) {
   }
 }
 
+/* In an open generic body the library utilities and their written mapped
+ * forms have different representations. Compare the key and value binders
+ * before any concrete properties exist. */
+static int same_mapped_utility(Check *c, Node *utility, Node *body) {
+  if (!utility || utility->kind != N_TYPE_NAME || !utility->items || !body ||
+      body->kind != N_TYPE_OBJECT || !body->items || body->items->next) {
+    return 0;
+  }
+  Node *map = body->items;
+  if (!(map->flags & F_MAPPED) || map->d || !map->annotation) {
+    return 0;
+  }
+  Symbol *s = frontend_find(c->scope, utility->text, 1);
+  if (s && s->scope != c->frontend->library && s->scope != c->frontend->builtins) {
+    return 0;
+  }
+  Node *arg = utility->items, *key = map->a, *value = map->annotation;
+  int modifiers =
+      map->flags & (F_READONLY | F_OPTIONAL | F_DEFINITE | F_REMOVE_READONLY);
+  if (!arg->type || !key->type) {
+    return 0;
+  }
+  if (!strcmp(utility->text, "Record")) {
+    return !modifiers && arg->next && arg->type == key->type && arg->next->type &&
+           arg->next->type == map->type;
+  }
+  if (value->kind != N_TYPE_INDEX || value->b->kind != N_TYPE_NAME ||
+      strcmp(value->b->text, map->text) || !map->type ||
+      map->type->kind != TYPE_INDEXED || map->type->element != arg->type) {
+    return 0;
+  }
+  if (!strcmp(utility->text, "Pick")) {
+    return !modifiers && arg->next && arg->next->type == key->type;
+  }
+  return key->kind == N_TYPE_KEYOF && key->a->type == arg->type &&
+         ((!strcmp(utility->text, "Partial") && modifiers == F_OPTIONAL) ||
+          (!strcmp(utility->text, "Required") && modifiers == F_DEFINITE) ||
+          (!strcmp(utility->text, "Readonly") && modifiers == F_READONLY));
+}
+
 static void check_redeclaration(Check *, Node *, Type *, Type *);
 
 /* The type of a for-of variable depends on the return types of the
@@ -7868,6 +7908,10 @@ static void check_redeclaration(Check *c, Node *n, Type *previous, Type *next) {
   int identical = exact ? same_declaration_type(c, next, previous, 0)
                         : check_assignable(next, previous, 0) &&
                               check_assignable(previous, next, 0);
+  if (!identical && (same_mapped_utility(c, first->annotation, n->annotation) ||
+                     same_mapped_utility(c, n->annotation, first->annotation))) {
+    identical = 1;
+  }
   if (!identical || declaration_key(first) != declaration_key(n) ||
       (next->kind == ZX_FUNCTION && previous->kind == ZX_FUNCTION &&
        next->arity != previous->arity)) {
