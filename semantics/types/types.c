@@ -8291,6 +8291,16 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     } else if (s->builtin >= 0) {
       t = frontend_primitive(f, ZX_FUNCTION);
       t->result = builtin_result(f, s->builtin, NULL, scope);
+      if (s->builtin == ZX_BUILTIN_DOM_PARSER) {
+        /* The parser factory links its objects to DOMParser.prototype. Its
+         * constructor and aliases use Function.prototype[Symbol.hasInstance]. */
+        t->constructor = 1;
+        property(f, t, "prototype", t->result, 0);
+        property(f, t, "[Symbol.hasInstance]",
+                 library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,
+                                  frontend_primitive(f, TYPE_ANY), NULL, NULL),
+                 0);
+      }
     } else if (s->builtin == -2 && !strcmp(s->name, "Symbol") &&
                frontend_find(scope, "SymbolConstructor", 1)) {
       t = frontend_symbol_type(f, frontend_find(scope, "SymbolConstructor", 1));
