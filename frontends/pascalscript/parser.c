@@ -378,22 +378,28 @@ static Value expression(Parser *p, int min) {
     } else if (a.type == &boolean && (eq(op, "&") || eq(op, "|") || eq(op, "^"))) {
       check(p, &boolean, b.type);
       op = eq(op, "&") ? "&&" : eq(op, "|") ? "||" : "!==";
-    } else if (eq(op, "+") || eq(op, "-") || eq(op, "*") || eq(op, "/")) {
-      if (!numeric(a.type) || !numeric(b.type)) {
+    } else if (eq(op, "+") || eq(op, "-") || eq(op, "*") || eq(op, "/") ||
+               eq(op, "div") || eq(op, "mod")) {
+      /* Pascal Script without PS_DELPHIDIV uses the operand types for
+       * both division spellings. Only mod always requires integers. */
+      if (eq(op, "mod")) {
+        check(p, &integer, a.type);
+        check(p, &integer, b.type);
+      } else if (!numeric(a.type) || !numeric(b.type)) {
         fail(p, "expected numeric operands");
       }
-      if (a.type == &real || b.type == &real || eq(op, "/")) {
+      if (a.type == &real || b.type == &real) {
         type = &real;
+      }
+      if (eq(op, "/") || eq(op, "div") || eq(op, "mod")) {
+        p->division = 1;
+        a = value(type, fmt(p, "$quot(%s,%s,%d)", a.code, b.code,
+                            type == &real ? 2 : eq(op, "mod")));
+        continue;
       }
     } else {
       check(p, &integer, a.type);
       check(p, &integer, b.type);
-      if (eq(op, "div") || eq(op, "mod")) {
-        p->division = 1;
-        a = value(&integer, fmt(p, "$quot(%s,%s,%s)", a.code, b.code,
-                                eq(op, "mod") ? "true" : "false"));
-        continue;
-      }
     }
     a = value(type, fmt(p, "(%s %s %s)", a.code, op, b.code));
   }
@@ -686,12 +692,14 @@ static Kind *type(Parser *p) {
 }
 
 static Kind *named_type(Parser *p, Text n) {
-  Binding *b = find(p, n);
-  if (b && b->alias && b->type) {
-    return b->type;
+  /* Parameter names can coincide with an outer type, as in var t: T. */
+  for (Binding *b = p->names; b; b = b->outer) {
+    if (b->alias && b->type && eq(b->name, n)) {
+      return b->type;
+    }
   }
   if (eq(n, "integer") || eq(n, "longint") || eq(n, "byte") || eq(n, "word") ||
-      eq(n, "smallint") || eq(n, "cardinal")) {
+      eq(n, "smallint") || eq(n, "shortint") || eq(n, "cardinal")) {
     return &integer;
   }
   if (eq(n, "single") || eq(n, "real") || eq(n, "double") || eq(n, "extended")) {
@@ -816,8 +824,8 @@ Node *pascalscript_parse(Source *source) {
     fail(p, "unexpected text after end");
   }
   if (p->division) {
-    emit(p, "function $quot(a:number,b:number,m:boolean):number{if(b===0)throw "
-            "'division by zero';return m?a%b:Math.trunc(a/b);}");
+    emit(p, "function $quot(a:number,b:number,m:number):number{if(b===0)throw "
+            "'division by zero';return m===2?a/b:m===1?a%b:Math.trunc(a/b);}");
   }
   emit(p, "function $index(i:number,l:number,n:number):number{if(i<l||i>=l+n)throw "
           "'array index out of range';return i-l;}");

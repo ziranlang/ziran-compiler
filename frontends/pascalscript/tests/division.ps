@@ -1,0 +1,10 @@
+type ATimer = record ticks: ShortInt; end;
+var timer: ATimer; n: Integer;
+procedure SetTicks(var aTimer: ATimer; amount: Integer);
+begin aTimer.ticks := amount end;
+begin
+  n := 7;
+  SetTicks(timer, n / 2);
+  WriteLn(timer.ticks, '/', -n / 2, '/', n / 2.0, '/', 7.0 div 2);
+  try WriteLn(n / 0) except WriteLn('zero') end
+end.
