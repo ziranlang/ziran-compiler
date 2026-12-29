@@ -14,7 +14,7 @@ static inline int memcmp(const void *left, const void *right, size_t length) {
   const unsigned char *a = left, *b = right;
   for (size_t at = 0; at < length; at++) {
     if (a[at] != b[at]) {
-      return (int)a[at] - (int)b[at];
+      return a[at] < b[at] ? -1 : 1;
     }
   }
   return 0;

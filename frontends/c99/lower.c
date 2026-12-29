@@ -2419,6 +2419,10 @@ static uint32_t linear_view(Emit *e, uint32_t address, int writing,
 static uint32_t linear_memory(Emit *e, unsigned op, uint32_t a, uint32_t b,
                               uint32_t c) {
   switch (op) {
+  case ZX_MEMORY_COMPARE:
+    a = linear_view(e, a, 0, &c);
+    b = linear_view(e, b, 0, &c);
+    break;
   case ZX_MEMORY_COPY:
     b = linear_view(e, b, 0, &c);
     a = linear_view(e, a, 1, &c);
@@ -3214,6 +3218,22 @@ static uint32_t linear_intrinsic(Emit *e, CExpr *x, const char *name) {
 /* Library and ZX value builtins. Returns 0 for an ordinary C function. */
 static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
   const char *name = var->name;
+  /* Keep the addressable SDK definition for indirect calls. A user-defined
+   * function with the same spelling must still execute its own body. */
+  if (!strcmp(name, "memcmp") && var->function && var->function->is_static &&
+      var->function->defined) {
+    const char *root = e->frontend->compiler_root;
+    const char *file = var->function->file;
+    if (root && !strncmp(file, root, strlen(root)) &&
+        !strcmp(file + strlen(root), "/src/compiler/frontends/c99/include/string.h")) {
+      CType *word = linear_word();
+      uint32_t left = linear_argument(e, x->args, 0, word);
+      uint32_t right = linear_argument(e, x->args, 1, word);
+      uint32_t bytes = linear_argument(e, x->args, 2, word);
+      *out = linear_memory(e, ZX_MEMORY_COMPARE, left, right, bytes);
+      return 1;
+    }
+  }
   if (!strcmp(name, "__zxv_decode_utf8") && x->args && !x->args->next) {
     *out = linear_text(e, x->args);
     return 1;

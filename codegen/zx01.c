@@ -56,7 +56,11 @@ static uint32_t *reserve(Graph *g, size_t count) {
 }
 
 static void push(Graph *g, uint32_t x) {
-  *reserve(g, 1) = x;
+  if (g->size < g->capacity) {
+    g->words[g->size++] = x;
+  } else {
+    *reserve(g, 1) = x;
+  }
 }
 
 /* Scratch header for the compiler graph, never serialized as an instruction. */
@@ -3298,8 +3302,13 @@ static void clean_body(Graph *body, Graph *lines) {
       if (!op->live) {
         continue;
       }
-      args.size = 0;
-      if (j + 1 == bs[b].start + bs[b].count && cfg[b].count) {
+      out.words[instruction_count]++;
+      push(lines, clean_silent(op) ? 0 : op->line);
+      /* Only edges can lose arguments during remapping. Ordinary instructions
+       * have a known width, so write operands straight into the output. */
+      int edge = j + 1 == bs[b].start + bs[b].count && cfg[b].count;
+      if (edge) {
+        args.size = 0;
         uint32_t at = op->op == ZX01_BRANCH ? 1 : 0;
         if (at) {
           push(&args, map[clean_alias(alias, op->a[0])]);
@@ -3318,20 +3327,19 @@ static void clean_body(Graph *body, Graph *lines) {
           }
           at += 2 + n;
         }
+      }
+      uint32_t n = edge ? (uint32_t)args.size : op->n;
+      uint32_t *dst = reserve(&out, 1 + (n >= UINT16_MAX) + n);
+      *dst++ = lower_header(op->op, op->type, n);
+      if (n >= UINT16_MAX) {
+        *dst++ = n;
+      }
+      if (edge) {
+        memcpy(dst, args.words, n * sizeof *dst);
       } else {
         for (uint32_t k = 0; k < op->n; k++) {
-          push(&args,
-               clean_value(op, k) ? map[clean_alias(alias, op->a[k])] : op->a[k]);
+          dst[k] = clean_value(op, k) ? map[clean_alias(alias, op->a[k])] : op->a[k];
         }
-      }
-      out.words[instruction_count]++;
-      push(lines, clean_silent(op) ? 0 : op->line);
-      push(&out, lower_header(op->op, op->type, args.size));
-      if (args.size >= UINT16_MAX) {
-        push(&out, args.size);
-      }
-      if (args.size) {
-        memcpy(reserve(&out, args.size), args.words, args.size * sizeof *args.words);
       }
     }
   }

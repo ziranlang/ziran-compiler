@@ -35,6 +35,18 @@ def main():
                           b'return !(n == 11 && n >= 1 && n <= 12 && n != 0) || s[1] != 10; %>')
         invoke('build', entry, '-o', 'punctuation.zx')
         invoke('run', 'punctuation.zx')
+        # Binary comparisons include embedded NULs and compare unsigned bytes.
+        entry.write_text(r'''#include <string.h>
+int main(void) {
+    unsigned char a[] = {9, 0, 255}, b[] = {9, 0, 1};
+    int (*compare)(const void *, const void *, size_t) = memcmp;
+    unsigned n = 2;
+    if (memcmp(a, b, n++) || n != 3 || memcmp(a, b, n) <= 0) return 1;
+    return compare(b, a, n) >= 0 || memcmp(a + 3, b + 3, 0) || memcmp(a, a, n);
+}
+''')
+        invoke('build', entry, '-o', 'compare.zx')
+        invoke('run', 'compare.zx')
         # The first two spellings collide at 0x33147883 in the byte index.
         # Force several growths, then look up the first literal again in code.
         literals = ','.join(f'"item{i:04d}"' for i in range(1024))
