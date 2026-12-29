@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <stdarg.h>
 
+#define TIOCSCTTY 0x540e
 #define TIOCGWINSZ 0x5413
 #define TIOCSWINSZ 0x5414
 #define FIONREAD 0x541b
@@ -75,6 +76,9 @@ static inline int __ioctl(int fd, unsigned long op, void *arg) {
     int flags = *value ? d->flags | O_NONBLOCK : d->flags & ~O_NONBLOCK;
     return fcntl(fd, F_SETFL, flags);
   }
+  if (d->terminal && op == TIOCSCTTY) {
+    return __c_port_op(d->terminal, 17, arg != NULL);
+  }
   if (d->terminal && (op == TIOCGWINSZ || op == TIOCSWINSZ)) {
     struct winsize *size = arg;
     if (!size) {
@@ -90,10 +94,13 @@ static inline int __ioctl(int fd, unsigned long op, void *arg) {
 
 static inline int ioctl(int fd, int op, ...) {
   void *arg = NULL;
-  if (op == FIONREAD || op == FIONBIO || op == TIOCGWINSZ || op == TIOCSWINSZ) {
+  if (op == TIOCSCTTY || op == FIONREAD || op == FIONBIO || op == TIOCGWINSZ ||
+      op == TIOCSWINSZ) {
     va_list args;
     va_start(args, op);
-    if (op == FIONREAD || op == FIONBIO) {
+    if (op == TIOCSCTTY) {
+      arg = (void *)(intptr_t)va_arg(args, int);
+    } else if (op == FIONREAD || op == FIONBIO) {
       arg = va_arg(args, int *);
     } else {
       arg = va_arg(args, struct winsize *);

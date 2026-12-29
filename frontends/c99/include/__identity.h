@@ -63,6 +63,10 @@ static inline pid_t getsid(pid_t pid) {
   return (pid_t)__c_identity_field(4, pid, 1);
 }
 
+static inline pid_t setsid(void) {
+  return (pid_t)__c_identity_field(6, 0, 1);
+}
+
 static inline uid_t getuid(void) {
   return (uid_t)(long)__c_identity_field(1, 0, 1);
 }
