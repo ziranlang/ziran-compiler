@@ -3456,10 +3456,13 @@ Node *parse_expression(Parser *p, int minimum) {
             "TS1034: 'super' must be followed by an argument list or member access.");
         p->syntax_error = 1;
       } else if (left->kind == N_FUNCTION && (left->flags & F_ARROW) &&
-                 left->a->kind == N_BLOCK && left->start == expression_start &&
-                 !strcmp(op, "=")) {
-        assignment_after_block(p, start);
-        source_syntax_diagnostic(l->source, l->token.start, "TS1005: ';' expected.");
+                 left->a->kind == N_BLOCK && left->start == expression_start) {
+        if (!strcmp(op, "=")) {
+          assignment_after_block(p, start);
+        }
+        source_syntax_diagnostic(l->source, !strcmp(op, "=") ? l->token.start : start,
+                                 "TS1005: ';' expected.");
+        p->syntax_error = 1;
       } else if (target->kind == N_UNDEFINED) {
         source_diagnostic(
             l->source, target->start,
@@ -4238,8 +4241,12 @@ static Node *parse_statement_body(Parser *p) {
   check_escaped_keyword(l);
   if (!frontend_javascript_source(l->source) && l->token.kind == TOK_OPERATOR &&
       parse_assignment_operator(l->token.text)) {
-    source_syntax_error(l->source, l->token.start,
-                        "TS1128: Declaration or statement expected.");
+    source_syntax_diagnostic(l->source, l->token.start,
+                             "TS1128: Declaration or statement expected.");
+    p->syntax_error = 1;
+    Node *missing = make(p, N_EMPTY);
+    lex_next(l);
+    return missing;
   }
   Node *n = make(p, N_EMPTY);
   if (token_take(l, ";")) {
