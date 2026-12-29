@@ -101,7 +101,7 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
     size_t size;
     unsigned char *index = zx_digest_index(digest, image.length / 8 + 1, &size);
     if (index) {
-      zx_load_resident(runtime, image.data, image.length, NULL);
+      zx_load_indexed_providers(runtime, image.data, image.length);
       uint32_t count = runtime->program.function_count;
       for (uint32_t i = 0; i < count; i++) {
         if (size != count / 8 + 1 || (index[i / 8] & (1u << (i % 8)))) {
