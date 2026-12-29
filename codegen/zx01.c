@@ -978,49 +978,61 @@ static void map_blocks(Lower *l, uint32_t count, const uint32_t *end) {
   push(l->out, kept + 1);
 }
 
-/* Mark reads preceding a definition and return the final PC of each block. */
-static uint32_t *analyze(Lower *l) {
-  const ZxFunction *f = l->fn;
-  uint32_t *seen = l->flow_args, *queue = slots(f->length);
-  /* Count reads of each definition separately within a block. The frontend
-   * recycles temporary register numbers between statements. */
-  uint32_t tail = 1;
-  l->blocks[0] = 1;
-  for (uint32_t i = 0; i < tail; i++) {
-    uint32_t pc = queue[i];
+/* Walk fallthroughs in place. Only a conditional branch needs a pending
+ * path. Until visited, its leader slot links to the previous pending PC
+ * plus one. PC zero is already the entry, so it can end the list. NONE
+ * marks an interior instruction, which a later edge can promote once. */
+static uint32_t mark_blocks(const ZxFunction *f, uint32_t *blocks) {
+  uint32_t pc = 0, pending = 0, count = 1;
+  blocks[0] = 1;
+  for (;;) {
     const ZxInstruction *op = &f->code[pc];
-    uint32_t targets[2] = {pc + 1, 0};
-    int terminal = ends_block(op->op);
-    int n = terminal ? 0 : 1;
-    if (op->op == ZX_OP_BRANCH) {
-      targets[1] = op->args[1];
-      n = 2;
-    }
-    if (op->op == ZX_OP_JUMP) {
-      targets[0] = op->args[0];
-      n = 1;
-    }
-    for (int t = 0; t < n; t++) {
-      uint32_t next = targets[t];
+    uint32_t code = op->op;
+    if (code != ZX_OP_RETURN && code != ZX_OP_THROW) {
+      if (code == ZX_OP_BRANCH) {
+        uint32_t target = op->args[1];
+        if (target >= f->length) {
+          zx_error("ZX01 invalid branch");
+        }
+        if (!blocks[target]) {
+          blocks[target] = pending + 1;
+          pending = target;
+          count++;
+        } else if (blocks[target] == NONE) {
+          blocks[target] = 1;
+          count++;
+        }
+      }
+      uint32_t next = code == ZX_OP_JUMP ? op->args[0] : pc + 1;
       if (next >= f->length) {
         zx_error("ZX01 invalid branch");
       }
-      if (!l->blocks[next]) {
-        queue[tail++] = next;
+      int split = code == ZX_OP_BRANCH || code == ZX_OP_JUMP || code == ZX_OP_CLEAR;
+      if (!blocks[next]) {
+        blocks[next] = split ? 1 : NONE;
+        count += split;
+        pc = next;
+        continue;
       }
-      int split = terminal || op->op == ZX_OP_CLEAR;
-      if (!l->blocks[next] || split) {
-        l->blocks[next] = split ? 1 : NONE;
+      if (split && blocks[next] == NONE) {
+        blocks[next] = 1;
+        count++;
       }
     }
-  }
-  free(queue);
-  uint32_t count = 0;
-  for (uint32_t i = 0; i < f->length; i++) {
-    if (l->blocks[i] == 1) {
-      l->blocks[i] = ++count;
+    if (!pending) {
+      return count;
     }
+    pc = pending;
+    pending = blocks[pc] - 1;
+    blocks[pc] = 1;
   }
+}
+
+/* Mark reads preceding a definition and return the final PC of each block. */
+static uint32_t *analyze(Lower *l) {
+  const ZxFunction *f = l->fn;
+  uint32_t *seen = l->flow_args;
+  uint32_t count = mark_blocks(f, l->blocks);
   l->width = ((size_t)f->registers + 31) / 32;
   if (l->width > UINT32_MAX / (count + 1)) {
     zx_error("ZX01 liveness graph too large");
@@ -1033,7 +1045,7 @@ static uint32_t *analyze(Lower *l) {
       continue;
     }
     if (l->blocks[i] != NONE) {
-      block = l->blocks[i];
+      l->blocks[i] = ++block;
     }
     end[block] = i;
     uint32_t *live = l->live + block * l->width, *defs = defined + block * l->width;
