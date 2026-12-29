@@ -594,8 +594,17 @@ static void expand_tuple_parameters(Frontend *f, Type *fn, size_t prefix, Type *
   for (size_t i = 0; i < prefix; i++) {
     parameters[i] = fn->parameters[i];
   }
+  /* Resolved tuple slots are already in call order. Avoid searching the
+   * numeric property list for each position. A derived type can share
+   * syntax while supplying its own properties, so check the owner. */
+  Node *slot =
+      tuple->syntax && tuple->syntax->type == tuple ? tuple->syntax->items : NULL;
   for (size_t i = 0; i < tuple->arity; i++) {
-    parameters[prefix + i] = frontend_index_type(f, tuple, i);
+    parameters[prefix + i] =
+        slot && slot->type ? slot->type : frontend_index_type(f, tuple, i);
+    if (slot) {
+      slot = slot->next;
+    }
   }
   fn->parameters = parameters;
   fn->arity = count;
