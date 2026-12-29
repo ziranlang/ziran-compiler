@@ -319,7 +319,7 @@ scan:
 
 static inline int __c_ppoll(struct pollfd *items, nfds_t count,
                             const struct timespec *timeout, const sigset64_t *mask) {
-  if (!ztask_live || (timeout && !timeout->tv_sec && !timeout->tv_nsec)) {
+  if (!__ztask_live || (timeout && !timeout->tv_sec && !timeout->tv_nsec)) {
     return __c_poll_once(items, count, timeout, mask);
   }
   struct timespec start;

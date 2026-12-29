@@ -43,7 +43,7 @@ static inline pid_t __c_waitpid_once(pid_t pid, int *status, int options) {
 }
 
 static inline pid_t waitpid(pid_t pid, int *status, int options) {
-  while (ztask_live && !(options & WNOHANG)) {
+  while (__ztask_live && !(options & WNOHANG)) {
     pid_t result = __c_waitpid_once(pid, status, options | WNOHANG);
     if (result) {
       return result;

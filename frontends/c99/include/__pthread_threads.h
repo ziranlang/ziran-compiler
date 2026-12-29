@@ -6,8 +6,8 @@ static inline void __c_thread_cleanup(void) {
     int called = 0;
     for (int i = 0; i < PTHREAD_KEYS_MAX; ++i) {
       struct __c_key_slot *k = &__c_thread_keys[i];
-      void *value = k->value[ztask_current];
-      k->value[ztask_current] = NULL;
+      void *value = k->value[__ztask_current];
+      k->value[__ztask_current] = NULL;
       if (value && k->destroy) {
         k->destroy(value);
         called = 1;
@@ -18,15 +18,15 @@ static inline void __c_thread_cleanup(void) {
     }
   }
   for (int i = 0; i < PTHREAD_KEYS_MAX; ++i) {
-    __c_thread_keys[i].value[ztask_current] = NULL;
+    __c_thread_keys[i].value[__ztask_current] = NULL;
   }
   __c_cleanup_top = NULL;
 }
 
 static inline struct ztask_slot *__c_thread_find(pthread_t id) {
   for (int i = 1; i < ZTASK_SLOTS; ++i) {
-    if (id < 0 && -ztask_pool[i].id == id) {
-      return &ztask_pool[i];
+    if (id < 0 && -__ztask_pool[i].id == id) {
+      return &__ztask_pool[i];
     }
   }
   return NULL;

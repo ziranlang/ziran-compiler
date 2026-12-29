@@ -4,7 +4,7 @@
 #include <limits.h>
 
 static inline pthread_t pthread_self(void) {
-  return ztask_current ? -ztask_pool[ztask_current].id : gettid();
+  return __ztask_current ? -__ztask_pool[__ztask_current].id : gettid();
 }
 
 static inline int pthread_equal(pthread_t a, pthread_t b) {
@@ -111,7 +111,7 @@ typedef struct __pthread_cleanup_t {
 } __pthread_cleanup_t;
 
 __pthread_cleanup_t *__c_cleanup_frames[ZTASK_SLOTS];
-#define __c_cleanup_top __c_cleanup_frames[ztask_current]
+#define __c_cleanup_top __c_cleanup_frames[__ztask_current]
 
 static inline void __pthread_cleanup_push(__pthread_cleanup_t *frame,
                                           __pthread_cleanup_func_t routine, void *arg) {
@@ -202,12 +202,12 @@ static inline int pthread_setspecific(pthread_key_t key, const void *value) {
   if (!slot) {
     return EINVAL;
   }
-  slot->value[ztask_current] = (void *)value;
+  slot->value[__ztask_current] = (void *)value;
   return 0;
 }
 
 static inline void *pthread_getspecific(pthread_key_t key) {
   struct __c_key_slot *slot = __c_key_get(key);
-  return slot ? slot->value[ztask_current] : NULL;
+  return slot ? slot->value[__ztask_current] : NULL;
 }
 #endif

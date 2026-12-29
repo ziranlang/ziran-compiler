@@ -5,7 +5,7 @@
 static inline int clock_nanosleep(clockid_t id, int flags,
                                   const struct timespec *request,
                                   struct timespec *remaining) {
-  if (!ztask_live || !request || request->tv_sec < 0 || request->tv_nsec < 0 ||
+  if (!__ztask_live || !request || request->tv_sec < 0 || request->tv_nsec < 0 ||
       request->tv_nsec >= 1000000000 ||
       (id != CLOCK_REALTIME && id != CLOCK_MONOTONIC)) {
     return __c_host_sleep(id, flags, request, remaining);

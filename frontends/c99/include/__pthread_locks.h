@@ -46,7 +46,7 @@ static inline int pthread_mutex_unlock(pthread_mutex_t *m) {
   }
   if (!--m->depth) {
     m->owner = 0;
-    if (ztask_live) {
+    if (__ztask_live) {
       ztask_notify(m, 0);
     }
   }
