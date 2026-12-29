@@ -492,6 +492,9 @@ static Node *parse_enum(Parser *p, int exported, int constant) {
     result->a = object;
     variable = namespace_binding(name, body, result);
   }
+  if (constant) {
+    name->flags |= F_CONST_ENUM_NAME;
+  }
   variable->next = alias;
   for (Node *decl = variable; decl; decl = decl->next) {
     decl->flags |= (p->ambient ? F_AMBIENT : 0) | (exported ? F_EXPORT : 0);

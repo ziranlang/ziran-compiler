@@ -3573,6 +3573,10 @@ static Node *using_scope(Node *block) {
     }
     step->text = NULL;
     for (Node *b = step->items; b; b = b->next) {
+      if (!b->b) {
+        /* No resource to register. Check the uninitialized binding itself. */
+        continue;
+      }
       b->b = class_call(b, stack, "use", b->b);
       b->b->flags |= F_USING_INITIALIZER;
       if (async && !(step->flags & F_ASYNC)) {
@@ -3879,10 +3883,6 @@ static Node *variables(Parser *p, int terminator) {
       if (frontend_javascript_source(l->source)) {
         source_error(b->source, b->start,
                      "TS1155: using requires an initialized identifier.");
-      }
-      if (b->a->kind == N_NAME) {
-        source_diagnostic(b->source, b->start,
-                          "TS1155: using requires an initialized identifier.");
       }
     }
     if (p->ambient && !b->annotation && !b->b && b->a->kind == N_NAME) {

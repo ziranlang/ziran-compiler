@@ -2167,6 +2167,23 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     n->symbol = frontend_find((n->flags & F_INTRINSIC_OBJECT) ? f->builtins : scope,
                               n->text, 0);
     require_namespace(m, n->symbol, parent, outer);
+    Symbol *resolved_name = frontend_resolve(n->symbol);
+    Node *decl = resolved_name ? resolved_name->declaration : NULL;
+    if (decl && decl->kind == N_BIND && decl->a && decl->a->kind == N_NAME &&
+        (decl->a->flags & F_CONST_ENUM_NAME)) {
+      if (!parent || parent->a != n ||
+          (parent->kind != N_GET && parent->kind != N_INDEX &&
+           parent->kind != N_EXPORT)) {
+        source_diagnostic(n->source, n->start,
+                          "TS2475: 'const' enums can only be used in property or index "
+                          "access expressions or the right hand side of an import "
+                          "declaration or export assignment.");
+      } else if (parent->kind == N_INDEX && parent->b->kind != N_STRING) {
+        source_diagnostic(
+            n->source, parent->b->start,
+            "TS2476: A const enum member can only be accessed using a string literal.");
+      }
+    }
     if (!parent || parent->kind != N_UNARY || strcmp(parent->text, "typeof")) {
       note_page_name(f, m, frontend_resolve(n->symbol), 0);
     }

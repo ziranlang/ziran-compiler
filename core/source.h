@@ -232,6 +232,8 @@ enum {
   /* Enum object (N_OBJECT), value shape (N_TYPE_OBJECT) or its merged type alias
      (N_TYPE). */
   F_ENUM = 1 << 17,
+  /* Declaration name of the erased const enum value. */
+  F_CONST_ENUM_NAME = 1 << 28,
   /* N_BIND for a computed enum member before reverse mapping. */
   F_ENUM_INITIALIZER = 1 << 20,
   F_CONST_ENUM_INITIALIZER = 1 << 21,
