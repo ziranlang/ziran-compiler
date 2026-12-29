@@ -74,6 +74,7 @@ struct Check {
   Invocation *invocation;
   struct FlowWrite *writes;
   size_t repeated; /* Where the innermost loop or try around a write starts. */
+  int alias_depth; /* Conditional aliases are followed up to five levels. */
   int leaves;      /* The value of an expression only leaves the function. */
   LoopWrite *loop_writes;
   LoopVariable *loop_breaks, *loop_repeats; /* Of the loop that such a jump leaves. */
@@ -142,6 +143,7 @@ Narrow *check_fact(Check *, Node *);
 void check_prepare_flow(Check *, Node *);
 Node *check_invoked_function(Node *);
 void check_enter_function(Check *, Node *);
+int check_readonly_field(Frontend *, Node *, Type *, int);
 void check_narrow(Check *, Node *, int);
 void check_assertion(Check *, Node *);
 void check_truthy_tag(Check *, Node *, int);

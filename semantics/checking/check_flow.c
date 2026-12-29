@@ -1140,12 +1140,56 @@ static void narrow_const_tag(Check *c, Node *value, Type *literal, int equal) {
   }
 }
 
+/* A boolean saved in a const still describes a reference if its binding and
+ * every property along the path are stable. Discriminant checks can also
+ * produce a fact about the containing object, independently of the key. */
+static int stable_alias_target(Check *c, Node *value) {
+  while (value->kind == N_GET || value->kind == N_INDEX) {
+    if (!value->a->type ||
+        !check_readonly_field(c->frontend, value, value->a->type, 0)) {
+      return 0;
+    }
+    value = value->a;
+  }
+  if (value->kind != N_NAME || !value->symbol || !value->symbol->declaration) {
+    return 0;
+  }
+  Node *decl = value->symbol->declaration;
+  return !strcmp(value->text, "this") ||
+         (decl->kind == N_BIND && (decl->flags & F_CONST)) ||
+         stable_since(c, value->symbol, 0);
+}
+
+static void narrow_alias(Check *c, Node *name, int truth) {
+  Node *decl = name->symbol ? name->symbol->declaration : NULL;
+  if (!decl || decl->kind != N_BIND || !(decl->flags & F_CONST) || decl->annotation ||
+      !decl->b || decl->a->kind != N_NAME || !decl->b->type || c->alias_depth >= 5) {
+    return;
+  }
+  Check branch = *c;
+  branch.alias_depth++;
+  check_narrow(&branch, decl->b, truth);
+  Narrow **link = &branch.flow;
+  while (*link && *link != c->flow) {
+    Narrow *fact = *link;
+    if (!fact->written && stable_alias_target(c, fact->expression)) {
+      link = &fact->next;
+    } else {
+      *link = fact->next;
+    }
+  }
+  c->flow = branch.flow;
+}
+
 void check_narrow(Check *c, Node *n, int truth) {
   Node direct;
   if (!n) {
     return;
   }
   Frontend *f = c->frontend;
+  if (n->kind == N_NAME) {
+    narrow_alias(c, n, truth);
+  }
   if (n->kind == N_UNARY && !strcmp(n->text, "!")) {
     check_narrow(c, n->a, !truth);
     return;
@@ -1404,7 +1448,9 @@ void check_narrow(Check *c, Node *n, int truth) {
                        selected ? selected : frontend_primitive(f, TYPE_NEVER));
         return;
       }
-      if (loose && literal->kind != N_NULL && literal->kind != N_UNDEFINED) {
+      if (loose && literal->kind != N_NULL && literal->kind != N_UNDEFINED &&
+          !(literal->kind == N_STRING &&
+            check_assignable(type, frontend_primitive(f, ZX_STRING), 0))) {
         return;
       }
       if (literal->kind == N_NULL || literal->kind == N_UNDEFINED) {

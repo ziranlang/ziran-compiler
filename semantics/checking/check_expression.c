@@ -5215,7 +5215,7 @@ static const char *qualified_member(Node *access) {
                                                                              : NULL;
 }
 
-static int readonly_field(Frontend *f, Node *access, Type *object) {
+int check_readonly_field(Frontend *f, Node *access, Type *object, int writing) {
   const char *key = access->kind == N_GET         ? access->text
                     : access->b->kind == N_STRING ? access->b->text
                                                   : NULL;
@@ -5225,7 +5225,7 @@ static int readonly_field(Frontend *f, Node *access, Type *object) {
     key = number;
   }
   if (object->syntax && object->syntax->kind == N_TYPE_PARAMETER && object->element) {
-    return readonly_field(f, access, object->element);
+    return check_readonly_field(f, access, object->element, writing);
   }
   if (well_known_symbol_access(access)) {
     return 1;
@@ -5255,8 +5255,8 @@ static int readonly_field(Frontend *f, Node *access, Type *object) {
     if (check_declared_member(object, key) && frontend_readonly_index(object, access)) {
       return 1;
     }
-    return readonly_field(f, access, object->element) ||
-           readonly_field(f, access, object->result);
+    return check_readonly_field(f, access, object->element, writing) ||
+           check_readonly_field(f, access, object->result, writing);
   }
   for (Symbol *member = object->properties; key && member; member = member->next) {
     if (strcmp(member->name, key)) {
@@ -5265,6 +5265,9 @@ static int readonly_field(Frontend *f, Node *access, Type *object) {
     Node *decl = member->declaration;
     if (!decl || !(decl->flags & F_READONLY)) {
       return 0;
+    }
+    if (!writing) {
+      return 1;
     }
     /* The generated this.field initializer defines an own property. It
      * has no source member token, unlike an assignment in user code. */
@@ -5309,7 +5312,7 @@ static int readonly_field(Frontend *f, Node *access, Type *object) {
 }
 
 static int check_field_write(Frontend *f, Node *access, Type *object) {
-  if (readonly_field(f, access, object)) {
+  if (check_readonly_field(f, access, object, 1)) {
     size_t at = access->kind == N_INDEX ? access->b->start : access->name_start;
     source_diagnostic(access->source, at ? at : access->start,
                       "TS2540: Cannot assign to a read-only property.");
@@ -7410,7 +7413,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         if (declared) {
           value = declared;
         }
-        if (readonly_field(c->frontend, operand, object)) {
+        if (check_readonly_field(c->frontend, operand, object, 1)) {
           source_diagnostic(n->source, operand->start,
                             "TS2704: Cannot delete a read-only property.");
         } else if ((operand->kind == N_GET || operand->b->kind == N_STRING) &&
