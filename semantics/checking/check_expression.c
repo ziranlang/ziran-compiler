@@ -3312,9 +3312,10 @@ static Type *view_constructor(Check *c, Node *n, int kind, int op) {
     if (count == 1) {
       check_numeric_source(c, arg, source, item);
     } else {
-      Type *element = source->kind == TYPE_ANY ? source : frontend_element(f, source);
+      Type *element = frontend_from_element(f, source);
       if (!element) {
-        source_error(arg->source, arg->start, "TS2345: from requires an array source");
+        source_error(arg->source, arg->start,
+                     "TS2345: from requires an iterable or array-like source");
       }
       Type *callback = primitive(c, ZX_FUNCTION);
       callback->arity = 2;
