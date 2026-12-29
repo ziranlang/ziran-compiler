@@ -6245,6 +6245,22 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           continue;
         }
       }
+      /* The parser supplies explicit fields on the shared implicit receiver.
+       * Complete it with the enumerable fields contributed by spreads. */
+      Node *self = has_spread && p->a->kind == N_FUNCTION ? p->a->items : NULL;
+      if (self && self->start == p->a->start && self->a->kind == N_NAME &&
+          !strcmp(self->a->text, "this") && self->annotation &&
+          self->annotation->kind == N_TYPE_OBJECT && t->kind == ZX_OBJECT) {
+        Type *receiver = frontend_type(c->frontend, c->scope, self->annotation);
+        for (Symbol *field = t->properties; field; field = field->next) {
+          if (!check_declared_member(receiver, field->name)) {
+            Symbol *copy = source_alloc(&c->frontend->arena, sizeof *copy);
+            *copy = *field;
+            copy->next = receiver->properties;
+            receiver->properties = copy;
+          }
+        }
+      }
       Type *target = check_context_property(c->frontend, context, p->text);
       if (!context_only && !excess && excess_field(context, target)) {
         excess = p;
@@ -7922,6 +7938,10 @@ static void check_redeclaration(Check *c, Node *n, Type *previous, Type *next) {
                (first->annotation || !first->b || previous->syntax == first)) ||
               (next->kind == TYPE_ANY && (n->annotation || !n->b)) ||
               (previous->kind == ZX_ARRAY && next->kind == ZX_ARRAY) ||
+              (first->annotation && previous->kind == TYPE_UNION && n->b &&
+               n->b->kind == N_OBJECT && next->kind == ZX_OBJECT) ||
+              (n->annotation && next->kind == TYPE_UNION && first->b &&
+               first->b->kind == N_OBJECT && previous->kind == ZX_OBJECT) ||
               (previous->kind == ZX_OBJECT && previous->syntax &&
                (previous->syntax->flags & F_CLASS) && next->kind == TYPE_UNION) ||
               (next->kind == ZX_OBJECT && next->syntax &&

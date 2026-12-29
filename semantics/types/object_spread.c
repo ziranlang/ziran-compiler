@@ -104,6 +104,10 @@ static Type *spread_shape(Check *c, Type *type) {
            : b    ? optional_spread(c, b)
                   : NULL;
   }
+  if (type->syntax && type->syntax->kind == N_TYPE_PARAMETER) {
+    return type->syntax->annotation ? type->element
+                                    : frontend_primitive(c->frontend, ZX_OBJECT);
+  }
   if (type->kind == ZX_NULL || type->kind == ZX_VOID ||
       (type->kind == TYPE_LITERAL &&
        ((frontend_kind(type) == ZX_BOOLEAN && !strcmp(type->name, "false")) ||
@@ -116,11 +120,11 @@ static Type *spread_shape(Check *c, Type *type) {
 
 /* Spread alternatives can share a list tail. Copy only the prefix before
  * an overwritten field so no other branch loses its original property. */
-static void put_object_property(Check *c, Type *t, Symbol *prop) {
-  Symbol *prior = spread_member(t, prop->name);
-  prop->next = t->properties;
+static Symbol *without_field(Check *c, Type *t, const char *name) {
+  Symbol *prior = spread_member(t, name);
+  Symbol *fields = t->properties;
   if (prior) {
-    Symbol **tail = &prop->next;
+    Symbol **tail = &fields;
     for (Symbol *s = t->properties; s != prior; s = s->next) {
       *tail = source_alloc(&c->frontend->arena, sizeof *s);
       **tail = *s;
@@ -128,6 +132,11 @@ static void put_object_property(Check *c, Type *t, Symbol *prop) {
     }
     *tail = prior->next;
   }
+  return fields;
+}
+
+static void put_object_property(Check *c, Type *t, Symbol *prop) {
+  prop->next = without_field(c, t, prop->name);
   t->properties = prop;
 }
 
@@ -151,6 +160,10 @@ static void copy_spread(Check *c, Type *t, Type *spread, Node *entry, int first)
   for (Symbol *s = spread->properties; s; s = s->next) {
     Type *value = frontend_spread_member(c->frontend, spread, s);
     if (!value) {
+      /* A non-public key shadows an earlier public key even if optional. */
+      if (s->declaration && (s->declaration->flags & (F_PRIVATE | F_PROTECTED))) {
+        t->properties = without_field(c, t, s->name);
+      }
       continue;
     }
     Symbol *prop = source_alloc(&c->frontend->arena, sizeof *prop);
