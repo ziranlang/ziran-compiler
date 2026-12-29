@@ -83,9 +83,10 @@ static int pipeline_args(Java *j, const char *kind, const char *prefix,
             write_word(j, ",");
           }
           declare(j, &j->locals, name,
-                  !strcmp(kind, "Double") ? "double"
-                  : !strcmp(kind, "Int")  ? "int"
-                                          : "",
+                  !strcmp(kind, "String") && count <= 2 ? "String"
+                  : !strcmp(kind, "Double")             ? "double"
+                  : !strcmp(kind, "Int")                ? "int"
+                                                        : "",
                   0);
           write_word(j, name);
           write_word(j, ":any");

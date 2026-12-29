@@ -927,6 +927,7 @@ static const char *collection_type(const char *owner) {
                {"java.util.SortedMap", "$StringMap"},
                {"java.util.NavigableMap", "$StringMap"},
                {"java.util.SequencedMap", "$StringMap"},
+               {"java.util.concurrent.ConcurrentHashMap", "$StringMap"},
                {"java.util.concurrent.ConcurrentMap", "$StringMap"},
                {"java.util.concurrent.ConcurrentNavigableMap", "$StringMap"},
                {"java.util.HashSet", "$StringSet"},
@@ -3298,6 +3299,15 @@ static const char *operand(Java *j) {
         }
         continue;
       }
+      if (instance && j->maps && token_is(&j->l, "(") &&
+          (!strcmp(kind, "java.util.concurrent.ConcurrentHashMap") ||
+           !strcmp(kind, "java.util.concurrent.ConcurrentHashMap<string,string>"))) {
+        const char *result = concurrent_bulk_method(j, name);
+        if (result) {
+          kind = result;
+          continue;
+        }
+      }
       if (instance && j->maps && !strcmp(name, "spliterator") &&
           !strncmp(kind, "java.util.", 10) && token_is(&j->l, "(")) {
         const char *storage = collection_type(kind);
@@ -3936,13 +3946,14 @@ static void expression(Java *j, const char *target) {
   size_t start = j->length;
   const char *from = operation(j, 2);
   if (target && !strcmp(target, "var") &&
-      ((!strcmp(from, "$Lanes") || !strcmp(from, "double[]")) ||
-       builder_type(j, from) || !strcmp(from, "java.util.HexFormat") ||
-       swing_type(from) || !strcmp(from, "String") || future_type(from) ||
-       stream_type(from) || xml_transform_type(from) || logging_type(from) ||
-       naming_type(from) || midi_type(from) || image_stream_type(from) ||
-       image_param_type(from) || serial_type(from) || locale_type(from) ||
-       scan_type(from) || text_format_type(from) || pipeline_kind(from) ||
+      (!strcmp(from, "$Lanes") || !strcmp(from, "double[]") ||
+       !strcmp(from, "double") || !strcmp(from, "float") || builder_type(j, from) ||
+       !strcmp(from, "java.util.HexFormat") || swing_type(from) ||
+       !strcmp(from, "String") || future_type(from) || stream_type(from) ||
+       xml_transform_type(from) || logging_type(from) || naming_type(from) ||
+       midi_type(from) || image_stream_type(from) || image_param_type(from) ||
+       serial_type(from) || locale_type(from) || scan_type(from) ||
+       text_format_type(from) || pipeline_kind(from) ||
        (j->maps && collection_type(from))) &&
       j->locals) {
     j->locals->type = from;

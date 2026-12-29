@@ -1,3 +1,38 @@
+/* Bulk methods share the lambda parser with Java streams. Keep the selection
+ * of the input (mapping, key, value or entry) independent of the operation. */
+static const char *concurrent_bulk_method(Java *j, const char *name) {
+  static const char *inputs[] = {"", "Key", "Value", "Entry"};
+  static const char *plural[] = {"", "Keys", "Values", "Entries"};
+  static const char *suffix[] = {"", "ToDouble", "ToInt", "ToLong"};
+  static const char *results[] = {"Object", "double", "int", "long"};
+  int visit = !strncmp(name, "forEach", 7);
+  int search = !strncmp(name, "search", 6);
+  if (!visit && !search && strncmp(name, "reduce", 6)) {
+    return NULL;
+  }
+  const char *rest = name + (visit ? 7 : 6);
+  for (int i = 0; i < 4; i++) {
+    const char *part = visit ? inputs[i] : plural[i];
+    if (strncmp(rest, part, strlen(part))) {
+      continue;
+    }
+    for (int type = 0; type < (visit || search ? 1 : 4); type++) {
+      if (strcmp(rest + strlen(part), suffix[type])) {
+        continue;
+      }
+      write_word(j, ".bulk");
+      const char *prefix = format(j, "'%s','%s','%s'",
+                                  visit    ? "visit"
+                                  : search ? "search"
+                                           : "reduce",
+                                  inputs[i], results[type]);
+      pipeline_args(j, i == 3 ? "" : "String", prefix, NULL);
+      return visit ? "void" : results[type];
+    }
+  }
+  return NULL;
+}
+
 /* String keys are stored with their associated values. Sorted collections
  * use the same insertion point for updates and all four neighbor queries. */
 static const char map_support[] =
@@ -71,6 +106,26 @@ static const char map_support[] =
     "forEach(f:any):void{if(f===null)throw new Error('NullPointerException');for(let "
     "i=0;i<this.size();i++){const entry=this.at(i);f.accept(entry.k,entry.v);}"
     "}"
+    /* The current Java executor supports sequential bulk operations. Refuse
+     * thresholds that would require parallel execution instead of ignoring them. */
+    "callback(f:any):any{if(f===null)throw new Error('NullPointerException');"
+    "return typeof f==='function'?f:f.call;}"
+    "bulk(op:string,part:string,type:string,...args:any[]):any{"
+    "const visit=op==='visit';const search=op==='search';const numeric=type!=='Object';"
+    "const n=args.length;const single=visit&&n===1;"
+    "if(!single&&this.size()>1&&args[0]<=this.size())throw new "
+    "Error('UnsupportedOperationException');"
+    "const transform=search||n>=3?this.callback(args[1]):null;"
+    "const finish=search?null:this.callback(args[n-1]);let result=numeric?args[2]:null;"
+    "for(let i=0;i<this.size();i++){const p=this.at(i);"
+    "const item=part==='Key'?p.k:part==='Value'?p.v:p;"
+    "if(visit&&transform===null){if(part==='')finish(p.k,p.v);else "
+    "finish(item);continue;}"
+    "let value=transform===null?item:part===''?transform(p.k,p.v):transform(item);"
+    "if(value===null)continue;if(search)return value;if(visit){finish(value);continue;}"
+    "if(type==='int')value=value|0;result=result===null?value:finish(result,value);"
+    "if(type==='int')result=result|0;"
+    "}return result;}"
     "replaceAll(f:any):void{this.writable();if(f===null)throw new "
     "Error('NullPointerException');for(let i=0;i<this.size();i++){const "
     "entry=this.at(i);const "
