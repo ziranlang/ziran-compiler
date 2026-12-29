@@ -26,7 +26,7 @@ struct lconv {
   char int_p_sign_posn, int_n_sign_posn;
 };
 
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
 #include <__locale.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -52,7 +52,9 @@ static inline char *setlocale(int category, const char *name) {
     if (ascii < 0) {
       return NULL;
     }
-    __c_global_locale.ascii = ascii;
+    if (category == LC_CTYPE || category == LC_ALL) {
+      __c_global_locale.ascii = ascii;
+    }
   }
   return __c_global_locale.ascii ? "C" : "C.UTF-8";
 }
@@ -82,7 +84,7 @@ static inline locale_t newlocale(int mask, const char *name, locale_t base) {
   }
   locale_t result = malloc(sizeof(struct __c_locale));
   if (result) {
-    result->ascii = ascii;
+    result->ascii = (mask & LC_CTYPE_MASK) ? ascii : (base ? base->ascii : 1);
     if (base && base != LC_GLOBAL_LOCALE) {
       free(base);
     }

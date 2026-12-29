@@ -143,42 +143,128 @@ static inline wint_t towctrans(wint_t c, wctrans_t value) {
   return value == 1 ? towlower(c) : value == 2 ? towupper(c) : c;
 }
 
-#ifdef _GNU_SOURCE
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
 #include <__locale.h>
-#define __locale_classify(name)                                                        \
-  static inline int name##_l(wint_t c, locale_t loc) {                                 \
-    return name(c);                                                                    \
+#include <errno.h>
+#include "../../../../../modules/text/wide.h"
+
+static inline int __wide_locale_valid(locale_t loc) {
+  if (!loc || loc == LC_GLOBAL_LOCALE) {
+    errno = EINVAL;
+    return 0;
   }
-
-__locale_classify(iswalnum) __locale_classify(iswalpha) __locale_classify(iswblank)
-    __locale_classify(iswcntrl) __locale_classify(iswdigit) __locale_classify(iswgraph)
-        __locale_classify(iswlower) __locale_classify(iswprint)
-            __locale_classify(iswpunct) __locale_classify(iswspace)
-                __locale_classify(iswupper) __locale_classify(iswxdigit)
-#undef __locale_classify
-
-                    static inline wint_t towupper_l(wint_t c, locale_t loc) {
-  return towupper(c);
-}
-
-static inline wint_t towlower_l(wint_t c, locale_t loc) {
-  return towlower(c);
+  return 1;
 }
 
 static inline wctype_t wctype_l(const char *name, locale_t loc) {
-  return wctype(name);
-}
-
-static inline wctrans_t wctrans_l(const char *name, locale_t loc) {
-  return wctrans(name);
-}
-
-static inline wint_t towctrans_l(wint_t c, wctrans_t transformation, locale_t loc) {
-  return towctrans(c, transformation);
+  return __wide_locale_valid(loc) ? wctype(name) : 0;
 }
 
 static inline int iswctype_l(wint_t c, wctype_t cls, locale_t loc) {
-  return iswctype(c, cls);
+  if (!__wide_locale_valid(loc)) {
+    return 0;
+  }
+  if (loc->ascii || c < 128) {
+    return iswctype(c, cls);
+  }
+  switch (cls) {
+  case 1:
+  case 2:
+    return zx_text_wide_alpha(c);
+  case 3:
+    return zx_text_wide_space(c) && !zx_text_wide_control(c);
+  case 4:
+    return zx_text_wide_control(c);
+  case 6:
+    return zx_text_is_printable(c) && !zx_text_wide_space(c);
+  case 7:
+    return zx_text_is_lowercase(c);
+  case 8:
+    return zx_text_is_printable(c);
+  case 9:
+    return zx_text_is_printable(c) && !zx_text_wide_space(c) && !zx_text_wide_alpha(c);
+  case 10:
+    return zx_text_wide_space(c);
+  case 11:
+    return zx_text_is_uppercase(c);
+  default:
+    return 0;
+  }
+}
+
+static inline int iswalnum_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 1, loc);
+}
+
+static inline int iswalpha_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 2, loc);
+}
+
+static inline int iswblank_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 3, loc);
+}
+
+static inline int iswcntrl_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 4, loc);
+}
+
+static inline int iswdigit_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 5, loc);
+}
+
+static inline int iswgraph_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 6, loc);
+}
+
+static inline int iswlower_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 7, loc);
+}
+
+static inline int iswprint_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 8, loc);
+}
+
+static inline int iswpunct_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 9, loc);
+}
+
+static inline int iswspace_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 10, loc);
+}
+
+static inline int iswupper_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 11, loc);
+}
+
+static inline int iswxdigit_l(wint_t c, locale_t loc) {
+  return iswctype_l(c, 12, loc);
+}
+
+static inline wint_t towupper_l(wint_t c, locale_t loc) {
+  if (!__wide_locale_valid(loc)) {
+    return WEOF;
+  }
+  return loc->ascii ? towupper(c) : zx_text_simple_upper(c);
+}
+
+static inline wint_t towlower_l(wint_t c, locale_t loc) {
+  if (!__wide_locale_valid(loc)) {
+    return WEOF;
+  }
+  return loc->ascii ? towlower(c) : zx_text_simple_lower(c);
+}
+
+static inline wctrans_t wctrans_l(const char *name, locale_t loc) {
+  return __wide_locale_valid(loc) ? wctrans(name) : 0;
+}
+
+static inline wint_t towctrans_l(wint_t c, wctrans_t transformation, locale_t loc) {
+  if (!__wide_locale_valid(loc)) {
+    return WEOF;
+  }
+  return transformation == 1   ? towlower_l(c, loc)
+         : transformation == 2 ? towupper_l(c, loc)
+                               : c;
 }
 #endif
 #endif
