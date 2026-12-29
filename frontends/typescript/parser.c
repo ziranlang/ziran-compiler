@@ -1384,7 +1384,7 @@ static Node *literal_accessors(Node *object, Node *prototype) {
     if (descriptor) {
       Node *self = class_node(prop, N_PARAM, NULL);
       self->a = class_node(prop, N_NAME, "this");
-      self->annotation = receiver;
+      self->annotation = prop->annotation ? prop->annotation : receiver;
       self->next = prop->a->items;
       prop->a->items = self;
     }
@@ -2093,6 +2093,7 @@ static Node *primary(Parser *p) {
         prop->flags |= F_METHOD_NAME;
         if (accessor) {
           int setter = !strcmp(accessor, "set");
+          Node *first = method->items;
           parse_check_accessor(method, property_start, setter);
           if (setter) {
             method->annotation = NULL;
@@ -2102,6 +2103,10 @@ static Node *primary(Parser *p) {
             method->name_start = property_start;
           }
           prop->c = class_node(prop, N_OBJECT, accessor);
+          /* An illegal explicit receiver is still the type seen by the body. */
+          if (method->items != first && first) {
+            prop->annotation = first->annotation;
+          }
           accessors = 1;
         }
         prop->a = method;

@@ -51,7 +51,10 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
       (!scope || scope->parent != f->library)) {
     return NULL;
   }
-  Symbol *cached = frontend_find(f->library, name, 1);
+  /* The generated default context omits members dependent on This and
+   * Value. Give explicitly specialized contexts their own type scope. */
+  int method_context = usage->items && !strcmp(name, "ClassMethodDecoratorContext");
+  Symbol *cached = method_context ? NULL : frontend_find(f->library, name, 1);
   if (cached) {
     if (usage->items) {
       source_error(usage->source, usage->start, "TS2315: type %s is not generic", name);
@@ -70,7 +73,26 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
       continue;
     }
     Scope *environment = f->library;
-    if (declarations[i].units) {
+    const char *text = declarations[i].text;
+    if (method_context) {
+      Node *value = usage->items->next;
+      if (value && value->next) {
+        source_error(usage->source, usage->start,
+                     "TS2707: ClassMethodDecoratorContext requires between 0 and 2 "
+                     "type arguments.");
+      }
+      environment = frontend_scope(f, f->library, NULL);
+      frontend_declare(f, environment, "This", usage, 1)->type =
+          frontend_type(f, scope, usage->items);
+      frontend_declare(f, environment, "Value", usage, 1)->type =
+          value ? frontend_type(f, scope, value) : frontend_primitive(f, TYPE_ANY);
+      text = "{ readonly kind: \"method\"; readonly name: string | symbol; readonly "
+             "static: boolean;"
+             " readonly private: boolean; readonly access: { has: (object: This) => "
+             "boolean; get: (object: This) => Value };"
+             " addInitializer: (initializer: (this: This) => void) => void; readonly "
+             "metadata: DecoratorMetadataObject; }";
+    } else if (declarations[i].units) {
       if (!usage->items || usage->items->next) {
         source_error(usage->source, usage->start,
                      "TS2314: %s requires one type argument", name);
@@ -86,7 +108,7 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
     Source *source = source_alloc(&f->arena, sizeof *source);
     source->arena = &f->arena;
     source->path = declarations[i].name;
-    source->text = declarations[i].text;
+    source->text = text;
     source->length = strlen(source->text);
     Parser parser = {.lex = {.source = source}};
     lex_next(&parser.lex);
