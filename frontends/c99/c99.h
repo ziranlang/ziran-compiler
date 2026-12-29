@@ -299,6 +299,7 @@ struct CVar {
   const char *file;
   C99 *unit;
   CVar *definition;
+  struct CStatic *static_entry; /* set only while lowering this unit */
   int address_taken;
   int bound_context, reassigned;
   uint32_t context_slot;

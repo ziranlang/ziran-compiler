@@ -463,17 +463,16 @@ static size_t static_place_var(C99 *c, size_t bytes, CVar *var) {
 }
 
 static void static_register_var(CModule *m, CVar *var, CExpr *init) {
-  for (CStatic *s = m->statics; s; s = s->next) {
-    if (s->var == var) {
-      s->init = init;
-      return;
-    }
+  if (var->static_entry) {
+    var->static_entry->init = init;
+    return;
   }
   if (var->slot < 0) {
     m->static_bytes = static_place_var(m->c, m->static_bytes, var);
   }
   CStatic *s = source_alloc(&m->frontend->arena, sizeof *s);
   s->var = var;
+  var->static_entry = s;
   s->init = init;
   s->offset = (size_t)var->slot;
   if (m->statics_tail) {
@@ -2498,13 +2497,8 @@ static uint32_t linear_static(Emit *e, CVar *var) {
               "undefined reference to data symbol '%s' in portable ZX image",
               var->name);
   }
-  if (def->storage == 1 && def->type->kind == C_ARRAY) {
-    for (CStatic *s = e->m->statics; s; s = s->next) {
-      if (s->var == def) {
-        static_user(s, e->index);
-        break;
-      }
-    }
+  if (def->storage == 1 && def->type->kind == C_ARRAY && def->static_entry) {
+    static_user(def->static_entry, e->index);
   }
   return linear_offset(e, linear_unit_base(e, def->unit), (size_t)def->slot);
 }
@@ -6158,6 +6152,9 @@ void c99_lower(C99 *c) {
   c99_exports(c, mod);
   free(mod->literal_slots);
   for (CStatic *s = mod->statics; s; s = s->next) {
+    if (s->var) {
+      s->var->static_entry = NULL;
+    }
     words_free(&s->users);
   }
 }
