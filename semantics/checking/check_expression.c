@@ -3858,6 +3858,19 @@ static void check_member_decorator(Check *c, Node *call) {
   }
 }
 
+/* Fixed tuple spreads contribute multiple slots to the same argument list. */
+static Type *call_parameter_at(Type *fn, size_t i, size_t count, int open) {
+  if (!open && fn->rest_tail && fn->rest_tail < fn->arity && i < count) {
+    size_t rest = fn->arity - fn->rest_tail - 1;
+    if (i >= rest) {
+      i = count - i <= fn->rest_tail ? fn->arity - (count - i) : rest;
+    }
+  }
+  return i < fn->arity ? fn->parameters[i]
+         : fn->rest    ? fn->parameters[fn->arity - 1]
+                       : NULL;
+}
+
 static Type *call(Check *c, Node *n, Type *context) {
   if (n->flags & F_MEMBER_DECORATOR) {
     check_member_decorator(c, n);
@@ -4913,10 +4926,13 @@ static Type *call(Check *c, Node *n, Type *context) {
      * on the leading identifier sorts before the whole argument. */
     size_t end = at != n && at->kind == N_BINARY ? at->name_start : position;
     source_range_diagnostic(at->source, position, end,
-                            overload_gap ? "TS2575: No overload expects this number of "
-                                           "arguments."
-                            : fn->rest   ? "TS2555: Expected more arguments."
-                                         : "TS2554: invalid argument count");
+                            fn->rest_tail && expanded < required
+                                ? "TS2345: Arguments do not satisfy the rest tuple."
+                            : overload_gap
+                                ? "TS2575: No overload expects this number of "
+                                  "arguments."
+                            : fn->rest ? "TS2555: Expected more arguments."
+                                       : "TS2554: invalid argument count");
   }
   /* An unbound call supplies void. A method call must satisfy the receiver
    * contract of every alternative that might be selected at runtime. */
@@ -4942,9 +4958,7 @@ static Type *call(Check *c, Node *n, Type *context) {
   Node *inferred = NULL;
   size_t i = 0;
   for (Node *a = n->items; a; a = a->next) {
-    Type *expected = i < fn->arity ? fn->parameters[i]
-                     : fn->rest    ? fn->parameters[fn->arity - 1]
-                                   : NULL;
+    Type *expected = call_parameter_at(fn, i, expanded, open_spread != NULL);
     if (a->flags & F_SPREAD) {
       Type *spread = a->a->type;
       Type *item = implicit_iteration(c, spread, a->a, 2764);
@@ -4959,9 +4973,7 @@ static Type *call(Check *c, Node *n, Type *context) {
         continue;
       }
       do {
-        Type *parameter = i < fn->arity ? fn->parameters[i]
-                          : fn->rest    ? fn->parameters[fn->arity - 1]
-                                        : NULL;
+        Type *parameter = call_parameter_at(fn, i, expanded, open_spread != NULL);
         if (!invalid_arguments && parameter &&
             !check_assignable(element ? element->type : item, parameter, 0)) {
           source_diagnostic(
@@ -6225,6 +6237,8 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     int contextual_tuple =
         element && expected->syntax && expected->syntax->kind == N_TYPE_TUPLE;
     Node *position = contextual_tuple ? expected->syntax->items : NULL;
+    size_t remaining =
+        contextual_tuple && expected->rest_tail ? argument_count(n->items) : 0;
     int invalid_position = 0;
     /* A structural target declaring position zero also provides a tuple
      * context. Sparse later properties supply only their own element type. */
@@ -6288,6 +6302,14 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
         position = tuple = NULL;
         continue;
       }
+      /* A middle rest consumes only the slots before the fixed suffix. */
+      if (remaining && !spread_context && position) {
+        if (remaining == expected->rest_tail && position->kind == N_TYPE_TUPLE_ITEM &&
+            (position->flags & F_REST)) {
+          position = position->next;
+        }
+        remaining--;
+      }
       Type *target = position                    ? position->type
                      : tuple && contextual_tuple ? expected->result
                                                  : element;
@@ -6328,7 +6350,10 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
                             ? frontend_widen(c->frontend, value)
                             : value;
         tail = &(*tail)->next;
-        position = position ? position->next : NULL;
+        if (position && !(remaining && position->kind == N_TYPE_TUPLE_ITEM &&
+                          (position->flags & F_REST))) {
+          position = position->next;
+        }
       }
       inferred = check_union(c->frontend, inferred,
                              c->const_context || const_assertion(item)

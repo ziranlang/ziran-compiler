@@ -602,6 +602,7 @@ static void expand_tuple_parameters(Frontend *f, Type *fn, size_t prefix, Type *
     fn->required = prefix + tuple->required;
   }
   fn->rest = tuple->rest;
+  fn->rest_tail = tuple->rest_tail;
 }
 
 /* A fresh literal contributes all matching property values. A computed key
@@ -2636,6 +2637,47 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
           break;
         }
         if (p->flags & F_REST) {
+          /* Preserve argument positions when inferring [...T, Last]. The
+           * suffix is not an inference candidate for the variadic prefix.
+           * A callback without parameter types gets its input from T's bound. */
+          if (p->annotation && p->annotation->kind == N_TYPE_TUPLE) {
+            Node *rest = p->annotation->items;
+            size_t prefix = 0;
+            while (rest &&
+                   !(rest->kind == N_TYPE_TUPLE_ITEM && (rest->flags & F_REST))) {
+              rest = rest->next;
+              prefix++;
+            }
+            if (rest && rest->next && bare_parameter(rest->a, param->text)) {
+              Type *args = argument_tuple(f, scope, p, actual, 1);
+              if (args) {
+                value = tuple_middle(f, args, rest, prefix);
+                Type *bound =
+                    param->annotation ? inferred_bound(f, local, param) : NULL;
+                if (bound && bound->kind == ZX_ARRAY && bound->element &&
+                    bound->element->kind == ZX_FUNCTION) {
+                  Node *arg = actual;
+                  for (size_t i = 0; arg && i < prefix; i++) {
+                    arg = arg->next;
+                  }
+                  Node *tuple = value->syntax;
+                  int changed = 0;
+                  for (Node *slot = tuple->items; arg && slot;
+                       slot = slot->next, arg = arg->next) {
+                    if (needs_callback_context(arg)) {
+                      slot->type = bound->element;
+                      changed = 1;
+                    }
+                  }
+                  if (changed) {
+                    tuple->type = NULL;
+                    value = frontend_type(f, scope, tuple);
+                  }
+                }
+                break;
+              }
+            }
+          }
           if (p->annotation && p->annotation->kind == N_TYPE_UNION &&
               frontend_kind(p->annotation->type) == ZX_ARRAY) {
             Type *tuple = argument_tuple(f, scope, p, actual, 0);

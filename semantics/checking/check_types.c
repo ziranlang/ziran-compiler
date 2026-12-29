@@ -1196,7 +1196,16 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
         }
         return count && count == to->arity;
       }
+      if (to->rest_tail && from->required < to->required) {
+        return 0;
+      }
+      size_t remaining = from->arity;
       for (Node *item = source->items; item; item = item->next) {
+        if (to->rest_tail && remaining == to->rest_tail && target &&
+            target->kind == N_TYPE_TUPLE_ITEM && (target->flags & F_REST)) {
+          target = target->next;
+        }
+        remaining--;
         if (!target || !assignable(item->type, target->type, depth + 1, path)) {
           return 0;
         }

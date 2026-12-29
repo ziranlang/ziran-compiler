@@ -417,6 +417,8 @@ struct Type {
       readonly_symbol_index : 1, intersection_receiver : 1, method_signature : 1,
       written_value : 1; /* A literal from an expression, or a union with one; see
                             frontend_widen. */
+  /* Fixed slots following a tuple rest, also on expanded signatures. */
+  uint32_t rest_tail;
   const char *name;
   const char *library_name;
   Type *element, *result, *next;

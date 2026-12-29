@@ -3969,6 +3969,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       if (item->kind == N_TYPE_TUPLE_ITEM && (item->flags & F_REST)) {
         t->rest = 1;
         t->result = frontend_type(f, scope, item);
+        t->rest_tail = 0;
+      } else if (t->rest) {
+        t->rest_tail++;
       }
       if (item->kind != N_TYPE_TUPLE_ITEM) {
         t->required++;
