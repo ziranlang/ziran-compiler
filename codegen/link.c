@@ -1079,19 +1079,47 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
   uint32_t *strings = source_alloc(arena, p->string_count * sizeof *strings);
   uint32_t *resources = source_alloc(arena, p->resource_count * sizeof *resources);
   uint32_t nm = p->module_count, nf = p->function_count, ns = 0;
+  /* Function and module maps are complete. Only references to the two pools
+     being compacted need another visit. Keep their locations in arena blocks
+     so a large image never needs a contiguous list of all its instructions. */
+  typedef struct PoolRefs {
+    struct PoolRefs *next;
+    uint32_t used;
+    const ZxInstruction *items[128];
+  } PoolRefs;
+  PoolRefs *refs = NULL;
+  const unsigned char *first = zx_link_string_first;
   for (uint32_t i = 0; i < nf; i++) {
     ZxFunction *fn = &p->functions[i];
     fn->module = linked_index(modules, fn->module);
     strings[fn->name] = 1;
     for (uint32_t j = 0; j < fn->length; j++) {
-      ZxInstruction op = fn->code[j];
-      frontend_link_strings(op, strings, p->string_count, 0);
-      if (op.op == ZX_OP_RESOURCE) {
-        if (op.args[1] >= p->resource_count) {
+      const ZxInstruction *op = &fn->code[j];
+      uint32_t *a = op->args;
+      if (op->op == ZX_OP_RESOURCE) {
+        if (a[1] >= p->resource_count) {
           zx_error("invalid linked resource");
         }
-        resources[op.args[1]] = 1;
+        resources[a[1]] = 1;
+      } else if (op->op < sizeof zx_link_string_first && first[op->op]) {
+        zx_link_strings(*op, strings, p->string_count, 0);
+      } else {
+        uint32_t *function = zx_function_operand(op->op, a, op->count);
+        if (function) {
+          *function = linked_index(functions, *function);
+        } else if (op->op == ZX_OP_GLOBAL_GET) {
+          a[1] = linked_index(modules, a[1]);
+        } else if (op->op == ZX_OP_GLOBAL_SET) {
+          a[0] = linked_index(modules, a[0]);
+        }
+        continue;
       }
+      if (!refs || refs->used == sizeof refs->items / sizeof *refs->items) {
+        PoolRefs *block = source_alloc(arena, sizeof *block);
+        block->next = refs;
+        refs = block;
+      }
+      refs->items[refs->used++] = op;
     }
     zx_link_debug_strings(fn, strings, p->string_count, 0);
   }
@@ -1138,24 +1166,14 @@ static void relocate(Arena *arena, ZxProgram *p, IndexMap modules, IndexMap func
     ZxFunction *fn = &p->functions[i];
     fn->name = strings[fn->name];
     zx_link_debug_strings(fn, strings, p->string_count, 1);
-    for (uint32_t j = 0; j < fn->length; j++) {
-      ZxInstruction op = fn->code[j];
-      frontend_link_strings(op, strings, p->string_count, 1);
-      uint32_t *a = op.args;
-      uint32_t *function = zx_function_operand(op.op, a, op.count);
-      if (function) {
-        *function = linked_index(functions, *function);
-      }
-      switch (op.op) {
-      case ZX_OP_RESOURCE:
-        a[1] = resources[a[1]];
-        break;
-      case ZX_OP_GLOBAL_GET:
-        a[1] = linked_index(modules, a[1]);
-        break;
-      case ZX_OP_GLOBAL_SET:
-        a[0] = linked_index(modules, a[0]);
-        break;
+  }
+  for (; refs; refs = refs->next) {
+    for (uint32_t i = 0; i < refs->used; i++) {
+      const ZxInstruction *op = refs->items[i];
+      if (op->op == ZX_OP_RESOURCE) {
+        op->args[1] = resources[op->args[1]];
+      } else {
+        zx_link_strings(*op, strings, p->string_count, 1);
       }
     }
   }
