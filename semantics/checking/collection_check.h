@@ -25,7 +25,8 @@ typedef struct {
   int map;
   Type *key, *value;   /* The types that are given, or NULL. */
   Type *keys, *values; /* Those of the entries. */
-  int mixed_keys, mixed_values;
+  Node *bad_key, *bad_value;
+  Type *prior_keys, *prior_values;
 } CheckedEntries;
 
 /* Inference needs one candidate covering the other primitive candidates.
@@ -54,12 +55,14 @@ static int entry_covers(Type *candidate, Type *item) {
          (!primitive_instance_operand(candidate) && !primitive_instance_operand(item));
 }
 
-static Type *entry_union(Frontend *f, Type *seen, Type *entry, int *mixed) {
+static Type *entry_union(Frontend *f, Type *seen, Type *entry, Node *at, Node **bad,
+                         Type **prior) {
   Type *next = frontend_widen(f, entry);
   if (seen && entry_covers(next, seen)) {
-    *mixed = 0;
-  } else if (seen && !entry_covers(seen, next)) {
-    *mixed = 1;
+    *bad = NULL;
+  } else if (seen && !*bad && !entry_covers(seen, next)) {
+    *bad = at;
+    *prior = seen;
   }
   return check_union(f, seen, next);
 }
@@ -72,14 +75,18 @@ static void check_entry(void *state, Node *at, Type *key, Type *value) {
                  e->map ? "TS2769: expected a key-value pair"
                         : "TS2769: expected an iterable");
   }
+  Node *first = e->map && at->kind == N_ARRAY ? at->items : NULL;
+  Node *second = first ? first->next : NULL;
   require_type(at, key, e->key);
   if (!e->key) {
-    e->keys = entry_union(f, e->keys, key, &e->mixed_keys);
+    e->keys =
+        entry_union(f, e->keys, key, second ? first : at, &e->bad_key, &e->prior_keys);
   }
   if (e->map) {
     require_type(at, value, e->value);
     if (!e->value) {
-      e->values = entry_union(f, e->values, value, &e->mixed_values);
+      e->values = entry_union(f, e->values, value, second ? second : at, &e->bad_value,
+                              &e->prior_values);
     }
   }
 }
@@ -167,8 +174,20 @@ static Type *collection_call(Check *c, Node *n, int id, Type *context) {
     Node *source =
         map && const_assertion(arg) && arg->a->kind == N_ARRAY ? arg->a : arg;
     frontend_entries(f, c->scope, source, map, check_entry, &entries);
-    if (entries.mixed_keys || entries.mixed_values) {
-      source_diagnostic(arg->source, arg->start,
+    Node *bad = entries.bad_key;
+    if (entries.bad_value && (!bad || entries.bad_value->start < bad->start)) {
+      bad = entries.bad_value;
+    }
+    if (bad) {
+      /* Resolve the failing overload with its inferred candidates so callers
+       * do not see a union widened by the rejected pair. */
+      if (entries.bad_key) {
+        entries.keys = entries.prior_keys;
+      }
+      if (entries.bad_value) {
+        entries.values = entries.prior_values;
+      }
+      source_diagnostic(bad->source, bad->start,
                         "TS2769: No overload matches this call.");
     }
     key = key ? key : entries.keys;
