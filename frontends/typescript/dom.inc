@@ -558,6 +558,14 @@
     "readonly navigationType: NavigationType;"
     "}"
 },
+{"NavigationTransition", 0,
+    "{"
+    "readonly committed: Promise<void>;"
+    "readonly finished: Promise<void>;"
+    "readonly from: NavigationHistoryEntry;"
+    "readonly navigationType: NavigationType;"
+    "}"
+},
 {"NavigationDestination", 0,
     "{"
     "readonly id: string;"
