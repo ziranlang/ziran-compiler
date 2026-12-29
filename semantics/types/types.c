@@ -3022,6 +3022,19 @@ static const char *const web_interfaces[] = {"HTMLDocument",
                                              "WebGLShaderPrecisionFormat",
                                              "Performance",
                                              "PerformanceEntry",
+                                             "PerformanceObserverEntryList",
+                                             "PerformanceTiming",
+                                             "PerformanceNavigation",
+                                             "PerformanceResourceTiming",
+                                             "PerformanceNavigationTiming",
+                                             "XMLHttpRequestEventTarget",
+                                             "XMLHttpRequestUpload",
+                                             "Navigation",
+                                             "IdleDeadline",
+                                             "Screen",
+                                             "ScreenOrientation",
+                                             "VisualViewport",
+                                             "BarProp",
                                              "PerformanceMeasure",
                                              "DataTransferItem",
                                              "DataTransferItemList",
@@ -3529,6 +3542,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "Window") || !strcmp(name, "TouchList") ||
            !strcmp(name, "StaticRange") || !strcmp(name, "Range") ||
            !strcmp(name, "DOMRect") || !strcmp(name, "DOMRectReadOnly") ||
+           !strcmp(name, "MessageEvent") || !strcmp(name, "CloseEvent") ||
+           !strcmp(name, "MediaQueryListEvent") || !strcmp(name, "OffscreenCanvas") ||
+           !strcmp(name, "ImageBitmap") || !strcmp(name, "PerformanceObserver") ||
            !strcmp(name, "DOMException") || !strcmp(name, "CSSStyleSheet") ||
            !strcmp(name, "URLSearchParams"))) {
         t = frontend_primitive(f, TYPE_ANY);
@@ -6225,6 +6241,29 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
     document->builtin = FRONTEND_WINDOW_CONSTRUCTOR;
   }
   static const char *const globals[] = {"window",
+                                        "frameElement",
+                                        "length",
+                                        "closed",
+                                        "clientInformation",
+                                        "locationbar",
+                                        "menubar",
+                                        "personalbar",
+                                        "scrollbars",
+                                        "statusbar",
+                                        "toolbar",
+                                        "screenX",
+                                        "screenLeft",
+                                        "pageXOffset",
+                                        "outerWidth",
+                                        "screenY",
+                                        "screenTop",
+                                        "outerHeight",
+                                        "scroll",
+                                        "event",
+                                        "screen",
+                                        "visualViewport",
+                                        "open",
+                                        "stop",
                                         "localStorage",
                                         "sessionStorage",
                                         "eval",
@@ -6305,6 +6344,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "ResizeObserver",
                                              "IntersectionObserver",
                                              "MutationObserver",
+                                             "PerformanceObserver",
+                                             "MediaQueryListEvent",
                                              "AbortController",
                                              "BroadcastChannel",
                                              "Request",
