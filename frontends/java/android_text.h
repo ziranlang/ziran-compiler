@@ -2,17 +2,27 @@
  * the generic CharSequence path together so both observe the same ranges. */
 static const char text_utils_owner[] = "android.text.TextUtils";
 
-enum { TEXT_CORE = 1, TEXT_JOIN = 2, TEXT_SPLIT = 4 };
+enum { TEXT_CORE = 1, TEXT_JOIN = 2, TEXT_SPLIT = 4, TEXT_CLASSIFY = 8 };
 
 static const struct {
   const char *name, *result;
-  int min_args, max_args;
-} text_methods[] = {{"isEmpty", "boolean", 1, 1},       {"equals", "boolean", 2, 2},
-                    {"getTrimmedLength", "int", 1, 1},  {"getChars", "void", 5, 5},
-                    {"substring", "string", 3, 3},      {"htmlEncode", "string", 1, 1},
-                    {"regionMatches", "boolean", 5, 5}, {"indexOf", "int", 2, 4},
-                    {"lastIndexOf", "int", 2, 4},       {"join", "String", 2, 2},
-                    {"split", "String[]", 2, 2}};
+  int min_args, max_args, feature;
+} text_methods[] = {
+    {"isEmpty", "boolean", 1, 1, TEXT_CORE},
+    {"equals", "boolean", 2, 2, TEXT_CORE},
+    {"getTrimmedLength", "int", 1, 1, TEXT_CORE},
+    {"getChars", "void", 5, 5, TEXT_CORE},
+    {"substring", "string", 3, 3, TEXT_CORE},
+    {"htmlEncode", "string", 1, 1, TEXT_CORE},
+    {"regionMatches", "boolean", 5, 5, TEXT_CORE},
+    {"indexOf", "int", 2, 4, TEXT_CORE},
+    {"lastIndexOf", "int", 2, 4, TEXT_CORE},
+    {"join", "String", 2, 2, TEXT_JOIN},
+    {"split", "String[]", 2, 2, TEXT_SPLIT},
+    {"isGraphic", "boolean", 1, 1, TEXT_CLASSIFY},
+    {"isDigitsOnly", "boolean", 1, 1, TEXT_CLASSIFY},
+    {"getCapsMode", "int", 3, 3, TEXT_CLASSIFY},
+};
 
 static const char *text_utils_member(Java *j, const char *member, Lexer look) {
   if (!token_is(&look, "(")) {
@@ -30,26 +40,31 @@ static const char *text_utils_member(Java *j, const char *member, Lexer look) {
     if (count < text_methods[i].min_args || count > text_methods[i].max_args) {
       error(j, "wrong number of TextUtils arguments");
     }
-    if (!strcmp(member, "join")) {
+    j->text_utils |= text_methods[i].feature;
+    switch (text_methods[i].feature) {
+    case TEXT_JOIN:
       j->builders = 1;
-      j->text_utils |= TEXT_JOIN;
-    } else if (!strcmp(member, "split")) {
+      break;
+    case TEXT_SPLIT:
       j->scan = 1;
-      j->text_utils |= TEXT_SPLIT;
-    } else {
-      j->text_utils |= TEXT_CORE;
+      break;
+    case TEXT_CLASSIFY:
+      j->character_data = 1;
+      break;
     }
     return text_methods[i].result;
   }
   return NULL;
 }
 
-static const char text_utils_support[] =
+static const char text_access_support[] =
     "function $textLength(s:any):number{if(s===null)throw new "
     "Error('NullPointerException');"
     "return typeof s==='string'?s.length:s.length();}"
     "function $textChar(s:any,i:number):number{return typeof "
-    "s==='string'?s.charCodeAt(i):s.charAt(i);}"
+    "s==='string'?s.charCodeAt(i):s.charAt(i);}";
+
+static const char text_utils_support[] =
     "function $textRange(s:any,a:number,b:number):void{const n=$textLength(s);"
     "if(a<0||a>b||b>n)throw new Error('StringIndexOutOfBoundsException');}"
     "function $text_isEmpty(s:any):boolean{return s===null||$textLength(s)===0;}"
@@ -134,7 +149,80 @@ static const char text_split_support[] =
     "  return regex.split(text,-1);"
     "}";
 
+/* Use the same Unicode categories as java.lang.Character. Character's
+ * getType operation is 21, decimal digits have category 9. */
+static const char text_classify_support[] =
+    "function $textCategory(c:number):number{return $javaCharacter(21,c);}"
+    "function $textPoint(s:any,i:number,n:number):number{"
+    "  if(typeof s==='string')return s.codePointAt(i) as number;"
+    "  const high=s.charAt(i);"
+    "  if(high<55296||high>56319||i+1>=n)return high;"
+    "  const low=s.charAt(i+1);"
+    "  return low>=56320&&low<=57343?65536+(high-55296)*1024+low-56320:high;"
+    "}"
+    /* Exclude unassigned, separators, controls, formats and surrogates.
+     * Private-use characters (18) are graphic per the platform method. */
+    "function $textGraphic(c:number):boolean{"
+    "  const type=$textCategory(c);"
+    "  return type!==0&&(type<12||type>16)&&type!==19;"
+    "}"
+    "function $text_isGraphic(s:any):boolean{"
+    "  if(typeof s==='number')return $textGraphic(s);"
+    "  const n=$textLength(s);"
+    "  for(let i=0;i<n;){"
+    "    const cp=$textPoint(s,i,n);"
+    "    if($textGraphic(cp))return true;"
+    "    i+=cp>65535?2:1;"
+    "  }"
+    "  return false;"
+    "}"
+    "function $text_isDigitsOnly(s:any):boolean{"
+    "  const n=$textLength(s);"
+    "  for(let i=0;i<n;){"
+    "    const cp=$textPoint(s,i,n);"
+    "    if($textCategory(cp)!==9)return false;"
+    "    i+=cp>65535?2:1;"
+    "  }"
+    "  return true;"
+    "}"
+    "function $textQuote(c:number,category:number):boolean{"
+    "  return c===34||c===39||$textCategory(c)===category;"
+    "}"
+    "function $text_getCapsMode(s:any,off:number,requested:number):number{"
+    "  if(off<0)return 0;"
+    "  const words=8192,sentences=16384,mode=requested&4096;"
+    "  if(!(requested&(words|sentences)))return mode;"
+    "  if(off===0)return mode|words;"
+    "  if(off>$textLength(s))throw new Error('StringIndexOutOfBoundsException');"
+    "  let i=off;"
+    "  while(i>0&&$textQuote($textChar(s,i-1),21))i--;"
+    "  let j=i;"
+    "  while(j>0&&($textChar(s,j-1)===32||$textChar(s,j-1)===9))j--;"
+    "  if(j===0||$textChar(s,j-1)===10)return mode|words;"
+    "  if(i===j)return mode;"
+    "  if(!(requested&sentences))return mode|words;"
+    "  while(j>0&&$textQuote($textChar(s,j-1),22))j--;"
+    "  if(j===0)return mode;"
+    "  const end=$textChar(s,j-1);"
+    "  if(end===33||end===63)return mode|sentences;"
+    "  if(end!==46)return mode;"
+    /* A previous period in the same word marks an abbreviation. */
+    "  for(let k=j-2;k>=0;k--){"
+    "    const c=$textChar(s,k);"
+    "    if(c===46)return mode;"
+    "    const type=$textCategory(c);"
+    "    if(type<1||type>5)break;"
+    "  }"
+    "  return mode|sentences;"
+    "}";
+
 static void emit_text_utils(Java *j) {
+  if (j->text_utils & (TEXT_CORE | TEXT_CLASSIFY)) {
+    wrap(j, 0, text_access_support, "");
+  }
+  if (j->text_utils & TEXT_CLASSIFY) {
+    wrap(j, 0, text_classify_support, "");
+  }
   if (j->text_utils & TEXT_CORE) {
     wrap(j, 0, text_utils_support, "");
   }
