@@ -165,16 +165,24 @@ static const char text_split_support[] =
 static const char text_offset_support[] =
     "function $text_getOffsetBefore(s:$JavaCharSequence|null,i:number):number{"
     "  if(i===0||i===1)return 0;"
+    /* Only a pair beginning two units back can end at i. A single string
+     * operation avoids reclassifying the receiver for each UTF-16 unit. */
+    "  if(typeof s==='string'){"
+    "    if(i<0||i>s.length)throw new Error('StringIndexOutOfBoundsException');"
+    "    return (s.codePointAt(i-2) as number)>65535?i-2:i-1;"
+    "  }"
     "  if(s===null)throw new Error('NullPointerException');"
-    "  if(typeof s==='string'&&(i<0||i>s.length))throw new "
-    "Error('StringIndexOutOfBoundsException');"
     "  return $javaPrevious(s,0,i);"
     "}"
     "function $text_getOffsetAfter(s:$JavaCharSequence|null,i:number):number{"
+    "  if(typeof s==='string'){"
+    "    const n=s.length;"
+    "    if(i===n||i===n-1)return n;"
+    "    if(i<0||i>n)throw new Error('StringIndexOutOfBoundsException');"
+    "    return i+((s.codePointAt(i) as number)>65535?2:1);"
+    "  }"
     "  const n=$textLength(s);"
     "  if(i===n||i===n-1)return n;"
-    "  if(typeof s==='string'&&(i<0||i>n))throw new "
-    "Error('StringIndexOutOfBoundsException');"
     "  return i+($javaPoint(s,i,n)>65535?2:1);"
     "}";
 
