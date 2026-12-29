@@ -27,7 +27,7 @@ typedef struct {
   struct GoImport *imports;
   int channels, floating, collections;
   Text indexed, container, key;
-  struct NumericBinding *numbers;
+  struct NumericBinding *numbers, *scope_start;
   unsigned libraries;
   unsigned char *adapters;
   int main, printed, results;
@@ -511,6 +511,10 @@ static Text declaration(Parser *p, int constant) {
       p->libraries |= SYNC;
       zero = "$mutex()";
     }
+    if (pkg && same(pkg->path, "os") && same(p->tok->next->text, ".") &&
+        same(p->tok->next->next->text, "ProcAttr")) {
+      zero = "({$go_Dir:''})";
+    }
     GoType *record = lookup_type(p, p->tok->text);
     if (record && record->record) {
       zero = format(p, "({$kind:'%s'} as any)", record->name);
@@ -592,10 +596,17 @@ static Text parallel_assignment(Parser *p, Text first) {
     if (same(targets[i], "$go__")) {
       continue;
     }
-    if (declare) {
+    int fresh = declare;
+    for (NumericBinding *b = p->numbers; fresh && b && b != p->scope_start;
+         b = b->outer) {
+      if (same(b->id, targets[i])) {
+        fresh = 0;
+      }
+    }
+    if (fresh) {
       numeric_bind(p, targets[i], floating[i]);
     }
-    t = format(p, "%s%s%s=$tuple%u[%d];", t, declare ? "let " : "", targets[i], k, i);
+    t = format(p, "%s%s%s=$tuple%u[%d];", t, fresh ? "let " : "", targets[i], k, i);
   }
   return t;
 }
@@ -846,8 +857,9 @@ static void statement(Parser *p) {
   p->depth--;
 }
 
-static void block(Parser *p) {
-  NumericBinding *scope = p->numbers;
+static void block_body(Parser *p, NumericBinding *start) {
+  NumericBinding *scope = p->numbers, *outer_start = p->scope_start;
+  p->scope_start = start;
   need(p, "{");
   emit(p, "{\n");
   Text previous = p->label;
@@ -875,8 +887,13 @@ static void block(Parser *p) {
     emit(p, "break;}");
   }
   p->numbers = scope;
+  p->scope_start = outer_start;
   p->label = previous;
   emit(p, "}\n");
+}
+
+static void block(Parser *p) {
+  block_body(p, p->numbers);
 }
 
 static int signature_body(Parser *p, int main, int count, int literal, Text fn) {
@@ -949,7 +966,7 @@ static int signature_body(Parser *p, int main, int count, int literal, Text fn) 
   if (deferred) {
     emit(p, "{const $deferred:(()=>void)[]=[];let $caught:any=null;try");
   }
-  block(p);
+  block_body(p, scope);
   if (deferred) {
     emit(p, "catch(e){$caught=e;}finally{$finishDeferred($deferred,$caught);}}");
   }

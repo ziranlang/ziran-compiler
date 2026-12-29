@@ -74,7 +74,8 @@ static Text imported_type(Parser *p) {
   }
   Text member = p->tok->next->next->text;
   if ((word(i->path, "os io/fs") &&
-       word(member, "FileInfo DirEntry FileMode File Root")) ||
+       word(member,
+            "FileInfo DirEntry FileMode File Root ProcAttr Process ProcessState")) ||
       (same(i->path, "io") &&
        word(member, "PipeReader PipeWriter Reader Writer ReaderAt WriterAt")) ||
       (same(i->path, "context") &&

@@ -91,3 +91,15 @@
     {"path/filepath", "Glob", 1, OS_FILES, "return $glob(a);"},
     {"path/filepath", "Walk", 2, OS_FILES, "return $walk(a,b,false);"},
     {"path/filepath", "WalkDir", 2, OS_FILES, "return $walk(a,b,true);"},
+    {"os", "DirFS", 1, OS_FILES, "return $dirFS(a);"},
+    {"os", "CopyFS", 2, OS_FILES, "return $copyTree(a,b.dir);"},
+    {"os", "OpenRoot", 1, OS_FILES, "return $root(a);"},
+    {"os", "OpenInRoot", 2, OS_FILES,
+     "const r=$root(a);if(!r[1].nilFlag)return r;try{return "
+     "r[0].$go_Open(b);}finally{r[0].$go_Close();}"},
+    {"os", "Pipe", 0, OS_FILES,
+     "const r=$fs({file:'pipe'});if(r.error)return "
+     "[$none(),$none(),$fileError(r)];return "
+     "[$fileHandle(r.value[0],'|0'),$fileHandle(r.value[1],'|1'),$none()];"},
+    {"os", "FindProcess", 1, OS_FILES, "return [$process(a),$none()];"},
+    {"os", "StartProcess", 3, OS_FILES, "return $startProcess(a,b,c);"},
