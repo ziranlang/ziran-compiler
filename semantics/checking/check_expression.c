@@ -6875,19 +6875,39 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
           !strcmp(context->name, "WebIDL")) {
         target = context;
       }
-      if (context && context->kind == ZX_OBJECT && p->a->kind == N_FUNCTION &&
-          !(p->a->flags & F_ARROW) && target && target->kind == ZX_FUNCTION &&
-          (!target->receiver || target->implicit_receiver)) {
-        Type *method = primitive(c, ZX_FUNCTION);
-        *method = *target;
-        method->receiver = context->receiver ? context->receiver : context;
-        method->implicit_receiver = 0;
-        target = method;
+      /* ThisType reaches nested descriptors. Select the contextual branch
+       * by literal kind, but still validate against the entire property. */
+      Type *declared = target;
+      if (context && context->kind == ZX_OBJECT && target &&
+          ((context->receiver && p->a->kind == N_OBJECT) ||
+           (p->a->kind == N_FUNCTION && !(p->a->flags & F_ARROW)))) {
+        Type *part =
+            target->kind == TYPE_UNION ? strip_nullish(c->frontend, target) : target;
+        if (context->receiver && part && part->kind == TYPE_UNION) {
+          Type *a = part->element, *b = part->result;
+          if ((a->kind == ZX_FUNCTION && b->kind == ZX_OBJECT) ||
+              (b->kind == ZX_FUNCTION && a->kind == ZX_OBJECT)) {
+            part = (p->a->kind == N_FUNCTION) == (a->kind == ZX_FUNCTION) ? a : b;
+          }
+        }
+        if (part && p->a->kind == N_OBJECT && context->receiver &&
+            part->kind == ZX_OBJECT && !part->receiver) {
+          target = primitive(c, ZX_OBJECT);
+          *target = *part;
+          target->receiver = context->receiver;
+        } else if (part && p->a->kind == N_FUNCTION && part->kind == ZX_FUNCTION &&
+                   (!part->receiver || part->implicit_receiver)) {
+          target = primitive(c, ZX_FUNCTION);
+          *target = *part;
+          target->receiver = context->receiver ? context->receiver : context;
+          target->implicit_receiver = 0;
+        }
       }
       if (context_only && p->a->kind == N_FUNCTION) {
         target = parameter_context(c, strip_nullish(c->frontend, target));
       }
       Type *value = check_expression(c, p->a, target);
+      target = declared;
       if (!context_only && !has_spread && target &&
           !check_assignable(value, target, 0)) {
         conflict = 1;

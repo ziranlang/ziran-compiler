@@ -1058,6 +1058,17 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
         }
       }
     }
+    /* A mapped slot may accept either a direct producer or a descriptor
+     * for the same indexed type. Reuse the alias inference for descriptors. */
+    Node *producer = NULL;
+    if (wrapper && wrapper->kind == N_TYPE_UNION && value->kind == ZX_OBJECT) {
+      Node *fn = wrapper->a->kind == N_TYPE_FUNCTION ? wrapper->a : wrapper->b;
+      if (fn->kind == N_TYPE_FUNCTION && fn->a && fn->a->kind == N_TYPE_INDEX &&
+          bare_parameter(fn->a->a, param) && bare_parameter(fn->a->b, prop->text)) {
+        producer = fn;
+        wrapper = fn == wrapper->a ? wrapper->b : wrapper->a;
+      }
+    }
     Node *index = wrapper && wrapper->kind == N_TYPE_NAME ? wrapper->items : NULL;
     if (!prop->d && prop->a->kind == N_TYPE_KEYOF &&
         bare_parameter(prop->a->a, param) && index && !index->next &&
@@ -1090,7 +1101,9 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
       }
       Type *record = frontend_primitive(f, ZX_OBJECT);
       for (Symbol *p = value->properties; p; p = p->next) {
-        Type *item = infer_argument_path(f, scope, &slot, param, p->type, path);
+        Type *item = producer && p->type->kind == ZX_FUNCTION
+                         ? p->type->result
+                         : infer_argument_path(f, scope, &slot, param, p->type, path);
         if (!item) {
           return NULL;
         }
@@ -1166,6 +1179,7 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
         !strcmp(item->annotation->b->text, item->text)) {
       return value;
     }
+    Type *unresolved = NULL;
     for (Node *field = pattern->items; field; field = field->next) {
       if (field->text && !strcmp(field->text, "[]") && field->a &&
           field->a->kind == N_TYPE_NAME && !(field->flags & F_MAPPED)) {
@@ -1182,26 +1196,30 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
         if (field->text && !strcmp(field->text, actual->name)) {
           Node *member = field->annotation;
           Type *source = actual->type;
-          if (member && member->kind == N_TYPE_FUNCTION &&
-              source->kind == ZX_FUNCTION && value->syntax &&
-              value->syntax->kind == N_OBJECT) {
-            for (Node *entry = value->syntax->items; entry; entry = entry->next) {
-              if (entry->text && !strcmp(entry->text, field->text) && entry->a &&
-                  entry->a->kind == N_FUNCTION && needs_callback_context(entry->a)) {
-                /* Inputs of a contextually typed method cannot fix a variable
-                 * ahead of a sibling method that produces it. */
-                source = callback_result(scope, member, source);
-                member = member->a;
-                break;
-              }
-            }
+          Node *method =
+              member && member->kind == N_TYPE_FUNCTION && source->kind == ZX_FUNCTION
+                  ? literal_field(value->syntax, field->text)
+                  : NULL;
+          if (method && method->kind == N_FUNCTION && needs_callback_context(method)) {
+            /* Inputs of a contextually typed method cannot fix a variable
+             * ahead of a sibling method that produces it. */
+            source = callback_result(scope, member, source);
+            member = member->a;
           }
           Type *candidate = infer_argument_path(f, scope, member, param, source, path);
-          if (candidate) {
+          /* A getter using contextual this may still be unresolved. An
+           * annotated setter can supply its type before we check the body. */
+          if (candidate && candidate->kind == TYPE_UNKNOWN && !candidate->syntax &&
+              method && method->kind == N_FUNCTION && !method->annotation) {
+            unresolved = candidate;
+          } else if (candidate) {
             return candidate;
           }
         }
       }
+    }
+    if (unresolved) {
+      return unresolved;
     }
   }
   if (pattern->kind == N_TYPE_NAME && pattern->items && scope) {
@@ -2064,6 +2082,11 @@ static Type *contextual_argument(Frontend *f, Type *fn, Node *param, Type *conte
   Node *decl = fn->syntax;
   Node *annotation = decl->kind == N_TYPE_FUNCTION ? decl->a : decl->annotation;
   if (annotation) {
+    if (annotation->kind == N_TYPE_NAME && annotation->items &&
+        context->kind == TYPE_UNION &&
+        (context->element->kind == ZX_VOID || context->result->kind == ZX_VOID)) {
+      context = check_without(f, context, ZX_VOID);
+    }
     return infer_argument(f, decl->scope, annotation, param->text, context);
   }
   Type *result = fn->result;
@@ -2986,6 +3009,9 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
   if (argument && !check_type_arity(decl, call, argument)) {
     return frontend_primitive(f, TYPE_ANY);
   }
+  /* Each type parameter visits the first actual. Its fresh inference
+   * shape is independent of the parameter, unlike tuple candidates. */
+  Type *first_source = NULL;
   for (Node *param = decl->type_parameters; param; param = param->next) {
     Type *value = NULL;
     if (argument) {
@@ -3141,7 +3167,12 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
               bare_parameter(p->annotation, param->text)))) {
           source = argument_tuple(f, scope, actual, actual->items, 1);
         }
-        if (!source) {
+        if (!source && actual == call->items) {
+          if (!first_source) {
+            first_source = inference_value(f, scope, actual);
+          }
+          source = first_source;
+        } else if (!source) {
           source = inference_value(f, scope, actual);
         }
         if (p->annotation && p->annotation->kind == N_TYPE_FUNCTION &&

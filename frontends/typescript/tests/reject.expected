@@ -9,6 +9,7 @@ computed-this-nested.ts TS1166@4:12 TS2465@4:13 TS2729@4:18 TS1166@5:5 TS2465@5:
 const-inference-object-errors.ts TS2540@4:6 TS2540@5:13 TS2322@6:7
 const-operand-invalid.ts TS1355@2:11 TS1355@3:11 TS1355@4:18 TS2322@5:27
 constructor-overload-visibility.ts TS2385@2:3 TS2385@3:3
+contextual-descriptors-errors.ts TS2339@10:19 TS2339@17:14 TS2322@22:7 TS2322@23:7
 contextual-rest-tail.ts TS2345@3:7 TS2322@9:9 TS2322@13:9
 decorator-replacement.ts TS1241@12:3 TS1270@12:4 TS1241@14:3 TS1270@14:4 TS1270@18:4 TS1240@20:4 TS2564@21:3
 dependent-parameters-callback.ts TS2322@2:7
