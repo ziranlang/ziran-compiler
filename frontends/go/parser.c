@@ -1,0 +1,526 @@
+/* Normalize Go into the shared compiler tree in the source arena. */
+#include "parser.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef const char *Text;
+typedef struct GoToken GoToken;
+
+struct GoToken {
+  Text text;
+  size_t offset;
+  GoToken *next;
+};
+
+typedef struct {
+  Source *src, *out;
+  GoToken *tok;
+  size_t capacity;
+  unsigned depth, loops;
+  Text printer;
+  int main, printed;
+} Parser;
+
+static int same(Text a, Text b) {
+  return !strcmp(a, b);
+}
+
+static Text format(Parser *p, Text pattern, ...) {
+  va_list ap;
+  va_start(ap, pattern);
+  int n = vsnprintf(NULL, 0, pattern, ap);
+  va_end(ap);
+  if (n < 0) {
+    source_error(p->src, 0, "Go: formatting error");
+  }
+  char *s = source_alloc(p->src->arena, (size_t)n + 1);
+  va_start(ap, pattern);
+  vsnprintf(s, (size_t)n + 1, pattern, ap);
+  va_end(ap);
+  return s;
+}
+
+static void emit(Parser *p, Text text) {
+  Source *s = p->out;
+  size_t n = strlen(text), size = s->length + n + 1;
+  if (size > p->capacity) {
+    p->capacity = size * 2 + 512;
+    char *buf = source_alloc(s->arena, p->capacity);
+    if (s->length) {
+      memcpy(buf, s->text, s->length);
+    }
+    s->text = buf;
+  }
+  memcpy((char *)s->text + s->length, text, n + 1);
+  s->length += n;
+}
+
+static _Noreturn void fail(Parser *p, Text why) {
+  source_error(p->src, p->tok->offset, "Go: %s", why);
+}
+
+static int letter(unsigned char c) {
+  return isalpha(c) || c == '_' || c >= 128;
+}
+
+static int word(Text s, Text list) {
+  size_t n = strlen(s);
+  while (*list) {
+    size_t k = strcspn(list, " ");
+    if (k == n && !strncmp(list, s, k)) {
+      return 1;
+    }
+    list += k;
+    if (*list) {
+      list++;
+    }
+  }
+  return 0;
+}
+
+static int keyword(Text s) {
+  return word(
+      s,
+      "break default func interface select case defer go map struct chan else goto "
+      "package switch const fallthrough if range type continue for import return var");
+}
+
+static GoToken *lex(Source *src) {
+  Text s = src->text;
+  size_t n = src->length, i = 0;
+  GoToken head = {0}, *last = &head;
+  int semi = 0;
+  while (1) {
+    size_t start = i;
+    unsigned char c = i < n ? s[i] : 0;
+    int newline = i == n || c == '\n';
+    if (i < n && c == '/' && i + 1 < n && s[i + 1] == '/') {
+      while (i < n && s[i] != '\n') {
+        i++;
+      }
+      continue;
+    }
+    if (i < n && c == '/' && i + 1 < n && s[i + 1] == '*') {
+      i += 2;
+      while (i + 1 < n && !(s[i] == '*' && s[i + 1] == '/')) {
+        if (s[i++] == '\n') {
+          newline = 1;
+        }
+      }
+      if (i + 1 >= n) {
+        source_error(src, start, "Go: unclosed comment");
+      }
+      i += 2;
+      if (!newline) {
+        continue;
+      }
+    } else if (i < n && isspace(c)) {
+      i++;
+      if (!newline) {
+        continue;
+      }
+    }
+    GoToken *t = source_alloc(src->arena, sizeof *t);
+    *t = (GoToken){.offset = start};
+    if (newline) {
+      if (!semi) {
+        if (start < n) {
+          continue;
+        }
+        t->text = "";
+        last->next = t;
+        return head.next;
+      }
+      t->text = ";";
+      semi = 0;
+    } else {
+      i++;
+      semi = 0;
+      if (letter(c)) {
+        while (i < n && (letter(s[i]) || isdigit((unsigned char)s[i]))) {
+          i++;
+        }
+      } else if (isdigit(c) || (c == '.' && i < n && isdigit((unsigned char)s[i]))) {
+        while (i < n && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '.' ||
+                         ((s[i] == '-' || s[i] == '+') && strchr("eEpP", s[i - 1])))) {
+          i++;
+        }
+        semi = 1;
+      } else if (c == '"' || c == '\'' || c == '`') {
+        while (i < n && s[i] != c) {
+          if (c != '`') {
+            if (s[i] == '\n') {
+              break;
+            }
+            if (s[i] == '\\') {
+              i++;
+            }
+          }
+          i++;
+        }
+        if (i >= n || s[i] != c) {
+          source_error(src, start, "Go: unterminated literal");
+        }
+        i++;
+        semi = 1;
+      } else {
+        if (!c || !strchr("+-*/%&|^<>=!~()[]{}.,;:", c)) {
+          source_error(src, start, "Go: invalid character");
+        }
+        if (i < n && ((s[i] == '=' && strchr("+-*/%&|^<>=!:", c)) ||
+                      (s[i] == c && strchr("+-&|<>", c)) || (c == '&' && s[i] == '^') ||
+                      (c == '<' && s[i] == '-'))) {
+          i++;
+        }
+      }
+      t->text = source_text(src->arena, s + start, i - start);
+      semi = semi || (letter(c) && !keyword(t->text)) ||
+             word(t->text, "break continue fallthrough return ++ -- ) ] }");
+    }
+    last->next = t;
+    last = t;
+  }
+}
+
+static int at(Parser *p, Text s) {
+  return same(p->tok->text, s);
+}
+
+static Text pop(Parser *p) {
+  GoToken *t = p->tok;
+  if (!t->next) {
+    fail(p, "unexpected end of file");
+  }
+  p->tok = t->next;
+  return t->text;
+}
+
+static int take(Parser *p, Text s) {
+  if (!at(p, s)) {
+    return 0;
+  }
+  pop(p);
+  return 1;
+}
+
+static void need(Parser *p, Text s) {
+  if (!take(p, s)) {
+    fail(p, format(p, "expected '%s'", s));
+  }
+}
+
+static Text name(Parser *p) {
+  Text s = p->tok->text;
+  if (!letter(*s) || keyword(s)) {
+    fail(p, "expected identifier");
+  }
+  return pop(p);
+}
+
+static Text id(Parser *p) {
+  return format(p, "$go_%s", name(p));
+}
+
+static void enter(Parser *p) {
+  if (++p->depth > 256) {
+    fail(p, "nesting limit exceeded");
+  }
+}
+
+static Text type(Parser *p) {
+  if (take(p, "int")) {
+    return "number";
+  }
+  if (take(p, "string")) {
+    return "string";
+  }
+  if (take(p, "bool")) {
+    return "boolean";
+  }
+  fail(p, "unsupported type");
+}
+
+static int precedence(Text s) {
+  if (same(s, "||")) {
+    return 1;
+  }
+  if (same(s, "&&")) {
+    return 2;
+  }
+  if (word(s, "== != < <= > >=")) {
+    return 3;
+  }
+  if (word(s, "+ - | ^")) {
+    return 4;
+  }
+  if (word(s, "* / % << >> & &^")) {
+    return 5;
+  }
+  return 0;
+}
+
+static Text expression(Parser *p, int min);
+
+static Text arguments(Parser *p) {
+  need(p, "(");
+  Text args = "";
+  while (!at(p, ")")) {
+    Text v = expression(p, 1);
+    args = format(p, "%s%s%s", args, *args ? "," : "", v);
+    if (!take(p, ",")) {
+      break;
+    }
+  }
+  need(p, ")");
+  return args;
+}
+
+static Text primary(Parser *p) {
+  Text s = p->tok->text;
+  if (take(p, "(")) {
+    Text e = expression(p, 1);
+    need(p, ")");
+    return format(p, "(%s)", e);
+  }
+  if (word(s, "+ - ! ^")) {
+    pop(p);
+    return format(p, "(%s%s)", same(s, "^") ? "~" : s, expression(p, 6));
+  }
+  if (*s == '"' || word(s, "true false")) {
+    return pop(p);
+  }
+  if (isdigit((unsigned char)*s)) {
+    pop(p);
+    char *end;
+    unsigned long long v = strtoull(s, &end, 0);
+    if (*end || v > 9007199254740991ULL) {
+      fail(p, "unsupported integer literal");
+    }
+    return format(p, "%llu", v);
+  }
+  Text ref = id(p);
+  if (at(p, "(")) {
+    return format(p, "%s(%s)", ref, arguments(p));
+  }
+  return ref;
+}
+
+static Text expression(Parser *p, int min) {
+  enter(p);
+  Text a = primary(p);
+  while (precedence(p->tok->text) >= min) {
+    Text op = pop(p);
+    Text b = expression(p, precedence(op) + 1);
+    if (word(op, "/ %")) {
+      a = format(p, "$quot(%s,%s,%s)", a, b, same(op, "%") ? "true" : "false");
+    } else if (same(op, "&^")) {
+      a = format(p, "(%s & ~%s)", a, b);
+    } else {
+      a = format(p, "(%s %s %s)", a,
+                 same(op, "==")   ? "==="
+                 : same(op, "!=") ? "!=="
+                                  : op,
+                 b);
+    }
+  }
+  p->depth--;
+  return a;
+}
+
+static Text declaration(Parser *p, int constant) {
+  Text target = id(p);
+  Text kind = at(p, "=") ? NULL : type(p);
+  Text init;
+  if (take(p, "=")) {
+    init = expression(p, 1);
+  } else if (constant) {
+    fail(p, "constant needs a value");
+  } else {
+    init = same(kind, "number") ? "0" : same(kind, "boolean") ? "false" : "\"\"";
+  }
+  return format(p, "%s %s%s%s=%s", constant ? "const" : "let", target, kind ? ":" : "",
+                kind ? kind : "", init);
+}
+
+static Text simple(Parser *p) {
+  if (p->printer && at(p, p->printer) && same(p->tok->next->text, ".")) {
+    pop(p);
+    need(p, ".");
+    need(p, "Println");
+    p->printed = 1;
+    Text args = arguments(p);
+    return format(p, "$print(%s)", *args ? args : "\"\"");
+  }
+  Text lhs = expression(p, 1);
+  if (take(p, ":=")) {
+    return format(p, "let %s=%s", lhs, expression(p, 1));
+  }
+  if (at(p, "++") || at(p, "--")) {
+    return format(p, "%s%s", lhs, pop(p));
+  }
+  if (word(p->tok->text, "= += -= *= |= &= ^=")) {
+    Text op = pop(p);
+    return format(p, "%s%s%s", lhs, op, expression(p, 1));
+  }
+  return lhs;
+}
+
+static void block(Parser *p);
+
+static void statement(Parser *p) {
+  enter(p);
+  if (take(p, "if")) {
+    Text cond = simple(p);
+    int init = take(p, ";");
+    if (init) {
+      emit(p, format(p, "{%s;", cond));
+      cond = expression(p, 1);
+    }
+    emit(p, format(p, "if(%s)", cond));
+    block(p);
+    if (take(p, "else")) {
+      emit(p, "else ");
+      if (at(p, "if")) {
+        statement(p);
+      } else {
+        block(p);
+      }
+    }
+    if (init) {
+      emit(p, "}");
+    }
+  } else if (take(p, "for")) {
+    Text first = at(p, "{") || at(p, ";") ? "" : simple(p);
+    if (take(p, ";")) {
+      Text cond = at(p, ";") ? "" : expression(p, 1);
+      need(p, ";");
+      Text post = at(p, "{") ? "" : simple(p);
+      emit(p, format(p, "for(%s;%s;%s)", first, cond, post));
+    } else {
+      emit(p, format(p, "while(%s)", *first ? first : "true"));
+    }
+    p->loops++;
+    block(p);
+    p->loops--;
+  } else if (at(p, "{")) {
+    block(p);
+  } else {
+    if (take(p, "return")) {
+      emit(p, "return ");
+      if (!at(p, ";") && !at(p, "}")) {
+        emit(p, expression(p, 1));
+      }
+    } else if (at(p, "break") || at(p, "continue")) {
+      if (!p->loops) {
+        fail(p, "outside loop");
+      }
+      emit(p, pop(p));
+    } else if (at(p, "var") || at(p, "const")) {
+      int constant = same(pop(p), "const");
+      emit(p, declaration(p, constant));
+    } else {
+      emit(p, simple(p));
+    }
+    emit(p, ";\n");
+  }
+  p->depth--;
+}
+
+static void block(Parser *p) {
+  need(p, "{");
+  emit(p, "{\n");
+  while (!take(p, "}")) {
+    if (take(p, ";")) {
+      continue;
+    }
+    statement(p);
+    if (!at(p, "}")) {
+      need(p, ";");
+    }
+  }
+  emit(p, "}\n");
+}
+
+static void function(Parser *p) {
+  Text fn = id(p);
+  int main = same(fn, "$go_main");
+  if (main) {
+    if (p->main) {
+      fail(p, "duplicate main");
+    }
+    p->main = 1;
+  }
+  need(p, "(");
+  emit(p, format(p, "function %s(", fn));
+  int count = 0;
+  while (!at(p, ")")) {
+    if (main) {
+      fail(p, "main takes no parameters");
+    }
+    Text params[128];
+    int n = 0;
+    do {
+      if (n == 128) {
+        fail(p, "too many parameters");
+      }
+      params[n++] = id(p);
+    } while (take(p, ","));
+    Text kind = type(p);
+    for (int i = 0; i < n; i++) {
+      emit(p, format(p, "%s%s:%s", count++ ? "," : "", params[i], kind));
+    }
+    if (!take(p, ",")) {
+      break;
+    }
+  }
+  need(p, ")");
+  Text result = at(p, "{") ? "void" : type(p);
+  if (main && !same(result, "void")) {
+    fail(p, "main cannot return a value");
+  }
+  emit(p, format(p, "):%s", result));
+  block(p);
+}
+
+Node *go_parse(Source *src) {
+  Source *out = source_alloc(src->arena, sizeof *out);
+  *out = (Source){.path = src->path, .arena = src->arena};
+  Parser state = {.src = src, .out = out, .tok = lex(src)}, *p = &state;
+  need(p, "package");
+  need(p, "main");
+  need(p, ";");
+  if (take(p, "import")) {
+    int grouped = take(p, "(");
+    p->printer = letter(*p->tok->text) ? name(p) : "fmt";
+    need(p, "\"fmt\"");
+    if (grouped) {
+      take(p, ";");
+      need(p, ")");
+    }
+    need(p, ";");
+    emit(p, "import {print as $print} from 'ziran';\n");
+  }
+  while (!at(p, "")) {
+    if (take(p, "func")) {
+      function(p);
+    } else if (at(p, "const") || at(p, "var")) {
+      int constant = same(pop(p), "const");
+      emit(p, declaration(p, constant));
+      emit(p, ";\n");
+    } else {
+      fail(p, "expected top-level declaration");
+    }
+    need(p, ";");
+  }
+  if (!p->main) {
+    fail(p, "missing main function");
+  }
+  if (p->printer && !p->printed) {
+    fail(p, "fmt imported and not used");
+  }
+  emit(p, "function $quot(x:number,y:number,rem:boolean):number{if(y===0)throw "
+          "'integer divide by zero';return rem?x%y:Math.trunc(x/y);}\n$go_main();\n");
+  return source_parse(out, 0);
+}

@@ -14,6 +14,7 @@
 #include "../../frontends/lua/lua.h"
 #include "../../frontends/java/parser.h"
 #include "../../frontends/kotlin/parser.h"
+#include "../../frontends/go/parser.h"
 #include "../../frontends/pascalscript/parser.h"
 #include "../../frontends/python/parser.h"
 #include "../../driver/packages/packages.h"
@@ -2693,7 +2694,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   CompilerProfile parsing;
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
   m->tree =
-      count ? kotlin_package_parse(f, &m->source, files, count)
+      count               ? kotlin_package_parse(f, &m->source, files, count)
+      : ends(path, ".go") ? go_parse(&m->source)
       : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
       : ends(path, ".java")                       ? java_parse(f, &m->source)
       : ends(path, ".kt")                         ? kotlin_parse(f, &m->source)

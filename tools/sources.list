@@ -48,6 +48,7 @@ driver/web/html.c
 driver/web/website.c
 driver/environment.c
 frontends/java/parser.c
+frontends/go/parser.c
 frontends/kotlin/parser.c
 frontends/kotlin/script.c
 frontends/pascalscript/ps_lexer.c
