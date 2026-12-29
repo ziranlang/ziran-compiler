@@ -87,7 +87,7 @@ typedef struct {
   int hex_format;
   unsigned gatt_modes;
   int bluetooth_address, view_size, icu_versions, icu_unit_type, text_utils;
-  Name *icu_units;
+  Name *icu_units, *rs_vectors;
   int java_text;
   int objects;
   int network_values;
@@ -226,6 +226,7 @@ static void declare(Java *j, Name **names, const char *name, const char *type,
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "android_callbacks.h"
 #include "android_sdk.h"
+#include "rs_vectors.h"
 
 const char *java_sdk_binary_name(const char *canonical) {
   const SdkType *type = sdk_type_info(canonical);
@@ -924,6 +925,10 @@ static const char *imported_type(Java *j, const char *name) {
 
 static const char *mapped_type(Java *j, const char *base) {
   base = imported_type(j, base);
+  Name *vector = rs_vector(j, base);
+  if (vector) {
+    return vector->base;
+  }
   Name *bean_import = lookup(j->declared_types, base);
   if (java_profile() != JAVA_JDK &&
       (icu_unit_type(base) || (bean_import && icu_unit_type(bean_import->type)))) {
@@ -1855,13 +1860,34 @@ static const char *sdk_constructor(Java *j) {
     }
     owner = import->type;
   } else if (!builder_type(j, owner) && strcmp(owner, "java") &&
-             strcmp(owner, "javax") && strcmp(owner, "org")) {
+             strcmp(owner, "javax") && strcmp(owner, "org") &&
+             strcmp(owner, "android") && !rs_vector(j, owner)) {
     return NULL;
   }
   lex_next(&look);
   while (token_take(&look, ".") && look.token.kind == TOK_NAME) {
     owner = format(j, "%s.%s", owner, look.token.text);
     lex_next(&look);
+  }
+  Name *vector = rs_vector(j, owner);
+  if (vector && token_is(&look, "(")) {
+    while (j->l.token.start < look.token.start) {
+      next(j);
+    }
+    expect(j, "(");
+    write_word(j, format(j, "new %s(", vector->base));
+    if (!token_is(&j->l, ")")) {
+      for (int i = 0; i < vector->arity; i++) {
+        if (i) {
+          expect(j, ",");
+          write_word(j, ",");
+        }
+        expression(j, vector->type);
+      }
+    }
+    expect(j, ")");
+    write_word(j, ")");
+    return owner;
   }
   if (!strcmp(owner, "java.util.BitSet") && token_is(&look, "(")) {
     while (j->l.token.start < look.token.start) {
@@ -2776,6 +2802,15 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->rs_vectors && name[0] && !name[1]) {
+        const char *component = strchr(rs_components, name[0]);
+        Name *vector = component ? rs_vector(j, kind) : NULL;
+        if (vector && component - rs_components < vector->arity) {
+          write_word(j, format(j, ".%s", name));
+          kind = vector->type;
+          continue;
+        }
+      }
       if (!strcmp(kind, "$caught") && !strcmp(name, "getMessage") && take(j, "(")) {
         expect(j, ")");
         wrap(j, primary_start, "(", " as Error).message");
@@ -3760,9 +3795,8 @@ static void statement_body(Java *j) {
       return;
     }
     qualify(j);
-    if ((token_is(&j->l, "java") || token_is(&j->l, "javax") ||
-         token_is(&j->l, "org")) &&
-        !lookup(j->locals, j->l.token.text) && !lookup(j->members, j->l.token.text)) {
+    if (sdk_package(&j->l) && !lookup(j->locals, j->l.token.text) &&
+        !lookup(j->members, j->l.token.text)) {
       Lexer path = j->l;
       const char *owner = path.token.text;
       lex_next(&path);
@@ -3785,7 +3819,7 @@ static void statement_body(Java *j) {
               xml_stax_type(owner) || xml_sax_type(owner) || xml_dom_type(owner) ||
               archive_type(NULL, owner) || xml_library_type(NULL, owner) ||
               tree_type(owner) || bean_type(owner) || row_type(owner) ||
-              sql_error_type(owner))) ||
+              sql_error_type(owner) || rs_vector(j, owner) || icu_unit_type(owner))) ||
             (token_is(&path, "<") &&
              (future_type(owner) || function_type(owner) || collection_type(owner)))) {
           while (j->l.token.start < at) {
@@ -4983,6 +5017,7 @@ Node *java_parse(Frontend *frontend, Source *source) {
   if (j.icu_versions) {
     wrap(&j, 0, icu_version_support, "");
   }
+  emit_rs_vectors(&j);
   emit_icu_units(&j);
   emit_text_utils(&j);
   emit_bluetooth(&j);
