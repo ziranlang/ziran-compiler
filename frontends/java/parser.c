@@ -1090,6 +1090,11 @@ static const char *mapped_type(Java *j, const char *base) {
   }
   if (imported_owner && ui_delegate_type(imported_owner)) {
     j->swing = 1;
+    const char *role = specialized_ui(imported_owner);
+    if (role) {
+      j->multi_ui = 1;
+      return format(j, "$%s", role);
+    }
     const char *storage = swing_storage(imported_owner);
     if (!strcmp(storage, "$MultiUIDelegate")) {
       j->multi_ui = 1;
@@ -1184,7 +1189,8 @@ static const char *mapped_type(Java *j, const char *base) {
     return "$IcuVersion";
   }
   if (bean_import && bean_import->type &&
-      (bean_type(bean_import->type) || scan_type(bean_import->type))) {
+      (bean_type(bean_import->type) || scan_type(bean_import->type) ||
+       tree_type(bean_import->type) || !strcmp(bean_import->type, "java.io.File"))) {
     base = bean_import->type;
   }
   if ((!strcmp(base, "PrintStream") || !strcmp(base, "ByteArrayOutputStream")) &&
@@ -5330,7 +5336,9 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
       if (adapter) {
         j->awt_adapters = 1;
         write_word(j, adapter);
-      } else if (parent && parent->type && ui_delegate_type(parent->type)) {
+      } else if (parent && parent->type &&
+                 (ui_delegate_type(parent->type) ||
+                  !strcmp(parent->type, "javax.swing.filechooser.FileView"))) {
         write_word(j, mapped_type(j, base));
       } else if (parent && parent->type &&
                  !strcmp(parent->type, "java.awt.AWTEventMulticaster")) {

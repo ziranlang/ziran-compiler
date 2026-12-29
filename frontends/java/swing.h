@@ -168,6 +168,9 @@ static const char *swing_value_type(const char *owner) {
       !strcmp(owner, "javax.swing.colorchooser.ColorSelectionModel")) {
     return "$ColorModel";
   }
+  if (!strcmp(owner, "javax.swing.filechooser.FileView")) {
+    return "$FileView";
+  }
   if (!strcmp(owner, "javax.swing.filechooser.FileNameExtensionFilter") ||
       !strcmp(owner, "javax.swing.filechooser.FileFilter")) {
     return "$FileFilter";

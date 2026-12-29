@@ -9,6 +9,11 @@
     "removeChangeListener(l:any){const "
     "i=this.listeners.indexOf(l);if(i>=0)this.listeners.splice(i,1);}"
     "getChangeListeners(){return this.listeners.slice();}} "
+    /* Null asks JFileChooser to consult its look-and-feel file view. */
+    "class $FileView {getName(f:any):any{return null;}getDescription(f:any):any{return "
+    "null;} "
+    "getTypeDescription(f:any):any{return null;}getIcon(f:any):any{return null;} "
+    "isTraversable(f:any):any{return null;}} "
     "class $FileFilter{ "
     "label:any;ext:any[]=[];all=false; "
     "constructor(label:any,...a:any[]){this.label=label;this.ext=a.length===1&&Array."
