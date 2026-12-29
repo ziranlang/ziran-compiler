@@ -245,7 +245,14 @@ Type *frontend_indexed(Frontend *f, Type *object, Type *key) {
   if (object->syntax && object->syntax->kind == N_PROPERTY &&
       (object->syntax->flags & F_MAPPED) && object->syntax->type && object->syntax->a &&
       object->syntax->a->type && check_assignable(key, object->syntax->a->type, 0)) {
-    return object->syntax->type;
+    /* Instantiate the mapped slot with the selected key, e.g. the string
+     * subset of keyof T visited by a for-in loop. */
+    Node *map = object->syntax;
+    if (!map->d && object->scope && key != map->a->type && key->syntax &&
+        key->syntax->kind == N_TYPE_KEYOF && map->a->kind == N_TYPE_KEYOF) {
+      return frontend_mapped_value(f, object->scope, map, key);
+    }
+    return map->type;
   }
   /* A dependent key remains tied to the object selected by the caller.
    * A constraint alone cannot establish the value for every such key. */

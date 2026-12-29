@@ -1677,7 +1677,7 @@ static Node *copy_type_syntax(Frontend *f, Node *source) {
   return frontend_copy_type_syntax(&f->arena, source);
 }
 
-static Type *mapped_value(Frontend *f, Scope *scope, Node *prop, Type *key) {
+Type *frontend_mapped_value(Frontend *f, Scope *scope, Node *prop, Type *key) {
   Scope *local = frontend_scope(f, scope, prop);
   frontend_declare(f, local, prop->text, prop, 1)->type = key;
   return frontend_type(f, local, copy_type_syntax(f, prop->annotation));
@@ -1796,7 +1796,7 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
   if (key->syntax && key->syntax->kind == N_TYPE_PARAMETER && key->element &&
       (key->element->kind == ZX_STRING || key->element->kind == ZX_NUMBER ||
        key->element->kind == TYPE_SYMBOL)) {
-    prop->type = mapped_value(f, scope, prop, key);
+    prop->type = frontend_mapped_value(f, scope, prop, key);
     object->syntax = prop;
     mapped_member(f, object, prop, key->element, prop->type,
                   !!(prop->flags & F_OPTIONAL));
@@ -1808,7 +1808,7 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
       domain->syntax->kind == N_TYPE_KEYOF) {
     /* Open mappings have no enumerable set of members yet. Check the
      * expression with the dependent key, then expand on instantiation. */
-    prop->type = mapped_value(f, scope, prop, key);
+    prop->type = frontend_mapped_value(f, scope, prop, key);
     object->syntax = prop;
     if (prop->d) {
       Scope *local = frontend_scope(f, scope, prop);
@@ -1832,7 +1832,7 @@ static void map_type_keys(Frontend *f, Scope *scope, Type *object, Node *prop,
       }
     }
     Type *group = mapped_key_group(f, keys, key->name);
-    mapped_member(f, object, prop, key, mapped_value(f, scope, prop, group),
+    mapped_member(f, object, prop, key, frontend_mapped_value(f, scope, prop, group),
                   !!(prop->flags & F_OPTIONAL));
     return;
   }
@@ -3944,7 +3944,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
             Node *slot = source_node(n->source, flags ? N_TYPE_TUPLE_ITEM : N_TYPE_NAME,
                                      item->start);
             slot->flags = flags;
-            slot->type = mapped_value(f, scope, prop, key);
+            slot->type = frontend_mapped_value(f, scope, prop, key);
             if (flags & F_OPTIONAL) {
               slot->type = frontend_union(f, slot->type, frontend_undefined(f));
             }
@@ -3953,7 +3953,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           }
           t = frontend_type(f, scope, tuple);
         } else {
-          t = array(f, mapped_value(f, scope, prop, number));
+          t = array(f, frontend_mapped_value(f, scope, prop, number));
         }
         t->readonly_array = !(prop->flags & F_REMOVE_READONLY) &&
                             (input->readonly_array || (prop->flags & F_READONLY));

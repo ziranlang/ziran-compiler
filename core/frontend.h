@@ -286,6 +286,7 @@ Type *frontend_union(Frontend *, Type *, Type *);
 Type *frontend_logical_left(Frontend *, Type *, const char *);
 int frontend_key_subset(Type *, Type *);
 Type *frontend_write_index(Frontend *, Type *, Type *);
+Type *frontend_mapped_value(Frontend *, Scope *, Node *, Type *);
 Type *frontend_indexed(Frontend *, Type *, Type *);
 Type *frontend_logical(Frontend *, Type *, Type *, Node *);
 int frontend_builtin(Node *);

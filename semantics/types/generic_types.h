@@ -427,6 +427,21 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
          input->kind == ZX_NUMBER || input->kind == ZX_BOOLEAN ||
          input->kind == ZX_VOID || input->kind == ZX_NULL ||
          input->kind == TYPE_SYMBOL || input->kind == TYPE_BIGINT)) {
+      /* Primitive leaves still have to satisfy later type parameters. */
+      for (Node *p = decl->type_parameters->next; p; p = p->next) {
+        if (p->annotation) {
+          Scope *local = frontend_scope(f, s->scope, decl);
+          Node *arg = use->items;
+          for (Node *q = decl->type_parameters; q; q = q->next) {
+            bind_type_argument(f, local, q, arg ? arg->type : NULL);
+            if (arg) {
+              arg = arg->next;
+            }
+          }
+          check_type_arguments(f, local, decl->type_parameters, use->items, TYPE_USE);
+          break;
+        }
+      }
       return input;
     }
   }
@@ -717,6 +732,14 @@ static Type *callback_result(Scope *local, Node *pattern, Type *fn) {
   return signature_variable(fn, result) ? NULL : result;
 }
 
+static Type *record_values(Frontend *f, Type *value) {
+  Type *values = value->element;
+  for (Symbol *p = value->properties; p; p = p->next) {
+    values = frontend_union(f, values, p->type);
+  }
+  return values;
+}
+
 static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
                                  const char *param, Type *value,
                                  const InferencePath *path) {
@@ -789,11 +812,7 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
         return type_keys(f, value, pattern, 0);
       }
       if (bare_parameter(pattern->items->next, param)) {
-        Type *values = value->element;
-        for (Symbol *p = value->properties; p; p = p->next) {
-          values = frontend_union(f, values, p->type);
-        }
-        return values;
+        return record_values(f, value);
       }
     }
   }
@@ -864,6 +883,14 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
       (pattern->items->flags & F_MAPPED) && !pattern->items->next &&
       (value->kind == ZX_ARRAY || value->kind == ZX_OBJECT)) {
     Node *prop = pattern->items, *wrapper = prop->annotation;
+    if (!prop->d && prop->a->kind == N_TYPE_NAME && value->kind == ZX_OBJECT) {
+      if (bare_parameter(prop->a, param)) {
+        return type_keys(f, value, pattern, 0);
+      }
+      if (bare_parameter(wrapper, param)) {
+        return record_values(f, value);
+      }
+    }
     Node *index = wrapper && wrapper->kind == N_TYPE_NAME ? wrapper->items : NULL;
     if (!prop->d && prop->a->kind == N_TYPE_KEYOF &&
         bare_parameter(prop->a->a, param) && index && !index->next &&
@@ -1723,6 +1750,19 @@ static Type *literal_candidates(Frontend *f, Scope *scope, Node *formal, Node *a
     Node *pattern = formal->annotation;
     int rest = (formal->flags & F_REST) && pattern && pattern->kind == N_TYPE_ARRAY;
     next = rest ? formal : formal->next;
+    if (!rest && pattern && pattern->kind == N_TYPE_ARRAY &&
+        bare_parameter(pattern->a, param->text) && arg->kind == N_ARRAY && !arg->b) {
+      Type *items = NULL;
+      for (Node *entry = arg->items; entry; entry = entry->next) {
+        Type *literal = argument_literal(f, entry);
+        if (!literal || (entry->flags & F_SPREAD)) {
+          return inferred;
+        }
+        items = frontend_union(f, items, literal);
+      }
+      values = frontend_union(f, values, items);
+      continue;
+    }
     if (!bare_parameter(rest ? pattern->a : pattern, param->text) ||
         (arg->flags & F_SPREAD)) {
       continue;
@@ -2590,6 +2630,24 @@ static Type *instantiate_signature(Frontend *f, Scope *scope, Node *call, Type *
             }
             value = NULL;
             break;
+          }
+        }
+        /* A direct T is stronger evidence than a reverse mapping of T. */
+        if (value && p->next && actual->next && p->annotation &&
+            p->annotation->kind == N_TYPE_NAME && p->annotation->items &&
+            bare_parameter(p->annotation->items, param->text)) {
+          Symbol *alias = frontend_find(local, p->annotation->text, 1);
+          Node *body = alias && alias->declaration && alias->declaration->kind == N_TYPE
+                           ? alias->declaration->annotation
+                           : NULL;
+          if (body && body->kind == N_TYPE_OBJECT && body->items &&
+              (body->items->flags & F_MAPPED)) {
+            Type *direct =
+                direct_candidates(f, scope, p->next, actual->next, param, NULL);
+            if (direct) {
+              value = direct;
+              break;
+            }
           }
         }
         if (value && p->annotation &&

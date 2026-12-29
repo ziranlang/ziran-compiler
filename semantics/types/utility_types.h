@@ -94,11 +94,13 @@ static int dependent_keys(Node *key, Type *object) {
     key = key->items;
   }
   Type *bound = key ? key->type : NULL;
-  if (bound && bound->syntax && bound->syntax->kind == N_TYPE_PARAMETER) {
+  for (int i = 0;
+       i < 64 && bound && bound->syntax && bound->syntax->kind == N_TYPE_PARAMETER;
+       i++) {
     bound = bound->element;
   }
   return bound && bound->syntax && bound->syntax->kind == N_TYPE_KEYOF &&
-         bound->syntax->a->type == object;
+         frontend_key_subset(bound->syntax->a->type, object);
 }
 
 static int pick_keys(Frontend *f, Type *object, Type *keys, Type *out) {
@@ -117,11 +119,23 @@ static int pick_keys(Frontend *f, Type *object, Type *keys, Type *out) {
         return 1;
       }
     }
-    Type *value = check_property(f, object, keys->name);
+    Type *value =
+        object->kind == TYPE_ANY ? object : check_property(f, object, keys->name);
     if (value) {
       property(f, out, keys->name, value, 0);
       return 1;
     }
+  } else if (object->kind == TYPE_ANY &&
+             (keys->kind == ZX_STRING || keys->kind == ZX_NUMBER ||
+              keys->kind == TYPE_SYMBOL)) {
+    if (keys->kind == ZX_STRING) {
+      out->element = object;
+    } else if (keys->kind == ZX_NUMBER) {
+      out->number_index = object;
+    } else {
+      out->symbol_index = object;
+    }
+    return 1;
   } else if (keys->kind == ZX_STRING && object->element) {
     out->element = object->element;
     out->readonly_string_index = object->readonly_string_index;
@@ -184,11 +198,14 @@ static Type *utility_members(Frontend *f, Node *use, Type *base, Type *keys) {
     return out;
   }
   if (!strcmp(use->text, "Pick")) {
+    if (base->syntax &&
+        (base->syntax->kind == N_TYPE_PARAMETER ||
+         base->syntax->kind == N_TYPE_INTERSECTION) &&
+        dependent_keys(use->items->next, base)) {
+      out->syntax = use;
+      return out;
+    }
     if (base->syntax && base->syntax->kind == N_TYPE_PARAMETER) {
-      if (dependent_keys(use->items->next, base)) {
-        out->syntax = use;
-        return out;
-      }
       /* The element of a type parameter is its constraint, not a string
        * index signature. Only its declared members can justify other keys. */
       base = base->element;
