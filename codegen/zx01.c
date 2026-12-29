@@ -2824,11 +2824,11 @@ static int clean_mixed_value(const CleanOp *op, uint32_t k) {
 /* Total, identity-free operations only. Retain checked conversions and unboxing,
  * integer division, memory, allocation, calls and all debug records. A box that
  * nothing reads goes too: one dynamic value keeps a function off the typed route. */
-static int clean_pure(const CleanOp *op) {
-  switch (op->op) {
+static int pure_operation(uint32_t code, uint32_t type, const uint32_t *args) {
+  switch (code) {
   case ZX01_CONVERT:
     /* The checked float to integer modes trap. */
-    return op->a[0] != 5 && op->a[0] != 6;
+    return args[0] != 5 && args[0] != 6;
   case ZX01_BOX:
   case ZX01_GLOBAL_GET:
   case ZX01_CONST:
@@ -2855,10 +2855,14 @@ static int clean_pure(const CleanOp *op) {
   case ZX01_TRUNC:
   case ZX01_SQRT:
   case ZX01_NOT:
-    return op->type != ZX01_VOID;
+    return type != ZX01_VOID;
   default:
     return 0;
   }
+}
+
+static int clean_pure(const CleanOp *op) {
+  return pure_operation(op->op, op->type, op->a);
 }
 
 /* No error and no call comes from these, so nothing asks for their line. */
@@ -2893,21 +2897,21 @@ static int clean_silent(const CleanOp *op) {
    register reads are replaced by their defining IDs. Keep the same constant
    folding, dead-code elimination and source-line handling as larger graphs.
    Commit the scratch sizes only after proving every input through the return. */
-static int lower_scalar_block(Lower *l, int *clean) {
-  const ZxFunction *f = l->fn;
+static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
+                              const uint32_t *packs, Graph *graph, Graph *locations,
+                              int *clean) {
 
   enum { LIMIT = 32 };
 
-  if (l->init || l->pack || f->decoded || f->captures || f->debug_info ||
-      f->debug_scope || f->locals != f->arity || f->arity > LIMIT || !f->length ||
-      f->registers > LIMIT || f->length > LIMIT - f->arity ||
-      !zx01_scalar(typed_result(f))) {
+  if (f->decoded || f->captures || f->debug_info || f->debug_scope ||
+      f->locals != f->arity || f->arity > LIMIT || !f->length || f->registers > LIMIT ||
+      f->length > LIMIT - f->arity || !zx01_scalar(typed_result(f))) {
     return 0;
   }
   uint32_t ids[LIMIT], types[LIMIT] = {0};
-  uint32_t *body = reserve(l->out, 3 + f->arity + f->length * (3 + f->arity));
-  uint32_t *lines = reserve(l->lines, f->length);
-  l->out->size = l->lines->size = 0;
+  uint32_t *body = reserve(graph, 3 + f->arity + f->length * (3 + f->arity));
+  uint32_t *lines = reserve(locations, f->length);
+  graph->size = locations->size = 0;
   body[0] = 1;
   body[1] = f->arity;
   for (uint32_t i = 0; i < f->arity; i++) {
@@ -2920,8 +2924,9 @@ static int lower_scalar_block(Lower *l, int *clean) {
   /* One bit per SSA value, including arguments. In a straight block every
      definition is live if every result has a later use. Defer possible
      folds to clean_body, which may expose further dead definitions. */
-  uint32_t made = 0, unused = 0, constants = 0;
+  uint32_t made = 0, unused = 0, constants = 0, seen = 0;
   int fold = 0;
+  uint32_t located = 0;
   for (uint32_t i = 0; i < f->length; i++) {
     const ZxInstruction *op = &f->code[i];
     const uint32_t *a = op->args;
@@ -2988,9 +2993,8 @@ static int lower_scalar_block(Lower *l, int *clean) {
       unused &= ~(1u << out[1]);
       break;
     case ZX_OP_DIRECT: {
-      const ZxProgram *p = l->link->program;
       if (op->count < 2 || op->count > f->arity + 2 || a[1] >= p->function_count ||
-          l->packs[a[1]]) {
+          packs[a[1]]) {
         return 0;
       }
       const ZxFunction *target = &p->functions[a[1]];
@@ -3022,16 +3026,20 @@ static int lower_scalar_block(Lower *l, int *clean) {
       lines[made] = 0;
       *clean = !fold && !(unused & ~(1u << ids[dst]));
       *count = made + 1;
-      l->lines->size = made + 1;
-      l->out->size = out - body;
+      /* Cleanup indexes all positions. A final block needs only the
+       * prefix through the last instruction with a source location. */
+      locations->size = *clean ? located : made + 1;
+      graph->size = out - body;
       return 1;
     default:
       return 0;
     }
     *start = lower_header(code, type, n);
     types[dst] = type;
-    /* The block is small. Match earlier pure expressions in emission order. */
-    if (reusable(code, type)) {
+    /* An exact match needs the same opcode and first operand. A bit
+     * collision only costs a search, always followed by the full check. */
+    uint32_t bit = 1u << ((code + out[0]) & 31);
+    if ((seen & bit) && reusable(code, type)) {
       const uint32_t *prev = count + 1;
       uint32_t j = 0;
       while (prev < start &&
@@ -3045,13 +3053,21 @@ static int lower_scalar_block(Lower *l, int *clean) {
         continue;
       }
     }
+    seen |= bit;
     ids[dst] = f->arity + made;
     unused |= 1u << ids[dst];
     if (code == ZX01_CONST) {
       constants |= 1u << ids[dst];
     }
-    CleanOp item = {.op = code, .type = type, .a = out};
-    lines[made++] = f->code_lines && !clean_silent(&item) ? f->code_lines[i] : 0;
+    /* Only scalar computations and calls reach here. Retain the source
+     * line for calls and trapping operations without building a CleanOp. */
+    uint32_t line = f->code_lines ? f->code_lines[i] : 0;
+    if (line && !pure_operation(code, type, out)) {
+      located = made + 1;
+      lines[made++] = line;
+    } else {
+      lines[made++] = 0;
+    }
     out += n;
   }
   return 0;
@@ -3983,18 +3999,19 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     frame[2] = fn->name;
     frame[3] = signatures[i];
     frame[4] = init ? 0 : fn->captures;
-    Lower lower = {.fn = fn,
-                   .out = &body,
-                   .link = &link,
-                   .types = link.types,
-                   .imports = imports,
-                   .init = init,
-                   .packs = packs,
-                   .pack = packs[i],
-                   .lines = &listing.lines};
     ENCODE_BEGIN(lower);
     int clean = 0;
-    if (!lower_scalar_block(&lower, &clean)) {
+    if (init || packs[i] ||
+        !lower_scalar_block(fn, p, packs, &body, &listing.lines, &clean)) {
+      Lower lower = {.fn = fn,
+                     .out = &body,
+                     .link = &link,
+                     .types = link.types,
+                     .imports = imports,
+                     .init = init,
+                     .packs = packs,
+                     .pack = packs[i],
+                     .lines = &listing.lines};
       lower_function(&lower);
     }
     ENCODE_END(lower);
