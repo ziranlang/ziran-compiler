@@ -128,6 +128,7 @@ typedef struct {
   uint32_t next, nil, *value, *spill, *locals, *captures, *blocks;
   uint32_t *numbers, *cell, *local_numbers, *dirty, *named;
   uint32_t *live, *flow, *uses, *word_inputs, *edge_words;
+  uint32_t *flow_args, flow_count;
   uint32_t *unsigned_inputs;
   uint32_t *wire_block;
   unsigned char *bypass;
@@ -993,7 +994,8 @@ static uint32_t *analyze(Lower *l) {
     uint32_t pc = queue[i];
     const ZxInstruction *op = &f->code[pc];
     uint32_t targets[2] = {pc + 1, 0};
-    int n = ends_block(op->op) ? 0 : 1;
+    int terminal = ends_block(op->op);
+    int n = terminal ? 0 : 1;
     if (op->op == ZX_OP_BRANCH) {
       targets[1] = op->args[1];
       n = 2;
@@ -1010,7 +1012,7 @@ static uint32_t *analyze(Lower *l) {
       if (!l->blocks[next]) {
         queue[tail++] = next;
       }
-      int split = ends_block(op->op) || op->op == ZX_OP_CLEAR;
+      int split = terminal || op->op == ZX_OP_CLEAR;
       if (!l->blocks[next] || split) {
         l->blocks[next] = split ? 1 : NONE;
       }
@@ -1236,7 +1238,16 @@ static uint32_t *analyze(Lower *l) {
   ENCODE_BEGIN(words);
   word_flow(l, count, end);
   ENCODE_END(words);
-  free(seen);
+  /* Type analysis can promote spills to block arguments. Reuse the last
+   * definition table now that those decisions are final. Keep ascending
+   * register order so each edge still matches its target's parameters. */
+  l->flow_args = seen;
+  l->flow_count = 0;
+  for (uint32_t i = 0; i < f->registers; i++) {
+    if (l->flow[i] == FLOW_ARGUMENT) {
+      l->flow_args[l->flow_count++] = i;
+    }
+  }
   map_blocks(l, count, end);
   return end;
 }
@@ -1280,9 +1291,8 @@ static void start_block(Lower *l, uint32_t params) {
   push(l->out, 0);
 }
 
-static int block_input(const Lower *l, uint32_t block, uint32_t reg) {
-  return l->flow[reg] == FLOW_ARGUMENT &&
-         (l->live[block * l->width + reg / 32] & (1u << (reg % 32)));
+static int live_argument(const Lower *l, uint32_t block, uint32_t reg) {
+  return (l->live[block * l->width + reg / 32] & (1u << (reg % 32))) != 0;
 }
 
 static void flow_block(Lower *l, uint32_t block) {
@@ -1299,7 +1309,7 @@ static void flow_block(Lower *l, uint32_t block) {
     l->numbers[i] = l->dirty[i] = 0;
     l->typed[i] = 0;
     l->value[i] = NONE;
-    if (block_input(l, block, i)) {
+    if (l->flow[i] == FLOW_ARGUMENT && live_argument(l, block, i)) {
       uint32_t type = typed_input(l, block, i);
       g->words[count]++;
       push(g, entry_word(l, block, i)   ? ZX01_I32
@@ -1323,8 +1333,9 @@ static void flow_block(Lower *l, uint32_t block) {
   }
   l->instructions = g->size;
   push(g, 0);
-  for (uint32_t i = 0; l->entry_words && i < l->fn->registers; i++) {
-    uint32_t mode = block_input(l, block, i) ? entry_word(l, block, i) : 0;
+  for (uint32_t arg = 0; l->entry_words && arg < l->flow_count; arg++) {
+    uint32_t i = l->flow_args[arg];
+    uint32_t mode = live_argument(l, block, i) ? entry_word(l, block, i) : 0;
     if (mode) {
       uint32_t raw = l->value[i];
       word_record(&l->ranges,
@@ -1337,8 +1348,9 @@ static void flow_block(Lower *l, uint32_t block) {
     }
   }
   if (l->word_inputs) {
-    for (uint32_t i = 0; i < l->fn->registers; ++i) {
-      if (!block_input(l, block, i) || l->typed[i]) {
+    for (uint32_t arg = 0; arg < l->flow_count; arg++) {
+      uint32_t i = l->flow_args[arg];
+      if (!live_argument(l, block, i) || l->typed[i]) {
         continue;
       }
       if (word_input(l, block, i)) {
@@ -1358,8 +1370,9 @@ static void flow_edge(Lower *l, uint32_t target, int entry) {
   push(g, l->wire_block[target]);
   size_t count = g->size;
   push(g, 0);
-  for (uint32_t i = 0; i < l->fn->registers; i++) {
-    if (block_input(l, target, i)) {
+  for (uint32_t arg = 0; arg < l->flow_count; arg++) {
+    uint32_t i = l->flow_args[arg];
+    if (live_argument(l, target, i)) {
       uint32_t type = typed_input(l, target, i), id;
       if (entry_word(l, target, i)) {
         id = l->edge_raw[i];
@@ -1383,23 +1396,21 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
                      uint32_t second, int entry) {
   /* Materialize constants before opening the terminator operand vector. */
   if (l->word_inputs && !entry) {
-    for (uint32_t i = 0; i < l->fn->registers; ++i) {
-      if (l->flow[i] == FLOW_ARGUMENT && !l->typed[i] &&
-          ((!typed_input(l, first, i) && word_input(l, first, i)) ||
-           (!typed_input(l, second, i) && word_input(l, second, i)))) {
+    for (uint32_t arg = 0; arg < l->flow_count; arg++) {
+      uint32_t i = l->flow_args[arg];
+      if (!l->typed[i] && ((!typed_input(l, first, i) && word_input(l, first, i)) ||
+                           (!typed_input(l, second, i) && word_input(l, second, i)))) {
         l->edge_words[i] = word_bits(l, word_fact(&l->ranges, l->value[i]));
       }
     }
   }
   /* A typed parameter absent on this path starts at zero. A typed value
      reaching a dynamic parameter boxes once, before the edge vectors. */
-  for (uint32_t i = 0; i < l->fn->registers; ++i) {
-    if (l->flow[i] != FLOW_ARGUMENT) {
-      continue;
-    }
+  for (uint32_t arg = 0; arg < l->flow_count; arg++) {
+    uint32_t i = l->flow_args[arg];
     const uint32_t targets[2] = {first, second};
     for (int k = 0; k < 2; ++k) {
-      if (!block_input(l, targets[k], i)) {
+      if (!live_argument(l, targets[k], i)) {
         continue;
       }
       uint32_t type = typed_input(l, targets[k], i);
@@ -1616,7 +1627,8 @@ static int needs_undefined(const Lower *l) {
     return 1;
   }
   for (uint32_t i = 0; i < f->registers; i++) {
-    if (l->spill[i] != NONE || block_input(l, 1, i)) {
+    if (l->spill[i] != NONE ||
+        (l->flow[i] == FLOW_ARGUMENT && live_argument(l, 1, i))) {
       return 1;
     }
   }
@@ -2373,6 +2385,7 @@ static void lower_function(Lower *l) {
   free(l->word_inputs);
   free(l->edge_words);
   free(l->ranges.values);
+  free(l->flow_args);
   free(l->live);
   free(l->wire_block);
   free(l->bypass);
