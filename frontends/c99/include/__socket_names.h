@@ -79,6 +79,7 @@ static inline int listen(int fd, int backlog) {
     return __c_path_error(EINVAL);
   }
   s->backlog = backlog < 0 ? 0 : (unsigned)backlog;
+  __c_socket_credentials(s);
   s->listening = 1;
   return 0;
 }
@@ -92,6 +93,7 @@ static inline int __connect(int fd, const struct sockaddr *addr, socklen_t lengt
   if (s->type == SOCK_DGRAM && addr && length >= sizeof(sa_family_t) &&
       addr->sa_family == AF_UNSPEC) {
     s->peer = NULL;
+    s->credentials.pid = 0;
     s->connected = 0;
     return 0;
   }
@@ -113,6 +115,9 @@ static inline int __connect(int fd, const struct sockaddr *addr, socklen_t lengt
     if (server->peer && server->peer != d->endpoint) {
       return __c_path_error(EPERM);
     }
+    /* Named datagrams have no authenticated connection handshake. */
+    s->credentials.pid = 0;
+    s->credential_error = EOPNOTSUPP;
     s->peer = server->owner;
     s->remote = server->local;
     s->connected = 1;
@@ -138,6 +143,9 @@ static inline int __connect(int fd, const struct sockaddr *addr, socklen_t lengt
   child->socket->owner = child;
   child->socket->type = s->type;
   child->socket->local = server->local;
+  __c_socket_credentials(child->socket);
+  s->credentials = server->credentials;
+  s->credential_error = server->credential_error;
   __c_socket_pair(d->endpoint, child);
   if (server->last) {
     server->last->socket->next = child;

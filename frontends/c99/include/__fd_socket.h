@@ -1,6 +1,7 @@
 #ifndef ZIRAN_C99_FD_SOCKET_H
 #define ZIRAN_C99_FD_SOCKET_H
 #include <__iovec.h>
+#include <__id_types.h>
 
 /* A stream may cross queue entries in one receive. A datagram or a
  * sequenced packet occupies one entry even if its payload is empty. */
@@ -36,7 +37,15 @@ struct __c_packet {
   unsigned char *data;
 };
 
+struct ucred {
+  pid_t pid;
+  uid_t uid;
+  gid_t gid;
+};
+
 struct __c_socket {
+  struct ucred credentials;
+  int credential_error;
   struct __c_local_name local, remote;
   struct __c_socket *bound_next;
   struct __c_endpoint *owner, *first, *last, *next;

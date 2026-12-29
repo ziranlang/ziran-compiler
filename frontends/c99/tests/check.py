@@ -78,6 +78,10 @@ def process_path_output(package, output):
     return native_output(package, output, "tests/process_path.c")
 
 
+def peer_credentials_output(package, output):
+    return native_output(package, output, "tests/peer_credentials.c")
+
+
 def pipe_size_output(package, output):
     return native_output(package, output, "tests/pipe_size.c")
 
@@ -96,6 +100,7 @@ FIXTURES = (("c99-frontend", "tests/main.c", native_output),
             ("c99-sys-types", "tests/sys_types.c", sys_types_output),
             ("c99-process-path", "tests/process_path.c", process_path_output),
             ("c99-pipe-size", "tests/pipe_size.c", pipe_size_output),
+            ("c99-peer-credentials", "tests/peer_credentials.c", peer_credentials_output),
             ("c99-pidfd", "tests/pidfd.c", pidfd_output),
             ("c99-child-signal", "tests/child_signal.c", child_signal_output),
             ("c99-spawn-child", "tests/spawn_child.c", spawn_child_output),

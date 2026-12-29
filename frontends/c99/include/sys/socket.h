@@ -1,6 +1,7 @@
 #ifndef ZIRAN_C99_SYS_SOCKET_H
 #define ZIRAN_C99_SYS_SOCKET_H
 #include <fcntl.h>
+#include <__identity.h>
 #include <netinet/in.h>
 #include <__iovec.h>
 #include <__timespec.h>
@@ -51,6 +52,7 @@ struct sockaddr_storage {
 #define SO_ERROR 4
 #define SO_BROADCAST 6
 #define SO_KEEPALIVE 9
+#define SO_PEERCRED 17
 #define SO_ACCEPTCONN 30
 #define SO_PROTOCOL 38
 #define SO_DOMAIN 39
@@ -105,6 +107,23 @@ static inline int socket(int domain, int type, int protocol) {
   return __socket(domain, type, protocol);
 }
 
+/* Local endpoints live in this process. Snapshot the caller at listen,
+ * connect or socketpair, never the descriptor holder at getsockopt time. */
+static inline void __c_socket_credentials(struct __c_socket *s) {
+  int saved = errno;
+  struct ucred c;
+  c.pid = getpid();
+  if (c.pid < 0 || __c_file_identity(&c.uid, &c.gid) < 0) {
+    s->credential_error = errno;
+  } else if (!c.pid || c.uid == (uid_t)-1 || c.gid == (gid_t)-1) {
+    s->credential_error = EIO;
+  } else {
+    s->credentials = c;
+    s->credential_error = 0;
+  }
+  errno = saved;
+}
+
 static inline void __c_socket_pair(struct __c_endpoint *x, struct __c_endpoint *y) {
   x->socket->peer = y;
   y->socket->peer = x;
@@ -128,6 +147,9 @@ static inline int socketpair(int domain, int type, int protocol, int pair[2]) {
   }
   struct __c_endpoint *x = __c_slots[a].description->endpoint,
                       *y = __c_slots[b].description->endpoint;
+  __c_socket_credentials(x->socket);
+  y->socket->credentials = x->socket->credentials;
+  y->socket->credential_error = x->socket->credential_error;
   __c_socket_pair(x, y);
   pair[0] = a;
   pair[1] = b;
@@ -218,6 +240,24 @@ static inline int getsockopt(int fd, int level, int option, void *value,
     return __c_path_error(EFAULT);
   }
   struct __c_socket *s = d->endpoint->socket;
+  if (option == SO_PEERCRED) {
+    if (!s->connected) {
+      return __c_path_error(ENOTCONN);
+    }
+    if (s->credential_error || !s->credentials.pid) {
+      return __c_path_error(s->credential_error ? s->credential_error : EOPNOTSUPP);
+    }
+    if ((int)*length < 0) {
+      return __c_path_error(EINVAL);
+    }
+    if (*length > sizeof s->credentials) {
+      *length = sizeof s->credentials;
+    }
+    if (*length) {
+      memcpy(value, &s->credentials, *length);
+    }
+    return 0;
+  }
   int *setting = __c_socket_option(s, option);
   int result = 0;
   if (setting) {
