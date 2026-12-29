@@ -1445,8 +1445,7 @@ static const struct {
     {"android.text.util.Linkify.MatchFilter",
      "acceptMatch(p0:$JavaCharSequence,p1:number,p2:number):boolean;", "", 89, 89, 0},
     {"android.text.util.Linkify.TransformFilter",
-     "transformUrl(p0:{$java_util_regex_Matcher:never}|null,p1:string):string;", "", 89,
-     89, 0},
+     "transformUrl(p0:$Matcher|null,p1:string):string;", "", 89, 89, 0},
     {"android.transition.Transition.TransitionListener",
      "onTransitionCancel(p0:{$android_transition_Transition:never}|null):void;"
      "onTransitionEnd(p0:{$android_transition_Transition:never}|null):void;"
@@ -8678,7 +8677,7 @@ static const struct {
     {"java.util.prefs.PreferenceChangeEvent",
      "{$java_util_prefs_PreferenceChangeEvent:never}|null"},
     {"java.util.prefs.Preferences", "{$java_util_prefs_Preferences:never}|null"},
-    {"java.util.regex.Matcher", "{$java_util_regex_Matcher:never}|null"},
+    {"java.util.regex.Matcher", "$Matcher|null"},
     {"javax.crypto.spec.DHParameterSpec",
      "{$javax_crypto_spec_DHParameterSpec:never}|null"},
     {"javax.microedition.khronos.egl.EGLConfig",

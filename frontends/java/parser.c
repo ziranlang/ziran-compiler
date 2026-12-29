@@ -523,7 +523,11 @@ static void android_listener(Java *j, size_t i, const char *simple) {
   for (unsigned n = android_callbacks[i].begin; n < android_callbacks[i].end; ++n) {
     android_listener(j, android_callback_edges[n], NULL);
   }
-  /* A callback can mention a graphics type the caller never imports. */
+  /* Callback signatures can refer to executable library types that the
+   * caller never imports directly. */
+  if (strstr(android_callbacks[i].members, "$Matcher")) {
+    j->scan = 1;
+  }
   if (strstr(android_callbacks[i].members, "$GraphicsPoint")) {
     graphics_type(j, GRAPH_POINT);
   }
@@ -654,6 +658,9 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
         for (size_t i = 0;
              i < sizeof android_callback_refs / sizeof *android_callback_refs; ++i) {
           if (!strcmp(name, android_callback_refs[i].name)) {
+            if (!strcmp(name, "java.util.regex.Matcher")) {
+              j->scan = 1;
+            }
             int graphics = graphics_kind(j, name);
             if (graphics) {
               graphics_type(j, graphics);
@@ -958,6 +965,13 @@ static const char *mapped_type(Java *j, const char *base) {
     return health_unit_type(j, unit);
   }
   Name *bean_import = lookup(j->declared_types, base);
+  /* In the Android SDK MatchResult is an interface with overload slots.
+   * User implementations need only the contract, not Matcher state. */
+  if (bean_import && bean_import->type &&
+      !strcmp(bean_import->type, "java.util.regex.MatchResult") &&
+      lookup(j->android_types, base)) {
+    return base;
+  }
   int geometry = print_geometry(bean_import ? bean_import->type : base);
   if (geometry) {
     return print_geometry_type(j, geometry);
@@ -2829,6 +2843,12 @@ static const char *operand(Java *j) {
        * Subsequent members operate on the value returned by that export. */
       int instance = !type_qualifier;
       type_qualifier = 0;
+      if (instance && j->scan) {
+        Name *ref = lookup(j->android_types, kind);
+        if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
+          write_word(j, "!");
+        }
+      }
       if (instance && j->graphics) {
         int graphics = graphics_kind(j, kind);
         if (graphics) {
@@ -4276,7 +4296,10 @@ static void callback_annotation(Java *j, const char *name) {
   const char *base = source_text(j->l.source->arena, name, n);
   Name *listener = lookup(j->android_listeners, base);
   int graphics = graphics_kind(j, base);
-  if (graphics) {
+  Name *ref = lookup(j->android_types, base);
+  if (ref && !strcmp(ref->type, "java.util.regex.Matcher")) {
+    write_word(j, format(j, ": ($Matcher|null)%s", name + n));
+  } else if (graphics) {
     write_word(j, format(j, ": (%s|null)%s", graphics_type(j, graphics), name + n));
   } else if (listener) {
     write_word(j, format(j, ": (%s|null)%s", listener->type, name + n));

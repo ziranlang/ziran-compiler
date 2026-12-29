@@ -178,6 +178,12 @@ static const char scan_support[] =
     "this.index-this.hit.index+this.hit.indices[n][k];} "
     "start(i:any=0){return this.position(i,0);}end(i:any=0){return "
     "this.position(i,1);} "
+    /* SDK MatchResult dispatch uses separate slots for each overload. */
+    "start$$arity0(){return this.start();}start$$arity1(i:number){return "
+    "this.start(i);}"
+    "end$$arity0(){return this.end();}end$$arity1(i:number){return this.end(i);}"
+    "group$$arity0():string{return this.group();}group$$arity1(i:number):string{return "
+    "this.group(i);}"
     "results(){return new $Pipeline('','split',[new $ScanCursor(null,this)]);} "
     "toMatchResult(){const m=new "
     "$Matcher(this.p,this.s);m.index=this.index;m.hit=this.hit;return m;} "
