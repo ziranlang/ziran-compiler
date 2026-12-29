@@ -30,7 +30,7 @@ static void imports(Parser *p) {
       }
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
       if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
-                      "errors unicode unicode/utf8 bytes")) {
+                      "errors unicode unicode/utf8 bytes io")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);

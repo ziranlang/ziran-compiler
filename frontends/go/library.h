@@ -10,6 +10,8 @@ enum {
   UTF = 64,
   BYTES = 128,
   MATH = 256,
+  STREAMS = 1024 | BYTES | ERRORS,
+  PIPE = 2048,
   RUNES = 512 | BYTES | SEQUENCES
 };
 
@@ -20,10 +22,12 @@ typedef struct {
   Text body;
 } LibraryFunction;
 
+#include "stream_helpers.h"
 #include "text_helpers.h"
 #include "rune_helpers.h"
 #include "sequence_helpers.h"
 static const LibraryFunction library[] = {
+#include "stream_calls.h"
 #include "text_calls.h"
 #include "rune_calls.h"
 #include "sequence_calls.h"
@@ -126,6 +130,9 @@ static Text adapter_call(Parser *p, Text path, Text member) {
     }
     p->adapters[i] = 1;
     p->libraries |= fn->uses;
+    if (fn->uses & PIPE) {
+      p->channels = 1;
+    }
     if (fn->uses & (SEQUENCES | TEXT | BYTES)) {
       p->collections = 1;
     }
@@ -150,6 +157,9 @@ static Text adapter_call(Parser *p, Text path, Text member) {
 
 static void library_helpers(Parser *p) {
   text_helpers(p);
+  if ((p->libraries & STREAMS) == STREAMS) {
+    stream_helpers(p);
+  }
   if ((p->libraries & RUNES) == RUNES) {
     rune_helpers(p);
   }

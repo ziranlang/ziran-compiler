@@ -307,6 +307,9 @@ static Text primary(Parser *p) {
     p->collections = 1;
     return format(p, "$string(%s)", arguments(p));
   }
+  if (take(p, "nil")) {
+    return "({nilFlag:true})";
+  }
   if (take(p, "make")) {
     need(p, "(");
     if (at(p, "[") || at(p, "map")) {
@@ -589,7 +592,8 @@ static Text simple(Parser *p) {
     return format(p, "%s.set(%s)", ptr, v);
   }
 
-  if (p->printer && at(p, p->printer) && same(p->tok->next->text, ".")) {
+  if (p->printer && at(p, p->printer) && same(p->tok->next->text, ".") &&
+      same(p->tok->next->next->text, "Println")) {
     pop(p);
     need(p, ".");
     need(p, "Println");
@@ -883,6 +887,9 @@ static int signature_body(Parser *p, int main, int count, int literal, Text fn) 
   if (fn) {
     numeric_bind(p, fn, fp);
   }
+  if (fn && p->methods && p->methods->function == fn) {
+    p->methods->arity = count - 1;
+  }
   int previous_results = p->results;
   Text result;
   if (take(p, "(")) {
@@ -990,9 +997,9 @@ static void function(Parser *p) {
   if (receiver) {
     Text method = fn;
     fn = format(p, "$method_%s%s", owner, fn);
-    if (at(p, "(") && same(p->tok->next->text, ")")) {
+    if (at(p, "(")) {
       Method *m = source_alloc(p->src->arena, sizeof *m);
-      *m = (Method){owner, method, fn, p->methods};
+      *m = (Method){owner, method, fn, p->methods, 0};
       p->methods = m;
     }
   }

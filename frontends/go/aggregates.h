@@ -3,6 +3,7 @@ typedef struct Method Method;
 struct Method {
   Text receiver, name, function;
   Method *next;
+  int arity;
 };
 typedef struct GoType GoType;
 
@@ -32,7 +33,15 @@ static Text nested_type(Parser *p) {
 }
 
 static Text type(Parser *p) {
-  if (take(p, "any")) {
+  if (at(p, "io") && same(p->tok->next->text, ".") &&
+      word(p->tok->next->next->text,
+           "PipeReader PipeWriter Reader Writer ReaderAt WriterAt")) {
+    pop(p);
+    pop(p);
+    pop(p);
+    return "any";
+  }
+  if (take(p, "any") || take(p, "error")) {
     return "any";
   }
   if (take(p, "chan")) {
@@ -41,6 +50,9 @@ static Text type(Parser *p) {
   }
   if (take(p, "*")) {
     Text base = nested_type(p);
+    if (same(base, "any")) {
+      return "any";
+    }
     return format(p, "{get:()=>%s;set:(v:%s)=>void}", base, base);
   }
   if (take(p, "func")) {
@@ -78,7 +90,8 @@ static Text type(Parser *p) {
     }
     return format(p, "{%s}", fields);
   }
-  if (take(p, "int") || take(p, "byte") || take(p, "rune") || take(p, "float64")) {
+  if (take(p, "int64") || take(p, "int") || take(p, "byte") || take(p, "rune") ||
+      take(p, "float64")) {
     return "number";
   }
   if (take(p, "string")) {
@@ -204,7 +217,13 @@ static Text composite(Parser *p) {
   Text methods = "";
   for (Method *m = p->methods; m; m = m->next) {
     if (same(m->receiver, declared)) {
-      methods = format(p, "%s,%s:()=>%s($self)", methods, m->name, m->function);
+      Text args = "", params = "";
+      for (int i = 0; i < m->arity; i++) {
+        params = format(p, "%s%s$p%d:any", params, i ? "," : "", i);
+        args = format(p, "%s,$p%d", args, i);
+      }
+      methods = format(p, "%s,%s:(%s)=>%s($self%s)", methods, m->name, params,
+                       m->function, args);
     }
   }
   if (*methods) {
