@@ -17,6 +17,7 @@ struct HostProviders {
 
 void driver_add_provider(HostProviders *, HostProvider);
 int driver_standalone(Driver *);
+int driver_runner_current(const char *root, const char *build);
 int driver_host_providers(Driver *, HostProviders *);
 int driver_scalar_data(const ZxProgram *);
 /* Whether the program matches text patterns, or can open another image that does. */

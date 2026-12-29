@@ -44,8 +44,8 @@ static int checkout_inputs(char *inputs, struct timespec built) {
   return 1;
 }
 
-static int checkout_current(int need_runner) {
-  const char *root = getenv("ZIRAN_ROOT"), *build = getenv("BUILD_DIR");
+static int checkout_files(const char *root, const char *build, int need_runner,
+                          int check_compiler) {
   if (!root || !build) {
     return 0;
   }
@@ -72,8 +72,12 @@ static int checkout_current(int need_runner) {
   /* Lua includes Text outside the SDK's compiler header patterns. */
   char compiler[] =
       ZIRAN_COMPILER_INPUTS " modules/text/ziran_text.h src/compiler/frontends/*/*.inc";
-  char runner[] = ZIRAN_RUNNER_INPUTS;
-  int current = same && checkout_inputs(compiler, running.st_mtim);
+  char runner[] = ZIRAN_RUNNER_INPUTS " src/zx/*.h";
+  /* A direct run needs the runner dependencies. The embedded list is only
+     valid while its defining makefiles predate the running driver. */
+  char rules[] = "Makefile zx-runtime/portable.mk zx-runner/desktop.mk";
+  int current =
+      same && checkout_inputs(check_compiler ? compiler : rules, running.st_mtim);
   if (current && need_runner) {
     current = !fstatat(dir, "ziran-run", &target, 0) && S_ISREG(target.st_mode) &&
               checkout_inputs(runner, target.st_mtim);
@@ -85,7 +89,21 @@ static int checkout_current(int need_runner) {
   close(cwd);
   return current;
 }
+
+static int checkout_current(int need_runner) {
+  return checkout_files(getenv("ZIRAN_ROOT"), getenv("BUILD_DIR"), need_runner, 1);
+}
+
+int driver_runner_current(const char *root, const char *build) {
+  return checkout_files(root, build, 1, 0);
+}
 #else
+int driver_runner_current(const char *root, const char *build) {
+  (void)root;
+  (void)build;
+  return 0;
+}
+
 static int checkout_current(int need_runner) {
   (void)need_runner;
   return 0;

@@ -886,6 +886,10 @@ static const char *prepare_runner(Driver *d, int *discover, HostProviders *provi
   if (checked && unsetenv("ZIRAN_RUNNER_CHECKED")) {
     zx_error("cannot clear runner build status");
   }
+  if (!current && *discover && !strcmp(name, "ziran-run")) {
+    current =
+        driver_runner_current(d->root, driver_path(d, d->root, build_directory(d)));
+  }
   prepare_host_file(d, name, current, discover);
 #endif
   const char *directory = driver_path(d, d->root, build_directory(d));
