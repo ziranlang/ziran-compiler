@@ -1,0 +1,12 @@
+type TFlag = record active: Boolean; end;
+var flags: array[4..5] of TFlag;
+procedure Inspect(items: array of TFlag);
+begin
+  WriteLn(Low(items), '/', High(items), '/', items[0].active);
+  items[0].active := false
+end;
+begin
+  flags[4].active := true;
+  Inspect(flags);
+  WriteLn(flags[4].active)
+end.

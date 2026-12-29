@@ -231,7 +231,17 @@ static Value call(Parser *p, Binding *b) {
       need(p, ",");
     }
     Value x = b->host ? host_argument(p, a->type) : expected_value(p, a->type);
-    check(p, a->type, x.type);
+    /* A fixed array passed by value has zero-based open-array indices.
+     * Keep its original type until aggregate_copy has copied the elements. */
+    int open_array = !a->reference && a->type->element && a->type->count < 0 &&
+                     x.type->element && x.type->count > 0;
+    if (open_array) {
+      if (!same_type(a->type->element, x.type->element)) {
+        fail(p, "incompatible types");
+      }
+    } else {
+      check(p, a->type, x.type);
+    }
     if (a->reference && (!x.box || !same_type(x.type, a->type))) {
       fail(p, "var argument requires a writable variable of the declared type");
     }

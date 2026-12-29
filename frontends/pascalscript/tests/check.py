@@ -19,6 +19,7 @@ def run(*args, error=None):
 with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
     root = Path(scratch)
     for file, expected in [('loops.ps', 'sum=14, fact=120\n-2/-1\n'),
+                           ('open-array.ps', '0/1/true\ntrue\n'),
                            ('division.ps', '3/-3/3.5/3.5\nzero\n'),
                            ('fields.ps', '-1/1\n8/1/queen\n'),
                            ('procedural.ps', '12\n'),
@@ -43,6 +44,10 @@ with tempfile.TemporaryDirectory(prefix='ps-zx-') as scratch:
 
     invalid = root / 'invalid.ps'
     cases = [
+        ('var x: array[1..2] of Boolean; procedure P(a: array of Integer); '
+         'begin end; begin P(x) end.', 'incompatible types'),
+        ('var x: array[1..2] of Integer; procedure P(var a: array of Integer); '
+         'begin SetLength(a, 3) end; begin P(x) end.', 'incompatible types'),
         ('var x: Integer; begin x := 7.0 / 2 end.', 'incompatible types'),
         ('var x: Integer; begin x := 3 mod 2.0 end.', 'incompatible types'),
         ('begin try WriteLn(1) end end.', 'expected finally or except'),
