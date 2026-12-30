@@ -50,7 +50,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 			name = c
 		}
 		local := inner == f && sig.Variadic() && !e.Ellipsis.IsValid() && f.g.leaks(object, sig.Params().Len()-1) == stays
-		return name + "(" + strings.Join(f.args(e, sig, keep, local), ", ") + ")"
+		return name + "(" + strings.Join(f.args(e, sig, keep, local, object), ", ") + ")"
 	}
 	if s, ok := fun.(*ast.SelectorExpr); ok {
 		if chosen := f.info.Selections[s]; chosen != nil && chosen.Kind() == types.MethodVal {
@@ -67,7 +67,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 				receiver = keep(t, f.operand(s.X))
 			}
 			mark, held := len(f.out), receiver
-			args := f.args(e, sig, keep, false)
+			args := f.args(e, sig, keep, false, nil)
 			if inner == f && len(f.out) > mark && (isInterface(t) || pointee(t) != nil) {
 				f.hold2(mark, &held, t)
 			}
@@ -76,11 +76,11 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	}
 	closure := keep(sig, f.tmp(sig, f.expr(fun)))
 	inner.line("GO_CHECK(%s);", closure)
-	args := f.args(e, sig, keep, false)
+	args := f.args(e, sig, keep, false, nil)
 	return fmt.Sprintf("%s(%s->code, %s)", f.g.shapeOf(sig).name, closure, strings.Join(append([]string{closure}, args...), ", "))
 }
 
-func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool) []string {
+func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool, target *types.Func) []string {
 	params := sig.Params()
 	if len(e.Args) == 1 && params.Len() > 0 {
 		if tuple, ok := f.t(e.Args[0]).(*types.Tuple); ok {
@@ -131,7 +131,15 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool
 			}, t)
 			break
 		}
-		add(func() string { return f.argumentValue(e.Args[i], t) }, t)
+		add(func() string {
+			// Borrow the string only for a proven read-only byte slice parameter.
+			if c, ok := ast.Unparen(e.Args[i]).(*ast.CallExpr); ok && target != nil && len(c.Args) == 1 &&
+				f.info.Types[c.Fun].IsType() && isBytes(f.t(c), types.Uint8) && isString(f.t(c.Args[0])) && f.g.readsBytes(target, i) {
+				s := f.tmp(types.Typ[types.String], f.expr(c.Args[0]))
+				return fmt.Sprintf("((%s){(void *)%s.p, %s.n, %s.n})", f.g.c(t), s, s, s)
+			}
+			return f.argumentValue(e.Args[i], t)
+		}, t)
 	}
 	for i := range args {
 		args[i] = keep(kind(i), args[i])

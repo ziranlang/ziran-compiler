@@ -41,6 +41,7 @@ type gen struct {
 	shapeOrder      []*shape
 	codes           int
 	trees           map[ast.Node]map[ast.Node]ast.Node
+	readOnly        map[paramKey]bool
 	leaking         map[paramKey]level
 	guess           map[paramKey]level // While functions that call each other are followed.
 	followed        map[paramKey]bool
@@ -94,7 +95,7 @@ func compile(p *program, main *pkg, header string) []byte {
 		wrappers: map[wrapperKey]string{}, shapes: map[string]*shape{}, called: map[string]bool{}, declared: map[*types.Func]*ast.FuncDecl{},
 		home: map[*types.Package]*pkg{}, linked: map[string]*types.Func{}, instances: map[*types.Func][]*instance{},
 		globals: map[*types.Var]string{}, values: map[string]string{},
-		trees: map[ast.Node]map[ast.Node]ast.Node{}, leaking: map[paramKey]level{}}
+		trees: map[ast.Node]map[ast.Node]ast.Node{}, leaking: map[paramKey]level{}, readOnly: map[paramKey]bool{}}
 	var links [][3]string // Package, its name, the name elsewhere.
 	for _, item := range p.order {
 		g.home[item.types] = item
