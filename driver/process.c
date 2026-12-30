@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "driver.h"
+#include "../codegen/encode.h"
 #include "../core/profile.h"
 #include "packages/packages.h"
 #include <errno.h>

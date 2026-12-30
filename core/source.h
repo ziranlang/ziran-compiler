@@ -1,6 +1,6 @@
 #ifndef ZIRAN_SOURCE_H
 #define ZIRAN_SOURCE_H
-#include "../codegen/compiler.h"
+#include "compiler_image.h"
 #include <setjmp.h>
 #include <stdarg.h>
 
