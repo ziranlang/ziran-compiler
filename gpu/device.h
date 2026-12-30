@@ -3,8 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Only ziran-compile for Linux can use a GPU so far, and ZIRAN_NO_GPU leaves it out. Without
- * ZIRAN_GPU the C files of this folder are empty but for build.c, and nothing may call them. */
+/* Only ziran-compile for Linux can use a GPU so far, and ZIRAN_NO_GPU leaves it out.
+ * Without ZIRAN_GPU the C files of this folder are empty but for build.c, and nothing
+ * may call them. */
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE) &&            \
     !defined(ZIRAN_NO_GPU)
 #define ZIRAN_GPU 1
@@ -83,6 +84,9 @@ void gpu_fail(GpuDevice *, const char *format, ...)
  * buffer may be released as soon as the steps that use it are recorded. gpu_close
  * releases what is left. */
 GpuBuffer *gpu_buffer(GpuDevice *, size_t bytes);
+/* Coherent transfer source for streaming uploads. Only write ranges that
+ * submitted work cannot read. Release as for gpu_buffer. */
+GpuBuffer *gpu_upload_buffer(GpuDevice *, size_t bytes, unsigned char **mapped);
 size_t gpu_buffer_bytes(const GpuBuffer *);
 void gpu_release(GpuDevice *, GpuBuffer *);
 
@@ -116,6 +120,9 @@ void gpu_dispatch_indirect(GpuDevice *, GpuProgram *, GpuBuffer *const *buffers,
 void gpu_together(GpuDevice *, int on);
 /* Runs the recorded steps and waits for them. Returns 0 after a failure. */
 int gpu_submit(GpuDevice *);
+/* Run independent host work after submission and before waiting. It must
+ * return normally, never call the device and never touch in-flight data. */
+int gpu_submit_with(GpuDevice *, void (*prepare)(void *), void *context);
 
 /* Time by stage, in the order the stages first ran. The device adds its own stages:
  * "open", "programs" (preparing shaders), "copy in", "wait" (gpu_submit until the GPU

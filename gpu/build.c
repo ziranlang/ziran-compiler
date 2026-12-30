@@ -12,6 +12,18 @@ void (*gpu_build_marks)(const char *, size_t, const char *, uint32_t *);
 static GpuDevice *reader;
 static GpuProgram *marks_program;
 
+typedef struct {
+  unsigned char *dest;
+  const char *text;
+  size_t size;
+} SourceUpload;
+
+static void prepare_source(void *context) {
+  SourceUpload *upload = context;
+  memcpy(upload->dest, upload->text, upload->size);
+  memset(upload->dest + upload->size, 0, (4 - upload->size % 4) % 4);
+}
+
 static void mark_source(const char *text, size_t length, const char *set,
                         uint32_t *out) {
   GpuDevice *gpu = reader;
@@ -27,34 +39,45 @@ static void mark_source(const char *text, size_t length, const char *set,
     push[byte / 32] |= 1u << (byte % 32);
   }
 
-  /* Bound staging memory independently of the size of the source file.
-   * A full batch uses 2048 groups, below Vulkan's required minimum. */
-  enum { BATCH = 4 << 20 };
+  /* Two disjoint halves share the original 4 MiB staging budget. The CPU
+   * fills the next half while Vulkan reads and scans the current one. */
+  enum { BATCH = 2 << 20 };
 
+  if (!length) {
+    return;
+  }
   size_t capacity = length < BATCH ? length : BATCH;
+  unsigned char *mapped;
+  GpuBuffer *upload = gpu_upload_buffer(
+      gpu, length > BATCH ? 2 * BATCH : (capacity + 3) / 4 * 4, &mapped);
   GpuBuffer *input = gpu_buffer(gpu, (capacity + 3) / 4 * 4);
   GpuBuffer *bits = gpu_buffer(gpu, (capacity + 31) / 32 * 4);
+  gpu_build_check(gpu);
+  size_t offset = 0;
+  prepare_source(&(SourceUpload){mapped, text, capacity});
   while (length) {
     uint32_t size = length < BATCH ? (uint32_t)length : BATCH;
     uint32_t words = (size + 31) / 32;
     push[4] = size;
+    gpu_stage(gpu, "copy in");
+    gpu_copy(gpu, upload, offset, input, 0, (size + 3) / 4 * 4);
     gpu_stage(gpu, "source marks");
-    uint32_t aligned = size & ~3u;
-    gpu_write(gpu, input, 0, text, aligned);
-    if (size != aligned) {
-      uint32_t tail = 0;
-      memcpy(&tail, text + aligned, size - aligned);
-      gpu_write(gpu, input, aligned, &tail, sizeof tail);
-    }
     gpu_dispatch(gpu, marks_program, (GpuBuffer *[]){input, bits}, 2, push, sizeof push,
                  (words + 63) / 64);
     gpu_read(gpu, bits, 0, out, words * sizeof *out);
-    gpu_submit(gpu);
-    gpu_build_check(gpu);
     text += size;
     length -= size;
     out += words;
+    if (length) {
+      offset = BATCH - offset;
+      SourceUpload next = {mapped + offset, text, length < BATCH ? length : BATCH};
+      gpu_submit_with(gpu, prepare_source, &next);
+    } else {
+      gpu_submit(gpu);
+    }
+    gpu_build_check(gpu);
   }
+  gpu_release(gpu, upload);
   gpu_release(gpu, input);
   gpu_release(gpu, bits);
 }

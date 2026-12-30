@@ -652,6 +652,22 @@ GpuBuffer *gpu_buffer(GpuDevice *d, size_t bytes) {
   return b;
 }
 
+GpuBuffer *gpu_upload_buffer(GpuDevice *d, size_t bytes, unsigned char **mapped) {
+  *mapped = NULL;
+  if (d->failed) {
+    return NULL;
+  }
+  GpuBuffer *b = create_buffer(
+      d, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+      d->up.preferred, d->up.avoided | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  if (b) {
+    link_buffer(&d->buffers, b);
+    *mapped = b->mapped;
+  }
+  return b;
+}
+
 size_t gpu_buffer_bytes(const GpuBuffer *b) {
   return b ? b->bytes : 0;
 }
@@ -1135,6 +1151,10 @@ static void reset(GpuDevice *d) {
 }
 
 int gpu_submit(GpuDevice *d) {
+  return gpu_submit_with(d, NULL, NULL);
+}
+
+int gpu_submit_with(GpuDevice *d, void (*prepare)(void *), void *context) {
   if (d->failed || !d->recording) {
     if (!d->hung) {
       reset(d);
@@ -1159,6 +1179,13 @@ int gpu_submit(GpuDevice *d) {
                           .commandBufferInfoCount = 1,
                           .pCommandBufferInfos = &command};
   if (check(d, d->vkQueueSubmit2(d->queue, 1, &submit, d->fence), "start the GPU")) {
+    if (prepare) {
+      add_host_time(d, "wait", start, 0);
+      start = now();
+      prepare(context);
+      add_host_time(d, "prepare next upload", start, 1);
+      start = now();
+    }
     VkResult waited = d->vkWaitForFences(d->device, 1, &d->fence, 1,
                                          WAIT_SECONDS * UINT64_C(1000000000));
     if (waited == VK_TIMEOUT) {

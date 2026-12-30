@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Java declaration scans across workgroups and 4 MiB dispatches."""
+"""Compare Java declaration scans across workgroups and 2 MiB dispatches."""
 import os
 from pathlib import Path
 import subprocess
@@ -20,6 +20,8 @@ def build(source, gpu, good):
         assert 'Probe.java:' in result.stderr, result.stderr[:700]
         return [s for s in result.stderr.splitlines() if 'Probe.java:' in s]
     assert ('gpu: source marks' in result.stderr) == gpu, result.stderr[:700]
+    if gpu and source.stat().st_size > (2 << 20):
+        assert 'gpu: prepare next upload' in result.stderr, result.stderr[:700]
     return image.read_bytes()
 
 
@@ -37,6 +39,12 @@ with tempfile.TemporaryDirectory() as work:
     for tail in range(4):
         text = prefix.ljust((4 << 20) - 1) + body + ' ' * tail
         src.write_text(text)
+        assert build(src, False, True) == build(src, True, True)
+    # Selector and decimal lookahead, including a false selector in a comment.
+    selectors = 'double d = 1.25; /* .setOut() */ System.out.println(String. /* gap */ class.getName());'
+    for edge in ((1 << 20) + 1, (2 << 20) - len('String.'), (4 << 20) - 1):
+        start = 'public class Probe { public static void main(String[] args) { '
+        src.write_text(start.ljust(edge - selectors.index('String.')) + selectors + ' } }')
         assert build(src, False, True) == build(src, True, True)
     src.write_text(text.replace('return 0;', 'return "bad";'))
     assert build(src, False, False) == build(src, True, False)
