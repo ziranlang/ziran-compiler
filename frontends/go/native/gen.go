@@ -29,6 +29,7 @@ type gen struct {
 	descriptors     map[string][]*ctype
 	descriptorOrder []*ctype
 	wrappers        map[wrapperKey]string
+	jsonCalls       map[string]string
 	called          map[string]bool // Method names called through interfaces.
 	declared        map[*types.Func]*ast.FuncDecl
 	home            map[*types.Package]*pkg

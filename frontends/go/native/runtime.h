@@ -548,6 +548,8 @@ static GoSlice go_grown(GoSlice s, int64_t more, int64_t size, bool plain) {
   return (GoSlice){p, s.n, c};
 }
 
+#include "json.h"
+
 /* Numbers. */
 static inline uint64_t go_bits64(double x) {
   uint64_t b;

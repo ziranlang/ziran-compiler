@@ -72,6 +72,9 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	sig := f.sigOf(fun)
 	object, name := f.callTarget(fun, e.Args)
 	if object != nil {
+		if object.Pkg() != nil && object.Pkg().Path() == "encoding/json" && object.Signature().Recv() == nil && len(e.Args) > 0 && len(e.Args) == sig.Params().Len() {
+			name = f.g.jsonCall(object, name, f.t(e.Args[len(e.Args)-1]))
+		}
 		if c := direct[object.FullName()]; c != "" {
 			name = c
 		}
