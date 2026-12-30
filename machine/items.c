@@ -85,6 +85,9 @@ static void set_address(Items *g, uint32_t *made, const MachineStep *p) {
   }
   made[MI_INDEX] = place_of(g, p->index);
   made[MI_OFFSET] = offset;
+  if (IS_VALUE(p->index) && g->w->f->types[p->index] == MT_I32) {
+    made[MI_KIND] |= FLAG_NARROW << MI_FLAG_SHIFT;
+  }
 }
 
 /* ---------- moves that happen at once ---------- */
@@ -356,6 +359,8 @@ static void put_step(Items *g, const MachineStep *p, uint32_t i) {
   case S_PARAMETERS:
     put_group(g, p->other, 1);
     return;
+  case K_NOTHING:
+    return;
   case K_JUMP: {
     uint32_t label = end_of(g, p->target);
     if (!is_next(g, label, i) && !put_loop_test(g, label, i)) {
@@ -449,8 +454,14 @@ static void put_step(Items *g, const MachineStep *p, uint32_t i) {
     made[MI_VALUE] = (w->out_bytes + 15) & ~15u;
     return;
   default:
+    if (p->kind == K_CONVERT && p->flags & STEP_CLEAN &&
+        place_of(g, p->to) == place_of(g, p->x) && is_register(place_of(g, p->x))) {
+      return;
+    }
     made = item(g, p->kind, p->type, p->result, p->detail);
-    made[MI_KIND] |= (uint32_t)(p->kind == K_LOAD ? 0 : p->flags) << MI_FLAG_SHIFT;
+    made[MI_KIND] |=
+        (uint32_t)(p->kind == K_LOAD || p->kind == K_CONVERT ? 0 : p->flags)
+        << MI_FLAG_SHIFT;
     made[MI_TO] = place_of(g, p->to);
     made[MI_X] = place_of(g, p->x);
     made[MI_Y] = place_of(g, p->y);

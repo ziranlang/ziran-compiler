@@ -8,10 +8,13 @@
  * gpu/shaders/machine_rules.glsl turn into machine code:
  *
  *   loops.c     moves what is the same in every turn out of loops
+ *   jumps.c     jumps over tests whose outcome is known
  *   flow.c      blocks, which is reached from which, loops
  *   fold.c      known values, repeated and unused operations, division by constants
  *   select.c    operations to steps of the processor, with addresses and conditions
  *   registers.c where every value lives
+ *   webs.c      gives the independent parts of a value their own names
+ *   split.c     cuts those that found no register into pieces
  *   items.c     steps to items
  *   rules.c     runs the rules on the processor
  *   object.c    the object file
@@ -70,6 +73,14 @@ void machine_reads(MachineFunction *, MachineOp *, MachineVisit *, void *);
 /* Moves what is the same in every turn of a loop in front of it. */
 void machine_loops(MachineMemory *, const MachineUnit *, MachineFunction *);
 
+/* Sends the jumps of F straight to where they end up. */
+void machine_jumps(MachineMemory *, MachineFunction *);
+
+/* What integers give. The last two return 0 if that has no value. */
+int machine_compare(unsigned kind, unsigned type, int64_t x, int64_t y);
+int machine_calculate(unsigned op, unsigned type, int64_t x, int64_t y, int64_t *out);
+int machine_convert(unsigned kind, int64_t x, int64_t *out); /* MV_SIGN to MV_S32 */
+
 /* Simplifies the operations of F and leaves only blocks that something reaches. */
 void machine_fold(MachineMemory *, const MachineUnit *, MachineFunction *);
 
@@ -112,6 +123,8 @@ enum { R_64 = 1, R_PC32 = 2, R_PLT32 = 4, R_TPOFF32 = 23, R_REX_GOTPCRELX = 42 }
 
 /* The address of a symbol comes from the table that the linker makes. */
 #define STEP_FAR 2
+/* K_CONVERT from i32 to i64: the upper half is clear already. */
+#define STEP_CLEAN 1
 /* What K_CALL_SYMBOL and K_CALL_VALUE have as flags. */
 #define STEP_TWICE 1
 #define STEP_NEVER 2
@@ -129,6 +142,22 @@ typedef struct {
 typedef struct {
   uint32_t first, count;
 } MachineMoves;
+
+/* What split.c knows about a value. */
+typedef struct {
+  uint32_t home;         /* a piece: the value that it stands for, or V_NONE */
+  uint32_t loop;         /* and the loop, or V_NONE for a part of a block */
+  unsigned char round;   /* that made it, or 0 */
+  unsigned char is_home; /* It lives in the frame and has pieces. */
+} MachinePiece;
+
+/* Blocks of the steps that go around together, or first of all the whole function. */
+typedef struct {
+  uint32_t head;    /* V_NONE for the function */
+  uint32_t outer;   /* the loop around it, or V_NONE */
+  uint32_t size;    /* in blocks */
+  uint64_t *blocks; /* a bit for each */
+} MachineLoop;
 
 /* One function on its way. */
 typedef struct {
@@ -149,13 +178,17 @@ typedef struct {
   uint32_t label_count;       /* of the steps */
   uint32_t *parameter_object; /* a struct that comes in registers, or V_NONE */
   uint32_t out_bytes;         /* for arguments on the stack */
-  uint32_t *places;           /* where each register of the function lives: an AT_ */
-  uint32_t *object_place;     /* the offset of each stack object in the frame */
-  uint32_t saved;             /* the processor registers that it has to preserve */
-  uint32_t frame;             /* bytes below the saved registers */
-  int leaf;                   /* It calls nothing. */
-  int allocates;              /* It has MO_ALLOCATE, so its frame is at rbp. */
-  int twice;                  /* It calls setjmp or the like. */
+  MachinePiece *pieces;       /* each register of the function */
+  uint32_t piece_count;
+  MachineLoop *loops;
+  uint32_t loop_count;
+  uint32_t *places;       /* where each register of the function lives: an AT_ */
+  uint32_t *object_place; /* the offset of each stack object in the frame */
+  uint32_t saved;         /* the processor registers that it has to preserve */
+  uint32_t frame;         /* bytes below the saved registers */
+  int leaf;               /* It calls nothing. */
+  int allocates;          /* It has MO_ALLOCATE, so its frame is at rbp. */
+  int twice;              /* It calls setjmp or the like. */
 } MachineWork;
 
 /* Whether the address of a symbol is a fixed distance away. */

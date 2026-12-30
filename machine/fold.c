@@ -2,6 +2,12 @@
  * that nobody uses, and multiplication and division by a constant. */
 #include "facts.h"
 
+/* A state of memory. */
+typedef struct {
+  uint32_t store;  /* the MO_STORE in OUT that made it plus one, or 0 */
+  uint32_t before; /* the state before that */
+} State;
+
 typedef struct {
   MachineMemory *m;
   const MachineUnit *u;
@@ -9,9 +15,14 @@ typedef struct {
   MachineFacts facts;
   uint32_t count, capacity; /* of facts.out */
   uint32_t registers;       /* room in the lists of facts */
-  uint32_t stored;          /* one more than the last write to memory in this block */
   uint32_t *table; /* operations by what they calculate: their number plus one */
   uint32_t mask;
+  /* Every write to memory begins another state of it, and so does a block that is
+   * reached with different ones. */
+  uint32_t state, state_count, state_capacity;
+  State *states;
+  uint32_t *state_after; /* each block, or 0 as long as that is not known */
+  uint32_t *state_of;    /* what a load in OUT saw */
 } Fold;
 
 /* ---------- what is known about a register ---------- */
@@ -108,8 +119,11 @@ static uint32_t fresh(Fold *f, unsigned type) {
 static MachineOp *write(Fold *f, MachineOp op) {
   if (f->count == f->capacity) {
     MachineOp *made = NEW(f->m, MachineOp, 2 * (size_t)f->capacity);
+    uint32_t *states = NEW(f->m, uint32_t, 2 * (size_t)f->capacity);
     memcpy(made, f->facts.out, f->count * sizeof *made);
+    memcpy(states, f->state_of, f->count * sizeof *states);
     f->facts.out = made;
+    f->state_of = states;
     f->capacity *= 2;
   }
   if (op.to != MACHINE_NONE) {
@@ -119,6 +133,7 @@ static MachineOp *write(Fold *f, MachineOp op) {
     now_writes(&f->facts, op.c, f->count);
   }
   f->facts.out[f->count] = op;
+  f->state_of[f->count] = f->state;
   return f->facts.out + f->count++;
 }
 
@@ -153,15 +168,151 @@ static uint32_t number(Fold *f, uint32_t line, unsigned type, int64_t value) {
   return op.to;
 }
 
+/* ---------- operands ---------- */
+
+/* The operation that R comes from if that gives the same everywhere. */
+static const MachineOp *fixed(const Fold *f, uint32_t r) {
+  const MachineOp *op = known(f, r);
+  return op && is_fixed(op) ? op : NULL;
+}
+
+/* Operands count as the same if they have to be, whatever their registers are. */
+static uint64_t hash_operand(const Fold *f, uint32_t r) {
+  const MachineOp *op = fixed(f, r);
+  uint64_t h = op ? ((uint64_t)op->value ^ (uint64_t)op->op << 56) *
+                            UINT64_C(0x9e3779b97f4a7c15) +
+                        (op->op == MO_CONST ? 0 : op->a)
+                  : r;
+  return h ^ h >> 32;
+}
+
+static int same_operand(const Fold *f, uint32_t now, uint32_t then, uint32_t at) {
+  if (now == then) {
+    return now == MACHINE_NONE || unchanged(&f->facts, now, at);
+  }
+  const MachineOp *x = fixed(f, now), *y = fixed(f, then);
+  return x && y && x->op == y->op && x->type == y->type && x->value == y->value &&
+         (x->op == MO_CONST || x->a == y->a);
+}
+
+/* ---------- memory ---------- */
+
+/* Memory is now in a state that only the MO_STORE before STORE tells about, if any. */
+static void new_state(Fold *f, uint32_t store) {
+  if (f->state_count == f->state_capacity) {
+    size_t next = f->state_capacity ? 2 * (size_t)f->state_capacity : 64;
+    State *made = NEW(f->m, State, next);
+    if (f->state_count) {
+      memcpy(made, f->states, f->state_count * sizeof *made);
+    }
+    f->states = made;
+    f->state_capacity = (uint32_t)next;
+  }
+  f->states[f->state_count] = (State){store, f->state};
+  f->state = f->state_count++;
+}
+
+/* The bytes that a load or a store of each kind touches. */
+static int64_t bytes_of(const MachineOp *op) {
+  static const unsigned char loads[ML_KINDS] = {
+      [ML_U8] = 1,  [ML_S8] = 1,  [ML_U16] = 2, [ML_S16] = 2,  [ML_I32] = 4,
+      [ML_F32] = 4, [ML_I64] = 8, [ML_F64] = 8, [ML_V128] = 16};
+  static const unsigned char stores[MS_KINDS] = {
+      [MS_I8] = 1,  [MS_I16] = 2, [MS_I32] = 4,
+      [MS_F32] = 4, [MS_I64] = 8, [MS_F64] = 8};
+  return op->op == MO_LOAD ? loads[op->kind] : stores[op->kind];
+}
+
+static int is_float_access(const MachineOp *op) {
+  return op->op == MO_LOAD ? op->kind == ML_F32 || op->kind == ML_F64
+                           : op->kind == MS_F32 || op->kind == MS_F64;
+}
+
+static int is_defined(const MachineUnit *u, uint32_t symbol) {
+  return u->symbols[symbol].place != MD_UNDEFINED;
+}
+
+/* Whether the store at AT may write what the load OP reads now. */
+static int may_overlap(const Fold *f, uint32_t at, const MachineOp *op) {
+  const MachineOp *store = f->facts.out + at;
+  int64_t first = store->value, second = op->value;
+  /* C lets only accesses with `aliases` touch an object of another type. */
+  if (!store->aliases && !op->aliases &&
+      (bytes_of(store) != bytes_of(op) ||
+       is_float_access(store) != is_float_access(op))) {
+    return 0;
+  }
+  if (store->a != op->a) {
+    uint32_t d = definition(&f->facts, store->a), e = definition(&f->facts, op->a);
+    if (d == V_NONE || e == V_NONE) {
+      return 1;
+    }
+    const MachineOp *x = f->facts.out + d, *y = f->facts.out + e;
+    if ((x->op != MO_SYMBOL && x->op != MO_STACK) ||
+        (y->op != MO_SYMBOL && y->op != MO_STACK)) {
+      return 1;
+    }
+    if (x->op != y->op || x->a != y->a) {
+      /* Symbols of other units can be two names of one place. */
+      return x->op == MO_SYMBOL && y->op == MO_SYMBOL &&
+             !(is_defined(f->u, x->a) && is_defined(f->u, y->a));
+    }
+    first += x->value;
+    second += y->value;
+  } else if (!unchanged(&f->facts, op->a, at)) {
+    return 1;
+  }
+  return first < second + bytes_of(op) && second < first + bytes_of(store);
+}
+
+/* Whether the load OP finds the same now as in the state THEN. */
+static int still_there(const Fold *f, const MachineOp *op, uint32_t then) {
+  uint32_t state = f->state;
+  for (int n = 0; n < 16 && state != then; n++) {
+    const State *s = f->states + state;
+    if (!s->store || may_overlap(f, s->store - 1, op)) {
+      return 0;
+    }
+    state = s->before;
+  }
+  return state == then;
+}
+
+/* What the load OP finds if a store put it there, or V_NONE. */
+static uint32_t stored_value(const Fold *f, const MachineOp *op) {
+  static const unsigned char stores[ML_KINDS] = {[ML_I32] = MS_I32 + 1,
+                                                 [ML_I64] = MS_I64 + 1,
+                                                 [ML_F32] = MS_F32 + 1,
+                                                 [ML_F64] = MS_F64 + 1};
+  if (!stores[op->kind]) {
+    return V_NONE;
+  }
+  uint32_t state = f->state;
+  for (int n = 0; n < 16 && f->states[state].store; n++) {
+    uint32_t at = f->states[state].store - 1;
+    const MachineOp *old = f->facts.out + at;
+    if (old->value == op->value && old->kind + 1 == stores[op->kind] &&
+        same_operand(f, op->a, old->a, at)) {
+      return !old->is_volatile && unchanged(&f->facts, old->b, at) ? old->b : V_NONE;
+    }
+    if (may_overlap(f, at, op)) {
+      return V_NONE;
+    }
+    state = f->states[state].before;
+  }
+  return V_NONE;
+}
+
 /* ---------- repeated work ---------- */
 
-static uint32_t hash_of(const MachineOp *op) {
+static uint32_t hash_of(const Fold *f, const MachineOp *op) {
   uint64_t h = (uint64_t)op->op | (uint64_t)op->type << 8 | (uint64_t)op->kind << 16 |
-               (uint64_t)op->result << 24 | (uint64_t)op->a << 32;
-  h = (h ^ (uint64_t)op->b * UINT64_C(0x9e3779b97f4a7c15)) *
+               (uint64_t)op->result << 24 | hash_operand(f, op->a) << 32;
+  h = (h ^ hash_operand(f, op->b) * UINT64_C(0x9e3779b97f4a7c15)) *
       UINT64_C(0xbf58476d1ce4e5b9);
   h ^= h >> 29;
-  h = (h ^ (uint64_t)op->value ^ (uint64_t)op->c << 17) * UINT64_C(0x94d049bb133111eb);
+  h = (h ^ (uint64_t)op->value ^ hash_operand(f, op->c) << 17) *
+      UINT64_C(0x94d049bb133111eb);
   return (uint32_t)(h >> 32);
 }
 
@@ -217,22 +368,19 @@ static uint32_t find_same(const Fold *f, const MachineOp *op, uint32_t slot) {
   }
   const MachineOp *old = f->facts.out + at;
   if (old->op != op->op || old->type != op->type || old->kind != op->kind ||
-      old->result != op->result || old->a != op->a || old->b != op->b ||
-      old->c != op->c || old->value != op->value || old->to == MACHINE_NONE ||
+      old->result != op->result || old->value != op->value || old->to == MACHINE_NONE ||
       definition(&f->facts, old->to) != at) {
     return V_NONE;
   }
-  if (at < f->facts.block_start && !is_slow(op)) {
+  if (at < f->facts.block_start && op->op != MO_LOAD && !is_slow(op)) {
     return V_NONE;
   }
-  if (op->op == MO_LOAD && at < f->stored) {
+  if (op->op == MO_LOAD && !still_there(f, op, f->state_of[at])) {
     return V_NONE;
   }
-  uint32_t reads[3] = {old->a, old->b, old->c};
-  for (int k = 0; k < 3; k++) {
-    if (reads[k] != MACHINE_NONE && !unchanged(&f->facts, reads[k], at)) {
-      return V_NONE;
-    }
+  if (!same_operand(f, op->a, old->a, at) || !same_operand(f, op->b, old->b, at) ||
+      !same_operand(f, op->c, old->c, at)) {
+    return V_NONE;
   }
   return at;
 }
@@ -243,7 +391,7 @@ static void write_once(Fold *f, MachineOp op) {
     write(f, op);
     return;
   }
-  uint32_t slot = hash_of(&op) & f->mask, same = find_same(f, &op, slot);
+  uint32_t slot = hash_of(f, &op) & f->mask, same = find_same(f, &op, slot);
   if (same != V_NONE) {
     write_copy(f, &op, f->facts.out[same].to);
     return;
@@ -273,7 +421,7 @@ static int64_t wrapped(unsigned type, uint64_t value) {
   return type == MT_I32 ? (int32_t)(uint32_t)value : (int64_t)value;
 }
 
-static int compare(unsigned kind, unsigned type, int64_t x, int64_t y) {
+int machine_compare(unsigned kind, unsigned type, int64_t x, int64_t y) {
   uint64_t left = type == MT_I32 ? (uint32_t)x : (uint64_t)x;
   uint64_t right = type == MT_I32 ? (uint32_t)y : (uint64_t)y;
   switch (kind) {
@@ -301,7 +449,7 @@ static int compare(unsigned kind, unsigned type, int64_t x, int64_t y) {
 }
 
 /* X OP Y for integers. Returns 0 if that has no value. */
-static int calculate(unsigned op, unsigned type, int64_t x, int64_t y, int64_t *out) {
+int machine_calculate(unsigned op, unsigned type, int64_t x, int64_t y, int64_t *out) {
   uint64_t a = type == MT_I32 ? (uint32_t)x : (uint64_t)x;
   uint64_t b = type == MT_I32 ? (uint32_t)y : (uint64_t)y, value;
   unsigned count = (unsigned)y & (type == MT_I32 ? 31 : 63);
@@ -570,7 +718,7 @@ static void fold_pair(Fold *f, MachineOp op) {
   int left = is_number(&f->facts, op.a, &x), right = is_number(&f->facts, op.b, &y);
   if (left && right &&
       (floats ? op.op <= MO_DIV && calculate_float(&op, x, y, &value)
-              : calculate(op.op, op.type, x, y, &value))) {
+              : machine_calculate(op.op, op.type, x, y, &value))) {
     write_number(f, &op, value);
     return;
   }
@@ -685,7 +833,7 @@ static void fold_pair(Fold *f, MachineOp op) {
       is_number(&f->facts, f->facts.out[d].b, &x) &&
       unchanged(&f->facts, f->facts.out[d].a, d)) {
     uint32_t from = f->facts.out[d].a;
-    calculate(op.op, op.type, x, y, &value);
+    machine_calculate(op.op, op.type, x, y, &value);
     op.a = from;
     op.b = number(f, op.line, op.type, value);
     if (op.op == MO_ADD && !value) {
@@ -704,11 +852,11 @@ static void fold_compare(Fold *f, MachineOp op) {
   }
   int left = is_number(&f->facts, op.a, &x), right = is_number(&f->facts, op.b, &y);
   if (left && right) {
-    write_number(f, &op, compare(op.kind, op.type, x, y));
+    write_number(f, &op, machine_compare(op.kind, op.type, x, y));
     return;
   }
   if (op.a == op.b) {
-    write_number(f, &op, compare(op.kind, op.type, 0, 0));
+    write_number(f, &op, machine_compare(op.kind, op.type, 0, 0));
     return;
   }
   if (left) {
@@ -757,6 +905,29 @@ static void fold_compare(Fold *f, MachineOp op) {
   write_once(f, op);
 }
 
+int machine_convert(unsigned kind, int64_t x, int64_t *out) {
+  switch (kind) {
+  case MV_ZERO:
+    *out = (int64_t)(uint32_t)x;
+    return 1;
+  case MV_S8:
+    *out = (int8_t)x;
+    return 1;
+  case MV_S16:
+    *out = (int16_t)x;
+    return 1;
+  case MV_S32:
+  case MV_WRAP:
+    *out = (int32_t)x;
+    return 1;
+  case MV_SIGN:
+    *out = x;
+    return 1;
+  default:
+    return 0;
+  }
+}
+
 static void fold_convert(Fold *f, MachineOp op) {
   int64_t x;
   uint32_t d = definition(&f->facts, op.a);
@@ -766,13 +937,9 @@ static void fold_convert(Fold *f, MachineOp op) {
                         f->facts.out[d].a == MACHINE_NONE ? op.a : f->facts.out[d].a, d)
           ? f->facts.out + d
           : NULL;
-  if (op.kind <= MV_S32 && is_number(&f->facts, op.a, &x)) {
-    write_number(f, &op,
-                 op.kind == MV_ZERO                        ? (int64_t)(uint32_t)x
-                 : op.kind == MV_S8                        ? (int8_t)x
-                 : op.kind == MV_S16                       ? (int16_t)x
-                 : op.kind == MV_S32 || op.kind == MV_WRAP ? (int32_t)x
-                                                           : x);
+  if (op.kind <= MV_S32 && is_number(&f->facts, op.a, &x) &&
+      machine_convert(op.kind, x, &x)) {
+    write_number(f, &op, x);
     return;
   }
   if (op.kind == MV_WRAP && inner && inner->op == MO_CONVERT &&
@@ -816,25 +983,6 @@ static void shorten_address(Fold *f, MachineOp *op) {
     op->a = f->facts.out[d].a;
     op->value = sum;
   }
-}
-
-/* What the load OP finds if the last write to memory put it there. */
-static uint32_t stored_value(const Fold *f, const MachineOp *op) {
-  static const unsigned char stores[ML_KINDS] = {[ML_I32] = MS_I32 + 1,
-                                                 [ML_I64] = MS_I64 + 1,
-                                                 [ML_F32] = MS_F32 + 1,
-                                                 [ML_F64] = MS_F64 + 1};
-  if (f->stored <= f->facts.block_start || !stores[op->kind]) {
-    return V_NONE;
-  }
-  uint32_t at = f->stored - 1;
-  const MachineOp *old = f->facts.out + at;
-  return old->op == MO_STORE && !old->is_volatile &&
-                 old->kind + 1 == stores[op->kind] && old->a == op->a &&
-                 old->value == op->value && unchanged(&f->facts, old->a, at) &&
-                 unchanged(&f->facts, old->b, at)
-             ? old->b
-             : V_NONE;
 }
 
 static void chase(void *data, uint32_t *reg) {
@@ -936,30 +1084,31 @@ static void fold_operation(Fold *f, MachineOp op) {
   case MO_STORE:
     shorten_address(f, &op);
     write(f, op);
-    f->stored = f->count;
+    new_state(f, f->count);
     return;
   case MO_MOVE:
     if (!op.value || (op.a == op.b && !op.is_volatile)) {
       return;
     }
     write(f, op);
-    f->stored = f->count;
+    new_state(f, 0);
     return;
   case MO_FILL:
     if (!op.value) {
       return;
     }
     write(f, op);
-    f->stored = f->count;
+    new_state(f, 0);
     return;
   case MO_ATOMIC:
   case MO_FENCE:
   case MO_CALL:
   case MO_CALL_VALUE:
   case MO_VA_START:
+  case MO_PAUSE:
   case MO_SAVED_REGISTERS:
     write(f, op);
-    f->stored = f->count;
+    new_state(f, 0);
     if (returns_twice(&f->facts, &op)) {
       f->facts.block_start = f->count;
     }
@@ -1044,11 +1193,90 @@ static void count_write(Fold *f, uint32_t reg) {
   }
 }
 
+static int writes_memory(const MachineOp *op) {
+  switch (op->op) {
+  case MO_STORE:
+  case MO_MOVE:
+  case MO_FILL:
+  case MO_ATOMIC:
+  case MO_FENCE:
+  case MO_PAUSE:
+  case MO_CALL:
+  case MO_CALL_VALUE:
+  case MO_VA_START:
+  case MO_SAVED_REGISTERS:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+/* Whether nothing writes to memory in the loop that goes back from FROM to HEAD. */
+static int is_quiet_loop(const Fold *f, uint32_t head, uint32_t from,
+                         const char *writes, uint32_t *seen, uint32_t *list) {
+  const MachineFlow *flow = &f->facts.flow;
+  if (!machine_dominates(flow, head, from)) {
+    return 0;
+  }
+  uint32_t count = 0;
+  list[count++] = from;
+  seen[from] = head + 1;
+  while (count) {
+    uint32_t k = list[--count];
+    if (writes[k]) {
+      return 0;
+    }
+    const MachineBlock *b = flow->blocks + k;
+    for (uint32_t e = 0; k != head && e < b->before_count; e++) {
+      uint32_t before = flow->edges[b->before + e];
+      if (seen[before] != head + 1 && flow->blocks[before].order) {
+        seen[before] = head + 1;
+        list[count++] = before;
+      }
+    }
+  }
+  return 1;
+}
+
+typedef struct {
+  char *writes; /* whether each block writes to memory */
+  uint32_t *seen, *list;
+} Loops;
+
+/* The state of memory before block K, whose turn it is. */
+static void enter_block(Fold *f, uint32_t k, const Loops *loops) {
+  const MachineFlow *flow = &f->facts.flow;
+  const MachineBlock *b = flow->blocks + k;
+  uint32_t state = 0;
+  for (uint32_t e = 0; e < b->before_count; e++) {
+    uint32_t before = flow->edges[b->before + e];
+    if (!flow->blocks[before].order) {
+      continue;
+    }
+    uint32_t after = f->state_after[before];
+    if (!after &&
+        is_quiet_loop(f, k, before, loops->writes, loops->seen, loops->list)) {
+      continue;
+    }
+    if (!after || (state && after != state)) {
+      state = 0;
+      break;
+    }
+    state = after;
+  }
+  if (state) {
+    f->state = state;
+  } else {
+    new_state(f, 0);
+  }
+}
+
 void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *function) {
   Fold f = {.m = m, .u = u, .f = function, .facts = {.function = function}};
   machine_flow(m, function, &f.facts.flow);
   f.capacity = (uint32_t)function->count + 16;
   f.facts.out = NEW(m, MachineOp, f.capacity);
+  f.state_of = NEW(m, uint32_t, f.capacity);
   more_registers(&f, function->register_count);
   for (uint32_t k = 0; k < function->parameter_count; k++) {
     f.facts.writes[k] = 1;
@@ -1065,7 +1293,19 @@ void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *funct
   }
   f.table = NEW(m, uint32_t, size);
   f.mask = size - 1;
-  uint32_t *starts = NEW(m, uint32_t, f.facts.flow.count + (size_t)1);
+  size_t blocks = f.facts.flow.count + (size_t)1;
+  uint32_t *starts = NEW(m, uint32_t, blocks);
+  Loops loops = {.writes = NEW(m, char, blocks),
+                 .seen = NEW(m, uint32_t, blocks),
+                 .list = NEW(m, uint32_t, blocks)};
+  for (uint32_t k = 0; k < f.facts.flow.count; k++) {
+    const MachineBlock *b = f.facts.flow.blocks + k;
+    for (uint32_t i = b->first; i < b->end && !loops.writes[k]; i++) {
+      loops.writes[k] = (char)writes_memory(function->code + i);
+    }
+  }
+  f.state_after = NEW(m, uint32_t, blocks);
+  new_state(&f, 0); /* 0 stands for none. */
   for (uint32_t k = 0; k < f.facts.flow.count; k++) {
     const MachineBlock *b = f.facts.flow.blocks + k;
     starts[k] = f.count;
@@ -1074,10 +1314,11 @@ void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *funct
     }
     f.facts.block = k;
     f.facts.block_start = f.count;
-    f.stored = f.count;
+    enter_block(&f, k, &loops);
     for (uint32_t i = b->first; i < b->end; i++) {
       fold_operation(&f, function->code[i]);
     }
+    f.state_after[k] = f.state;
     if (!machine_ends(function, function->code + b->end - 1) &&
         k + 1 < f.facts.flow.count && !f.facts.flow.blocks[k + 1].order) {
       zx_error("a block that nothing reaches follows one that ends open");

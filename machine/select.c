@@ -8,8 +8,9 @@ typedef struct {
   MachineWork *w;
   MachineFunction *f;
   MachineFacts facts;
-  uint32_t *reads; /* how many operations read each register */
-  uint32_t stored; /* one more than the last operation that wrote memory */
+  uint32_t *reads;      /* how many operations read each register */
+  uint32_t stored;      /* one more than the last operation that wrote memory */
+  unsigned char *dirty; /* An i32 in a register may have something in the upper half. */
   uint32_t line;
   uint32_t hidden;    /* where the caller wants a struct, if it says so */
   uint32_t save_area; /* the stack object with the registers of a variadic function */
@@ -119,6 +120,11 @@ static void shorten_index(const Select *s, Address *a) {
       return;
     }
     const MachineOp *op = s->facts.out + d;
+    if (op->op == MO_CONVERT && op->kind == MV_ZERO && !s->dirty[op->a] &&
+        unchanged(&s->facts, op->a, d)) {
+      a->index = op->a;
+      return;
+    }
     if ((op->op != MO_SHL && op->op != MO_ADD) ||
         !is_number(&s->facts, op->b, &value) || !unchanged(&s->facts, op->a, d)) {
       return;
@@ -1176,6 +1182,7 @@ static void select_operation(Select *s, const MachineOp *op) {
     made->result = op->result;
     made->detail = op->kind;
     made->x = op->a;
+    made->flags = op->kind == MV_ZERO && !s->dirty[op->a] ? STEP_CLEAN : 0;
     break;
   case MO_SELECT: {
     Condition c = condition_of(s, op->a);
@@ -1430,6 +1437,65 @@ static void count_read(void *data, uint32_t *reg) {
   ((uint32_t *)data)[*reg]++;
 }
 
+/* Whether an instruction that writes the i32 OP calculates clears the upper half. */
+static int is_clean(const MachineOp *op) {
+  switch (op->op) {
+  case MO_CONST:
+  case MO_ADD:
+  case MO_SUB:
+  case MO_MUL:
+  case MO_DIV:
+  case MO_UDIV:
+  case MO_REM:
+  case MO_UREM:
+  case MO_AND:
+  case MO_OR:
+  case MO_XOR:
+  case MO_SHL:
+  case MO_SHR:
+  case MO_SAR:
+  case MO_NEG:
+  case MO_NOT:
+  case MO_COMPARE:
+  case MO_LOAD:
+  case MO_CLZ:
+  case MO_CTZ:
+  case MO_POPCOUNT:
+  case MO_CALL:
+  case MO_CALL_VALUE:
+    return 1;
+  case MO_CONVERT:
+    return op->kind == MV_S8 || op->kind == MV_S16 || op->kind == MV_TO_SIGNED;
+  default:
+    return 0;
+  }
+}
+
+static void find_dirty(Select *s) {
+  MachineFunction *f = s->f;
+  s->dirty = NEW(s->w->memory, unsigned char, f->register_count + (size_t)1);
+  memset(s->dirty, 1, f->parameter_count);
+  for (size_t i = 0; i < f->count; i++) {
+    const MachineOp *op = f->code + i;
+    if (op->to != MACHINE_NONE && op->op != MO_COPY && !is_clean(op)) {
+      s->dirty[op->to] = 1;
+    }
+    if (op->op == MO_OVERFLOW) {
+      s->dirty[op->c] = 1;
+    }
+  }
+  for (int again = 1; again;) {
+    again = 0;
+    for (size_t i = 0; i < f->count; i++) {
+      const MachineOp *op = f->code + i;
+      if (op->op == MO_COPY && s->dirty[op->a] && !s->dirty[op->to]) {
+        s->dirty[op->to] = 1;
+        again = 1;
+      }
+    }
+  }
+}
+
 void machine_select(MachineWork *w) {
   MachineFunction *f = w->f;
   Select s = {.w = w,
@@ -1461,6 +1527,7 @@ void machine_select(MachineWork *w) {
     }
     machine_reads(f, op, count_read, s.reads);
   }
+  find_dirty(&s);
   start(&s);
   for (uint32_t k = 0; k < facts->flow.count; k++) {
     const MachineBlock *b = facts->flow.blocks + k;

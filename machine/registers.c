@@ -4,17 +4,7 @@
  * Positions count the steps twice: a step reads its operands at 2i and writes its
  * results at 2i + 1. A value is alive in ranges of positions, with holes where nobody
  * needs it. The values with the most uses for their length choose first. */
-#include "../gpu/shaders/machine_layout.glsl"
-#include "plan.h"
-
-enum {
-  CLASS_INTEGER,
-  CLASS_FLOAT,
-  CLASSES,
-  LARGEST = 16, /* registers of a class */
-  ONCE = 64,    /* the weight of a step that runs once for each call of the function */
-  NO_REGISTER = 255
-};
+#include "registers.h"
 
 /* System V ABI 3.2.1: a function keeps rbx, rbp and r12 to r15. rax, rcx, rdx and xmm0
  * to xmm2 belong to the rules. */
@@ -24,70 +14,13 @@ static const unsigned char integer_order[] = {10, 11, 9, 8, 6, 7, 3, 5, 12, 13, 
 static const unsigned char float_order[] = {8,  9, 10, 11, 12, 13, 14,
                                             15, 7, 6,  5,  4,  3};
 
-typedef struct {
-  uint32_t start, end, next; /* positions, without END, and the next range or V_NONE */
-} Range;
-
-typedef struct {
-  uint32_t first;   /* range */
-  uint32_t open;    /* where the range ends that is being found, or 0 */
-  uint32_t length;  /* of all ranges */
-  uint32_t same;    /* the value that this one shares its place with, or itself */
-  uint32_t partner; /* a value that would like to have the same register */
-  uint32_t weight, partner_weight, wish_weight;
-  unsigned char wish; /* a processor register that saves a move */
-  unsigned char pinned;
-} Value;
-
-typedef struct {
-  uint32_t first, end;       /* steps */
-  uint32_t next, next_count; /* in EDGES */
-  uint32_t weight;
-  unsigned char cold;
-} Block;
-
-typedef struct {
-  uint64_t *used; /* a bit for each position */
-  uint32_t bytes, offset;
-} Slot;
-
-typedef struct {
-  MachineWork *w;
-  MachineMemory *m;
-  uint32_t count; /* of values */
-  Value *values;
-  Range *ranges;
-  size_t range_count, range_capacity;
-  Block *blocks;
-  uint32_t block_count;
-  uint32_t *edges;
-  uint32_t words; /* of a map of positions */
-  uint64_t *used[CLASSES][LARGEST];
-  uint64_t *calls; /* where calls overwrite registers */
-  Slot *slots;
-  uint32_t slot_count, slot_capacity;
-  /* While going through the steps */
-  uint32_t weight, position;
-  uint32_t
-      *dense; /* the number of a value that lives in more than one block, plus one */
-  uint64_t *reads, *writes; /* of a block, by that number */
-} Registers;
-
 static int class_of(const Registers *r, uint32_t value) {
   return r->w->f->types[value] >= MT_F32 ? CLASS_FLOAT : CLASS_INTEGER;
 }
 
-static int has_bit(const uint64_t *bits, uint32_t n) {
-  return bits[n / 64] >> n % 64 & 1;
-}
-
-static void set_bit(uint64_t *bits, uint32_t n) {
-  bits[n / 64] |= UINT64_C(1) << n % 64;
-}
-
 /* ---------- blocks ---------- */
 
-static int ends_block(const MachineStep *p) {
+int machine_ends_block(const MachineStep *p) {
   return p->kind == K_JUMP || p->kind == K_BRANCH || p->kind == K_RETURN ||
          p->kind == K_TABLE || p->kind == K_TRAP || p->kind == K_SWITCH_STACK ||
          ((p->kind == K_CALL_SYMBOL || p->kind == K_CALL_VALUE) &&
@@ -99,7 +32,8 @@ static void find_blocks(Registers *r) {
   uint32_t steps = (uint32_t)w->step_count, blocks = 0;
   uint32_t *label_block = NEW(r->m, uint32_t, w->label_count + (size_t)1);
   for (uint32_t i = 0; i < steps; i++) {
-    int starts = !i || w->steps[i].kind == S_LABEL || ends_block(w->steps + i - 1);
+    int starts =
+        !i || w->steps[i].kind == S_LABEL || machine_ends_block(w->steps + i - 1);
     blocks += (uint32_t)starts;
     if (w->steps[i].kind == S_LABEL) {
       label_block[w->steps[i].target] = blocks - 1;
@@ -112,7 +46,8 @@ static void find_blocks(Registers *r) {
   for (uint32_t k = 0, i = 0; k < blocks; k++) {
     Block *b = r->blocks + k;
     b->first = i++;
-    while (i < steps && w->steps[i].kind != S_LABEL && !ends_block(w->steps + i - 1)) {
+    while (i < steps && w->steps[i].kind != S_LABEL &&
+           !machine_ends_block(w->steps + i - 1)) {
       i++;
     }
     b->end = i;
@@ -128,12 +63,12 @@ static void find_blocks(Registers *r) {
       for (uint32_t n = 0; n < table.count; n++) {
         r->edges[used++] = label_block[w->table_labels[table.first + n]];
       }
-    } else if (!ends_block(last) && k + 1 < blocks) {
+    } else if (!machine_ends_block(last) && k + 1 < blocks) {
       r->edges[used++] = k + 1;
     }
     b->next_count = used - b->next;
     b->cold = last->kind == K_TRAP ||
-              (ends_block(last) && (last->flags & STEP_NEVER) &&
+              (machine_ends_block(last) && (last->flags & STEP_NEVER) &&
                (last->kind == K_CALL_SYMBOL || last->kind == K_CALL_VALUE));
   }
   /* What only leads to cold blocks is cold too. */
@@ -165,6 +100,12 @@ static void find_blocks(Registers *r) {
 }
 
 /* ---------- where values are alive ---------- */
+
+/* Whether split.c has anything to do with it. */
+static int is_split(const Registers *r, uint32_t value) {
+  const MachinePiece *piece = r->w->pieces + value;
+  return piece->is_home || piece->home != V_NONE;
+}
 
 static void add_range(Registers *r, Value *v, uint32_t start) {
   uint32_t end = v->open;
@@ -245,7 +186,8 @@ static void spread_write(void *data, uint32_t reg) {
   }
 }
 
-static void find_ranges(Registers *r) {
+/* Finds which values are alive before and after each block. */
+static void find_alive(Registers *r) {
   const MachineWork *w = r->w;
   Spread spread = {.block = NEW(r->m, uint32_t, r->count + (size_t)1),
                    .dense = NEW(r->m, uint32_t, r->count + (size_t)1)};
@@ -261,7 +203,11 @@ static void find_ranges(Registers *r) {
   uint64_t *reads = NEW(r->m, uint64_t, (size_t)blocks *words + 1);
   uint64_t *writes = NEW(r->m, uint64_t, (size_t)blocks *words + 1);
   uint64_t *after = NEW(r->m, uint64_t, (size_t)blocks *words + 1);
+  r->alive = reads;
+  r->words_alive = words;
+  r->after = after;
   uint32_t *value_of = NEW(r->m, uint32_t, spread.count + (size_t)1);
+  r->value_of = value_of;
   for (uint32_t v = 0; v < r->count; v++) {
     if (r->dense[v]) {
       value_of[r->dense[v] - 1] = v;
@@ -294,18 +240,19 @@ static void find_ranges(Registers *r) {
       }
     }
   }
-  for (uint32_t k = blocks; k-- > 0;) {
+}
+
+static void find_ranges(Registers *r) {
+  const MachineWork *w = r->w;
+  uint32_t words = r->words_alive;
+  for (uint32_t k = r->block_count; k-- > 0;) {
     const Block *b = r->blocks + k;
     r->weight = b->weight;
     for (int side = 0; side < 2; side++) {
-      const uint64_t *alive = (side ? reads : after) + (size_t)k * words;
+      const uint64_t *alive = (side ? r->alive : r->after) + (size_t)k * words;
       for (uint32_t n = 0; n < words; n++) {
         for (uint64_t bits = alive[n]; bits; bits &= bits - 1) {
-          uint32_t bit = 0;
-          while (!(bits >> bit & 1)) {
-            bit++;
-          }
-          Value *v = r->values + value_of[64 * n + bit];
+          Value *v = r->values + r->value_of[64 * n + lowest_bit(bits)];
           if (!side) {
             v->open = 2 * b->end;
           } else if (v->open) {
@@ -317,7 +264,15 @@ static void find_ranges(Registers *r) {
         break;
       }
       for (uint32_t i = b->end; i-- > b->first;) {
+        MachineStep *p = w->steps + i;
         r->position = 2 * i;
+        if (!w->twice && p->kind == K_MOVE && IS_VALUE(p->to) && is_split(r, p->to) &&
+            !r->values[p->to].open) {
+          /* A piece or a home that nobody reads again. After longjmp somebody would. */
+          p->kind = K_NOTHING;
+          p->to = p->x = V_NONE;
+          continue;
+        }
         machine_step_writes(w, w->steps + i, write_value, r);
         machine_step_reads(w, w->steps + i, read_value, r);
       }
@@ -326,13 +281,6 @@ static void find_ranges(Registers *r) {
 }
 
 /* ---------- values that can share a place ---------- */
-
-static uint32_t value_for(const Registers *r, uint32_t value) {
-  while (r->values[value].same != value) {
-    value = r->values[value].same;
-  }
-  return value;
-}
 
 static int overlap(const Registers *r, const Value *a, const Value *b) {
   uint32_t x = a->first, y = b->first;
@@ -387,8 +335,9 @@ static void join_values(Registers *r) {
   for (uint32_t k = 0; k < r->block_count; k++) {
     for (uint32_t i = r->blocks[k].first; i < r->blocks[k].end; i++) {
       const MachineStep *p = w->steps + i;
-      if (p->kind == K_MOVE && IS_VALUE(p->to) && IS_VALUE(p->x) &&
-          class_of(r, p->to) == class_of(r, p->x) &&
+      if ((p->kind == K_MOVE || (p->kind == K_CONVERT && p->flags & STEP_CLEAN)) &&
+          IS_VALUE(p->to) && IS_VALUE(p->x) && !is_split(r, p->to) &&
+          !is_split(r, p->x) && class_of(r, p->to) == class_of(r, p->x) &&
           (w->f->types[p->to] == MT_V128) == (w->f->types[p->x] == MT_V128)) {
         joints[count++] = (Joint){i, r->blocks[k].weight};
       }
@@ -407,7 +356,8 @@ static void join_values(Registers *r) {
 /* ---------- wishes ---------- */
 
 static void want_same(Registers *r, uint32_t a, uint32_t b, uint32_t weight) {
-  if (!IS_VALUE(a) || !IS_VALUE(b) || class_of(r, a) != class_of(r, b)) {
+  if (!IS_VALUE(a) || !IS_VALUE(b) || class_of(r, a) != class_of(r, b) ||
+      r->w->pieces[a].is_home || r->w->pieces[b].is_home) {
     return;
   }
   a = value_for(r, a);
@@ -540,6 +490,38 @@ static void give_slot(Registers *r, uint32_t value) {
   r->w->places[value] = AT_FRAME + k; /* until the slots have their offsets */
 }
 
+/* PIECE lives in its home, which has its place taken for that time too. */
+static void share_home(Registers *r, uint32_t piece) {
+  uint32_t home = r->w->pieces[piece].home;
+  Value *to = r->values + home, *from = r->values + piece;
+  uint32_t x = to->first, y = from->first, last = V_NONE;
+  to->first = V_NONE;
+  while (x != V_NONE || y != V_NONE) {
+    int is_x = y == V_NONE || (x != V_NONE && r->ranges[x].start <= r->ranges[y].start);
+    uint32_t least = is_x ? x : y;
+    Range *range = r->ranges + least;
+    if (is_x) {
+      x = range->next;
+    } else {
+      y = range->next;
+    }
+    range->next = V_NONE;
+    if (last != V_NONE && range->start <= r->ranges[last].end) {
+      if (range->end > r->ranges[last].end) {
+        r->ranges[last].end = range->end;
+      }
+      continue;
+    }
+    if (last == V_NONE) {
+      to->first = least;
+    } else {
+      r->ranges[last].next = least;
+    }
+    last = least;
+  }
+  from->same = home;
+}
+
 static int try_register(Registers *r, int class, uint32_t reg, const Value *v) {
   return is_free(r, r->used[class][reg], v);
 }
@@ -550,7 +532,7 @@ static void give_place(Registers *r, uint32_t value) {
   const unsigned char *order = class ? float_order : integer_order;
   uint32_t count = class ? sizeof float_order : sizeof integer_order,
            found = NO_REGISTER;
-  if (v->pinned) {
+  if (v->pinned || r->w->pieces[value].is_home) {
     give_slot(r, value);
     return;
   }
@@ -589,7 +571,11 @@ static void give_place(Registers *r, uint32_t value) {
     }
   }
   if (found == NO_REGISTER) {
-    give_slot(r, value);
+    if (r->w->pieces[value].home != V_NONE) {
+      share_home(r, value);
+    } else {
+      give_slot(r, value);
+    }
     return;
   }
   take(r, r->used[class][found], v);
@@ -599,13 +585,20 @@ static void give_place(Registers *r, uint32_t value) {
   r->w->places[value] = found;
 }
 
+/* The first to choose are those that found a register before, the last are the homes.
+ */
+enum { TURN_OF_HOMES = 255 };
+
 typedef struct {
-  uint32_t value;
+  uint32_t value, turn;
   uint64_t rank;
 } Turn;
 
 static int by_rank(const void *a, const void *b) {
   const Turn *x = a, *y = b;
+  if (x->turn != y->turn) {
+    return x->turn < y->turn ? -1 : 1;
+  }
   if (x->rank != y->rank) {
     return x->rank < y->rank ? 1 : -1;
   }
@@ -683,8 +676,15 @@ static void lay_out_frame(Registers *r) {
   w->frame = (uint32_t)bytes;
 }
 
-void machine_registers(MachineWork *w) {
+/* Gives every value a place. Returns whether they have to choose again. */
+static int give_places(MachineWork *w, int last) {
   Registers r = {.w = w, .m = w->memory, .count = w->f->register_count};
+  find_blocks(&r);
+  find_alive(&r);
+  if (!w->twice && machine_webs(&r)) {
+    r.count = w->f->register_count;
+    find_alive(&r);
+  }
   r.values = NEW(r.m, Value, r.count + (size_t)1);
   w->places = NEW(r.m, uint32_t, r.count + (size_t)1);
   w->saved = w->allocates ? 1u << 5 : 0; /* rbp */
@@ -694,7 +694,6 @@ void machine_registers(MachineWork *w) {
     r.values[v].same = v;
     w->places[v] = AT_NONE;
   }
-  find_blocks(&r);
   find_ranges(&r);
   join_values(&r);
   find_wishes(&r);
@@ -723,17 +722,52 @@ void machine_registers(MachineWork *w) {
   Turn *turns = NEW(r.m, Turn, r.count + (size_t)1);
   size_t count = 0;
   for (uint32_t v = 0; v < r.count; v++) {
-    if (r.values[v].first != V_NONE && r.values[v].same == v) {
-      turns[count++] =
-          (Turn){v, ((uint64_t)r.values[v].weight << 20) / (r.values[v].length + 4)};
+    /* A home may be needed only by pieces that find no register. */
+    if ((r.values[v].first != V_NONE || w->pieces[v].is_home) &&
+        r.values[v].same == v) {
+      const Value *value = r.values + v;
+      const MachinePiece *piece = w->pieces + v;
+      turns[count++] = (Turn){v, piece->is_home ? TURN_OF_HOMES : piece->round,
+                              ((uint64_t)value->weight << 20) / (value->length + 4)};
     }
   }
   qsort(turns, count, sizeof *turns, by_rank);
   for (size_t k = 0; k < count; k++) {
     give_place(&r, turns[k].value);
   }
+  if (!last && machine_split(&r)) {
+    return 1;
+  }
   lay_out_frame(&r);
   for (uint32_t v = 0; v < r.count; v++) {
     w->places[v] = w->places[value_for(&r, v)];
+  }
+  return 0;
+}
+
+uint32_t machine_piece(MachineWork *w, uint32_t like) {
+  uint32_t v = machine_register(w->f, w->f->types[like]);
+  if (v >= w->piece_count) {
+    uint32_t next = 2 * v + 16;
+    MachinePiece *made = NEW(w->memory, MachinePiece, next);
+    memcpy(made, w->pieces, w->piece_count * sizeof *made);
+    w->pieces = made;
+    w->piece_count = next;
+  }
+  w->pieces[v] = w->pieces[like];
+  return v;
+}
+
+void machine_registers(MachineWork *w) {
+  enum { MOST_ROUNDS = 6 };
+
+  w->piece_count = w->f->register_count;
+  w->pieces = NEW(w->memory, MachinePiece, w->piece_count + (size_t)1);
+  for (uint32_t v = 0; v < w->piece_count; v++) {
+    w->pieces[v].home = V_NONE;
+  }
+  int round = 1;
+  while (give_places(w, round == MOST_ROUNDS)) {
+    round++;
   }
 }

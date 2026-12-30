@@ -49,7 +49,8 @@ RULE void find_address() {
   if (index_at == AT_NONE) {
     index_at = NO_INDEX;
   } else if (!is_register(index_at)) {
-    put_stack(PLAIN, 1u, 0x8bu, RDX, index_at & ~AT_FRAME);
+    put_stack(PLAIN, (ITEM(MI_KIND) >> MI_FLAG_SHIFT & FLAG_NARROW) != 0u ? 0u : 1u, 0x8bu,
+              RDX, index_at & ~AT_FRAME);
     index_at = RDX;
   }
 }
