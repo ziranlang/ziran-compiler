@@ -79,8 +79,8 @@ int main(void) {
              (unsigned long long)whole(p), (unsigned long long)wide(p),
              (unsigned long long)with_sign(p));
     }
-    printf("%x %x %x %x\n", big_end(p), three(p), one_twice(p),
-           written_between(bytes + i, bytes + i));
+    printf("%x %x %x\n", big_end(p), three(p), one_twice(p));
+    printf("%x\n", written_between(bytes + i, bytes + i));
     memcpy(words, bytes, 8);
     printf("%llx %llx\n", (unsigned long long)two_halves(words),
            (unsigned long long)lost_bits(words));
