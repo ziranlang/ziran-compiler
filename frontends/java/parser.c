@@ -1526,9 +1526,11 @@ static const char *parameterized(Java *j, const char *name, int declaration) {
   if (!declaration && take(j, ">")) {
     return name;
   }
-  /* Qualify imported collections before attaching their type arguments. */
+  /* Resolve generic function targets before adding their arguments. Android
+   * callback contracts also use the raw names for opaque SDK references. */
   Name *import = declaration ? NULL : lookup(j->declared_types, name);
-  if (import && import->type && collection_type(import->type)) {
+  if (import && import->type &&
+      (collection_type(import->type) || function_type(import->type))) {
     name = import->type;
   }
   if (++j->depth > 160) {
