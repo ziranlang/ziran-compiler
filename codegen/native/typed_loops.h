@@ -57,6 +57,16 @@ static ZxInstruction typed_word(const ZxInstruction *op, uint32_t w[5]) {
   return *op;
 }
 
+/* Note in NOW the type that PC gives to a register. An operation without a result has
+ * none: a store names a kind of memory where others name the register they write. */
+static void typed_step(const ZxFunction *f, uint32_t pc, unsigned char *now) {
+  const ZxInstruction *op = f->code + pc;
+  unsigned char type = f->types[f->arity + 1 + pc];
+  if (type && op->count && copy_operand(op, 0) & OPERAND_WRITES) {
+    now[op->args[0]] = type;
+  }
+}
+
 /* What each register holds at the start of each block. The reader has checked that
  * every way there agrees, so the first one tells. */
 static void typed_kinds(TypedLoops *l) {
@@ -76,11 +86,7 @@ static void typed_kinds(TypedLoops *l) {
     uint32_t b = work[--count], pc = start[b], next[2];
     memcpy(now, l->kinds + (size_t)b * f->registers, f->registers);
     do {
-      const ZxInstruction *op = f->code + pc;
-      if (op->count && copy_operand(op, 0) & OPERAND_WRITES) {
-        now[op->args[0]] = f->types[f->arity + 1 + pc];
-      }
-      pc++;
+      typed_step(f, pc++, now);
     } while (pc < f->length && !l->flow.label[pc]);
     for (uint32_t n = fast_targets(f, pc, next); n--;) {
       uint32_t to = l->flow.block[next[n]];
@@ -280,10 +286,7 @@ static void typed_loop(TypedLoops *t, TypedEmitter *e, uint32_t head,
     }
     memcpy(t->now, t->kinds + (size_t)t->flow.block[to] * f->registers, f->registers);
     for (; from < to; from++) {
-      const ZxInstruction *op = f->code + from;
-      if (op->count && copy_operand(op, 0) & OPERAND_WRITES) {
-        t->now[op->args[0]] = f->types[f->arity + 1 + from];
-      }
+      typed_step(f, from, t->now);
     }
     typed_printf(out, "back%u.%u:\n", head, n);
     for (uint32_t r = 0; r < f->registers; r++) {
