@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-30",
+  "device": "AMD Radeon RX 570 Series (RADV POLARIS10)",
+  "input": "libGDX Reference.java",
+  "source_bytes": 28783231,
+  "image_sha256_all_runs": "e90a55e58013df917dc43c941150b4542f519551bb49e99789ef1486be374992",
+  "scope": "Java to ZX under shared load, profiled. The host was rebuilt between variants. Only pair 2 explicitly held one executable open. No isolated GPU speedup established.",
+  "benchmark": "python3 -B src/compiler/benchmarks/java_parallel.py [--gpu] PATH/Reference.java",
+  "columns": ["variant", "wall_s", "peak_rss_kib", "check_ms", "parse_ms", "other_types_ms", "lower_ms", "java_shader_ms"],
+  "runs": [
+    ["baseline GPU", 84.505, 4356956, 54533, 12232, 9313, 2891, null],
+    ["index only GPU", 38.263, 4359932, 15240, 9839, 6290, 2481, null],
+    ["pair 1 GPU", 40.451, 4359320, 13928, 9576, 8342, 3148, 0.54],
+    ["pair 1 CPU", 39.477, 4287220, 13969, 10870, 7540, 2432, null],
+    ["pair 2 CPU", 38.151, 4290696, 12882, 10170, 7050, 2644, null],
+    ["pair 2 GPU", 57.636, 4357172, 14340, 12786, 17384, 5923, 0.55]
+  ],
+  "pair_2_host_sha256": "c6077949f1db107a17ed94e4a440f170d35f2766d63741915de74fec65026807"
+}
