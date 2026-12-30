@@ -153,8 +153,7 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
     return;
   }
   if (stock && stock->prepare && !selected->provider) {
-    zx_error("web provider packs require a fixed engine without app-specific units or "
-             "services");
+    zx_error("web provider packs require a fixed engine without hosted services");
   }
   const char *file = driver_path(d, scratch, "web-inputs.json");
   FILE *out = fopen(file, "wb");

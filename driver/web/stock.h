@@ -319,7 +319,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
    * For synchronous lists only an explicit direct selection replaces LLVM. */
   int waits = web_stock_async(parts, p);
   const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
-  if (units && !waits && (!typed || strcmp(typed, "@selected"))) {
+  int compiled = units && !waits && !typed;
+  if ((compiled &&
+       (!stock->natives || driver_environment(d, "ZIRAN_NATIVE_PROFILE"))) ||
+      (units && !waits && typed && strcmp(typed, "@selected"))) {
     return 0;
   }
   const char *kind = view ? "view" : "console";
@@ -347,6 +350,13 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       start = at + strlen(prefix);
     }
     zx_sha256_update(&hash, start, strlen(start));
+    /* Selective LLVM bodies embed slots, constants and the image digest.
+       Reuse them only for asset edits with an identical image and selection. */
+    if (compiled) {
+      name = suffix(d, name, "-compiled");
+      zx_sha256_update(&hash, units, p->function_count);
+      zx_sha256_update(&hash, d->web_image.data, d->web_image.length);
+    }
     zx_sha256_finish(hash, digest);
     name = suffix(d, suffix(d, name, parts->zone ? "-zones-" : "-provider-"), digest);
     if (stock->prepare) {
@@ -388,6 +398,15 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (assets) {
     web_assets(d, scratch, assets, &script);
   }
+  if (compiled) {
+    char image_digest[65];
+    zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, image_digest);
+    static const char start[] =
+        "import zxCompiled from './native-module.mjs';\nzxCompiled.zxImage='";
+    wasm_copy(&script, start, sizeof start - 1);
+    wasm_copy(&script, image_digest, 64);
+    wasm_copy(&script, "';\n", 3);
+  }
   if (typed) {
     web_typed(d, scratch, image, typed, units, &script);
     parts->values[ZX_PART_LIVE] = 1;
@@ -399,8 +418,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     wasm_copy(&script, index, strlen(index));
     wasm_copy(&script, after.at, wasm_left(after));
   }
-  unsigned char flags = editing ? 1 : 4;
-  for (uint32_t i = 0; i < p->string_count && flags == 4; i++) {
+  unsigned char flags = editing ? 1 : compiled ? 0 : 4;
+  for (uint32_t i = 0; !editing && i < p->string_count && !(flags & 8); i++) {
     const ZxHeap *text = p->strings[i].heap;
     for (size_t j = 0; j + 11 <= text->length; j++) {
       if (web_ascii_at(text, j, "ShadowRealm")) {
