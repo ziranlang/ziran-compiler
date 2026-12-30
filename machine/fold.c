@@ -1030,19 +1030,14 @@ int machine_convert(unsigned kind, int64_t x, int64_t *out) {
 static void fold_convert(Fold *f, MachineOp op) {
   int64_t x;
   uint32_t d = definition(&f->facts, op.a);
-  const MachineOp *inner =
-      d != V_NONE &&
-              unchanged(&f->facts,
-                        f->facts.out[d].a == MACHINE_NONE ? op.a : f->facts.out[d].a, d)
-          ? f->facts.out + d
-          : NULL;
+  const MachineOp *inner = d != V_NONE ? f->facts.out + d : NULL;
   if (op.kind <= MV_S32 && is_number(&f->facts, op.a, &x) &&
       machine_convert(op.kind, x, &x)) {
     write_number(f, &op, x);
     return;
   }
-  if (op.kind == MV_WRAP && inner && inner->op == MO_CONVERT &&
-      inner->kind <= MV_ZERO) {
+  if (op.kind == MV_WRAP && inner && inner->op == MO_CONVERT && inner->kind <= MV_ZERO &&
+      unchanged(&f->facts, inner->a, d)) {
     write_copy(f, &op, inner->a);
     return;
   }

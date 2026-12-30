@@ -1016,12 +1016,13 @@ static void select_store(Select *s, const MachineOp *op) {
     /* The upper bits do not matter. */
     uint32_t d = definition(&s->facts, op->b);
     const MachineOp *from = d == V_NONE ? NULL : s->facts.out + d;
-    if (from && unchanged(&s->facts, from->a == MACHINE_NONE ? op->b : from->a, d) &&
+    if (from &&
         ((from->op == MO_AND && is_number(&s->facts, from->b, &value) &&
           value == (op->kind == MS_I8 ? 255 : 65535)) ||
          (from->op == MO_CONVERT && from->type != MT_F32 && from->type != MT_F64 &&
           (from->kind == MV_WRAP || (from->kind == MV_S8 && op->kind == MS_I8) ||
-           from->kind == MV_S16)))) {
+           from->kind == MV_S16))) &&
+        unchanged(&s->facts, from->a, d)) {
       made->x = from->a;
     }
   }
