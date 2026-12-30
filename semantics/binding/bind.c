@@ -30,9 +30,10 @@ void frontend_declare_default(Frontend *f, SourceModule *m, Scope *scope, Node *
 }
 
 const char *const frontend_console_names[CONSOLE_METHODS] = {
-    "log", "info", "debug", "warn", "error", "assert", "clear", "count", "countReset",
-    "dir", "dirxml", "group", "groupCollapsed", "groupEnd", "table", "time", "timeEnd",
-    "timeLog", "timeStamp", "trace"};
+    "log",    "info",    "debug",          "warn",       "error",
+    "assert", "clear",   "count",          "countReset", "dir",
+    "dirxml", "group",   "groupCollapsed", "groupEnd",   "table",
+    "time",   "timeEnd", "timeLog",        "timeStamp",  "trace"};
 
 static int literal_member(Node *, const char *);
 
@@ -3216,6 +3217,8 @@ static const char *const language_names[] = {"Array",
 
 enum { LANGUAGE_NAMES = sizeof language_names / sizeof *language_names };
 
+enum { USE_WINDOW = 1, USE_GLOBAL_THIS = 2 };
+
 /* Marks in NAMED the names of the language that are texts or members in N. Gives
  * whether N uses the global object. */
 static int named_values(const Node *n, unsigned char *named) {
@@ -3229,9 +3232,13 @@ static int named_values(const Node *n, unsigned char *named) {
     }
   } else if (n->kind == N_NAME && n->symbol) {
     const Symbol *s = frontend_resolve(n->symbol);
-    global = s && s->builtin == FRONTEND_WINDOW_MEMBER &&
-             (!strcmp(s->name, "globalThis") || !strcmp(s->name, "window") ||
-              !strcmp(s->name, "self"));
+    if (s && s->builtin == FRONTEND_WINDOW_MEMBER) {
+      if (!strcmp(s->name, "globalThis")) {
+        global = USE_GLOBAL_THIS;
+      } else if (!strcmp(s->name, "window") || !strcmp(s->name, "self")) {
+        global = USE_WINDOW;
+      }
+    }
   }
   global |= named_values(n->a, named);
   global |= named_values(n->b, named);
@@ -3248,19 +3255,33 @@ static int named_values(const Node *n, unsigned char *named) {
  * it a function with the values that its texts name. */
 static void bind_language_values(Frontend *f, SourceModule *m) {
   unsigned char named[LANGUAGE_NAMES] = {0};
-  if (m->script || (m->tree->flags & F_WEB_SCRIPT) || !named_values(m->tree, named)) {
+  if (m->script || (m->tree->flags & F_WEB_SCRIPT)) {
     return;
   }
-  size_t size = 32, none = size;
-  for (int i = 0; i < LANGUAGE_NAMES; i++) {
-    size += named[i] ? 3 * strlen(language_names[i]) + 40 : 0;
+  int globals = named_values(m->tree, named);
+  if (!globals) {
+    return;
   }
-  if (size == none) {
+  size_t size = 320, none = size;
+  for (int i = 0; i < LANGUAGE_NAMES; i++) {
+    size += named[i] ? 6 * strlen(language_names[i]) + 176 : 0;
+  }
+  if (size == none && !(globals & USE_GLOBAL_THIS)) {
     return;
   }
   /* Without a name it lists them. */
   char *text = source_alloc(&f->arena, size), *end = text;
-  end += snprintf(end, size, "if (!name) return [");
+  end += snprintf(end, size, "if (typeof name === 'object') {\n");
+  for (int i = -1; i < LANGUAGE_NAMES; i++) {
+    if (i < 0 || named[i]) {
+      const char *key = i < 0 ? "globalThis" : language_names[i];
+      end += snprintf(end, size - (size_t)(end - text),
+                      "if (!('%s' in name)) Object.defineProperty(name, '%s', "
+                      "{value: %s, writable: true, configurable: true});\n",
+                      key, key, i < 0 ? "name" : key);
+    }
+  }
+  end += snprintf(end, size - (size_t)(end - text), "return; }\nif (!name) return [");
   for (int i = 0; i < LANGUAGE_NAMES; i++) {
     if (named[i]) {
       end += snprintf(end, size - (size_t)(end - text), "\"%s\",", language_names[i]);

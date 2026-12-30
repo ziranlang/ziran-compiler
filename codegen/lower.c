@@ -875,12 +875,21 @@ static uint32_t install_library(Function *f, SourceModule *library, const char *
   return TEMP(f, CALL, library_export(f, library, name));
 }
 
+/* A page, a worker and a native command each own one host scope. Native
+ * commands expose it through the timer host without installing a DOM. */
+static uint32_t host_scope(Function *f) {
+  uint32_t host = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT));
+  return TEMP(f, GET, host, string(f, "defaultView"));
+}
+
 /* A member of the window. Timers and the clock belong to every runner's timer
  * host; anything else needs the HTML document. */
 static uint32_t window_member(Function *f, const char *name, int timer) {
+  if (timer || !strcmp(name, "globalThis")) {
+    return TEMP(f, GET, host_scope(f), string(f, name));
+  }
   uint32_t document =
-      timer ? TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT)
-            : TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
+      TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
   uint32_t window = TEMP(f, GET, TEMP(f, CALL, document), string(f, "defaultView"));
   return TEMP(f, GET, window, string(f, name));
 }
@@ -3139,8 +3148,7 @@ static uint32_t global_receiver(Function *f, uint32_t value) {
     realm = realm->parent;
   }
   EMIT(f, MOVE, value,
-       realm ? load_symbol(f, realm->realm, f->function)
-             : window_member(f, "globalThis", 0));
+       realm ? load_symbol(f, realm->realm, f->function) : host_scope(f));
   uint32_t done = EMIT(f, JUMP, 0);
   output(f)->code[supplied].args[1] = output(f)->length;
   uint32_t box = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT);
@@ -3547,16 +3555,10 @@ static uint32_t unresolved_name(Function *f, Node *n, int tested) {
   if (!n->a) {
     return tested ? undefined(f) : missing_name(f, n);
   }
-  /* A name of a page's script has a choice of owners instead of one name. */
-  int page = !n->a->text || strcmp(n->a->text, "globalThis");
-  uint32_t key = string(f, n->text), result = undefined(f), none = 0;
-  if (!page) {
-    /* A native program can be without the document that holds the global object. */
-    uint32_t html = TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
-    uint32_t document = TEMP(f, CALL, html, TEMP(f, BOOLEAN, 0));
-    none = EMIT(f, BRANCH, TEMP(f, ARITH, binary_id("!=="), document, undefined(f)), 0);
-  }
-  uint32_t global = expression(f, n->a);
+  uint32_t key = string(f, n->text), result = undefined(f);
+  uint32_t global = n->a->text && !strcmp(n->a->text, "globalThis")
+                        ? host_scope(f)
+                        : expression(f, n->a);
   if (tested) {
     EMIT(f, MOVE, result, property_read(f, global, key, 0));
   } else {
@@ -3564,15 +3566,9 @@ static uint32_t unresolved_name(Function *f, Node *n, int tested) {
     EMIT(f, MOVE, result, property_read(f, global, key, 0));
     uint32_t found = EMIT(f, JUMP, 0);
     output(f)->code[absent].args[1] = output(f)->length;
-    if (!page) {
-      output(f)->code[none].args[1] = output(f)->length;
-    }
     missing_name(f, n);
     output(f)->code[found].args[0] = output(f)->length;
     return result;
-  }
-  if (!page) {
-    output(f)->code[none].args[1] = output(f)->length;
   }
   return result;
 }
@@ -4112,26 +4108,23 @@ static uint32_t compiled_constructor(Function *f, Node *ctor) {
   return TEMP(f, ARRAY, original, constructor);
 }
 
-/* The global object, or an ordinary object in a native program without a document. */
-static uint32_t script_holder(Function *f, Node *global) {
-  uint32_t result = temporary(f, ZX_OP_OBJECT, NULL, 0);
-  uint32_t html = TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
-  uint32_t document = TEMP(f, CALL, html, TEMP(f, BOOLEAN, 0));
-  uint32_t none =
-      EMIT(f, BRANCH, TEMP(f, ARITH, binary_id("!=="), document, undefined(f)), 0);
-  EMIT(f, MOVE, result, expression(f, global));
-  output(f)->code[none].args[1] = output(f)->length;
-  return result;
-}
-
-/* Gives the document, if there is one, the function that finds built-in values. */
+/* A DOM host looks up names lazily. A native command installs the same
+ * selected bindings on its shared timer scope before user code runs. */
 static void give_language_values(Function *f, Node *fn) {
+  uint32_t lookup = expression(f, fn);
   uint32_t html = TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
   uint32_t document = TEMP(f, CALL, html, TEMP(f, BOOLEAN, 0));
   uint32_t none =
       EMIT(f, BRANCH, TEMP(f, ARITH, binary_id("!=="), document, undefined(f)), 0);
-  EMIT(f, SET, document, string(f, "[[language]]"), expression(f, fn));
+  EMIT(f, SET, document, string(f, "[[language]]"), lookup);
+  uint32_t done = EMIT(f, JUMP, 0);
   output(f)->code[none].args[1] = output(f)->length;
+  uint32_t host = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_DOCUMENT));
+  uint32_t absent =
+      EMIT(f, BRANCH, TEMP(f, ARITH, binary_id("!=="), host, undefined(f)), 0);
+  TEMP(f, CALL, lookup, TEMP(f, GET, host, string(f, "defaultView")));
+  output(f)->code[absent].args[1] = output(f)->length;
+  output(f)->code[done].args[0] = output(f)->length;
 }
 
 static void refuse_variable(Function *f, const char *name) {
@@ -7663,7 +7656,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
       Node *decl = s->declaration;
       if (decl->kind == N_BIND && decl->b && decl->b->scope == frontend->builtins) {
         write_symbol(&f, s,
-                     s->name == frontend_script_holder ? script_holder(&f, decl->b)
+                     s->name == frontend_script_holder ? host_scope(&f)
                                                        : expression(&f, decl->b),
                      decl);
       } else if (decl->kind == N_GET &&
