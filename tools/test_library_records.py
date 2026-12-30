@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from library_records import generate, PROBES
+from library_records import generate, LUA, PROBES
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -55,12 +55,13 @@ def main(folder):
     ts = folder / 'operators.ts'
     ts.write_text('function add(a: any, b: any) { return a + b; } console.log(add("a", 3), add("3", 4) & 7, [1, 2].join("-"));\n')
     sources.append(ts)
-    for name, text in PROBES.items():
+    for name, text in {**PROBES, 'families.lua': LUA['families.lua']}.items():
         path = folder / name
         path.write_text(text + '\n')
         sources.append(path)
     targets = {'string-number.c', 'parents.c', 'operators.c', 'operands.c', 'console.c', 'json.c'}
     lua = {'lua.c', 'state.c', 'number_format.c', 'location.c', 'number_parse.c', 'base.c', 'text.c'}
+    lua.update({'bit.c', 'coroutine.c', 'debug.c', 'ffi.c', 'io.c', 'jit.c', 'os.c', 'package.c', 'string.c', 'table.c'})
     targets.update(lua)
     seen = set()
     for source in sources:

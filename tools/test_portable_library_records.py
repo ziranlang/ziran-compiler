@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 import bootstrap
-from library_records import HOST, PROBES, ROOT
+from library_records import HOST, LUA, PROBES, ROOT
 
 
 OTHER = {
@@ -56,7 +56,7 @@ if __name__ == '__main__':
     elif args.group == 'jvm':
         selected({'java', 'kotlin', 'typescript'}, {key: OTHER[key] for key in ('Main.java', 'main.kt')})
     elif args.group == 'lua':
-        selected({'lua'}, {'main.lua': (ROOT / 'examples/lua-total/main.lua').read_text()})
+        selected({'lua'}, LUA)
     elif args.group == 'pascal':
         selected({'pascalscript', 'typescript'}, {'branches.ps': OTHER['branches.ps']})
     else:
