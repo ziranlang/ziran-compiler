@@ -15,7 +15,7 @@
 #include "../../zx/host_bindings.h"
 #include "cache_retention.h"
 #endif
-#include "../frontends/python/parser.h"
+#include "../core/path.h"
 #include "../core/source.h"
 #include "packages/packages.h"
 #include "../../platform/files.h"
@@ -281,11 +281,6 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
   }
 #endif
   zx_load(runtime, image.data, image.length);
-}
-
-static int ends(const char *s, const char *suffix) {
-  size_t a = strlen(s), b = strlen(suffix);
-  return a >= b && !strcmp(s + a - b, suffix);
 }
 
 static int image_target(const char *target) {
@@ -767,19 +762,21 @@ int main(int argc, char **argv) {
   CompilerImage image = {0};
   int image_fd = -1;
   char run_digest[65] = {0};
-  PythonScript script = {.compiler_root = d.root};
+  const Language *entry_language =
+      source_input && !strcmp(command, "run") ? language_of(input) : NULL;
+  ScriptCache script = {.compiler_root = d.root, .language = entry_language};
   SourceOverlay snapshot = {0};
 #ifdef __linux__
-  /* Cache direct runs of self-contained Python programs. The linker must
+  /* Cache direct runs of self-contained scripts. The linker must
      see the exact bytes used for the key, even during concurrent edits. */
-  if (!strcmp(command, "run") && source_input && !overlay && !sdk_from && !d.sdk_lock &&
-      ends(input, ".py")) {
+  if (entry_language && entry_language->read_script && !overlay && !sdk_from &&
+      !d.sdk_lock) {
     char *path = host_realpath(input);
-    if (path && ends(path, ".py")) {
+    if (path && language_of(path) == entry_language) {
       snapshot.path = source_text(&d.arena, path, strlen(path));
       snapshot.text = driver_read(&d, path, &snapshot.length);
       script.source = (Source){snapshot.path, snapshot.text, snapshot.length, &d.arena};
-      image = python_read_script(&script);
+      image = entry_language->read_script(&script);
     }
     free(path);
   }
@@ -793,11 +790,12 @@ int main(int argc, char **argv) {
     if (script.source.path) {
       buffers = &snapshot;
     }
-    /* Python builds its traceback from frames with line numbers. Keep C
-       support frames out of both saved images and cached script runs. */
+    /* Cached scripts use the same frame information as saved images. */
     int flags =
         (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
-        (!strcmp(command, "run") && !ends(input, ".py") ? LINK_MODULE_LINES : 0);
+        (!strcmp(command, "run") && !(entry_language && entry_language->read_script)
+             ? LINK_MODULE_LINES
+             : 0);
     if (extra_count || defines) {
       compiler_source_files(&runtime, input, d.root, buffers, flags, extra_files,
                             extra_count, defines);
@@ -860,7 +858,7 @@ int main(int argc, char **argv) {
     if (!image.data) {
       image = driver_encode_zx01(&d);
       if (script.source.path && driver_standalone(&d)) {
-        python_write_script(&script, image);
+        entry_language->write_script(&script, image);
       }
     }
     driver_run_image(&d, input, image, image_fd, run_digest, argv + program_first,

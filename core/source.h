@@ -950,10 +950,10 @@ char *frontend_read_source(Frontend *, const char *path, size_t *length);
 
 enum { LINK_EXTERNAL_PACKAGES = 1, LINK_MODULE_LINES = 2 };
 
-struct PythonScript;
+struct ScriptCache;
 void compiler_source_files(ZxRuntime *, const char *, const char *, SourceOverlay *,
                            int, const char **, size_t, const char *const *);
 void compiler_source(ZxRuntime *, const char *input, const char *compiler_root,
                      FILE *bindings, SourceOverlay *overlays, int flags,
-                     struct PythonScript *script);
+                     struct ScriptCache *script);
 #endif

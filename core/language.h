@@ -5,6 +5,16 @@
 /* Increment for incompatible frontend source changes. Rebuild against exact headers. */
 #define ZIRAN_FRONTEND_CORE_CONTRACT 1
 
+/* A direct run can reuse a standalone image when its source snapshot and
+ * every input retained by the frontend still match. */
+typedef struct ScriptCache {
+  Source source;
+  const char *compiler_root;
+  char *inputs;
+  size_t length;
+  const struct Language *language;
+} ScriptCache;
+
 /* What shared code asks of a source language. Each language defines one record beside
  * its parser, and core/languages.c lists it. A build may leave any of them out.
  * TypeScript reads every other file, and C is part of the core. */
@@ -26,6 +36,9 @@ struct Language {
   const char *(*record_prefix)(const char *path);
   /* Select the layout for the first libraries in discovery order. */
   const char *(*record_layout)(const char *first, const char *second);
+  CompilerImage (*read_script)(ScriptCache *);
+  int (*script_inputs)(Frontend *, ScriptCache *);
+  void (*write_script)(ScriptCache *, CompilerImage);
   unsigned ieee_power : 1;
   unsigned trace_source : 1;
   unsigned replace_binary_classes : 1;

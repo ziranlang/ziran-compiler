@@ -20,7 +20,7 @@
 #define BATCH_C_IMPORTS 1
 #endif
 #include "../../../../modules/asm/ziran_asm.h"
-#include "../../frontends/python/parser.h"
+#include "../../core/path.h"
 #include "../../driver/packages/packages.h"
 #include "../../driver/distribution.h"
 #include "../types/type_records.h"
@@ -371,11 +371,6 @@ char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
   }
   *size = length;
   return text;
-}
-
-static int ends(const char *s, const char *suffix) {
-  size_t a = strlen(s), b = strlen(suffix);
-  return a >= b && !strcmp(s + a - b, suffix);
 }
 
 /* A JavaScript or TypeScript source, as opposed to the languages that the
@@ -4434,7 +4429,7 @@ static void attach_settings(Frontend *f) {
  * and PYTHON_MAPS says that none does. */
 static int compile_source(ZxRuntime *runtime, const char *input,
                           const char *compiler_root, FILE *bindings,
-                          SourceOverlay *overlays, int flags, PythonScript *script,
+                          SourceOverlay *overlays, int flags, ScriptCache *script,
                           int python_maps, const char **files, size_t count,
                           const char *const *defines) {
   CompilerProfile phase;
@@ -4736,7 +4731,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
 #ifndef ZIRAN_COMPILER_ZX
   /* The frontend retains even imports removed from the linked program. */
   if (script && (f.assets || f.website || f.bindings || f.package_sources ||
-                 !python_script_inputs(&f, script))) {
+                 !script->language->script_inputs(&f, script))) {
     script->source.path = NULL;
   }
 #endif
@@ -4748,7 +4743,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
 
 void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler_root,
                      FILE *bindings, SourceOverlay *overlays, int flags,
-                     PythonScript *script) {
+                     ScriptCache *script) {
   CompilerProfile phase;
   compiler_profile_enter(&phase, "source", input);
   compiler_profile_count("source.attempts", 1);

@@ -13,15 +13,15 @@ static const struct {
     {PACKAGE_ID "ziran/javascript/intl.c", "", NULL},
     {PACKAGE_ID "ziran/javascript/temporal-state.c", "", NULL},
 /* Select the layout produced with the same owner of the math globals. */
-#define JS_HELPER(name) PACKAGE_ID "ziran/javascript/" name ".c"
-    {JS_HELPER("operands"), "bytes-", PACKAGE_ID "ziran/bytes/bytes.c"},
-    {JS_HELPER("operators"), "bytes-", PACKAGE_ID "ziran/bytes/bytes.c"},
-    {JS_HELPER("operands"), "text-", PACKAGE_ID "ziran/text/utf8.c"},
-    {JS_HELPER("operators"), "text-", PACKAGE_ID "ziran/text/utf8.c"},
-    {JS_HELPER("operands"), "number-", JS_HELPER("string-number")},
-    {JS_HELPER("operators"), "", JS_HELPER("string-number")},
-    {JS_HELPER("operators"), "operands-", JS_HELPER("operands")},
-    {JS_HELPER("string-number"), "operands-", JS_HELPER("operands")},
+#define JS_HELPER(name) PACKAGE_ID "ziran/javascript/" name
+    {JS_HELPER("operands.c"), "bytes-", PACKAGE_ID "ziran/bytes/bytes.c"},
+    {JS_HELPER("operators.c"), "bytes-", PACKAGE_ID "ziran/bytes/bytes.c"},
+    {JS_HELPER("operands.c"), "text-", PACKAGE_ID "ziran/text/utf8.c"},
+    {JS_HELPER("operators.c"), "text-", PACKAGE_ID "ziran/text/utf8.c"},
+    {JS_HELPER("operands.c"), "number-", JS_HELPER("string-number.c")},
+    {JS_HELPER("operators.c"), "", JS_HELPER("string-number.c")},
+    {JS_HELPER("operators.c"), "operands-", JS_HELPER("operands.c")},
+    {JS_HELPER("string-number.c"), "operands-", JS_HELPER("operands.c")},
 #undef JS_HELPER
     {NULL, NULL, NULL},
 };
