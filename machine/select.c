@@ -1425,7 +1425,8 @@ static void count_read(void *data, uint32_t *reg) {
   ((uint32_t *)data)[*reg]++;
 }
 
-/* Whether an instruction that writes the i32 OP calculates clears the upper half. */
+/* Whether an instruction that writes the i32 OP calculates clears the upper half. A
+ * function that is called may leave something there. */
 static int is_clean(const MachineOp *op) {
   switch (op->op) {
   case MO_CONST:
@@ -1449,8 +1450,6 @@ static int is_clean(const MachineOp *op) {
   case MO_CLZ:
   case MO_CTZ:
   case MO_POPCOUNT:
-  case MO_CALL:
-  case MO_CALL_VALUE:
     return 1;
   case MO_CONVERT:
     return op->kind == MV_S8 || op->kind == MV_S16 || op->kind == MV_TO_SIGNED;
