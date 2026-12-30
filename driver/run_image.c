@@ -431,10 +431,10 @@ typedef struct {
   int checked;
 } NativePack;
 
-static void open_pack(Driver *d, NativePack *pack) {
+static void open_pack(Driver *d, NativePack *pack, const char *name) {
   pack->checked = 1;
   const char *directory = driver_path(d, d->root, build_directory(d));
-  const char *file = driver_path(d, directory, "ziran-native.pack");
+  const char *file = driver_path(d, directory, name);
   if (driver_environment(d, "ZIRAN_PREPARE_NATIVE") || !package_exists(file)) {
     return;
   }
@@ -486,10 +486,10 @@ static void install_provider(Driver *d, const char *path, const char *data,
   host_unlock(lock);
 }
 
-static int restore_provider(Driver *d, NativePack *pack, const char *digest,
-                            const char *path) {
+static int restore_provider(Driver *d, NativePack *pack, const char *name,
+                            const char *digest, const char *path) {
   if (!pack->checked) {
-    open_pack(d, pack);
+    open_pack(d, pack, name);
   }
   const char *entry = pack->data;
   for (size_t left = pack->length; left;) {
@@ -790,7 +790,8 @@ static CachedLibrary cache_provider(Driver *d, const HostProviders *providers,
   char output[80];
   snprintf(output, sizeof output, "%s" LIBRARY_SUFFIX, digest);
   const char *path = driver_path(d, directory, output);
-  if (!ready(path) && !restore_provider(d, pack, digest, path)) {
+  if (!ready(path) && !restore_provider(d, pack, "ziran-compiler.pack", digest, path) &&
+      !restore_provider(d, pack + 1, "ziran-native.pack", digest, path)) {
     plan_library(d, providers, libraries, index, path, flags_from_packages, plan);
   }
   return (CachedLibrary){path, digest};
@@ -804,18 +805,18 @@ static CachedLibrary *cache_providers(Driver *d, const HostProviders *providers,
   if (!libraries) {
     zx_error("cannot prepare native cache");
   }
-  NativePack pack = {0};
+  NativePack packs[2] = {0};
   ZxValue plan = zx_array(d->runtime, NULL, 0);
   for (size_t i = 0; i < providers->count; i++) {
     if (providers->items[i].native) {
       libraries[i] =
-          cache_provider(d, providers, libraries, i, directory, abi, &pack, plan);
+          cache_provider(d, providers, libraries, i, directory, abi, packs, plan);
     }
   }
   for (size_t i = 0; i < providers->count; i++) {
     if (!providers->items[i].native) {
       libraries[i] =
-          cache_provider(d, providers, libraries, i, directory, abi, &pack, plan);
+          cache_provider(d, providers, libraries, i, directory, abi, packs, plan);
     }
   }
 #ifndef _WIN32

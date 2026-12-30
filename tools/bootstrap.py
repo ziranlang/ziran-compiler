@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-HOST = ROOT / 'build/ziran-compile'
+HOST = ROOT / os.environ.get('BUILD_DIR', 'build') / 'ziran-compile'
 READER = ROOT / 'spec/zx-spec/build/zx01-check'
 COMPILER = ROOT / 'src/compiler'
 TOOLS = runpy.run_path(str(COMPILER / 'tools/frontend_package.py'))
