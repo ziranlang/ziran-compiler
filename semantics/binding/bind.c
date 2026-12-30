@@ -2902,14 +2902,14 @@ static const char *const language_names[] = {"Array",
 
 enum { LANGUAGE_NAMES = sizeof language_names / sizeof *language_names };
 
-/* Marks in NAMED the names of the language that are texts of N. Gives whether N uses
- * the global object. */
+/* Marks in NAMED the names of the language that are texts or members in N. Gives
+ * whether N uses the global object. */
 static int named_values(const Node *n, unsigned char *named) {
   if (!n) {
     return 0;
   }
   int global = 0;
-  if (n->kind == N_STRING && n->text) {
+  if ((n->kind == N_STRING || n->kind == N_GET || n->kind == N_BIND) && n->text) {
     for (int i = 0; i < LANGUAGE_NAMES; i++) {
       named[i] |= !strcmp(n->text, language_names[i]);
     }
