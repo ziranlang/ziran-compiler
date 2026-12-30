@@ -299,6 +299,7 @@ static void usage(void) {
        "       ziran build|check|encode MAIN.kt [SAME_PACKAGE.kt ...]\n"
        "       ziran build|check|encode MAIN.c [UNIT.c ...] [-DNAME[=VALUE] ...]\n"
        "       ziran bindings MODULE.c\n"
+       "       ziran cc FILE.c|FILE.o ... [-O2] [-c] [-lNAME ...] [-o OUTPUT]\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
        "       ziran build IMAGE.zx --target aot -o FILE.so\n"
@@ -449,7 +450,10 @@ int main(int argc, char **argv) {
     return package_command(argc, argv);
   }
   if (!strcmp(argv[1], "cc")) {
-    return driver_c_program(argc, argv);
+    Driver program = {0};
+    int status = driver_c_program(argc, argv, root(&program, argv[0]));
+    source_free(&program.arena);
+    return status;
   }
   if (!strcmp(argv[1], "inspect-html")) {
     if (argc != 3) {

@@ -8,9 +8,13 @@
 #include "../../../modules/elf/ziran_elf_link.h"
 #include "../../../modules/elf/ziran_elf_read.h"
 #include "../../platform/environment.h"
+#include "../frontends/c99/machine.h"
+#include "../machine/machine.h"
 #include <errno.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct {
   const char **items;
@@ -19,17 +23,21 @@ typedef struct {
 
 typedef struct {
   const char *path;
+  MachineUnit *unit; /* of a C file, NULL for an object */
   ziran_elf_object object;
 } Unit;
 
 typedef struct {
   Driver d;
+  const char *root;
   Texts inputs, options, folders, libraries;
   const char *output;
   int objects_only, fixed, stripped;
   int level; /* of optimization, 0 to 3 */
   size_t jobs;
   Unit *units;
+  size_t next; /* the unit that a thread reads next */
+  pthread_mutex_t lock;
   ziran_elf_library *files;
   size_t file_count;
 } Build;
@@ -166,6 +174,103 @@ static void read_options(Build *b, int argc, char **argv) {
   add_folders(b, "C_INCLUDE_PATH", &b->options, "-I");
 }
 
+/* ---------- C files ---------- */
+
+static int is_c(const Unit *unit) {
+  return ends(unit->path, ".c");
+}
+
+/* Reads C files until none is left. Several threads do this at once. */
+static void *read_files(void *build) {
+  Build *b = build;
+  for (;;) {
+    pthread_mutex_lock(&b->lock);
+    size_t index = b->next++;
+    pthread_mutex_unlock(&b->lock);
+    if (index >= b->inputs.count) {
+      return NULL;
+    }
+    Unit *unit = &b->units[index];
+    if (is_c(unit)) {
+      unit->unit = c99_machine_unit(&(CMachineFile){
+          .path = unit->path, .root = b->root, .options = b->options.items});
+    }
+  }
+}
+
+static void compile(Build *b) {
+  size_t count = 0, threads = 0;
+  MachineUnit **units =
+      source_alloc(&b->d.arena, b->inputs.count * sizeof(MachineUnit *));
+  ziran_elf_object *objects =
+      source_alloc(&b->d.arena, b->inputs.count * sizeof *objects);
+  for (size_t i = 0; i < b->inputs.count; i++) {
+    count += (size_t)is_c(&b->units[i]);
+  }
+  if (!count) {
+    return;
+  }
+  long processors = sysconf(_SC_NPROCESSORS_ONLN);
+  size_t jobs = b->jobs          ? b->jobs
+                : processors > 4 ? 4
+                : processors > 0 ? (size_t)processors
+                                 : 1;
+  jobs = jobs < count ? jobs : count;
+  pthread_t *running = source_alloc(&b->d.arena, jobs * sizeof *running);
+  add(b, &b->options, NULL);
+  pthread_mutex_init(&b->lock, NULL);
+  while (threads + 1 < jobs &&
+         !pthread_create(&running[threads], NULL, read_files, b)) {
+    threads++;
+  }
+  read_files(b);
+  for (size_t i = 0; i < threads; i++) {
+    pthread_join(running[i], NULL);
+  }
+  pthread_mutex_destroy(&b->lock);
+  count = 0;
+  for (size_t i = 0; i < b->inputs.count; i++) {
+    if (is_c(&b->units[i])) {
+      units[count++] = b->units[i].unit;
+    }
+  }
+  machine_compile(units, count,
+                  &(MachineOptions){.level = b->level, .threads = (unsigned)jobs},
+                  objects);
+  count = 0;
+  for (size_t i = 0; i < b->inputs.count; i++) {
+    if (is_c(&b->units[i])) {
+      b->units[i].object = objects[count++];
+    }
+  }
+}
+
+/* NAME.o for the C file FOLDER/NAME.c, as other compilers call it. */
+static const char *object_name(Build *b, const char *path) {
+  const char *slash = strrchr(path, '/');
+  char *name = source_text(&b->d.arena, slash ? slash + 1 : path,
+                           strlen(slash ? slash + 1 : path));
+  name[strlen(name) - 1] = 'o';
+  return name;
+}
+
+static void write_objects(Build *b) {
+  for (size_t i = 0; i < b->inputs.count; i++) {
+    unsigned char *data;
+    size_t size;
+    char error[256];
+    const char *path = b->units[i].path;
+    if (!ziran_elf_write(&b->units[i].object, &data, &size, error, sizeof error)) {
+      zx_error("%s: %s", path, error);
+    }
+    driver_publish(
+        &(DriverOutput){b->output ? b->output : object_name(b, path), data, size}, 1);
+    free(data);
+  }
+}
+
+/* ---------- objects and libraries ---------- */
+
 static void read_object(Build *b, Unit *unit) {
   char error[256];
   size_t size;
@@ -296,29 +401,44 @@ static void link_program(Build *b) {
   }
 }
 
-int driver_c_program(int argc, char **argv) {
-  Build b = {.fixed = 1};
+int driver_c_program(int argc, char **argv, const char *root) {
+  Build b = {.root = root, .fixed = 1};
   read_options(&b, argc, argv);
   b.units = source_alloc(&b.d.arena, b.inputs.count * sizeof *b.units);
   for (size_t i = 0; i < b.inputs.count; i++) {
     b.units[i].path = b.inputs.items[i];
-    if (!ends(b.units[i].path, ".o") || b.objects_only) {
-      zx_error("%s: ziran cc links objects, but does not compile C yet",
-               b.units[i].path);
+    if (!is_c(&b.units[i]) && (b.objects_only || !ends(b.units[i].path, ".o"))) {
+      zx_error("%s: ziran cc takes %s", b.units[i].path,
+               b.objects_only ? "C files after -c" : "C files and objects");
     }
-    read_object(&b, &b.units[i]);
   }
-  link_program(&b);
+  compile(&b);
   for (size_t i = 0; i < b.inputs.count; i++) {
-    ziran_elf_forget(&b.units[i].object);
+    if (!is_c(&b.units[i])) {
+      read_object(&b, &b.units[i]);
+    }
+  }
+  if (b.objects_only) {
+    write_objects(&b);
+  } else {
+    link_program(&b);
+  }
+  for (size_t i = 0; i < b.inputs.count; i++) {
+    if (is_c(&b.units[i])) {
+      machine_free_object(&b.units[i].object);
+      c99_machine_free(b.units[i].unit);
+    } else {
+      ziran_elf_forget(&b.units[i].object);
+    }
   }
   source_free(&b.d.arena);
   return 0;
 }
 #else
-int driver_c_program(int argc, char **argv) {
+int driver_c_program(int argc, char **argv, const char *root) {
   (void)argc;
   (void)argv;
+  (void)root;
   zx_error("ziran cc writes programs for x86-64 Linux, and runs there");
 }
 #endif

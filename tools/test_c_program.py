@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Check `ziran cc`, which makes Linux programs without another linker.
+"""Check `ziran cc`, which makes Linux programs without another compiler or linker.
 
     python3 src/compiler/tools/test_c_program.py --compiler PATH/ziran-compile
 
-Needs x86-64 Linux with glibc and a C compiler, which makes the objects to link.
+Needs x86-64 Linux with glibc and a C compiler, whose objects it links as well.
 """
 
 import argparse
@@ -59,6 +59,33 @@ class Programs(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn(reason, done.stderr)
 
+    def test_compiles_c(self):
+        """Without a PATH, no other compiler, assembler or linker can help."""
+        for level in ("-O0", "-O2"):
+            alone = self.program("a.out", level, "-j1", "main.c", "twice.c", "-lm", PATH="")
+            self.assertEqual(alone, self.program("a.out", level, "-j", "2", "main.c", "twice.c", "-lm",
+                                                 PATH=""))
+            self.program("mixed", level, "main.c", "twice.o", "-lm", "-o", "mixed", PATH="")
+            self.program("moves", level, "-pie", "main.c", "twice.c", "-lm", "-o", "moves", PATH="")
+
+    def test_writes_objects(self):
+        for name in ("main.o", "twice.o"):
+            (self.folder / name).unlink()
+        done = self.cc("-c", "-O2", "main.c", "twice.c", PATH="")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.program("own", "main.o", "twice.o", "-lm", "-o", "own", PATH="")
+        done = self.cc("-c", "twice.c", "-o", "other.o")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        cc = shlex.split(os.environ.get("CC", "cc"))
+        subprocess.run([*cc, "main.o", "other.o", "-lm", "-o", "theirs"], cwd=self.folder, check=True)
+        ran = subprocess.run([self.folder / "theirs", "word"], capture_output=True, text=True)
+        self.assertEqual((ran.returncode, ran.stdout), (3, "42 word 1.0\n"))
+
+    def test_names_the_place_of_an_error(self):
+        (self.folder / "wrong.c").write_text("int main(void) {\n  return missing;\n}\n")
+        self.refuse("wrong.c:2:", "wrong.c")
+        self.refuse("cannot read", "nothing.c")
+
     def test_links_objects(self):
         objects = ("main.o", "twice.o")
         fixed = self.program("a.out", *objects, "-lm", "-lpthread", "-ldl")
@@ -90,6 +117,9 @@ class Programs(unittest.TestCase):
         self.refuse("-o needs a value", "main.o", "-o")
         self.refuse("-j 0", "main.o", "-j", "0")
         self.refuse("cannot read nothing.o", "nothing.o")
+        self.refuse("takes C files after -c", "-c", "main.o")
+        self.refuse("takes C files and objects", "main.cpp")
+        self.refuse("-c with -o takes one C file", "-c", "main.c", "twice.c", "-o", "both.o")
         self.refuse("usage: ziran cc", "-O2")
         self.assertFalse((self.folder / "a.out").exists())
 
