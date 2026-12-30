@@ -2225,13 +2225,15 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
           continue;
         }
         if (!s) {
-          source_error(e->source, e->start, "unknown export %s", e->text);
+          source_error(e->source, e->start,
+                       "TS2661: Cannot export '%s'. Only local declarations can be "
+                       "exported from a module.",
+                       e->text);
         } else if (s->scope != scope && frontend_javascript_source(&m->source)) {
-          source_error(
-              e->source, e->start,
-              "TS1199: '%s' refers to a global; only local declarations can be "
-              "exported from a module.",
-              e->text);
+          source_error(e->source, e->start,
+                       "TS2661: Cannot export '%s'. Only local declarations can be "
+                       "exported from a module.",
+                       e->text);
         }
         declare_export(f, scope, n, e, s);
       }

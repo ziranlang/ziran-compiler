@@ -1673,6 +1673,7 @@ Node *parse_pattern(Parser *p) {
       }
     } else {
       int shorthand = l->token.kind == TOK_NAME && !parse_keyword(l);
+      Lexer name = *l;
       b->text = parse_property_name(p);
       if (token_take(l, ":")) {
         int keyword = parse_keyword(l);
@@ -1700,6 +1701,11 @@ Node *parse_pattern(Parser *p) {
           }
           source_syntax_diagnostic(l->source, l->token.start, "TS1005: ':' expected.");
           p->syntax_error = 1;
+        }
+        if (frontend_javascript_source(l->source)) {
+          Parser binding = *p;
+          binding.lex = name;
+          parse_binding_name(&binding);
         }
         parse_reserved(p, b->text, b->start);
         b->a = source_node(l->source, N_NAME, b->start);

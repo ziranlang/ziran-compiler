@@ -201,6 +201,22 @@ int lex_identifier_part(const Source *s, size_t i) {
          !invalid_latin1(text + i, s->length - i);
 }
 
+/* Refuses a character beyond ASCII that no name can have. */
+static void check_identifier(Source *s, size_t at, const char *name, size_t length) {
+  for (size_t i = 0; i < length;) {
+    unsigned char lead = name[i];
+    int more = lead < 0xc0 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+    uint32_t point = more ? lead & (0x3f >> more) : lead;
+    for (int k = 1; k <= more && i + k < length; k++) {
+      point = point << 6 | ((unsigned char)name[i + k] & 0x3f);
+    }
+    if (point >= 128 && !lex_identifier_point(point, !i)) {
+      source_syntax_error(s, at, "TS1127: Invalid character.");
+    }
+    i += more + 1;
+  }
+}
+
 static int line_terminator(const char *p, size_t remaining) {
   return *p == '\r' || *p == '\n' ||
          (remaining >= 3 && (unsigned char)p[0] == 0xe2 &&
@@ -381,7 +397,7 @@ void lex_next(Lexer *l) {
   if (name_start(p[i]) || (p[i] == '\\' && i + 1 < n && p[i + 1] == 'u')) {
     t.kind = TOK_NAME;
     size_t start = i;
-    int escaped = 0;
+    int escaped = 0, wide = 0;
     while (i < n) {
       if (p[i] == '\\' && i + 1 < n && p[i + 1] == 'u') {
         size_t at = i;
@@ -393,19 +409,23 @@ void lex_next(Lexer *l) {
         while (i < n && (braced || i - digits < 4) && hex(p[i]) >= 0) {
           value = value * 16 + hex(p[i++]);
           if (value > 0x10ffff) {
-            source_error(s, at, "Unicode escape out of range");
+            source_error(s, at,
+                         "TS1198: An extended Unicode escape value must be between "
+                         "0x0 and 0x10FFFF inclusive.");
           }
         }
         if (braced ? (i == digits || i == n || p[i++] != '}') : i - digits != 4) {
-          source_error(s, at, "invalid identifier escape");
+          source_error(s, at, "TS1125: Hexadecimal digit expected.");
         }
         if ((value < 128 && !name_start(value) && (at == start || !isdigit(value))) ||
             (value >= 0xd800 && value <= 0xdfff) ||
             (at == start && (value == 0x200c || value == 0x200d))) {
-          source_error(s, at, "invalid identifier character");
+          source_error(s, at, "TS1127: Invalid character.");
         }
         escaped = 1;
+        wide |= value >= 128;
       } else if (lex_identifier_part(s, i)) {
+        wide |= (unsigned char)p[i] >= 128;
         i++;
       } else {
         break;
@@ -415,6 +435,9 @@ void lex_next(Lexer *l) {
     t.text_length = i - start;
     t.text = escaped ? source_unescape(s, start, i, &t.text_length)
                      : source_text(s->arena, p + start, i - start);
+    if (wide && frontend_javascript_source(s)) {
+      check_identifier(s, start, t.text, t.text_length);
+    }
   } else if (isdigit((unsigned char)p[i]) ||
              (p[i] == '.' && i + 1 < n && isdigit((unsigned char)p[i + 1]))) {
     size_t start = i;

@@ -489,7 +489,8 @@ static void private_duplicate(Node *first, Node *second, int static_diff,
       : two_methods ? "TS2393: Duplicate function implementation."
                     : "TS2300: Duplicate identifier.";
   if (frontend_javascript_source(second->source)) {
-    source_syntax_error(second->source, second->name_start, "%s", message);
+    source_syntax_error(second->source, second->name_start, "%s",
+                        two_methods ? "TS2300: Duplicate identifier." : message);
   }
   source_diagnostic(first->source, first->name_start, "%s", message);
   source_diagnostic(second->source, second->name_start, "%s", message);
@@ -512,7 +513,8 @@ static Node *private_use(Parser *p, const char *name, Node *receiver, int presen
   if (!p->class_depth) {
     if (frontend_javascript_source(receiver->source)) {
       source_syntax_error(receiver->source, name_start,
-                          "private field outside its declaring class");
+                          "TS18016: Private identifiers are not allowed outside class "
+                          "bodies.");
     }
     access->flags = F_PRIVATE;
     return access;
@@ -2071,7 +2073,13 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       /* The extends expression may be a factory call, optional chain or
        * parenthesized expression. Type arguments without a following call
        * belong to the selected constructor, not to its factory. */
+      size_t base_start = l->token.start;
       base = parse_expression(p, 16);
+      if (js_class && base->kind == N_FUNCTION && (base->flags & F_ARROW) &&
+          (base->start == base_start ||
+           !strncmp(l->source->text + base_start, "async", 5))) {
+        source_syntax_error(l->source, base_start, "TS1109: Expression expected.");
+      }
       if (base->kind == N_GET && base->name_start) {
         base->start = base->name_start;
       }
@@ -2450,6 +2458,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       if (js_class && is_static && !computed && member->text &&
           (!strcmp(member->text, "prototype") ||
            (!strcmp(member->text, "constructor") && !token_is(l, "(")))) {
+        if (!strcmp(member->text, "constructor")) {
+          source_syntax_error(l->source, member->name_start,
+                              "TS18006: Classes may not have a field named "
+                              "'constructor'.");
+        }
         source_error(l->source, member->name_start,
                      "TS2699: Static property '%s' conflicts with built-in property of "
                      "the class.",
@@ -2712,6 +2725,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
           (is_constructor || private_name_token || accessor)) {
         source_error(l->source, member->start, "unsupported decorated class member");
       }
+      if (is_constructor && js_class && (member->flags & F_ASYNC)) {
+        source_syntax_error(
+            l->source, member_start,
+            "TS1089: 'async' modifier cannot appear on a constructor declaration.");
+      }
       if (is_constructor && !js_class && (member->flags & F_ASYNC)) {
         source_diagnostic(
             l->source, modifiers.async_start,
@@ -2757,7 +2775,7 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         if (!computed && !is_static && !strcmp(member->text, "constructor")) {
           if (js_class) {
             source_syntax_error(l->source, member_start,
-                                "A class constructor cannot be an accessor.");
+                                "TS1341: Class constructor may not be an accessor.");
           }
           source_diagnostic(l->source, member_start,
                             "TS1341: Class constructor may not be an accessor.");
@@ -3024,8 +3042,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       if (is_constructor) {
         if (constructor) {
           if (js_class) {
-            source_syntax_error(l->source, member_start,
-                                "A class may only have one constructor.");
+            source_syntax_error(
+                l->source, member_start,
+                "TS2392: Multiple constructor implementations are not allowed.");
           }
           source_diagnostic(l->source, constructor_start,
                             "TS2392: Multiple constructor implementations are not "
@@ -3179,9 +3198,14 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         int outer_static = p->static_block;
         p->yield_scope = YIELD_FIELD;
         int outer_field = p->class_field;
+        int outer_async = p->async_body;
         p->static_block = 0;
         p->class_field = 1;
+        if (js_class) {
+          p->async_body = 0; /* A field is a function of its own. */
+        }
         member->b = parse_expression(p, 2);
+        p->async_body = outer_async;
         p->class_field = outer_field;
         p->static_block = outer_static;
         p->yield_scope = yield_scope;

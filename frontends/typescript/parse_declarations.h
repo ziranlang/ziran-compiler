@@ -532,6 +532,7 @@ static Node *parse_enum(Parser *p, int exported, int constant) {
 }
 
 static void namespace_import(Parser *p, Node *request, Node **tail, int exported) {
+  check_escaped_word(&p->lex);
   token_expect(&p->lex, "as");
   Node *binding = make(p, N_BIND);
   binding->text = "*";
@@ -691,6 +692,7 @@ static void import_specifier(Parser *p, Node *request) {
 }
 
 static void import_path(Parser *p, Node *request) {
+  check_escaped_word(&p->lex);
   token_expect(&p->lex, "from");
   import_specifier(p, request);
 }
