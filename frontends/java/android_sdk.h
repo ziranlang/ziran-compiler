@@ -1,6 +1,5 @@
 /* SDK ConstantValue fields are Java compile-time constants, not host
  * calls. Keep their declared Java type for promotion, overloads and casts. */
-#include "../../shared/jvm/tables.h"
 #include "sdk_enums.h"
 #include "descriptors.h"
 

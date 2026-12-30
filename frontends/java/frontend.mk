@@ -1,4 +1,4 @@
-# The host archive excludes the numeric and calendar guest sources.
+# The host archive excludes the numeric guest source.
 JAVA_FRONTEND_ROOT ?= src/compiler/frontends/java
 JAVA_FRONTEND_SDK ?= .
 JAVA_FRONTEND_BUILD ?= $(BUILD_DIR)

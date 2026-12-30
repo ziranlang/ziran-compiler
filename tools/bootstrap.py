@@ -12,19 +12,25 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 HOST = ROOT / 'build/ziran-compile'
 READER = ROOT / 'spec/zx-spec/build/zx01-check'
-# The folders in frontends/ that a compiler can leave out (core/languages.c), and the
-# languages that each one needs. Python needs a python3 process, so no image has it.
-# C is a need of the languages whose libraries are written in it.
-LANGUAGES = {'c99': (), 'typescript': (), 'lua': ('c99',),
-             'go': ('typescript', 'c99'), 'java': ('typescript', 'c99'),
-             'kotlin': ('java', 'typescript', 'c99'), 'pascalscript': ('typescript', 'c99')}
-OPTIONAL = [*LANGUAGES, 'python']
+COMPILER = ROOT / 'src/compiler'
+TOOLS = runpy.run_path(str(COMPILER / 'tools/frontend_package.py'))
+# Inventory comes from the same ordered source list as the native compiler.
+# Discover names without opening any unselected frontend repositories.
+OPTIONAL = sorted({path.split('/')[1] for path in
+                   (COMPILER / 'tools/sources.list').read_text().splitlines()
+                   if path.startswith('frontends/')})
+# Python currently uses a host python3 process to read its syntax tree.
+LANGUAGES = tuple(name for name in OPTIONAL if name != 'python')
+# These builds still compile C library sources in addition to the host imports
+# declared by their own package. Remove entries as records replace those sources.
+C_LIBRARIES = {'lua', 'go', 'java', 'kotlin', 'pascalscript'}
 # The checker and the lowering of trees, which only languages with trees use.
 TREES = ('semantics/types/types.c', 'semantics/types/type_operators.c',
          'semantics/types/member_lookup.c', 'semantics/types/object_spread.c',
@@ -34,10 +40,21 @@ TREES = ('semantics/types/types.c', 'semantics/types/type_operators.c',
 
 def select(names):
     chosen = set()
-    for name in names:
+    pending = list(names)
+    while pending:
+        name = pending.pop()
+        if name in chosen:
+            continue
         if name not in LANGUAGES:
             raise SystemExit(f'unknown language {name}, choose from {", ".join(LANGUAGES)}')
-        chosen.update((name, *LANGUAGES[name]))
+        package = TOOLS['load_package'](name)
+        if package.NAME != name:
+            raise SystemExit(f'expected frontend {name}, got {package.NAME}')
+        TOOLS['check_contract'](package, COMPILER)
+        chosen.add(name)
+        pending.extend(package.REQUIRES)
+        if name in C_LIBRARIES:
+            pending.append('c99')
     return chosen
 
 
@@ -46,7 +63,7 @@ def sources(languages=LANGUAGES):
     # Use the makefile's actual source selection without invoking a build rule.
     # Native LLVM consumes the host's frame layout. Its ABI deliberately
     # differs from guest C, where size_t is 32 bits and pointers are 64 bits.
-    # Keep every frontend and the shared ZX backend in the portable build.
+    # Read the SDK source variables without including unused host archive rules.
     rule = ('bootstrap-inputs: ; @printf "%s\\n" src/compiler/driver/portable.c '
             '$(filter-out src/compiler/driver/% src/compiler/codegen/native/% src/compiler/gpu/% src/compiler/machine/%,'
             '$(addprefix src/compiler/,$(file <$(COMPILER_LIST)))) '
@@ -54,12 +71,15 @@ def sources(languages=LANGUAGES):
             '$(HTML_DOCUMENT_SRCS) $(HOST_COMMON) $(ZX_JSON_HOST) '
             '$(filter-out src/zx/launch.c src/zx/execute.c src/zx/async.c src/zx/fiber.c,$(ZX_PORTABLE))')
     paths = subprocess.check_output(
-        ['make', '-s', '--no-print-directory', 'SELF=0', 'TCC=0', '--eval=.PHONY: bootstrap-inputs',
+        ['make', '-s', '--no-print-directory', 'SELF=0', 'TCC=0', 'FRONTEND_PACKAGES=',
+         '--eval=.PHONY: bootstrap-inputs',
          '--eval=' + rule, 'bootstrap-inputs'], cwd=ROOT, text=True).splitlines()
     if not paths or paths[0] != 'src/compiler/driver/portable.c':
         raise SystemExit('missing portable compiler entry in SDK build inputs')
     left_out = tuple(f'src/compiler/frontends/{name}/' for name in OPTIONAL
                      if name not in languages)
+    if not {'java', 'kotlin'}.intersection(languages):
+        left_out += ('src/compiler/shared/jvm/',)
     if 'typescript' not in languages:
         left_out += tuple(f'src/compiler/{name}' for name in TREES)
     paths = [path for path in paths if not path.startswith(left_out)]
@@ -129,9 +149,7 @@ def main():
     parser.add_argument('--languages', metavar='NAMES', help='separated by commas')
     parser.add_argument('-o', '--output', type=Path)
     args = parser.parse_args()
-    languages = LANGUAGES
-    if args.languages is not None:
-        languages = select(args.languages.split(','))
+    languages = select(LANGUAGES if args.languages is None else args.languages.split(','))
     inputs = sources(languages)
     if args.sources:
         print(*inputs, sep='\n')

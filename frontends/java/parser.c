@@ -1,6 +1,7 @@
 /* Java declarations and expressions use the common class and expression
  * lowering. The intermediate syntax lives only in the compiler arena. */
 #include "parser.h"
+#include "../../shared/jvm/jvm.h"
 #include "../../core/language.h"
 #include "../typescript/parser.h"
 #include "../../../platform/files.h"
@@ -56,7 +57,8 @@ typedef struct {
   const char *owner, *entry, *view, *result, *package;
   Name *members, *locals, *declared_types, *type_parameters;
   Reference *references;
-  Name *sdk_objects, *sdk_enums, *imports, *static_imports, *patterns, *qualified;
+  JvmEnum *sdk_enums;
+  Name *sdk_objects, *imports, *static_imports, *patterns, *qualified;
   int abstract, is_final, is_native, in_switch, in_constructor, char_sequences;
   int synchronized, monitors, auto_closeable, threads, worker;
   Name *descriptor, *literals, *annotations;
@@ -2184,7 +2186,6 @@ static const char *fn_static(Java *j) {
 #include "maps.h"
 #include "vectors.h"
 #include "geometry.h"
-#include "amounts.h"
 #include "big_numbers.h"
 #include "calendar.h"
 #include "sql_dates.h"
@@ -5621,34 +5622,6 @@ static Node *print_entry(Source *source, Lexer tokens) {
   return source_print_line(source, at, literal.text, literal.text_length);
 }
 
-const char *java_calendar_source(Source *source, const char *root) {
-  /* Kotlin uses the same SDK enum metadata as Java calendar expressions. */
-  Frontend frontend = {.compiler_root = root};
-  Java j = {.l = {.source = source}, .frontend = &frontend, .calendar = 1};
-  if (!root || !*root) {
-    source_error(source, 0, "calendar conversions require the compiler root");
-  }
-  write_word(
-      &j, format(&j,
-                 "import {java_epoch as $epoch,java_civil as $civil,java_month_length "
-                 "as $monthLength} from \"%s/src/compiler/frontends/java/calendar.c\";",
-                 root));
-  write_word(&j, calendar_source(&j));
-  emit_sdk_enums(&j);
-  return j.buffer;
-}
-
-const char *java_monitor_source(void) {
-  return monitors;
-}
-
-const char *const *java_network_sources(void) {
-  static const char *const parts[] = {network_value_support, java_point_support,
-                                      java_text_support,     pipeline_support,
-                                      builder_support,       NULL};
-  return parts;
-}
-
 static Node *java_parse(Frontend *frontend, Source *source, const char **files,
                         size_t count, int entry) {
   (void)files, (void)count, (void)entry;
@@ -5777,7 +5750,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     j.numeric |= 7;
   }
   if (j.builders || j.redirect || j.logging || j.vectors) {
-    wrap(&j, 0, builder_support, "");
+    wrap(&j, 0, jvm_builder_support, "");
   }
   for (Name *node = j.source_nodes; node; node = node->next) {
     wrap(&j, 0, node->type, "");
@@ -5866,7 +5839,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     wrap(&j, 0, big_number_support, "");
   }
   if (j.amounts) {
-    wrap(&j, 0, amount_support, "");
+    wrap(&j, 0, jvm_amount_support, "");
   }
   if (j.calendar) {
     const char *root = frontend->compiler_root;
@@ -5881,7 +5854,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
         &j, 0,
         format(&j,
                "import { java_epoch as $epoch, java_civil as $civil, java_month_length "
-               "as $monthLength } from \"%s/src/compiler/frontends/java/calendar.c\"; ",
+               "as $monthLength } from \"%s/src/compiler/shared/jvm/calendar.c\"; ",
                root),
         "");
   }
@@ -5991,7 +5964,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     wrap(&j, 0, function_support, "");
   }
   if (j.pipelines) {
-    wrap(&j, 0, pipeline_support, "");
+    wrap(&j, 0, jvm_pipeline_support, "");
   }
   if (j.diagnostics) {
     wrap(&j, 0, diagnostic_support, "");
@@ -6042,16 +6015,16 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
     wrap(&j, 0, hex_format_support, "");
   }
   if (j.java_text || (j.text_utils & (TEXT_OFFSETS | TEXT_CLASSIFY))) {
-    wrap(&j, 0, java_point_support, "");
+    wrap(&j, 0, jvm_java_point_support, "");
   }
   if (j.java_text) {
-    wrap(&j, 0, java_text_support, "");
+    wrap(&j, 0, jvm_java_text_support, "");
   }
   if (j.objects) {
     wrap(&j, 0, objects_support, "");
   }
   if (j.network_values) {
-    wrap(&j, 0, network_value_support, "");
+    wrap(&j, 0, jvm_network_value_support, "");
   }
   if (j.charsets) {
     wrap(&j, 0, charset_support, "");
@@ -6071,7 +6044,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.threads) {
     wrap(&j, 0, thread_support, "");
   } else if (j.monitors) {
-    wrap(&j, 0, monitors, "");
+    wrap(&j, 0, jvm_monitors, "");
   }
   if (j.char_sequences) {
     wrap(&j, 0,
@@ -6088,7 +6061,7 @@ static Node *java_parse(Frontend *frontend, Source *source, const char **files,
   if (j.calendar || j.network_values || j.xml_sax) {
     wrap(&j, 0,
          java_profile() == JAVA_ANDROID_SOURCE ? "const $androidLibcore=true; "
-                                               : jdk_profile,
+                                               : jvm_jdk_profile(),
          "");
   }
   *normalized = (Source){source->path, j.buffer, j.length, source->arena};

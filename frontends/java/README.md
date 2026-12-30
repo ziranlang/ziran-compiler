@@ -15,7 +15,7 @@ make -C frontends/java check SDK=/absolute/path/to/ziran JOBS=1
 python3 frontends/java/package.py --sdk /absolute/path/to/ziran --jobs 1 --committed
 ```
 
-The package lives in the compiler repository. Its shared AST, arena, lexer and
+The compiler pins this package as a submodule. Its shared AST, arena, lexer and
 expression-parser interfaces come from the same selected compiler sources.
 There is no stable binary ABI for `Frontend`, `Source` or `Node`: build the
 archive against the headers used by its consumer. `frontend.mk` records actual
@@ -28,8 +28,8 @@ from its direct compilation inputs. The production source manifest retains
 that unit for existing SDK and Windows source builds. SDK consumers can include
 `frontend.mk`, remove `src/compiler/frontends/java/parser.c` from their direct
 compiler units, and link `$(JAVA_FRONTEND_ARCHIVE)` after their compiler objects.
-Use the consumer's shared headers and compiler flags. Stage `numeric.c` and
-`calendar.c` under `frontends/java`. Calendar conversions also need the SDK's
+Use the consumer's shared headers and compiler flags. Link `shared/jvm/jvm.c` and stage
+`frontends/java/numeric.c` and `shared/jvm/calendar.c`. Calendar conversions also need the SDK's
 `modules/time/gregorian.h` at its standard path.
 
 `numeric.c` is compiled into application images for Java float rounding,

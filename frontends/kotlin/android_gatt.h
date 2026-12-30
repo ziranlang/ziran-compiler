@@ -1,5 +1,3 @@
-#include "../java/parser.h"
-
 /* AndroidX connect-client 1.1.0 exposes these as compile-time Int constants.
  * The settings action and SDK status query are runtime properties. */
 static Text health_constant(Text path) {
@@ -47,7 +45,7 @@ static Text android_field(Parser *p, Text path) {
       (!isupper((unsigned char)field[1]) && strncmp(path, "android.R.", 10))) {
     return NULL;
   }
-  return java_sdk_constant(p->src->arena, p->compiler_root,
+  return jvm_sdk_constant(p->src->arena, p->compiler_root,
                            fmt(p, "%.*s#%s", (int)(field - path), path, field + 1));
 }
 

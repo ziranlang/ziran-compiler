@@ -8,6 +8,7 @@ Without options, each program beside this file must print what `go run` prints.
 fails; --part N/M splits them."""
 import argparse
 import concurrent.futures
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -19,9 +20,9 @@ COLLECT = False
 HOST = ['clang', '-std=gnu99', '-w', '-fno-strict-aliasing', '-fwrapv']
 
 
-def run(command, limit=60, cwd=None):
+def run(command, limit=60, cwd=None, env=None):
     try:
-        done = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
+        done = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
     except subprocess.TimeoutExpired:
         return -1, b'timed out'
     return done.returncode, done.stdout
@@ -63,14 +64,28 @@ def compare(tool, source, folder, zx):
     return f'{source.name}: {text.decode(errors="replace")[:2000]}'
 
 
-def language(tool, source, folder, tests):
+def language_environment(tests, folder):
+    # Match cmd/internal/testdir's // run environment. The linker and
+    # compiler driver tests read companion files and the standard library's
+    # export data. Keep their import configuration in the private build dir.
+    env = dict(os.environ, GOENV='off', GOFLAGS='', GOROOT=str(tests.parent), PWD=str(tests))
+    config = folder / 'importcfg'
+    template = '{{if .Export}}packagefile {{.ImportPath}}={{.Export}}{{end}}'
+    with config.open('wb') as output:
+        subprocess.run(['go', 'list', '-p', '2', '-export', '-f', template, 'std'],
+                       cwd=tests, env=env, stdout=output, check=True)
+    env['STDLIB_IMPORTCFG'] = str(config)
+    return env
+
+
+def language(tool, source, folder, tests, env):
     name = source.relative_to(tests).as_posix()
     folder = folder / name.replace('/', '_')
     folder.mkdir()
     command, text = compiled(tool, source, folder, '-O0')
     if command:
         expected = source.with_suffix('.out')
-        code, text = run(command, 20)
+        code, text = run(command, 20, cwd=tests, env=env)
         passed = code == 0 and text == (expected.read_bytes() if expected.exists() else b'')
     else:
         passed = False
@@ -104,7 +119,8 @@ def main():
         part, parts = map(int, options.part.split('/'))
         sources = [s for d in ('.', 'ken', 'interface', 'typeparam', 'chan', 'fixedbugs') for s in sorted((tests / d).glob('*.go'))
                    if '\n// run\n' in '\n' + s.read_text(errors='replace')][part::parts]
-        results = dict(pool.map(lambda s: language(tool, s, folder, tests), sources))
+        env = language_environment(tests, folder)
+        results = dict(pool.map(lambda s: language(tool, s, folder, tests, env), sources))
         known = set((HERE / 'failing.txt').read_text().split())
         lost = [name for name, passed in results.items() if not passed and name not in known]
         gained = [name for name, passed in results.items() if passed and name in known]

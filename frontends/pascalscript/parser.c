@@ -342,7 +342,10 @@ static Value primary(Parser *p) {
   if (t->kind == TOK_NUMBER) {
     p->tok++;
     int floating = t->text[0] != '$' && strpbrk(t->text, ".eE");
-    return value(floating ? &real : &integer, fmt(p, "%.17g", t->number));
+    char number[48];
+    zx_format_number(t->number, number, sizeof number);
+    return value(floating ? &real : &integer,
+                 source_text(p->src->arena, number, strlen(number)));
   }
   if (t->kind == TOK_STRING) {
     return string_literal(p);

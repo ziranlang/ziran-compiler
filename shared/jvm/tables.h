@@ -1,4 +1,3 @@
-/* Included once by the Java archive, which also serves Kotlin. */
 #include "../../../zx/sha256.h"
 #include "../../core/mapping.h"
 #include "version.h"
@@ -13,7 +12,7 @@ static uint32_t sdk_u32(const char *bytes) {
 
 /* Keep returned strings alive for the whole compilation. The host maps regular
  * files natively and owns a whole-file read in the portable compiler. */
-static const char *sdk_tables(Arena *arena, const char *root) {
+const char *sdk_tables(Arena *arena, const char *root) {
   static const char suffix[] = "/src/compiler/shared/jvm/tables.bin";
   const char *cached = source_mapping(arena, suffix);
   if (cached) {
@@ -63,15 +62,15 @@ static const char *sdk_tables(Arena *arena, const char *root) {
   return bytes;
 }
 
-static size_t sdk_count(const char *table) {
+size_t sdk_count(const char *table) {
   return sdk_u32(table + 72);
 }
 
-static const char *sdk_name(const char *table, size_t index) {
+const char *sdk_name(const char *table, size_t index) {
   return table + sdk_u32(table + 76 + 4 * index);
 }
 
-static size_t sdk_lower_bound(const char *table, const char *name) {
+size_t sdk_lower_bound(const char *table, const char *name) {
   size_t low = 0, high = sdk_count(table);
   while (low < high) {
     size_t middle = low + (high - low) / 2;
@@ -84,7 +83,7 @@ static size_t sdk_lower_bound(const char *table, const char *name) {
   return low;
 }
 
-static const char *sdk_record(Arena *arena, const char *root, const char *key) {
+const char *sdk_record(Arena *arena, const char *root, const char *key) {
   const char *table = sdk_tables(arena, root);
   size_t index = sdk_lower_bound(table, key);
   if (index == sdk_count(table)) {
@@ -94,7 +93,7 @@ static const char *sdk_record(Arena *arena, const char *root, const char *key) {
   return strcmp(name, key) ? NULL : name + strlen(key) + 1;
 }
 
-const char *java_sdk_constant(Arena *arena, const char *root, const char *key) {
+const char *jvm_sdk_constant(Arena *arena, const char *root, const char *key) {
   const char *record = sdk_record(arena, root, key);
   if (!record || (strcmp(record, "int") && strcmp(record, "boolean") &&
                   strcmp(record, "String"))) {
@@ -105,13 +104,11 @@ const char *java_sdk_constant(Arena *arena, const char *root, const char *key) {
 
 static const char jdk_profile[] = "const $androidLibcore=false; ";
 
-const char *java_jdk_profile(void) {
+const char *jvm_jdk_profile(void) {
   return jdk_profile;
 }
 
-typedef enum { JAVA_JDK, JAVA_ANDROID_JAR, JAVA_ANDROID_SOURCE } JavaProfile;
-
-static JavaProfile java_profile(void) {
+JavaProfile java_profile(void) {
   const char *sdk = getenv("ZIRAN_JAVA_ENUM_SDK");
   if (!sdk || !strcmp(sdk, "jdk-21")) {
     return JAVA_JDK;
@@ -126,13 +123,7 @@ static JavaProfile java_profile(void) {
   return JAVA_JDK;
 }
 
-typedef struct {
-  const char *canonical, *binary;
-  int modifiers;
-} SdkType;
-
-static const char *sdk_metadata(Arena *arena, const char *root, char tag,
-                                const char *name) {
+const char *sdk_metadata(Arena *arena, const char *root, char tag, const char *name) {
   /* The parser probes simple source names while resolving qualified expressions. */
   if (!strchr(name, '.')) {
     return NULL;
@@ -145,7 +136,7 @@ static const char *sdk_metadata(Arena *arena, const char *root, char tag,
   return sdk_record(arena, root, key);
 }
 
-static const SdkType *sdk_type(Arena *arena, const char *root, const char *name) {
+const SdkType *sdk_type(Arena *arena, const char *root, const char *name) {
   /* A Java class can be missing or have different modifiers on the host JDK.
    * Resolve all java.* names against the selected platform, including nested types. */
   int android_java = java_profile() != JAVA_JDK && !strncmp(name, "java.", 5);
@@ -168,8 +159,7 @@ static const SdkType *sdk_type(Arena *arena, const char *root, const char *name)
   return type;
 }
 
-const char *java_sdk_binary_name(Arena *arena, const char *root,
-                                 const char *canonical) {
+const char *jvm_sdk_binary_name(Arena *arena, const char *root, const char *canonical) {
   const SdkType *type = sdk_type(arena, root, canonical);
   return type ? type->binary : NULL;
 }

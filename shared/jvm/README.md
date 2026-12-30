@@ -1,7 +1,8 @@
 # JVM lookup tables
 
 Keep `src/compiler/shared/jvm/tables.bin` under the SDK root when distributing
-native or portable compilers. The Java archive provides the lookup to Kotlin.
+native or portable compilers. Java and Kotlin link `jvm.c` independently of each other.
+Stage `calendar.c` here for applications using calendar conversions.
 The first lookup in a compilation opens the file. The source arena keeps its
 strings valid until cleanup. A missing file, a different version or a failed
 integrity check stops compilation.

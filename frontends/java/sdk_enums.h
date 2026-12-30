@@ -1,118 +1,40 @@
-#include "time_enums.h"
+/* Java shares its generated name sequence with the JVM enum declarations. */
+static Jvm jvm_context(Java *j) {
+  return (Jvm){.arena = j->l.source->arena,
+               .root = j->frontend->compiler_root,
+               .types = j->sdk_enums,
+               .serial = j->serial,
+               .calendar = j->calendar,
+               .amounts = j->amounts};
+}
 
-static int time_enum_type(const char *owner) {
-  return !strcmp(owner, "java.time.format.TextStyle") ||
-         !strcmp(owner, "java.time.Month") || !strcmp(owner, "java.time.DayOfWeek") ||
-         !strcmp(owner, "java.time.temporal.ChronoField") ||
-         !strcmp(owner, "java.time.temporal.ChronoUnit") ||
-         !strncmp(owner, "java.time.chrono.", 17);
+static void save_enums(Java *j, const Jvm *state) {
+  j->sdk_enums = state->types;
+  j->serial = state->serial;
+  j->calendar = state->calendar;
 }
 
 static const char *sdk_enum(Java *j, const char *owner) {
-  JavaProfile profile = java_profile();
-  int android = !strncmp(owner, "android.", 8) || profile != JAVA_JDK;
-  /* The jar alphabetizes these fields. orders.py checks every shared order
-   * against the pinned libcore declarations before measuring source behavior. */
-  if (profile == JAVA_ANDROID_SOURCE &&
-      (time_enum_type(owner) || !strcmp(owner, "java.time.format.FormatStyle") ||
-       !strcmp(owner, "java.time.format.ResolverStyle") ||
-       !strcmp(owner, "java.time.format.SignStyle") ||
-       !strcmp(owner, "java.time.zone.ZoneOffsetTransitionRule.TimeDefinition") ||
-       !strcmp(owner, "java.math.RoundingMode") ||
-       !strcmp(owner, "java.util.concurrent.TimeUnit"))) {
-    android = 0;
-  }
-  return sdk_metadata(j->l.source->arena, j->frontend->compiler_root,
-                      android ? 'E' : 'F', owner);
+  Jvm state = jvm_context(j);
+  return jvm_enum(&state, owner);
 }
 
 static const char *sdk_enum_member(Java *j, const char *owner, const char *field) {
-  const char *names = sdk_enum(j, owner);
-  if (!names) {
-    return NULL;
-  }
-  if (!strcmp(owner, "java.time.format.TextStyle") && strcmp(field, "values")) {
+  Jvm state = jvm_context(j);
+  const char *result = jvm_enum_member(&state, owner, field);
+  save_enums(j, &state);
+  if (result && !strcmp(owner, "java.time.format.TextStyle") &&
+      strcmp(field, "values")) {
     j->calendar |= 38;
     j->text_format = j->locales = j->builders = 1;
   }
-  if (time_enum_type(owner)) {
-    j->calendar |= 1;
-  }
-  Name *type = lookup(j->sdk_enums, owner);
-  if (!type) {
-    declare(j, &j->sdk_enums, owner, format(j, "$jdkEnum%u", j->serial++), 1);
-    type = j->sdk_enums;
-    for (const char *p = names; *p;) {
-      size_t n = strcspn(p, ",");
-      const char *name = source_text(j->l.source->arena, p, n);
-      declare(j, &type->members, name, NULL, 1);
-      type->members->steps = type->steps++;
-      p += n;
-      if (*p) {
-        p++;
-      }
-    }
-  }
-  Name *member = lookup(type->members, field);
-  if (member) {
-    return format(j, "%s[%d]", type->type, member->steps);
-  }
-  if (!strcmp(field, "values") || !strcmp(field, "valueOf")) {
-    return format(j, "%s_%s", type->type, field);
-  }
-  return NULL;
+  return result;
 }
 
 static void emit_sdk_enums(Java *j) {
-  if (!j->sdk_enums) {
-    return;
+  Jvm state = jvm_context(j);
+  const char *source = jvm_enum_source(&state);
+  if (source) {
+    wrap(j, 0, source, "");
   }
-  Java out = {.l = j->l};
-  write_word(&out, "class $JdkEnum { $n: string; $i: number; constructor(n: string, i: "
-                   "number) { this.$n=n; this.$i=i; } name(): string { return this.$n; "
-                   "} ordinal(): number { return this.$i; } }");
-  if (j->calendar) {
-    write_word(&out, "class $TimeEnum extends $JdkEnum{ ");
-    if (j->calendar & 32) {
-      write_word(&out, "display(e:any,l:any):string{return "
-                       "$fieldText($chronoField(e.field()),e.getValue(),[4,4,3,3,5,5]["
-                       "this.ordinal()],l);} ");
-    }
-    write_word(&out, time_enum_support);
-  }
-  for (Name *type = j->sdk_enums; type; type = type->next) {
-    const char *id = type->type;
-    const char *kind = time_enum_type(type->name) ? "$TimeEnum" : "$JdkEnum";
-    /* Preserve enum identity across structurally typed callback parameters. */
-    const char *marker =
-        sdk_metadata(j->l.source->arena, j->frontend->compiler_root, 'M', type->name);
-    if (marker) {
-      kind = format(j, "%sValue", id);
-      write_word(&out,
-                 format(j,
-                        "class %s extends $JdkEnum { constructor(n:string,i:number) "
-                        "{ super(n,i); } %s():void {} }",
-                        kind, marker));
-    }
-    write_word(&out, format(j, "const %s: %s[] = [];", id, kind));
-    for (Name *m = type->members; m; m = m->next) {
-      if (time_enum_type(type->name)) {
-        write_word(&out,
-                   format(j, "%s[%d] = new $TimeEnum('%s', %d, '%s');", id, m->steps,
-                          m->name, m->steps, strrchr(type->name, '.') + 1));
-        continue;
-      }
-      write_word(&out, format(j, "%s[%d] = new %s('%s', %d);", id, m->steps, kind,
-                              m->name, m->steps));
-    }
-    write_word(
-        &out,
-        format(j,
-               "function %s_values(): %s[] { const a: %s[] = []; for(let "
-               "i=0;i<%s.length;i++) a[i]=%s[i]; return a; } function %s_valueOf(n: "
-               "string): %s { for(let i=0;i<%s.length;i++) if(%s[i].name()===n) "
-               "return %s[i]; throw new Error('No enum constant'); }",
-               id, kind, kind, id, id, id, kind, id, id, id));
-  }
-  wrap(j, 0, out.buffer, "");
 }

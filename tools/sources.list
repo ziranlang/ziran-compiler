@@ -58,6 +58,7 @@ gpu/x86_gpu.c
 gpu/x86_build.c
 gpu/c99_tokens.c
 gpu/build.c
+shared/jvm/jvm.c
 frontends/java/parser.c
 frontends/go/parser.c
 frontends/kotlin/parser.c

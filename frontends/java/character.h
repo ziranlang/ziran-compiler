@@ -1,4 +1,4 @@
-#include "character_data.h"
+#include "../../shared/jvm/character_data.h"
 static const char *character_call(Java *j, const char *op, Lexer look) {
   static const char *const names[] = {"isAlphabetic",
                                       "isDefined",

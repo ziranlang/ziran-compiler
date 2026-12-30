@@ -1,6 +1,7 @@
 /* Kotlin syntax is normalized in the compiler arena before binding. No host
  * Kotlin compiler, JVM or source text is required to execute the image. */
 #include "parser.h"
+#include "../../shared/jvm/jvm.h"
 #include "../../../platform/files.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -7275,13 +7276,13 @@ static Node *kotlin_tree(Parser *p, Text body) {
         fmt(p, "import {openAt as $roomOpenAt} from 'ziran/sqlite/sqlite';\n%s", body);
   }
   if (p->monitor_used) {
-    body = fmt(p, "%s\n%s", java_monitor_source(), body);
+    body = fmt(p, "%s\n%s", jvm_monitors, body);
   }
   if (p->zoned_time) {
     body = fmt(p, "%s\n%s", kotlin_zoned_time_support, body);
   }
   if (p->calendar) {
-    body = fmt(p, "%s\n%s", java_calendar_source(p->src, p->compiler_root), body);
+    body = fmt(p, "%s\n%s", jvm_calendar_source(p->src, p->compiler_root), body);
   }
   if (p->android_uri) {
     body = fmt(p, "%s%s", android_uri_support, body);
@@ -7290,7 +7291,7 @@ static Node *kotlin_tree(Parser *p, Text body) {
     body = fmt(p, "%s%s", uri_support(p), body);
   }
   if (p->calendar || p->uri || p->android_uri) {
-    body = fmt(p, "%s%s", java_jdk_profile(), body);
+    body = fmt(p, "%s%s", jvm_jdk_profile(), body);
   }
   if (p->exception_types & 4) {
     body =

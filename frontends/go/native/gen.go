@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -216,8 +217,17 @@ func compile(p *program, main *pkg, header string) []byte {
 		g.reflectDispatch()
 	}
 	g.describe(&described)
-	if exit, ok := p.packages["runtime"].types.Scope().Lookup("Goexit").(*types.Func); ok && len(g.instances[exit]) != 0 {
+	runtime := p.packages["runtime"]
+	used := func(name string) bool {
+		fn, ok := runtime.types.Scope().Lookup(name).(*types.Func)
+		return ok && len(g.instances[fn]) != 0
+	}
+	if used("Goexit") {
 		header = "#define GO_HAS_EXIT 1\n" + header
+	}
+	if used("GOROOT") {
+		root := filepath.Dir(filepath.Dir(runtime.Dir))
+		header = "#define GO_DEFAULT_ROOT " + literal(root) + "\n" + header
 	}
 	fmt.Fprintf(&out, "/* Generated from Go by gonative. */\n%s\n", header)
 	for _, r := range g.recordOrder {

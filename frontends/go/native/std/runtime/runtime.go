@@ -56,7 +56,7 @@ func Goexit()
 func Gosched()
 func NumGoroutine() int
 
-func GOROOT() string                           { return "" }
+func GOROOT() string
 func Breakpoint()                              {}
 func LockOSThread()                            {}
 func UnlockOSThread()                          {}

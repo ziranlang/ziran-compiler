@@ -41,26 +41,33 @@ independent validator. It compiles a TypeScript application, validates and
 inspects its emitted ZX01 image, executes that saved image expecting
 `compiler-extraction 42`, and checks rejection of truncated bytes. The image,
 compiler, runner, validator and JSON verification receipt remain in `build/`.
-This verifies image interoperability; it does not claim the runtime is free of
-language-policy debt or that frontends, CLI and packaging are already separate
-repositories. The [C99](frontends/c99/), [Java](frontends/java/),
-[Lua](frontends/lua/), [Python](frontends/python/) and
-[TypeScript](frontends/typescript/) source packages each build their host
-archive independently from the same shared headers; the standalone compiler
-and the SDK link those archives instead of compiling the units directly. Each
-package declares its exact exports and the frontend packages it requires, and
-the build rejects any other dependency between frontends. Every check compiles
-each package's fixture, validates the saved image and compares its output with
-the language's reference implementation or recorded output. Lua checks its
-named rejection until the `ziran/lua` package restores Lua lowering. Runtime sources come from the pinned
-independent `zx-runtime` repository. Platform/HTML sources and compiler cache
-tooling remain explicit pinned SDK build dependencies. No release is made by
-these commands.
+## Language repositories
+
+The compiler pins eight independent repositories at `frontends/<name>`.
+Each contains its own source history, license, tests, Makefile and `package.py`.
+The compiler revision selects the matching versions of all eight. Provision the
+nested repositories recursively when setting up the SDK. Commit frontend changes
+in their own repository first, then advance the compiler pin and the SDK pin.
+
+Each package declares a core interface version, host units, exports and required
+frontends. The SDK and standalone compiler link the resulting archives. The
+standalone checks validate symbol and header boundaries, compile fixtures and
+compare saved-image execution with the expected output. A committed build reads
+each frontend from the commit recorded by the compiler, even when its checkout
+has moved ahead.
+
+From the compiler root, build a single host archive with
+`make -C frontends/go SDK=/absolute/path/to/ziran`. From the SDK root, use
+`python3 src/compiler/tools/bootstrap.py --languages go -o build/compiler-go.zx`
+to build a portable compiler with the dependencies required by Go. Use
+`--sources` to inspect that selection. Native archives and portable compiler
+images have different dependencies. A portable compiler may also compile C
+library sources or use another package to parse generated code.
 
 The source hierarchy follows compiler stages:
 
 - [core](core/): source storage, allocation, diagnostics and frontend contracts.
-- [frontends](frontends/): [TypeScript](frontends/typescript/), [Java](frontends/java/), [Lua](frontends/lua/), [Python](frontends/python/) and [C99](frontends/c99/).
+- [frontends](frontends/): [C99](https://git.waozi.xyz/ziran/ziran-compiler-c99), [Go](https://git.waozi.xyz/ziran/ziran-compiler-go), [Java](https://git.waozi.xyz/ziran/ziran-compiler-java), [Kotlin](https://git.waozi.xyz/ziran/ziran-compiler-kotlin), [Lua](https://git.waozi.xyz/ziran/ziran-compiler-lua), [Pascal Script](https://git.waozi.xyz/ziran/ziran-compiler-pascalscript), [Python](https://git.waozi.xyz/ziran/ziran-compiler-python), [TypeScript and JavaScript](https://git.waozi.xyz/ziran/ziran-compiler-typescript).
 - [semantics](semantics/): [binding](semantics/binding/), [checking](semantics/checking/) and [types](semantics/types/).
 - [codegen](codegen/): lowering, image encoding and [native backends](codegen/native/).
 - [driver](driver/): commands, builds, [packages](driver/packages/), [web](driver/web/) and [inspection](driver/inspect/).

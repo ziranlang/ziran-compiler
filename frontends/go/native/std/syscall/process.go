@@ -190,6 +190,16 @@ func Uname(buf *Utsname) error {
 	return err
 }
 
+func chdir(path string) int
+
+func Chdir(path string) error {
+	if containsByte(path, 0) {
+		return EINVAL
+	}
+	_, err := check(chdir(path))
+	return err
+}
+
 func cwd(b []byte) int
 
 func Getcwd(b []byte) (int, error) {

@@ -1894,6 +1894,7 @@ static int64_t go_cwd(char *buf, size_t size) {
   return (int64_t)strlen(buf) + 1;
 }
 
+#define gort_syscall_chdir(path) go_or_error(chdir(go_c_path(path)))
 #define gort_syscall_cwd(b) go_cwd((char *)(b).p, (size_t)(b).n)
 
 /* Linux Utsname contains six consecutive 65-byte character arrays. */
@@ -1934,6 +1935,13 @@ static GoString *go_env_copy(const char *text) {
 static GoString *gort_syscall_environment(GoString name) {
   return go_env_copy(getenv(go_c_path(name)));
 }
+
+#ifdef GO_DEFAULT_ROOT
+static GoString gort_runtime_GOROOT(void) {
+  GoString *root = go_env_copy(getenv("GOROOT"));
+  return root && root->n ? *root : GO_DEFAULT_ROOT;
+}
+#endif
 
 #ifndef GO_ON_ZX
 extern char **environ;

@@ -1,0 +1,24 @@
+[submodule "frontends/c99"]
+	path = frontends/c99
+	url = https://git.waozi.xyz/ziran/ziran-compiler-c99.git
+[submodule "frontends/go"]
+	path = frontends/go
+	url = https://git.waozi.xyz/ziran/ziran-compiler-go.git
+[submodule "frontends/java"]
+	path = frontends/java
+	url = https://git.waozi.xyz/ziran/ziran-compiler-java.git
+[submodule "frontends/kotlin"]
+	path = frontends/kotlin
+	url = https://git.waozi.xyz/ziran/ziran-compiler-kotlin.git
+[submodule "frontends/lua"]
+	path = frontends/lua
+	url = https://git.waozi.xyz/ziran/ziran-compiler-lua.git
+[submodule "frontends/pascalscript"]
+	path = frontends/pascalscript
+	url = https://git.waozi.xyz/ziran/ziran-compiler-pascalscript.git
+[submodule "frontends/python"]
+	path = frontends/python
+	url = https://git.waozi.xyz/ziran/ziran-compiler-python.git
+[submodule "frontends/typescript"]
+	path = frontends/typescript
+	url = https://git.waozi.xyz/ziran/ziran-compiler-typescript.git

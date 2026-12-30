@@ -12,8 +12,10 @@ ARCHIVE = "libziran-kotlin.a"
 UNITS = ("parser.c", "script.c")
 GUEST_SOURCES = ()
 EXPORTS = ("kotlin_language", "kotlin_package_parse", "kotlin_parse")
-REQUIRES = ("typescript", "java")
+REQUIRES = ("typescript",)
 FIXTURES = (
+    ("kotlin-shared-jvm", "tests/SharedJvm.kt",
+     lambda p, o: "true\n2024-03-01\nwaozi.xyz\nandroid.view.View$MeasureSpec\n3\n"),
     ("kotlin-frontend", "tests/Division.kt",
      lambda p, o: "2h 5m\n0h 59m\n2\n-3 -3 3 0\n8\n-3\n3\n-2147483648\n2500000000\n"
                   "3.5 -3.5 3.5 3.5\nzero\n"),

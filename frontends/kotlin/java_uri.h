@@ -1,5 +1,3 @@
-#include "../java/parser.h"
-
 /* $JavaURI splits the components and checks escapes, scheme and port. Its
  * registry authority parser also accepts hosts that the JDK server parser
  * rejects. Keep these extra checks local to the Kotlin binding. */
@@ -73,7 +71,7 @@ static const char kotlin_uri_checks[] =
  * between raw and percent-decoded components. Parsing remains in java.net. */
 static Text uri_support(Parser *p) {
   Text result = "";
-  for (const char *const *part = java_network_sources(); *part; part++) {
+  for (const char *const *part = jvm_network_sources(); *part; part++) {
     result = fmt(p, "%s%s\n", result, *part);
   }
   return fmt(

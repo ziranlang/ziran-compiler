@@ -57,6 +57,14 @@ func (p *Process) wait() (*ProcessState, error) {
 	}
 }
 
+// Chdir changes the working directory used for relative paths.
+func Chdir(dir string) error {
+	if err := syscall.Chdir(dir); err != nil {
+		return &PathError{Op: "chdir", Path: dir, Err: err}
+	}
+	return nil
+}
+
 func Getwd() (string, error) {
 	if path := Getenv("PWD"); len(path) > 0 && path[0] == '/' {
 		dot, err := statNolog(".")

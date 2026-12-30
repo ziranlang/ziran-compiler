@@ -590,7 +590,7 @@ static Text klass(Parser *p, int data, int is_enum, int singleton) {
         for (int i = 0; flags[i]; i++) {
           bind_name(p, &p->fields, flags[i]);
           p->fields->access =
-              java_sdk_constant(p->src->arena, p->compiler_root,
+              jvm_sdk_constant(p->src->arena, p->compiler_root,
                                 fmt(p, "android.app.Service#%s", flags[i]));
           p->fields->numeric = INTEGER;
         }

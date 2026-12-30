@@ -11,12 +11,8 @@ MAKE_PREFIX = "JAVA_FRONTEND"
 ARCHIVE = "libziran-java.a"
 UNITS = ("parser.c",)
 # Application images compile these sources separately from the host parser.
-GUEST_SOURCES = ("numeric.c", "calendar.c")
-# Kotlin uses the ones beside the record.
-EXPORTS = (
-    "java_calendar_source", "java_jdk_profile", "java_language", "java_monitor_source",
-    "java_network_sources", "java_sdk_binary_name", "java_sdk_constant",
-)
+GUEST_SOURCES = ("numeric.c",)
+EXPORTS = ("java_language",)
 # Java expressions reuse the TypeScript package's lexer and precedence parser.
 REQUIRES = ("typescript",)
 

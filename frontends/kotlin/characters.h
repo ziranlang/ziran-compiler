@@ -1,4 +1,4 @@
-#include "../java/character_data.h"
+#include "../../shared/jvm/character_data.h"
 
 /* Kotlin/JVM Char uses one UTF-16 unit. Pack the JDK range flags into
  * printable nibbles so the image only carries the requested predicate. */

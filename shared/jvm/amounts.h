@@ -1,6 +1,6 @@
 /* Period keeps calendar units separate. Duration normalizes negative
  * fractions to a floor second and a non-negative nanosecond remainder. */
-static const char amount_support[] =
+const char jvm_amount_support[] =
     "class "
     "$AmountUnits{a:any[];constructor(period:boolean){this.a=period?[$chronoUnit('"
     "YEARS'),$chronoUnit('MONTHS'),$chronoUnit('DAYS')]:[$chronoUnit('SECONDS'),$"
