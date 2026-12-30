@@ -13,6 +13,112 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef ZIRAN_WITHOUT_PYTHON
+#include "../../platform/process.h"
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+/* For helpers that consume the complete request before writing their reply.
+ * Keep stderr inherited for diagnostics and never interpret argv as shell text. */
+int compiler_capture_request(char *const argv[], const char *input, size_t length,
+                             ZiranProcessResult *result) {
+  int in[2], out[2];
+  if (pipe2(in, O_CLOEXEC)) {
+    return -1;
+  }
+  if (pipe2(out, O_CLOEXEC)) {
+    int saved = errno;
+    close(in[0]);
+    close(in[1]);
+    errno = saved;
+    return -1;
+  }
+  pid_t pid;
+  posix_spawn_file_actions_t actions;
+  int error = posix_spawn_file_actions_init(&actions);
+  if (!error) {
+    error = posix_spawn_file_actions_adddup2(&actions, in[0], STDIN_FILENO);
+    if (!error) {
+      error = posix_spawn_file_actions_adddup2(&actions, out[1], STDOUT_FILENO);
+    }
+    if (!error) {
+      error = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+  }
+  close(in[0]);
+  close(out[1]);
+  if (error) {
+    close(in[1]);
+    close(out[0]);
+    errno = error;
+    return -1;
+  }
+  /* Bound each transfer across the guest/host boundary. */
+  const size_t chunk = 65536;
+  while (length) {
+    ssize_t n = write(in[1], input, length < chunk ? length : chunk);
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n <= 0) {
+      error = n < 0 ? errno : EIO;
+      break;
+    }
+    input += n;
+    length -= n;
+  }
+  close(in[1]);
+  size_t used = 0, capacity = 0;
+  char *bytes = NULL;
+  while (!error) {
+    if (used == capacity) {
+      if (capacity >= SIZE_MAX / 2) {
+        error = EOVERFLOW;
+        break;
+      }
+      capacity = capacity ? 2 * capacity : 8192;
+      char *grown = realloc(bytes, capacity + 1);
+      if (!grown) {
+        error = ENOMEM;
+        break;
+      }
+      bytes = grown;
+    }
+    size_t room = capacity - used;
+    ssize_t n = read(out[0], bytes + used, room < chunk ? room : chunk);
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    if (n <= 0) {
+      error = n < 0 ? errno : 0;
+      break;
+    }
+    used += n;
+  }
+  close(out[0]);
+  int status;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      error = errno;
+      break;
+    }
+  }
+  if (error) {
+    free(bytes);
+    errno = error;
+    return -1;
+  }
+  bytes[used] = 0;
+  result->output = bytes;
+  result->length = used;
+  result->status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+  return 0;
+}
+#endif
+
 /* The enclosing ZX runtime checks each shadow-stack allocation. Guest C
  * cannot read its host stack bounds. Use the unknown-bounds convention of
  * context.h and retain the nested runtime's independent depth limit. */
