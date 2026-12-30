@@ -2295,22 +2295,7 @@ static bool gort_os_signal_signal_ignored(uint32_t n) {
          action.sa_handler == SIG_IGN;
 }
 
-#ifndef GO_ON_ZX
-#include <sys/select.h>
-
-/* Block signals between testing the flag and entering pselect. Restore
- * the goroutine's mask atomically while sleeping, including with no timer. */
-static void go_signal_sleep(int64_t left) {
-  sigset_t all, previous;
-  sigfillset(&all);
-  sigprocmask(SIG_BLOCK, &all, &previous);
-  if (!go_signal_event) {
-    struct timespec timeout = {left / 1000000000, left % 1000000000};
-    pselect(0, NULL, NULL, NULL, left < 0 ? NULL : &timeout, &previous);
-  }
-  sigprocmask(SIG_SETMASK, &previous, NULL);
-}
-#endif
+#include "netpoll.h"
 
 static void go_schedule(GoFunc *start) {
   go_start(start);
@@ -2323,18 +2308,23 @@ static void go_schedule(GoFunc *start) {
       go_signal_waiting = false;
       go_wake(&go_signal_waiting, false);
     }
+    if (go_poll_waiters && go_first && turn % 64 == 0) {
+      go_poll_run(0);
+    }
     GoRoutine *g = go_first;
     if (!g) {
+      bool wait = go_poll_waiters != NULL;
 #ifndef GO_ON_ZX
-      if (go_signal_waiting && go_signal_count) {
+      wait = wait || (go_signal_waiting && go_signal_count);
+#endif
+      if (wait) {
         go_flush();
         int64_t ns = go_timer_count ? go_timers[1]->when - gort_time_runtimeNano() : -1;
         if (!go_timer_count || ns > 0) {
-          go_signal_sleep(ns);
+          go_poll_run(ns);
         }
         continue;
       }
-#endif
       if (!go_timer_count) {
         go_fatal("all goroutines are asleep - deadlock!");
       }

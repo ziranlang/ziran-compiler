@@ -203,7 +203,22 @@ static inline int fstat(int fd, struct stat *out) {
   if (!d) {
     return -1;
   }
-  __c_file *file = d->endpoint ? d->endpoint->fifo : d->file;
+  struct __c_endpoint *e = d->endpoint;
+  if (e && !e->fifo && (e->kind == __C_SOCKET || e->kind == __C_PIPE)) {
+    if (e->owner_error) {
+      return __c_path_error(e->owner_error);
+    }
+    memset(out, 0, sizeof *out);
+    out->st_dev = 1;
+    out->st_ino = e->ino;
+    out->st_nlink = 1;
+    out->st_uid = e->uid;
+    out->st_gid = e->gid;
+    out->st_mode = e->kind == __C_SOCKET ? S_IFSOCK | 0777 : S_IFIFO | 0600;
+    out->st_atime = out->st_mtime = out->st_ctime = e->created;
+    return 0;
+  }
+  __c_file *file = e ? e->fifo : d->file;
   if (!file) {
     return __c_path_error(ENOTSUP);
   }

@@ -19,7 +19,8 @@ go build -o gonative .
   program can reach it.
 - `runtime.h` has maps, strings, interfaces, panics, goroutines, channels and
   timers. Goroutines share one thread: ZX fibers in an image, `ucontext` in a
-  host build.
+  host build. `netpoll.h` schedules descriptor waits alongside timers, wakes
+  goroutines on close and tracks independent read and write deadlines.
 - `std/` replaces the packages that depend on Go's own runtime, such as
   `runtime`, `sync`, `reflect`, `os` and `syscall`.
 
@@ -44,6 +45,7 @@ Non-nil `SysProcAttr` values are rejected with `ENOTSUP`. Internet sockets,
 calls through reflection, finalizers and call stack information are missing.
 
 ```sh
+../../../../../ziran run tests/poll_runtime.c  # descriptor and semaphore checks
 python3 tests/check.py               # this folder's programs against Go
 python3 tests/check.py --zx          # the same programs as ZX images
 python3 tests/check.py --zx --collect # force early collections
