@@ -16,6 +16,7 @@ struct Narrow {
   int assigned, written;
   uint32_t since; /* The flow clock when the value had this type. */
   Scope *execution;
+  const void *start; /* What the expression starts with: see place_start. */
 };
 
 struct CheckLabel {

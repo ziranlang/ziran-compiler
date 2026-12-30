@@ -453,6 +453,10 @@ static void prepare_library(Frontend *f, SourceModule *m, int early) {
       library_statics(f, m);
     }
     c99_prepare(m->c99, early);
+    /* C numbers its own slots from zero. The object for import() comes after them. */
+    if (m->dynamic_target) {
+      m->namespace_slot = ((C99 *)m->c99)->reserved_slots++;
+    }
     ((ModuleEntry *)m)->reserved = p->function_count - before;
     return;
   }
@@ -643,6 +647,11 @@ static void library_body(LibraryRecord *r, SourceModule *m) {
     z->types = grow(NULL, z->slots, 1);
   }
   record_bytes(r, z->types, z->slots);
+  if (r->reading && m->dynamic_target) {
+    m->namespace_slot = z->slots++;
+    z->types = grow(z->types, z->slots, 1);
+    z->types[m->namespace_slot] = 0;
+  }
   z->export_count = record_word(r, z->export_count);
   if (r->reading) {
     z->exports = grow(NULL, z->export_count, sizeof *z->exports);

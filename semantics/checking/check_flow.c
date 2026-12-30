@@ -29,6 +29,55 @@ static Node *flow_receiver(Node *n) {
   return read ? read->items : n->a;
 }
 
+/* What the place a.b[c] starts with. Places that same() finds equal start with one
+ * variable or with the same node. */
+static Node *flow_root(Node *n) {
+  while (n && (n->kind == N_GET || n->kind == N_INDEX || n->kind == N_NON_NULL)) {
+    if (n->kind == N_GET && n->c && n->a->kind == N_CAST) {
+      n = n->a->a;
+    } else {
+      n = n->kind == N_NON_NULL ? n->a : flow_receiver(n);
+    }
+  }
+  return n;
+}
+
+static const void *place_start(Node *n) {
+  Node *root = flow_root(n);
+  return root && root->kind == N_NAME && root->symbol
+             ? (const void *)frontend_resolve(root->symbol)
+             : root;
+}
+
+/* Most places never get a narrower type, while a long file can hold thousands of facts
+ * about others. */
+static int narrowed(Node *n) {
+  Node *root = flow_root(n);
+  return !root || root->place_known ||
+         (root->kind == N_NAME && root->symbol &&
+          frontend_resolve(root->symbol)->narrowed);
+}
+
+static void note_narrowed(Node *n) {
+  Node *root = flow_root(n);
+  if (root) {
+    root->place_known = 1;
+    if (root->kind == N_NAME && root->symbol) {
+      frontend_resolve(root->symbol)->narrowed = 1;
+    }
+  }
+}
+
+/* Whether a variable is a key in the place N, so that writing it changes the place. */
+static int variable_key(Node *n) {
+  for (; n && (n->kind == N_GET || n->kind == N_INDEX); n = flow_receiver(n)) {
+    if (n->kind == N_INDEX && n->b->kind == N_NAME) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int same(Node *a, Node *b) {
   if (a == b) {
     return 1;
@@ -476,7 +525,9 @@ void check_remember(Check *c, Node *n, Type *t) {
                        ? prior->since
                        : ++c->frontend->flow_clock;
   Narrow *value = source_alloc(&c->frontend->arena, sizeof *value);
-  *value = (Narrow){n, t, c->flow, check_assigned(c, n), 0, since, c->execution};
+  *value = (Narrow){n, t,     c->flow,      check_assigned(c, n),
+                    0, since, c->execution, place_start(n)};
+  note_narrowed(n);
   c->flow = value;
 }
 
@@ -491,8 +542,12 @@ void check_joined(Check *c, Check *a, Check *b) {
 }
 
 int check_assigned(Check *c, Node *n) {
+  if (!narrowed(n)) {
+    return 0;
+  }
+  const void *start = place_start(n);
   for (Narrow *v = c->flow; v; v = v->next) {
-    if (same(v->expression, n)) {
+    if (v->start == start && same(v->expression, n)) {
       return visible(c, v) && v->assigned;
     }
   }
@@ -531,7 +586,15 @@ Type *check_known(Check *c, Node *n) {
 }
 
 Narrow *check_fact(Check *c, Node *n) {
+  if (!narrowed(n)) {
+    return NULL;
+  }
+  const void *start = place_start(n);
+  int keyed = variable_key(n);
   for (Narrow *v = c->flow; v; v = v->next) {
+    if (v->start != start && !keyed) {
+      continue;
+    }
     if (same(v->expression, n)) {
       return visible(c, v) ? v : NULL;
     }
@@ -881,7 +944,8 @@ void check_join_flow(Check *c, Check *left, Check *right) {
                             check_assigned(right, v->expression),
                         v->written,
                         UINT32_MAX,
-                        c->execution};
+                        c->execution,
+                        v->start};
       Check joined = {.frontend = c->frontend, .flow = value};
       check_joined(&joined, left, right);
       merged = value;

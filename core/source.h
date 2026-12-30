@@ -373,6 +373,8 @@ struct Node {
   unsigned char literal_print : 1;
   /* The kinds of value that a test before this name rules out. */
   unsigned char excluded;
+  /* The checker has noted a type for a place that starts here: see flow_root. */
+  unsigned char place_known;
 };
 
 /* The last two are for an item of an object pattern: whether a record declares it. */
@@ -422,6 +424,7 @@ struct Symbol {
   size_t read_early;   /* Where code can first read it, plus one: see first_reads. */
   SourceModule *module, *namespace_module;
   int slot, builtin, is_type, checking, optional, numeric_key;
+  int narrowed; /* The checker has noted a type for it or for a part of it. */
   /* Values it can hold, and what a signal in it holds or a function gives.
      See codegen/operand_kinds.h. */
   unsigned kinds, content;
