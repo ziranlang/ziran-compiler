@@ -10,6 +10,10 @@ compute shaders, so AMD, Intel and NVIDIA cards work alike.
 - [build.h](build.h) opens the GPU for `ziran build --gpu`, stops the build if it fails and
   reports its stages. The option is described in the SDK's
   [command line guide](https://git.waozi.xyz/ziran/ziran/src/branch/master/docs/cli.md).
+- [c99_tokens.h](c99_tokens.h) splits C into the same tokens as
+  [the C reader](../frontends/c99/lexer.c) and pairs brackets, which nothing uses yet. A
+  build gives it only files of 1 MB and more, because the processor is faster below that.
+  `ZIRAN_GPU_C99_BYTES` changes the limit; 0 sends it every C file.
 - [shaders](shaders/) holds the GLSL sources and what they compile to.
 
 A software device such as Mesa's llvmpipe counts as no GPU unless `ZIRAN_GPU` names it. The
@@ -41,6 +45,7 @@ never let one workgroup wait for another: Vulkan promises neither.
 
 ```sh
 python3 src/compiler/tools/test_gpu_build.py --compiler PATH     # ziran build --gpu
+python3 src/compiler/tools/test_gpu_c99_tokens.py                # C tokens, --time for times
 python3 src/compiler/tools/test_gpu_device.py                    # this computer's GPU
 python3 src/compiler/tools/test_gpu_device.py --device llvmpipe  # without one
 python3 src/compiler/tools/test_gpu_device.py --time             # times of the primitives
@@ -49,4 +54,6 @@ python3 src/compiler/tools/test_gpu_device.py --time             # times of the 
 `test_gpu_device.py` compares the primitives with plain C on edge cases and random input, the
 declarations with Vulkan's own header if it is installed, and checks the reasons given
 when there is no usable GPU. `test_gpu_build.py` needs a `ziran-compile` that FTLC did not
-build, and checks that `--gpu` leaves the images as they are.
+build, and checks that `--gpu` leaves the images as they are. `test_gpu_c99_tokens.py`
+compares the tokens of every C file here, edge cases and random text with those of the C
+reader, and with `--images --compiler PATH` whole images.

@@ -1,0 +1,251 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+/* Splits the text into tokens, one character a step. An invocation starts at the first
+ * place of its chunk where no token is open, and goes on past the end of its chunk to
+ * the first such place there, where the next invocation started. */
+#include "c99_text.glsl"
+#include "c99_mode.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(std430, set = 0, binding = 3) readonly buffer Tables {
+  uint table[];
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer Changes {
+  uvec2 changes[];
+};
+
+/* A token at the place in the text of its chunk's first token and the number of tokens
+ * since: where it starts, its length or punctuation, a hash, and the lines before it. */
+layout(std430, set = 0, binding = 5) writeonly buffer Tokens {
+  uvec4 tokens[];
+};
+
+layout(std430, set = 0, binding = 6) writeonly buffer Starts {
+  uint starts[];
+};
+
+/* Tokens and lines of each chunk. */
+layout(std430, set = 0, binding = 7) writeonly buffer Counts {
+  uvec2 counts[];
+};
+
+/* 1 for each file that ends inside quotes or a comment. */
+layout(std430, set = 0, binding = 8) buffer Failures {
+  uint failures[];
+};
+
+layout(push_constant) uniform Push {
+  uint chunks;
+  uint second, third; /* where the higher levels of the scan are */
+};
+
+const uint NAME = 16u, NUMBER = 17u, QUOTED = 18u, ESCAPED = 19u;
+const uint END = 256u;
+
+uint mode_before(uint chunk) {
+  uint mode = MODE_START;
+  if (third != C99_NO_LEVEL) {
+    mode = mode_after(changes[third + chunk / (C99_FAN * C99_FAN)], mode);
+  }
+  if (second != C99_NO_LEVEL) {
+    mode = mode_after(changes[second + chunk / C99_FAN], mode);
+  }
+  return mode_after(changes[chunk], mode);
+}
+
+uint mode_now(uint mode, uint c) {
+  bool outside = mode == MODE_START || mode >= MODE_CODE && mode <= MODE_SLASH;
+  if (outside) {
+    if (c == 0x2fu) {
+      return mode == MODE_SLASH ? MODE_LINE : MODE_SLASH;
+    }
+    if (c == 0x2au && mode == MODE_SLASH) {
+      return MODE_BLOCK;
+    }
+    return c == 0x22u                            ? MODE_STRING
+           : c == 0x27u                          ? MODE_CHARACTER
+           : (table[c] & CHAR_ALONE) != 0u ? MODE_START
+                                                 : MODE_CODE;
+  }
+  /* Only modes with an open token are asked for. */
+  bool string = mode <= MODE_STRING_ESCAPE;
+  uint open = string ? MODE_STRING : MODE_CHARACTER;
+  if (mode != open) {
+    return open;
+  }
+  return c == (string ? 0x22u : 0x27u) ? MODE_START
+         : c == 0x0au                  ? MODE_FAILED
+         : c == 0x5cu                  ? open + 1u
+                                       : open;
+}
+
+void main() {
+  uint chunk = gl_GlobalInvocationID.x;
+  if (chunk >= chunks) {
+    return;
+  }
+  uint file = chunk_files[chunk], end = files[file].y;
+  uint at = chunk * CHUNK, stop = min(at + CHUNK, end);
+  uint mode = at == files[file].x ? MODE_START : mode_before(chunk);
+  while (at < stop && mode >= MODE_CODE && mode != MODE_FAILED) {
+    mode = mode_now(mode, character(at));
+    at++;
+  }
+  uint first = at, count = 0u, lines = 0u;
+  if (at < stop && mode != MODE_FAILED) {
+    uint state = mode, start = 0u, hash = 0u, quote = 0u, part = 0u;
+    bool alone = true;
+    for (;;) {
+      if (at >= stop && state <= MODE_STAR && alone) {
+        break;
+      }
+      uint c = at < end ? character(at) : END;
+      uint kind = c < END ? table[c] : 0u;
+      bool ends = false;
+      if (state == NAME) {
+        ends = (kind & CHAR_NAME) == 0u &&
+               !(c == 0x5cu && at + 1u < end && (character(at + 1u) | 32u) == 0x75u);
+      } else if (state == NUMBER) {
+        uint next = table[256u + part * CLASSES + (kind & CHAR_NUMBER)];
+        if (next == NUMBER_E) {
+          /* An e without digits after it starts a name. */
+          uint ahead = at + 1u;
+          uint sign = ahead < end ? character(ahead) : END;
+          if (sign == 0x2bu || sign == 0x2du) {
+            ahead++;
+          }
+          if (ahead >= end || (table[character(ahead)] & CHAR_DIGIT) == 0u) {
+            next = NUMBER_ENDS;
+          }
+        }
+        ends = next == NUMBER_ENDS;
+        part = next;
+      } else if (state >= QUOTED) {
+        if (c == END || c == 0x0au && state == QUOTED) {
+          failures[file] = 1u;
+          break;
+        }
+        hash = hash * 33u + c;
+        at++;
+        if (state == ESCAPED) {
+          state = QUOTED;
+        } else if (c == 0x5cu) {
+          state = ESCAPED;
+        } else if (c == quote) {
+          tokens[first + count++] = uvec4(start, at - start, hash, lines);
+          state = MODE_START;
+          alone = true;
+        }
+        continue;
+      } else if (state != MODE_START) {
+        if (c == 0x0au) {
+          lines++;
+        }
+        if (state == MODE_LINE) {
+          state = c == 0x0au ? MODE_START : MODE_LINE;
+        } else if (state == MODE_STAR && c == 0x2fu) {
+          state = MODE_START;
+        } else {
+          state = c == 0x2au ? MODE_STAR : MODE_BLOCK;
+        }
+        at++;
+        continue;
+      }
+      if (state >= NAME) {
+        if (!ends) {
+          hash = hash * 33u + c;
+          at++;
+          continue;
+        }
+        tokens[first + count++] = uvec4(start, at - start, hash, lines);
+        state = MODE_START;
+      }
+      if (c == END) {
+        break;
+      }
+      /* No token is open here. */
+      alone = (kind & CHAR_ALONE) != 0u;
+      if ((kind & CHAR_SPACE) != 0u) {
+        if (c == 0x0au) {
+          lines++;
+        }
+        at++;
+        continue;
+      }
+      start = at;
+      hash = c;
+      uint next = at + 1u < end ? character(at + 1u) : END;
+      if ((kind & CHAR_DIGIT) != 0u ||
+          c == 0x2eu && next < END && (table[next] & CHAR_DIGIT) != 0u) {
+        state = NUMBER;
+        part = c == 0x30u   ? NUMBER_ZERO
+               : c == 0x2eu ? NUMBER_FRACTION
+                            : NUMBER_DECIMAL;
+        at++;
+      } else if (c == 0x22u || c == 0x27u) {
+        state = QUOTED;
+        quote = c;
+        at++;
+      } else if (c == 0x4cu && (next == 0x22u || next == 0x27u)) { /* L */
+        state = QUOTED;
+        quote = next;
+        hash = hash * 33u + next;
+        at += 2u;
+      } else if ((kind & CHAR_NAME) != 0u ||
+                 c == 0x5cu && next < END && (next | 32u) == 0x75u) {
+        state = NAME;
+        at++;
+      } else if (c == 0x2fu && (next == 0x2fu || next == 0x2au)) {
+        state = next == 0x2fu ? MODE_LINE : MODE_BLOCK;
+        alone = true;
+        at += 2u;
+      } else {
+        uint spelling = c, length = 1u;
+        if (next == 0x3du && (kind & CHAR_ASSIGN) != 0u) {
+          spelling = SPELLING_ASSIGN + c;
+          length = 2u;
+        } else if (next == c && (kind & CHAR_DOUBLE) != 0u) {
+          spelling = SPELLING_DOUBLE + c;
+          length = 2u;
+          if ((c == 0x3cu || c == 0x3eu) && at + 2u < end &&
+              character(at + 2u) == 0x3du) {
+            spelling = c == 0x3cu ? SPELLING_SHIFT_LEFT_ASSIGN
+                                  : SPELLING_SHIFT_RIGHT_ASSIGN;
+            length = 3u;
+          }
+        } else if ((kind & CHAR_LONGER) != 0u) {
+          if (c == 0x2eu) {
+            if (next == c && at + 2u < end && character(at + 2u) == c) {
+              spelling = SPELLING_ELLIPSIS;
+              length = 3u;
+            }
+          } else {
+            uint pair = c << 8 | next;
+            spelling = pair == 0x2d3eu   ? SPELLING_ARROW
+                       : pair == 0x253eu ? SPELLING_CLOSE_BRACE
+                       : pair == 0x253au ? SPELLING_HASH
+                       : pair == 0x3a3eu ? SPELLING_CLOSE_BRACKET
+                       : pair == 0x3c3au ? SPELLING_OPEN_BRACKET
+                       : pair == 0x3c25u ? SPELLING_OPEN_BRACE
+                                         : c;
+            length = spelling == c ? 1u : 2u;
+            if (spelling == SPELLING_HASH && at + 3u < end &&
+                character(at + 2u) == c && character(at + 3u) == next) {
+              spelling = SPELLING_HASH_HASH;
+              length = 4u;
+            }
+          }
+        }
+        tokens[first + count++] = uvec4(start, C99_PUNCTUATION | spelling, 0u, lines);
+        at += length;
+      }
+    }
+    if (at >= end && (state == MODE_BLOCK || state == MODE_STAR)) {
+      failures[file] = 1u;
+    }
+  }
+  starts[chunk] = first;
+  counts[chunk] = uvec2(count, lines);
+}

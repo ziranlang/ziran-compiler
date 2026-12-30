@@ -451,13 +451,9 @@ static const char *logical_lines(C99 *c, const char *text, size_t *length) {
   return result;
 }
 
-void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
-  const char *saved_file = c->file;
-  size_t saved_line = c->line;
-  c->file = path;
-  c->line = 1;
-  /* Headers and command-line definitions use the same arena as the source.
-     Only immutable spellings and their lexical kinds cross file boundaries. */
+/* Headers and command-line definitions use the same arena as the source.
+   Only immutable spellings and their lexical kinds cross file boundaries. */
+static Word *known_words(C99 *c) {
   Word *words = c->frontend->c99_words;
   if (!words) {
     words = source_alloc(&c->frontend->arena, WORD_SLOTS * sizeof *words);
@@ -469,25 +465,17 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
     }
     c->frontend->c99_words = words;
   }
-  text = logical_lines(c, text, &length);
-  /* Reserve a typical token density, capped for large comments and strings. */
-  if (!c->capacity_tokens && length >= 1024) {
-    size_t capacity = length > 262144 ? 65536 : length / 4;
-    c->tokens = calloc(capacity, sizeof *c->tokens);
-    if (!c->tokens) {
-      zx_error("out of memory");
-    }
-    c->capacity_tokens = capacity;
-  } else if (c->count < c->capacity_tokens) {
-    /* A reused lexer may have rewound the token count. Keep its prefix and
-       clear stale literal and macro state across the unused range. */
-    memset(c->tokens + c->count, 0,
-           (c->capacity_tokens - c->count) * sizeof *c->tokens);
-  }
+  return words;
+}
+
+/* Append the tokens from byte i on, until there are `stop` of them. Return the end of
+   the last one. */
+static size_t read_tokens(C99 *c, const char *path, const char *text, size_t length,
+                          size_t i, size_t stop) {
+  Word *words = known_words(c);
   char *digits = NULL;
   size_t digits_left = 0;
-  size_t i = 0;
-  while (i < length) {
+  while (i < length && c->count != stop) {
     char ch = text[i];
     if (ch == '\n') {
       c->line++;
@@ -647,7 +635,7 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
         /* Keep exact, NUL-terminated spellings for macro expansion. Pack
          * them into zero-filled arena storage instead of allocating per token. */
         if (digits_left <= t->length) {
-          digits_left = length < 1024 ? 64 : 1024;
+          digits_left = length < 1024 || stop == 1 ? 64 : 1024;
           digits = source_alloc(&c->frontend->arena, digits_left);
         }
         memcpy(digits, text + start, t->length);
@@ -791,6 +779,47 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
                   : source_text(&c->frontend->arena, text + i, 1);
     t->length = 1;
     i++;
+  }
+  return i;
+}
+
+size_t c99_lex_one(C99 *c, const char *path, const char *text, size_t length, size_t at,
+                   CTok *token) {
+  memset(token, 0, sizeof *token);
+  c->tokens = token;
+  c->count = 0;
+  c->capacity_tokens = 1;
+  return read_tokens(c, path, text, length, at, 1);
+}
+
+int (*c99_text_reader)(C99 *, const char *, const char *, size_t);
+
+void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
+  const char *saved_file = c->file;
+  size_t saved_line = c->line;
+  c->file = path;
+  c->line = 1;
+  text = logical_lines(c, text, &length);
+  int read = c99_text_reader ? c99_text_reader(c, path, text, length) : C99_TEXT_LEFT;
+  if (read != C99_TEXT_READ) {
+    /* Reserve a typical token density, capped for large comments and strings. */
+    if (!c->capacity_tokens && length >= 1024) {
+      size_t capacity = length > 262144 ? 65536 : length / 4;
+      c->tokens = calloc(capacity, sizeof *c->tokens);
+      if (!c->tokens) {
+        zx_error("out of memory");
+      }
+      c->capacity_tokens = capacity;
+    } else if (c->count < c->capacity_tokens) {
+      /* A reused lexer may have rewound the token count. Keep its prefix and
+         clear stale literal and macro state across the unused range. */
+      memset(c->tokens + c->count, 0,
+             (c->capacity_tokens - c->count) * sizeof *c->tokens);
+    }
+    read_tokens(c, path, text, length, 0, SIZE_MAX);
+    if (read == C99_TEXT_BROKEN) {
+      zx_error("%s: the GPU found an open quote or comment that is not there", path);
+    }
   }
   c->file = saved_file;
   c->line = saved_line;

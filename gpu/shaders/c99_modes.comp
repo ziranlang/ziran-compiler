@@ -1,0 +1,116 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+/* Finds what each chunk of text does to the mode, whatever the mode before it is. */
+#include "c99_text.glsl"
+#include "c99_mode.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(std430, set = 0, binding = 3) readonly buffer Tables {
+  uint table[];
+};
+
+layout(std430, set = 0, binding = 4) writeonly buffer Changes {
+  uvec2 changes[];
+};
+
+layout(push_constant) uniform Push {
+  uint chunks;
+};
+
+void main() {
+  uint chunk = gl_GlobalInvocationID.x;
+  if (chunk >= chunks) {
+    return;
+  }
+  uvec2 file = files[chunk_files[chunk]];
+  uint at = chunk * CHUNK, stop = min(at + CHUNK, file.y);
+  bool first = at == file.x;
+  /* One set for each mode now: the modes before this chunk that lead there. A mode that
+   * leads to a failure leaves all sets. */
+  uint start = 1u << MODE_START, line = 1u << MODE_LINE, block = 1u << MODE_BLOCK,
+       star = 1u << MODE_STAR, code = 1u << MODE_CODE, slash = 1u << MODE_SLASH,
+       string = 1u << MODE_STRING, string_escape = 1u << MODE_STRING_ESCAPE,
+       letter = 1u << MODE_CHARACTER, letter_escape = 1u << MODE_CHARACTER_ESCAPE;
+  for (; at < stop; at++) {
+    uint c = character(at);
+    uint outside = start | code | slash;
+    uint next_string = string | string_escape, next_letter = letter | letter_escape;
+    uint string_open = string, letter_open = letter;
+    string = next_string;
+    string_escape = 0u;
+    letter = next_letter;
+    letter_escape = 0u;
+    if (c == 0x2fu) { /* a slash */
+      line |= slash;
+      slash = start | code;
+      start = star;
+      code = 0u;
+      star = 0u;
+    } else if (c == 0x2au) { /* a star */
+      code |= start;
+      star |= block;
+      block = slash;
+      start = 0u;
+      slash = 0u;
+    } else {
+      block |= star;
+      star = 0u;
+      slash = 0u;
+      if (c == 0x22u) {
+        start = string_open;
+        string = (string & ~string_open) | outside;
+        code = 0u;
+      } else if (c == 0x27u) {
+        start = letter_open;
+        letter = (letter & ~letter_open) | outside;
+        code = 0u;
+      } else if ((table[c] & CHAR_ALONE) != 0u) {
+        start = outside;
+        code = 0u;
+        if (c == 0x0au) {
+          start |= line;
+          line = 0u;
+          string &= ~string_open;
+          letter &= ~letter_open;
+        }
+      } else {
+        code = outside;
+        start = 0u;
+        if (c == 0x5cu) { /* a backslash */
+          string_escape = string_open;
+          string &= ~string_open;
+          letter_escape = letter_open;
+          letter &= ~letter_open;
+        }
+      }
+    }
+  }
+  uint sets[MODE_FAILED];
+  sets[MODE_START] = start;
+  sets[MODE_LINE] = line;
+  sets[MODE_BLOCK] = block;
+  sets[MODE_STAR] = star;
+  sets[MODE_CODE] = code;
+  sets[MODE_SLASH] = slash;
+  sets[MODE_STRING] = string;
+  sets[MODE_STRING_ESCAPE] = string_escape;
+  sets[MODE_CHARACTER] = letter;
+  sets[MODE_CHARACTER_ESCAPE] = letter_escape;
+  uvec2 change = uvec2(0u);
+  for (uint before = 0u; before < MODES; before++) {
+    /* Nothing before a file matters to it. */
+    uint bit = 1u << (first ? MODE_START : before), after = MODE_FAILED;
+    for (uint mode = 0u; mode < MODE_FAILED; mode++) {
+      if ((sets[mode] & bit) != 0u) {
+        after = mode;
+      }
+    }
+    if (before < 8u) {
+      change.x |= after << (before * 4u);
+    } else {
+      change.y |= after << (before * 4u - 32u);
+    }
+  }
+  changes[chunk] = change;
+}

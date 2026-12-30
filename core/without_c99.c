@@ -16,6 +16,14 @@ void c99_lex(C99 *c, const char *path, const char *text, size_t length) {
   refuse(c);
 }
 
+size_t c99_lex_one(C99 *c, const char *path, const char *text, size_t length, size_t at,
+                   CTok *token) {
+  (void)path, (void)text, (void)length, (void)at, (void)token;
+  refuse(c);
+}
+
+int (*c99_text_reader)(C99 *, const char *, const char *, size_t);
+
 void c99_preprocess(C99 *c) {
   refuse(c);
 }

@@ -1,0 +1,79 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+/* Gives tokens with the same spelling the same id, and writes the result. */
+#include "c99_layout.glsl"
+
+layout(local_size_x = 256) in; /* C99_TOKEN_GROUP */
+
+layout(std430, set = 0, binding = 0) readonly buffer Text {
+  uint text[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer Gathered {
+  uvec4 gathered[];
+};
+
+/* A token for each spelling, plus one. Its size is a power of two. */
+layout(std430, set = 0, binding = 2) buffer Spellings {
+  uint spellings[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer Found {
+  uint found[];
+};
+
+layout(std430, set = 0, binding = 4) writeonly buffer Results {
+  uvec2 results[];
+};
+
+layout(push_constant) uniform Push {
+  uint mask;
+  uint capacity; /* the tokens that `gathered` holds */
+};
+
+/* Four characters from any place. Those after the text do not matter. */
+uint four(uint at) {
+  uint word = text[at >> 2], shift = (at & 3u) * 8u;
+  return shift == 0u ? word : word >> shift | text[(at >> 2) + 1u] << (32u - shift);
+}
+
+bool same(uvec4 a, uvec4 b) {
+  if (a.y != b.y || a.z != b.z) {
+    return false;
+  }
+  uint i = 0u;
+  for (; i + 4u <= a.y; i += 4u) {
+    if (four(a.x + i) != four(b.x + i)) {
+      return false;
+    }
+  }
+  uint rest = a.y - i;
+  return rest == 0u || (four(a.x + i) ^ four(b.x + i)) << (32u - rest * 8u) == 0u;
+}
+
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= min(found[FOUND_TOKENS], capacity)) {
+    return;
+  }
+  uvec4 token = gathered[i];
+  uint id = token.y & ~C99_PUNCTUATION;
+  if (id == token.y) {
+    uint slot = token.z * 0x9e3779b1u;
+    slot ^= slot >> 15;
+    for (;; slot++) {
+      uint other = atomicCompSwap(spellings[slot & mask], 0u, i + 1u);
+      if (other == 0u) {
+        id = i;
+        break;
+      }
+      if (same(token, gathered[other - 1u])) {
+        id = other - 1u;
+        break;
+      }
+    }
+    id += SPELLING_TOKEN;
+  }
+  uint lines = i > 0u ? token.w - gathered[i - 1u].w : token.w;
+  results[i] = uvec2(token.x, id | min(lines, C99_MANY_LINES) << SPELLING_BITS);
+}

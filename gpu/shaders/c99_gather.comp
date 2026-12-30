@@ -1,0 +1,59 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+/* Moves the tokens of each chunk next to those of the chunks before it. */
+#include "c99_layout.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Tokens {
+  uvec4 tokens[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer Starts {
+  uint starts[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer Counts {
+  uvec2 counts[]; /* by now those of all chunks before it */
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer Found {
+  uint found[];
+};
+
+layout(std430, set = 0, binding = 4) writeonly buffer Gathered {
+  uvec4 gathered[];
+};
+
+layout(push_constant) uniform Push {
+  uint chunks;
+  uint second, third;
+  uint capacity; /* the tokens that `gathered` can hold */
+};
+
+uvec2 before(uint chunk) {
+  uvec2 result = counts[chunk];
+  if (second != C99_NO_LEVEL) {
+    result += counts[second + chunk / C99_FAN];
+  }
+  if (third != C99_NO_LEVEL) {
+    result += counts[third + chunk / (C99_FAN * C99_FAN)];
+  }
+  return result;
+}
+
+void main() {
+  uint chunk = gl_GlobalInvocationID.x;
+  if (chunk >= chunks) {
+    return;
+  }
+  uvec2 here = before(chunk);
+  uint next = chunk + 1u < chunks ? before(chunk + 1u).x : found[FOUND_TOKENS];
+  uint start = starts[chunk];
+  next = min(next, capacity);
+  for (uint i = 0u; here.x + i < next; i++) {
+    uvec4 token = tokens[start + i];
+    token.w += here.y;
+    gathered[here.x + i] = token;
+  }
+}

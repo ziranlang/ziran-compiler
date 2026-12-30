@@ -1,0 +1,55 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+/* One level of a scan over the chunks: each element becomes what its block holds before
+ * it, and the whole block becomes one element of the next level. Joins modes, or adds
+ * tokens and lines. */
+#include "c99_mode.glsl"
+
+layout(local_size_x = 256) in; /* C99_FAN */
+
+layout(constant_id = 0) const uint MODES_JOIN = 1u;
+
+layout(std430, set = 0, binding = 0) buffer Elements {
+  uvec2 elements[];
+};
+
+layout(std430, set = 0, binding = 1) buffer Found {
+  uint found[];
+};
+
+layout(push_constant) uniform Push {
+  uint from, count, to; /* to is C99_NO_LEVEL for the last level */
+};
+
+shared uvec2 part[C99_FAN];
+
+void main() {
+  uint i = gl_LocalInvocationIndex, element = gl_GlobalInvocationID.x;
+  bool modes = MODES_JOIN != 0u;
+  part[i] = element < count ? elements[from + element] : modes ? KEEPS : uvec2(0u);
+  barrier();
+  for (uint distance = 1u; distance < C99_FAN; distance <<= 1) {
+    uvec2 mine = part[i];
+    if (i >= distance) {
+      mine = modes ? join(part[i - distance], mine) : part[i - distance] + mine;
+    }
+    barrier();
+    part[i] = mine;
+    barrier();
+  }
+  if (element < count) {
+    elements[from + element] = i > 0u ? part[i - 1u] : modes ? KEEPS : uvec2(0u);
+  }
+  if (i == C99_FAN - 1u) {
+    if (to != C99_NO_LEVEL) {
+      elements[to + gl_WorkGroupID.x] = part[i];
+    } else if (!modes) {
+      found[FOUND_GROUPS] =
+          min((part[i].x + C99_TOKEN_GROUP - 1u) / C99_TOKEN_GROUP, 65535u);
+      found[FOUND_GROUPS + 1u] = 1u;
+      found[FOUND_GROUPS + 2u] = 1u;
+      found[FOUND_TOKENS] = part[i].x;
+      found[FOUND_LINES] = part[i].y;
+    }
+  }
+}

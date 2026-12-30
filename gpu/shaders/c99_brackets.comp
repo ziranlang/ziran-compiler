@@ -1,0 +1,96 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+/* Pairs brackets. Sorted by depth, and by place within one depth, a bracket that opens
+ * is followed by the one that closes it. Three steps around a prefix sum, a compaction
+ * and that sort. */
+#include "c99_layout.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const uint STEP = 0u;
+layout(constant_id = 1) const uint CHUNK = C99_CHUNK;
+
+layout(std430, set = 0, binding = 0) readonly buffer Results {
+  uvec2 results[];
+};
+
+/* 1 for a token that opens and -1 for one that closes, then the sum before each. */
+layout(std430, set = 0, binding = 1) buffer Depths {
+  uint depths[];
+};
+
+/* Step 0 marks brackets. Later their tokens, in order and then sorted. */
+layout(std430, set = 0, binding = 2) buffer Brackets {
+  uint brackets[];
+};
+
+layout(std430, set = 0, binding = 3) buffer Keys {
+  uint keys[];
+};
+
+layout(std430, set = 0, binding = 4) readonly buffer Found {
+  uint found[];
+};
+
+layout(std430, set = 0, binding = 5) readonly buffer Chunks {
+  uint chunk_files[];
+};
+
+layout(std430, set = 0, binding = 6) writeonly buffer Pairs {
+  uint pairs[];
+};
+
+layout(push_constant) uniform Push {
+  uint tokens;
+};
+
+/* The shape of a bracket, from 1, plus 4 when it closes. 0 for other tokens. */
+uint bracket(uint token) {
+  switch (results[token].y & SPELLING_MASK) {
+  case 0x28u:
+    return 1u;
+  case 0x29u:
+    return 5u;
+  case 0x5bu:
+  case SPELLING_OPEN_BRACKET:
+    return 2u;
+  case 0x5du:
+  case SPELLING_CLOSE_BRACKET:
+    return 6u;
+  case 0x7bu:
+  case SPELLING_OPEN_BRACE:
+    return 3u;
+  case 0x7du:
+  case SPELLING_CLOSE_BRACE:
+    return 7u;
+  }
+  return 0u;
+}
+
+uint file(uint token) {
+  return chunk_files[results[token].x / CHUNK];
+}
+
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (STEP == 0u) {
+    if (i < tokens) {
+      uint shape = bracket(i);
+      depths[i] = shape == 0u ? 0u : shape < 4u ? 1u : 0xffffffffu;
+      brackets[i] = shape;
+      pairs[i] = C99_NO_PAIR;
+    }
+  } else if (STEP == 1u) {
+    if (i < found[FOUND_BRACKETS]) {
+      /* Files with more closing than opening brackets go below zero. */
+      uint token = brackets[i];
+      keys[i] = depths[token] + tokens - (bracket(token) > 4u ? 1u : 0u);
+    }
+  } else if (i + 1u < found[FOUND_BRACKETS] && keys[i] == keys[i + 1u]) {
+    uint open = brackets[i], close = brackets[i + 1u];
+    if (bracket(open) + 4u == bracket(close) && file(open) == file(close)) {
+      pairs[open] = close;
+      pairs[close] = open;
+    }
+  }
+}

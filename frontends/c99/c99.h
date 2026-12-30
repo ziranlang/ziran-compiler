@@ -430,6 +430,17 @@ struct C99 {
 void c99_frontend(C99 *c);
 unsigned c99_scalar(C99 *, const char *, size_t, size_t *);
 void c99_lex(C99 *c, const char *path, const char *text, size_t length);
+/* Reads the token at byte `at` of a text whose lines c99_lex has joined, with the line
+   and file of `c`, and returns where it ends. */
+size_t c99_lex_one(C99 *c, const char *path, const char *text, size_t length, size_t at,
+                   CTok *token);
+
+enum { C99_TEXT_LEFT, C99_TEXT_READ, C99_TEXT_BROKEN };
+
+/* Set by gpu/c99_tokens.c for --gpu. Appends the tokens of a text whose lines are
+   joined and returns C99_TEXT_READ. After C99_TEXT_LEFT, c99_lex reads the text itself,
+   and after C99_TEXT_BROKEN it reports the open quote or comment. */
+extern int (*c99_text_reader)(C99 *, const char *path, const char *text, size_t length);
 _Noreturn void c99_error(C99 *c, size_t line, const char *file, const char *format,
                          ...);
 void c99_free_headers(Frontend *f);

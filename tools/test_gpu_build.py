@@ -82,7 +82,7 @@ def main():
         assert not done.returncode, done.stderr
         assert (project / "build/first.zx").is_file() and (project / "build/second.zx").is_file()
         reported = sum(line.startswith("gpu: ") and "ms on" not in line and "no stage" not in line
-                       for line in done.stderr.splitlines())
+                       and "into tokens" not in line for line in done.stderr.splitlines())
         assert reported == 2, done.stderr
         print("a project folder passes --gpu to both of its entries")
 

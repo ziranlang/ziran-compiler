@@ -1,0 +1,51 @@
+#ifndef ZIRAN_GPU_C99_TOKENS_H
+#define ZIRAN_GPU_C99_TOKENS_H
+#include "../frontends/c99/c99.h"
+#include "device.h"
+
+/* Splits C text into tokens on the GPU, with exactly the tokens of c99_lex.
+ *
+ * c99_lex joins continued lines and replaces trigraphs first, because tokens point into
+ * that text. The GPU then finds where each token starts, how many lines lie before it,
+ * and which tokens are spelled alike. The processor decodes each spelling once, with
+ * the code of c99_lex, so values, kinds and errors have one definition. */
+
+typedef struct C99Gpu C99Gpu;
+
+typedef struct {
+  const char *text; /* after joining lines */
+  size_t length;
+} C99GpuText;
+
+/* From this many bytes on, one text is read faster than by c99_lex on both GPUs
+ * measured (AMD RX 570, NVIDIA RTX 5060 Ti), once the device is open. */
+enum { C99_GPU_BYTES = 1 << 20 };
+
+/* The first text prepares the shaders. `chunk` is the bytes that one invocation reads,
+ * or 0 for the usual size. */
+C99Gpu *c99_gpu_open(GpuDevice *, uint32_t chunk);
+void c99_gpu_close(C99Gpu *);
+/* The most bytes of text that one c99_gpu_split takes. */
+size_t c99_gpu_limit(const C99Gpu *);
+/* Finds the tokens of several texts at once. Returns 0 after a failure. */
+int c99_gpu_split(C99Gpu *, const C99GpuText *, size_t count);
+/* Appends the tokens of one of these texts to `c`, whose line and file serve errors.
+ * Returns 0, without a token, for a text that ends inside quotes or a comment. Ask for
+ * the texts in order. */
+int c99_gpu_tokens(C99Gpu *, C99 *c, size_t text, const char *path);
+/* Writes for each token of the last split, of all texts together, the number of the
+ * bracket that belongs to it, or UINT32_MAX for other tokens and for brackets without
+ * a partner. Brackets nest whatever their shape, and two of different shapes are no
+ * pair. Nothing in the compiler needs this yet. Returns 0 after a failure. */
+int c99_gpu_pair(C99Gpu *, uint32_t *pairs);
+size_t c99_gpu_split_tokens(const C99Gpu *);
+/* The number of the first token after those of the last c99_gpu_tokens. */
+size_t c99_gpu_next_token(const C99Gpu *);
+/* Makes c99_lex use the GPU for texts of at least `bytes`, until c99_gpu_close. */
+void c99_gpu_serve(C99Gpu *, size_t bytes);
+/* For `ziran build --gpu`: serves texts of C99_GPU_BYTES and more, or of as many bytes
+ * as the environment's ZIRAN_GPU_C99_BYTES says, until c99_gpu_finish. That says on
+ * standard error how much C the GPU has read. */
+void c99_gpu_start(GpuDevice *);
+void c99_gpu_finish(void);
+#endif
