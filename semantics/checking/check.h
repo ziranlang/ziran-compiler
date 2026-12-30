@@ -88,6 +88,7 @@ struct Check {
   Type *result, *expected_result, *yield_context, *context_only;
   GeneratorTypes *generator; /* Shared with the lowered resume function. */
   int in_loop, in_async, const_context, unreachable;
+  int may_wait; /* In async code, and in the steps of an async generator. */
   int in_member_name, external_module, implicit_this;
   BreakTarget *break_target, *continue_target, *returns;
   CheckLabel *labels;

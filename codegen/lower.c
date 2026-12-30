@@ -6135,6 +6135,16 @@ static uint32_t expression_value(Function *f, Node *n) {
       output(f)->code[done].args[0] = output(f)->length;
       return value;
     }
+    if (!strncmp(n->text, "[[Generator", 11) && n->a->kind == N_ARRAY) {
+      static const char *const steps[] = {"Request", "Take", "Answer", "Refuse"};
+      for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+        if (!strncmp(n->text + 11, steps[i], strlen(steps[i]))) {
+          char name[24];
+          snprintf(name, sizeof name, "generator%s", steps[i]);
+          return TEMP(f, CALL, promise_export(f, name), value);
+        }
+      }
+    }
     if (!strcmp(n->text, "[[GeneratorExecutingError]]")) {
       uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
       return TEMP(f, CALL, error, string(f, "Generator is already executing"));
@@ -6482,6 +6492,8 @@ static uint32_t iterator_loop(Function *f, Node *n, Symbol *iter, Symbol *active
   }
   if (sync) {
     uint32_t skip = EMIT(&child, BRANCH, read_symbol(&child, sync, n), 0);
+    /* A promise that rejects closes the iterator too. */
+    write_symbol(&child, active, TEMP(&child, BOOLEAN, 1), n);
     EMIT(&child, MOVE, item, await_value(&child, NULL, item));
     output(&child)->code[skip].args[1] = output(&child)->length;
   }

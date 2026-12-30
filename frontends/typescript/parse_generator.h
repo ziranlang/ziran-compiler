@@ -1423,38 +1423,71 @@ static Node *gen_request(Generator *g, int operation) {
   return call;
 }
 
-/* An async generator runs one request at a time. A request made while another is
- * still in progress starts after it settles either way:
+/* NAME stands for a function of the promise module, which gets the list of ITEMS. */
+static Node *gen_library(Generator *g, const char *name, Node *items) {
+  Node *call = gen_node(g, N_UNARY, name);
+  call->a = gen_node(g, N_ARRAY, NULL);
+  call->a->items = items;
+  return call;
+}
+
+static Node *gen_item(Generator *g, const char *list, int index) {
+  Node *item = gen_node(g, N_INDEX, NULL);
+  item->a = gen_name(g, list);
+  item->b = gen_number(g, index);
+  return item;
+}
+
+/* An async generator serves one request at a time, also when its own body makes more.
+ * The promise module keeps them in #requests. The first one starts this task, which
+ * goes on until there is none:
  *
- *   if (#busy) {
- *     #queue = (async () => {
- *       try { await #queue; } catch {}
- *       return await #resume(OPERATION, #input);
- *     })();
- *   } else {
- *     #queue = #resume(OPERATION, #input);
- *   }
- *   #busy = #busy + 1;
- *   return #queue; */
+ *   async () => {
+ *     while (true) {
+ *       const #request = take(#requests);
+ *       if (!#request) return;
+ *       try { answer(#request, #resume(#request[0], #request[1])); }
+ *       catch (#error) { refuse(#request, #error); }
+ *     }
+ *   } */
+static Node *gen_server(Generator *g) {
+  Generator turn = {.at = g->at};
+  turn.body = gen_block(g, NULL);
+  gen_local(&turn, "#request",
+            gen_library(g, "[[GeneratorTake]]", gen_name(g, "#requests")), NULL);
+  Node *stop = gen_node(g, N_IF, NULL);
+  stop->a = gen_node(g, N_UNARY, "!");
+  stop->a->a = gen_name(g, "#request");
+  stop->b = gen_block(g, gen_node(g, N_RETURN, NULL));
+  Node *step = gen_call(g, gen_name(g, "#resume"), gen_item(g, "#request", 0));
+  step->items->next = gen_item(g, "#request", 1);
+  Node *answer = gen_name(g, "#request"), *refuse = gen_name(g, "#request");
+  answer->next = step;
+  refuse->next = gen_name(g, "#error");
+  Node *attempt = gen_node(g, N_TRY, NULL);
+  attempt->a = gen_block(g, gen_expr(g, gen_library(g, "[[GeneratorAnswer]]", answer)));
+  attempt->b = gen_name(g, "#error");
+  attempt->c = gen_block(g, gen_expr(g, gen_library(g, "[[GeneratorRefuse]]", refuse)));
+  stop->next = attempt;
+  parse_append(&turn.body->items, &turn.locals, stop);
+  Node *loop = gen_node(g, N_WHILE, NULL);
+  loop->a = gen_node(g, N_BOOL, NULL);
+  loop->a->number = 1;
+  loop->b = turn.body;
+  Node *server = gen_arrow(g, gen_block(g, loop));
+  server->flags |= F_ASYNC;
+  return server;
+}
+
+/* return request([#requests, #serve, OPERATION, #input]) */
 static Node *gen_queued(Generator *g, int operation) {
-  Node *turn = gen_node(g, N_TRY, NULL);
-  turn->a = gen_block(g, gen_expr(g, gen_await(g, gen_name(g, "#queue"))));
-  turn->c = gen_block(g, NULL);
-  Node *result = turn->next = gen_node(g, N_RETURN, NULL);
-  result->a = gen_await(g, gen_request(g, operation));
-  Node *later = gen_arrow(g, gen_block(g, turn));
-  later->flags |= F_ASYNC;
-  Node *choice = gen_node(g, N_IF, NULL);
-  choice->a = gen_name(g, "#busy");
-  choice->b = gen_block(g, gen_assign(g, "#queue", gen_call(g, later, NULL)));
-  choice->c = gen_block(g, gen_assign(g, "#queue", gen_request(g, operation)));
-  Node *count = gen_node(g, N_BINARY, "+");
-  count->a = gen_name(g, "#busy");
-  count->b = gen_number(g, 1);
-  Node *busy = choice->next = gen_assign(g, "#busy", count);
-  Node *ret = busy->next = gen_node(g, N_RETURN, NULL);
-  ret->a = gen_name(g, "#queue");
-  return gen_block(g, choice);
+  Node *items = gen_name(g, "#requests");
+  Node *serve = items->next = gen_name(g, "#serve");
+  Node *kind = serve->next = gen_number(g, operation);
+  kind->next = gen_name(g, "#input");
+  Node *ret = gen_node(g, N_RETURN, NULL);
+  ret->a = gen_library(g, "[[GeneratorRequest]]", items);
+  return gen_block(g, ret);
 }
 
 static Node *gen_method(Generator *g, const char *name, int operation) {
@@ -1517,17 +1550,13 @@ static void generator_body(Node *fn) {
   gen_local(&g, "#exception", NULL, NULL);
   gen_local(&g, "#return", NULL, NULL);
   Node *step = gen_node(&g, N_FUNCTION, "#resume");
-  /* The Python request already runs in an async task. Its private iterator
-   * is called only inside that task, so any await in the generator can suspend
-   * the same stack, just like an await inside a protected block. Only the
-   * ECMAScript iterator has to return a promise for each step. */
-  step->flags = F_ARROW | (g.ecma_async ? F_ASYNC : 0);
+  /* A step already runs in an async task: Python's request or #serve. Any await
+   * in the generator can suspend the same stack, just like an await inside a
+   * protected block. */
+  step->flags = F_ARROW;
   step->items = gen_param(&g, g.python ? "#op" : "#operation", "number");
   step->items->next = gen_param(&g, g.python ? "#input" : "#sent", "any");
-  step->annotation = gen_node(&g, N_TYPE_NAME, g.ecma_async ? "Promise" : "any");
-  if (g.ecma_async) {
-    step->annotation->items = gen_node(&g, N_TYPE_NAME, "any");
-  }
+  step->annotation = gen_node(&g, N_TYPE_NAME, "any");
   /* A caught exception transfers to the handler active at the suspension
    * point. An uncaught exception closes the iterator permanently. */
   Node *dispatch = gen_node(&g, N_SWITCH, NULL);
@@ -1597,20 +1626,11 @@ static void generator_body(Node *fn) {
   if (g.python) {
     parse_append(&body.body->items, &body.locals, states);
   }
-  Node *run = loop;
-  if (g.ecma_async) {
-    Node *less = gen_node(&g, N_BINARY, "-");
-    less->a = gen_name(&g, "#busy");
-    less->b = gen_number(&g, 1);
-    run = gen_node(&g, N_TRY, NULL);
-    run->a = gen_block(&g, loop);
-    run->d = gen_block(&g, gen_assign(&g, "#busy", less));
-  }
-  parse_append(&frame.body->items, &frame.locals, run);
+  parse_append(&frame.body->items, &frame.locals, loop);
   parse_append(&g.body->items, &g.locals, step);
   if (g.ecma_async) {
-    gen_local(&g, "#queue", NULL, NULL);
-    gen_local(&g, "#busy", gen_number(&g, 0), gen_node(&g, N_TYPE_NAME, "number"));
+    gen_local(&g, "#requests", gen_node(&g, N_ARRAY, NULL), NULL);
+    gen_local(&g, "#serve", gen_server(&g), NULL);
   } else if (!g.async) {
     gen_local(&g, "#running", gen_node(&g, N_BOOL, NULL),
               gen_node(&g, N_TYPE_NAME, "boolean"));

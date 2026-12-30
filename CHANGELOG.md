@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- An async generator answers its requests one after another, also those that its own body makes; such a generator overflowed the stack. `for await` closes an ordinary iterator when one of its values rejects.
 - `ziran cc` compiles C files to Linux programs without another compiler, assembler or linker. It reads the system's headers, knows the GNU features that Ziran's own C uses and stops at what it cannot compile, such as assembler. In every C program, `#if` accepts `? :`, and macros accept named variable arguments and `, ## __VA_ARGS__`.
 - In JavaScript, the text of a direct `eval` can use `super`, `super()`, `new.target` and the private names of the member around it. Reading `this` before `super()` has returned throws a ReferenceError, `super()` calls the parent that the class has at that time, and class constructors are strict.
 - C macros expand as the standard says. `#__VA_ARGS__` works, `##` joins empty arguments, punctuation and strings, a macro can have a keyword's name, and arguments are found behind a macro whose replacement ends in another macro's name. Text made with `#` has no extra blanks: a version number was `1 . 2` instead of `1.2`.

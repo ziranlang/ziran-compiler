@@ -2873,6 +2873,9 @@ static Type *function(Check *c, Node *n, Type *expected) {
   child.returns =
       c->invocation && c->invocation->function == n ? &c->invocation->exits : NULL;
   child.in_async = !!(n->flags & F_ASYNC);
+  child.may_wait = child.in_async ||
+                   ((n->flags & F_GENERATOR) && (n->a->flags & F_ASYNC)) ||
+                   (n->text && !strcmp(n->text, "#resume") && c->may_wait);
   if (child.in_async && child.expected_result &&
       child.expected_result->kind == TYPE_PROMISE) {
     child.expected_result = child.expected_result->element;
@@ -8275,7 +8278,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     break;
   }
   case N_AWAIT: {
-    if (!c->in_async && !(n->flags & F_STATIC_BLOCK)) {
+    if (!c->may_wait && !(n->flags & F_STATIC_BLOCK)) {
       source_diagnostic(
           n->source, n->start,
           "TS1308: await is only allowed within async functions and at the "
@@ -8514,7 +8517,7 @@ void check_iteration(Check *c, Node *n) {
                         "TS2491: for-in does not allow a destructuring pattern");
     }
   } else if (n->flags & F_ASYNC) {
-    if (!c->in_async && !(n->flags & F_STATIC_BLOCK)) {
+    if (!c->may_wait && !(n->flags & F_STATIC_BLOCK)) {
       source_error(n->source, n->start, "TS1103: for await requires an async context");
     }
     value = frontend_async_iteration_element(c->frontend, source);
