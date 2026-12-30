@@ -51,7 +51,7 @@ def generate_group(output, probes):
 # number_format.c. Always produce those helpers independently for replay.
 BASE = {'parents.ts': 'let a: any = {}; a.toString();'}
 SHARED = ('parents', 'string-number')
-JS = ('proxy', 'disposable', 'async-disposable', 'math', 'iterator', 'regexp', 'regexp-pattern', 'promise',
+JS = ('proxy', 'disposable', 'async-disposable', 'math', 'iterator', 'promise',
       'collection-source', 'string-methods', 'array-methods', 'object', 'operands',
       'operators', 'json', 'console', 'console-no-json')
 LUA_UNITS = ('lua', 'state', 'number_format', 'location', 'number_parse', 'base', 'text',
@@ -162,6 +162,9 @@ def ensure(languages, output=DEFAULT):
         # The order of the imports determines which unit owns shared globals.
         modules = ROOT / 'modules'
         js = modules / 'javascript'
+        groups['regexp'] = (
+            {'regexp.ts': 'new RegExp("a").test("abc");'},
+            {name: js / (name + '.c') for name in ('regexp', 'regexp-pattern')})
         mixed = ('export function sum(x:number[]){return x[0]+x[1]} '
                  'export function add(a:any,b:any){return a+b}')
         operators = {name: js / (name + '.c') for name in ('operands', 'operators')}

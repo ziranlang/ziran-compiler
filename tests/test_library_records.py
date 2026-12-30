@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from library_records import check_owners, ensure, generate, LUA, PROBES
+from library_records import check_owners, ensure, generate, JS, LUA, PROBES, SHARED
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -132,7 +132,8 @@ def main(folder):
         path = folder / name
         path.write_text(text + '\n')
         sources.append(path)
-    targets = {'string-number.c', 'parents.c', 'operators.c', 'operands.c', 'console.c', 'json.c'}
+    targets = {name + '.c' for name in (*SHARED, *JS, 'regexp', 'regexp-pattern', 'temporal-state')
+               if name != 'console-no-json'}
     lua = {'lua.c', 'state.c', 'number_format.c', 'location.c', 'number_parse.c', 'base.c', 'text.c'}
     lua.update({'bit.c', 'coroutine.c', 'debug.c', 'ffi.c', 'io.c', 'jit.c', 'os.c', 'package.c', 'string.c', 'table.c'})
     targets.update(lua)
@@ -170,7 +171,7 @@ def main(folder):
             assert execute(baseline) == actual == expected, actual
             print(actual)
         print(source.suffix, baseline.stat().st_size, parsed, '->', remaining, counts)
-    assert seen == targets
+    assert seen == targets, targets - seen
     record = folder / 'string-number.c.zlib'
     producer = folder / 'main.kt'
     record.write_bytes((folder / 'parents.c.zlib').read_bytes())
