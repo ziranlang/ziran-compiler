@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check the machine code that `ziran build --target native --gpu` writes.
 
-    python3 src/compiler/tools/test_gpu_x86.py --compiler PATH/ziran-compile
-    python3 src/compiler/tools/test_gpu_x86.py --compiler PATH/ziran-compile --random 200
+    python3 src/compiler/tests/test_gpu_x86.py --compiler PATH/ziran-compile
+    python3 src/compiler/tests/test_gpu_x86.py --compiler PATH/ziran-compile --random 200
 
 Every program runs interpreted, built with Clang and built on the GPU. Output, errors and
 exit status must be the same. The GPU must also write the same bytes as its rules do when

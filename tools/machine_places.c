@@ -6,7 +6,7 @@
  * this goes through all ways to put its operands in rax, rcx, rdx, another register or
  * the frame that spare.c allows. The code of the rules must give the same as with all
  * operands in other registers, and must leave alone what spare.c says is not lost.
- * tools/test_machine_places.py builds this, with --wrap=machine_registers. */
+ * tests/test_machine_places.py builds this, with --wrap=machine_registers. */
 #define _GNU_SOURCE
 #include "../machine/spare.c"
 #include "../machine/machine.h"

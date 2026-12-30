@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check `ziran cc --gpu`: the same objects and programs, and clear refusals.
 
-    python3 src/compiler/tools/test_gpu_machine.py --compiler PATH/ziran-compile
+    python3 src/compiler/tests/test_gpu_machine.py --compiler PATH/ziran-compile
 
 ZIRAN_GPU names the device.
 """

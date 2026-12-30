@@ -3,8 +3,10 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import bootstrap
 from library_records import ensure, HOST, LUA, PROBES, ROOT
 

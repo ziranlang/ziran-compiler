@@ -1,4 +1,4 @@
-/* Writes test programs as C or as an object file, for tools/test_machine_c.py.
+/* Writes test programs as C or as an object file, for tests/test_machine_c.py.
  *
  *   machine_test operations | random SEED SIZE  [inline LEVEL] [objects] [loops]
  *                                                [part N] [text]

@@ -1,5 +1,5 @@
 /* Compares the C tokens of gpu/c99_tokens.c with those of frontends/c99/lexer.c, field
- * by field, and the errors word for word. See tools/test_gpu_c99_tokens.py. */
+ * by field, and the errors word for word. See tests/test_gpu_c99_tokens.py. */
 #define _GNU_SOURCE
 #include "../c99_tokens.h"
 #include <setjmp.h>

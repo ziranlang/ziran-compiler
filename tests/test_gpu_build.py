@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check `ziran build --gpu`: the same images, a report of its stages, clear refusals.
 
-    python3 src/compiler/tools/test_gpu_build.py --compiler PATH/ziran-compile
-    python3 src/compiler/tools/test_gpu_build.py --compiler PATH/ziran-compile --large
+    python3 src/compiler/tests/test_gpu_build.py --compiler PATH/ziran-compile
+    python3 src/compiler/tests/test_gpu_build.py --compiler PATH/ziran-compile --large
 
 ZIRAN_GPU names the device. --large adds Ziran's own compiler, 67 C files.
 """

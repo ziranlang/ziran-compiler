@@ -89,6 +89,7 @@ The source hierarchy follows compiler stages:
 - [codegen](codegen/): lowering, image encoding and [native backends](codegen/native/).
 - [driver](driver/): commands, builds, [packages](driver/packages/), [web](driver/web/) and [inspection](driver/inspect/).
 - [gpu](gpu/): the parts of a build that can run on a GPU, for `ziran build --gpu`.
+- [tests](tests/): compiler checks. Run `python3 -B -m unittest discover -s tests` for the selection unit tests.
 - [tools](tools/): standalone build, cache retention and Android crypto tooling.
 
 [tools/sources.list](tools/sources.list) is the ordered production compiler source manifest used by the standalone build and SDK consumers.
@@ -110,7 +111,7 @@ attempts, function/module counts before and after linking and encoded bytes.
 unwinding; do not score such reports as complete profiles. Exit-time reports
 are unavailable when `run` replaces the compiler with another process.
 
-From the SDK root, `python3 src/compiler/tools/test_compiler_profile.py` checks
+From the SDK root, `python3 src/compiler/tests/test_compiler_profile.py` checks
 image equivalence, quiet operation, nested accounting and diagnostic unwinding
 against the current `build/ziran-compile`.
 

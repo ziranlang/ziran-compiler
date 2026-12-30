@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check that the rules for x86-64 keep to what machine/spare.c says about rax, rcx and rdx.
 
-    python3 src/compiler/tools/test_machine_places.py
-    python3 src/compiler/tools/test_machine_places.py --first 100 --count 60 --size 30
+    python3 src/compiler/tests/test_machine_places.py
+    python3 src/compiler/tests/test_machine_places.py --first 100 --count 60 --size 30
 
 Runs every kind of step that these random programs have with every place its operands may
 have, see tools/machine_places.c. This takes seconds, so run it after each change of the

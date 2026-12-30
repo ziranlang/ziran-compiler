@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Compare the C tokens of gpu/c99_tokens.c with those of frontends/c99/lexer.c.
 
-    python3 src/compiler/tools/test_gpu_c99_tokens.py                    # the GPU of this computer
-    python3 src/compiler/tools/test_gpu_c99_tokens.py --device llvmpipe  # Mesa's software device
-    python3 src/compiler/tools/test_gpu_c99_tokens.py --images           # whole .zx images too
-    python3 src/compiler/tools/test_gpu_c99_tokens.py --sanitize         # memory errors and leaks
-    python3 src/compiler/tools/test_gpu_c99_tokens.py --time             # times of both readers
+    python3 src/compiler/tests/test_gpu_c99_tokens.py                    # the GPU of this computer
+    python3 src/compiler/tests/test_gpu_c99_tokens.py --device llvmpipe  # Mesa's software device
+    python3 src/compiler/tests/test_gpu_c99_tokens.py --images           # whole .zx images too
+    python3 src/compiler/tests/test_gpu_c99_tokens.py --sanitize         # memory errors and leaks
+    python3 src/compiler/tests/test_gpu_c99_tokens.py --time             # times of both readers
 
 It reads every C file and header of the Ziran checkout and its modules, hand-made edge
 cases and random text, and compares each field of each token, each pair of brackets and

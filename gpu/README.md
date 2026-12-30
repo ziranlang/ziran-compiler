@@ -51,14 +51,14 @@ never let one workgroup wait for another: Vulkan promises neither.
 ## Tests
 
 ```sh
-python3 src/compiler/tools/test_gpu_build.py --compiler PATH     # ziran build --gpu
-python3 src/compiler/tools/test_gpu_c99_tokens.py                # C tokens, --time for times
-python3 src/compiler/tools/test_gpu_x86.py --compiler PATH       # machine code, --random 200
-python3 src/compiler/tools/test_gpu_machine.py --compiler PATH   # ziran cc --gpu
-python3 src/compiler/tools/test_machine_c.py --gpu               # its rules, random programs
-python3 src/compiler/tools/test_gpu_device.py                    # this computer's GPU
-python3 src/compiler/tools/test_gpu_device.py --device llvmpipe  # without one
-python3 src/compiler/tools/test_gpu_device.py --time             # times of the primitives
+python3 src/compiler/tests/test_gpu_build.py --compiler PATH     # ziran build --gpu
+python3 src/compiler/tests/test_gpu_c99_tokens.py                # C tokens, --time for times
+python3 src/compiler/tests/test_gpu_x86.py --compiler PATH       # machine code, --random 200
+python3 src/compiler/tests/test_gpu_machine.py --compiler PATH   # ziran cc --gpu
+python3 src/compiler/tests/test_machine_c.py --gpu               # its rules, random programs
+python3 src/compiler/tests/test_gpu_device.py                    # this computer's GPU
+python3 src/compiler/tests/test_gpu_device.py --device llvmpipe  # without one
+python3 src/compiler/tests/test_gpu_device.py --time             # times of the primitives
 ```
 
 `test_gpu_device.py` compares the primitives with plain C on edge cases and random input, the

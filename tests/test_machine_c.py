@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check the machine code generator with programs that GCC and Clang compile too.
 
-    python3 src/compiler/tools/test_machine_c.py
-    python3 src/compiler/tools/test_machine_c.py --first 100 --count 200 --size 30
-    python3 src/compiler/tools/test_machine_c.py --gpu    # the rules run on a GPU too
+    python3 src/compiler/tests/test_machine_c.py
+    python3 src/compiler/tests/test_machine_c.py --first 100 --count 200 --size 30
+    python3 src/compiler/tests/test_machine_c.py --gpu    # the rules run on a GPU too
 
 One program does every operation and compares with known results. The others are random;
 tools/machine_c.c writes them as C, and every compiler, level and pass and Ziran's own code
@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 
-TOOLS = Path(__file__).resolve().parent
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
 SOURCES = [TOOLS / name for name in ("machine_test.c", "machine_c.c", "machine_random.c")]
 SOURCES += sorted((TOOLS.parent / "machine").glob("*.c")) + [TOOLS.parents[2] / "modules/elf/ziran_elf.c"]
 SOURCES += [TOOLS.parent / "gpu" / name for name in ("device.c", "primitives.c")]

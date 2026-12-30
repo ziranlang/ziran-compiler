@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check that machine code works together with objects that GCC and Clang made.
 
-    python3 src/compiler/tools/test_foreign_objects.py
-    python3 src/compiler/tools/test_foreign_objects.py --first 100 --count 200 --size 30 --jobs 4
+    python3 src/compiler/tests/test_foreign_objects.py
+    python3 src/compiler/tests/test_foreign_objects.py --first 100 --count 200 --size 30 --jobs 4
 
 frontends/c99/tests/foreign/leaves.c leaves something in the parts of registers that the
 System V ABI leaves open, and uses.c must print the same as when GCC builds it.
@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from random_calls import RandomCalls
 from test_machine_c import CHECKS, FLAGS, GCC_FLAGS, SOURCES
 

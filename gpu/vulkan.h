@@ -6,7 +6,7 @@
 /* The part of the Vulkan 1.3 interface that device.c uses, written from the
  * specification (https://docs.vulkan.org/spec/latest/), so that building Ziran needs no
  * Vulkan headers. Names and layouts are Vulkan's. Fields nobody reads are grouped under
- * names with an underscore. tools/test_gpu_device.py compares every size, offset and
+ * names with an underscore. tests/test_gpu_device.py compares every size, offset and
  * number below with <vulkan/vulkan_core.h> where that is installed. */
 
 typedef struct VkInstance_T *VkInstance;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check `ziran cc`, which makes Linux programs without another compiler or linker.
 
-    python3 src/compiler/tools/test_c_program.py --compiler PATH/ziran-compile
+    python3 src/compiler/tests/test_c_program.py --compiler PATH/ziran-compile
 
 Needs x86-64 Linux with glibc and a C compiler, whose objects it links as well.
 """
@@ -33,6 +33,11 @@ int main(int argc, char **argv) {
 
 
 class Programs(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if COMPILER is None:
+            raise unittest.SkipTest("run test_c_program.py with --compiler PATH/ziran-compile")
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

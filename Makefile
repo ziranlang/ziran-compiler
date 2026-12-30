@@ -5,6 +5,6 @@ JOBS ?= 2
 all:
 	$(PYTHON) tools/standalone.py --sdk "$(SDK)" --jobs $(JOBS)
 check:
-	$(PYTHON) -B tools/test_scope.py $(if $(BASE),--base "$(BASE)") --sdk "$(SDK)" --jobs $(JOBS)
+	$(PYTHON) -B tests/test_scope.py $(if $(BASE),--base "$(BASE)") --sdk "$(SDK)" --jobs $(JOBS)
 check-all:
 	$(PYTHON) tools/standalone.py --sdk "$(SDK)" --jobs $(JOBS) --check

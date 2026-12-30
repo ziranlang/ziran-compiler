@@ -2,7 +2,7 @@
  *
  *   primitives [--items N] [--time]
  *
- * ZIRAN_GPU names the device. tools/test_gpu_device.py builds and runs this. */
+ * ZIRAN_GPU names the device. tests/test_gpu_device.py builds and runs this. */
 #include "../primitives.h"
 #include <stdio.h>
 #include <stdlib.h>

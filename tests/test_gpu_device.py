@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check gpu/: its Vulkan declarations, shaders, refusals and primitives.
 
-    python3 src/compiler/tools/test_gpu_device.py                    # the GPU of this computer
-    python3 src/compiler/tools/test_gpu_device.py --device llvmpipe  # Mesa's software device
-    python3 src/compiler/tools/test_gpu_device.py --time             # times of the primitives
+    python3 src/compiler/tests/test_gpu_device.py                    # the GPU of this computer
+    python3 src/compiler/tests/test_gpu_device.py --device llvmpipe  # Mesa's software device
+    python3 src/compiler/tests/test_gpu_device.py --time             # times of the primitives
 
 It needs a GPU, or --device to name a software one.
 """
