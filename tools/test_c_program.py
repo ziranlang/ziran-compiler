@@ -68,6 +68,35 @@ class Programs(unittest.TestCase):
             self.program("mixed", level, "main.c", "twice.o", "-lm", "-o", "mixed", PATH="")
             self.program("moves", level, "-pie", "main.c", "twice.c", "-lm", "-o", "moves", PATH="")
 
+    def test_compares_strings(self):
+        """The first bytes get compared without a call, and strcmp counts them as unsigned."""
+        (self.folder / "strings.c").write_text("""
+#include <string.h>
+static int expected(const char *a, const char *b) {
+  for (; *a && *a == *b; a++, b++) {}
+  return (unsigned char)*a - (unsigned char)*b;
+}
+static int sign(int x) { return (x > 0) - (x < 0); }
+int main(void) {
+  static const char *texts[] = {"", "a", "ab", "b", "abc", "\\x7f", "\\x80", "\\xff", "\\xff\\x80", "a\\xff"};
+  int (*volatile call)(const char *, const char *) = strcmp;
+  int wrong = 0, equal = 0;
+  for (int i = 0; i < 10; i++) {
+    for (int k = 0; k < 10; k++) {
+      wrong += sign(strcmp(texts[i], texts[k])) != sign(expected(texts[i], texts[k]));
+      wrong += sign(call(texts[i], texts[k])) != sign(expected(texts[i], texts[k]));
+      equal += !strcmp(texts[i], texts[k]);
+      if (strcmp(texts[i], "ab") == 0 && i != 2) wrong++;
+    }
+  }
+  return wrong ? 1 : equal == 10 ? 0 : 2;
+}
+""")
+        for level in ("-O0", "-O1", "-O2"):
+            done = self.cc(level, "strings.c", "-o", "strings", PATH="")
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            self.assertEqual(subprocess.run([self.folder / "strings"]).returncode, 0, level)
+
     def test_writes_objects(self):
         for name in ("main.o", "twice.o"):
             (self.folder / name).unlink()

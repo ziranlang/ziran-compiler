@@ -3,7 +3,7 @@
  * A function is finished before its callers copy it, so a chain of small functions
  * becomes one. The copy gets new registers, objects, labels, calls and switches. Its
  * parameters become copies of the arguments, and each return a copy of the result and a
- * jump behind the call. */
+ * jump behind the call. At the end, a call of strcmp gets a part of it in front. */
 #include "inline.h"
 #include <stdlib.h>
 #include <string.h>
@@ -525,12 +525,81 @@ static void remove_unused(MachineUnit *u) {
   free(users.waiting);
 }
 
+/* ---------- strcmp ---------- */
+
+static int compares_strings(const MachineUnit *u, const MachineFunction *f,
+                            const MachineOp *op) {
+  if (op->op != MO_CALL || op->to == MACHINE_NONE ||
+      u->symbols[op->a].place != MD_UNDEFINED ||
+      strcmp(u->symbols[op->a].name, "strcmp")) {
+    return 0;
+  }
+  const MachineCall *call = f->calls + op->b;
+  const MachineValue *arguments = f->arguments + call->arguments;
+  return call->count == 2 && !call->variadic && call->result.type == MT_I32 &&
+         arguments[0].type == MT_I64 && arguments[1].type == MT_I64;
+}
+
+static uint32_t first_byte(MachineFunction *f, uint32_t address) {
+  uint32_t to = machine_register(f, MT_I32);
+  MachineOp *op = machine_op(f, MO_LOAD, MT_I32, to, address, MACHINE_NONE);
+  op->kind = ML_U8;
+  op->aliases = 1;
+  return to;
+}
+
+/* Compares the first bytes in front of each strcmp, which usually are different. Then
+ * their difference is the result, and there is no call. */
+static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
+  size_t count = f->count, label_count = f->label_count, calls = 0;
+  for (size_t i = 0; i < count && !calls; i++) {
+    calls = (size_t)compares_strings(u, f, f->code + i);
+  }
+  if (!calls || f->cold) {
+    return;
+  }
+  MachineOp *old = f->code;
+  uint32_t *new_place = zeroed(count + 1, sizeof *new_place);
+  f->code = NULL;
+  f->count = f->capacity = 0;
+  for (size_t i = 0; i < count; i++) {
+    const MachineOp op = old[i];
+    uint32_t end = MACHINE_NONE;
+    new_place[i] = (uint32_t)f->count;
+    if (compares_strings(u, f, &op)) {
+      const MachineValue *arguments = f->arguments + f->calls[op.b].arguments;
+      uint32_t same = machine_label(f);
+      end = machine_label(f);
+      f->line = op.line;
+      uint32_t a = first_byte(f, arguments[0].reg);
+      uint32_t b = first_byte(f, arguments[1].reg);
+      machine_op(f, MO_SUB, MT_I32, op.to, a, b);
+      machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, op.to, end)->c = same;
+      machine_place(f, same);
+    }
+    *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
+    if (end != MACHINE_NONE) {
+      machine_place(f, end);
+    }
+  }
+  for (size_t k = 0; k < label_count; k++) {
+    if (f->labels[k] != MACHINE_NONE) {
+      f->labels[k] = new_place[f->labels[k]];
+    }
+  }
+  free(new_place);
+  free(old);
+}
+
 void machine_inline(MachineUnit *u, int level) {
   Inliner in = {u, zeroed(u->function_count, sizeof *in.facts), level};
   Visit *stack = zeroed(u->function_count, sizeof *stack);
   count_uses(&in);
   for (uint32_t i = 0; i < u->function_count; i++) {
     finish(&in, i, stack);
+  }
+  for (uint32_t i = 0; i < u->function_count && level > 1; i++) {
+    compare_first_bytes(u, u->functions[i]);
   }
   free(stack);
   free(in.facts);
