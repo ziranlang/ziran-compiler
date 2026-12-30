@@ -100,6 +100,23 @@ ALONE long count_in_thread(long a, long b, long c, long d, long e, long f) {
   return all + a + b + c + d + e + f + g + h + i;
 }
 
+/* What was calculated from a variable does not change with it. */
+ALONE long narrow_before(unsigned long x) {
+  unsigned long y = x + 127;
+  unsigned long z = y >> 11;
+  y = 0;
+  return (long)((z & 3) + y);
+}
+
+ALONE long add_before(long x, long n) {
+  if (x > 5) {
+    n = 1;
+  }
+  long y = x + n;
+  n = 5;
+  return (y + 2) * n;
+}
+
 int main(void) {
   unsigned char bytes[] = {0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8, 0x19, 0x2a};
   uint32_t words[3];
@@ -120,6 +137,7 @@ int main(void) {
   printf("%d %d\n", left, all);
   left = turns_left(1, &all);
   printf("%d %d\n", left, all);
+  printf("%ld %ld\n", narrow_before(123456789), add_before(10, 3));
   printf("%ld\n", small_minus_large());
   printf("%ld\n", count_in_thread(1, 2, 3, 4, 5, 6));
   return 0;

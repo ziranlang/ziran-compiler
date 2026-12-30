@@ -66,6 +66,12 @@ static inline int is_number(const MachineFacts *f, uint32_t r, int64_t *value) {
   return 1;
 }
 
+/* The same for a register that operation SINCE read: then, not now. */
+static inline int was_number(const MachineFacts *f, uint32_t r, uint32_t since,
+                             int64_t *value) {
+  return is_number(f, r, value) && unchanged(f, r, since);
+}
+
 /* A call of setjmp comes back with registers that were written after it. */
 static inline int returns_twice(const MachineFacts *f, const MachineOp *op) {
   return (op->op == MO_CALL || op->op == MO_CALL_VALUE) &&

@@ -112,7 +112,7 @@ static void shorten_index(const Select *s, Address *a) {
       return;
     }
     if ((op->op != MO_SHL && op->op != MO_ADD) ||
-        !is_number(&s->facts, op->b, &value) || !unchanged(&s->facts, op->a, d)) {
+        !was_number(&s->facts, op->b, d, &value) || !unchanged(&s->facts, op->a, d)) {
       return;
     }
     if (op->op == MO_SHL) {
@@ -134,7 +134,7 @@ static int is_scaled(const Select *s, uint32_t r) {
   uint32_t d = definition(&s->facts, r);
   int64_t value;
   return d != V_NONE && s->facts.out[d].op == MO_SHL &&
-         is_number(&s->facts, s->facts.out[d].b, &value) && (value & 63) <= 3;
+         was_number(&s->facts, s->facts.out[d].b, d, &value) && (value & 63) <= 3;
 }
 
 static int is_object(const Select *s, uint32_t r) {
@@ -168,7 +168,7 @@ static Address address_of(const Select *s, uint32_t r, int64_t offset) {
     if (op->op != MO_ADD || op->type != MT_I64 || !unchanged(&s->facts, op->a, d)) {
       break;
     }
-    if (is_number(&s->facts, op->b, &value)) {
+    if (was_number(&s->facts, op->b, d, &value)) {
       if (!fits(value) || !fits(a.offset + value)) {
         break;
       }
@@ -1003,7 +1003,7 @@ static void select_store(Select *s, const MachineOp *op) {
     uint32_t d = definition(&s->facts, op->b);
     const MachineOp *from = d == V_NONE ? NULL : s->facts.out + d;
     if (from &&
-        ((from->op == MO_AND && is_number(&s->facts, from->b, &value) &&
+        ((from->op == MO_AND && was_number(&s->facts, from->b, d, &value) &&
           value == (op->kind == MS_I8 ? 255 : 65535)) ||
          (from->op == MO_CONVERT && from->type != MT_F32 && from->type != MT_F64 &&
           (from->kind == MV_WRAP || (from->kind == MV_S8 && op->kind == MS_I8) ||

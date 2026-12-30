@@ -32,6 +32,14 @@ static const MachineOp *known(const Fold *f, uint32_t r) {
   return d == V_NONE ? NULL : f->facts.out + d;
 }
 
+static unsigned width_of(const Fold *f, uint32_t r, int depth);
+
+/* The same for what operation SINCE read in R. */
+static unsigned width_then(const Fold *f, uint32_t r, uint32_t since, int depth) {
+  unsigned most = f->f->types[r] == MT_I64 ? 64 : 32;
+  return depth && unchanged(&f->facts, r, since) ? width_of(f, r, depth - 1) : most;
+}
+
 /* The upper bits of R that are certainly clear start at this one. */
 static unsigned width_of(const Fold *f, uint32_t r, int depth) {
   const MachineOp *op = known(f, r);
@@ -39,6 +47,7 @@ static unsigned width_of(const Fold *f, uint32_t r, int depth) {
   if (!op) {
     return most;
   }
+  uint32_t at = (uint32_t)(op - f->facts.out);
   int64_t value;
   switch (op->op) {
   case MO_LOAD:
@@ -55,26 +64,26 @@ static unsigned width_of(const Fold *f, uint32_t r, int depth) {
     return n;
   }
   case MO_AND: {
-    unsigned left = depth ? width_of(f, op->a, depth - 1) : most;
-    unsigned right = depth ? width_of(f, op->b, depth - 1) : most;
+    unsigned left = width_then(f, op->a, at, depth);
+    unsigned right = width_then(f, op->b, at, depth);
     return left < right ? left : right;
   }
   case MO_OR:
   case MO_XOR: {
-    unsigned left = depth ? width_of(f, op->a, depth - 1) : most;
-    unsigned right = depth ? width_of(f, op->b, depth - 1) : most;
+    unsigned left = width_then(f, op->a, at, depth);
+    unsigned right = width_then(f, op->b, at, depth);
     return left > right ? left : right;
   }
   case MO_SHR:
-    if (is_number(&f->facts, op->b, &value)) {
-      unsigned width = depth ? width_of(f, op->a, depth - 1) : most;
+    if (was_number(&f->facts, op->b, at, &value)) {
+      unsigned width = width_then(f, op->a, at, depth);
       unsigned count = (unsigned)value & (most - 1);
       return width > count ? width - count : 0;
     }
     return most;
   case MO_CONVERT:
     if (op->kind == MV_ZERO) {
-      unsigned width = depth ? width_of(f, op->a, depth - 1) : 32;
+      unsigned width = width_then(f, op->a, at, depth);
       return width < 32 ? width : 32;
     }
     return most;
@@ -929,7 +938,7 @@ static void fold_pair(Fold *f, MachineOp op) {
   if (d != V_NONE && f->facts.out[d].op == op.op && f->facts.out[d].type == op.type &&
       (op.op == MO_ADD || op.op == MO_AND || op.op == MO_OR || op.op == MO_XOR ||
        op.op == MO_MUL) &&
-      is_number(&f->facts, f->facts.out[d].b, &x) &&
+      was_number(&f->facts, f->facts.out[d].b, d, &x) &&
       unchanged(&f->facts, f->facts.out[d].a, d)) {
     uint32_t from = f->facts.out[d].a;
     machine_calculate(op.op, op.type, x, y, &value);
