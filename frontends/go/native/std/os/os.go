@@ -14,7 +14,12 @@ type file struct {
 	appendMode, inRoot, nonBlocking bool
 }
 
-const kindOpenFile = 0
+const (
+	kindOpenFile = iota
+	kindPipe
+)
+
+const DevNull = "/dev/null"
 const supportsCloseOnExec = true
 
 func newFile(fd int, name string, kind int, nonBlocking bool) *File {

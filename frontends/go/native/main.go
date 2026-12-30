@@ -179,7 +179,7 @@ func (p *program) check(path string) (*types.Package, error) {
 			if item.Standard && path == "os" {
 				switch name {
 				case "types.go", "types_unix.go", "stat.go", "stat_linux.go",
-					"error.go", "error_errno.go", "dir.go", "dir_unix.go", "dirent_linux.go", "removeall_at.go",
+					"error.go", "error_errno.go", "dir.go", "dir_unix.go", "dirent_linux.go", "removeall_at.go", "pipe2_unix.go",
 					"path.go", "path_unix.go", "root.go", "root_unix.go", "root_openat.go",
 					"root_nonwindows.go", "eloop_other.go", "tempfile.go", "exec.go", "exec_posix.go", "exec_linux.go", "exec_unix.go":
 				default:

@@ -1389,6 +1389,21 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #define gort_syscall_shutdown(fd, how) go_or_error(shutdown((int)(fd), (int)(how)))
 #define gort_syscall_listen(fd, backlog) go_or_error(listen((int)(fd), (int)(backlog)))
 
+#ifndef GO_ON_ZX
+/* The Linux host declaration is gated by _GNU_SOURCE in unistd.h. */
+extern int pipe2(int pair[2], int flags);
+#endif
+
+static int64_t gort_syscall_pipe2(int32_t *first, int32_t *second, int64_t flags) {
+  int pair[2];
+  if (pipe2(pair, (int)flags) < 0) {
+    return -errno;
+  }
+  *first = pair[0];
+  *second = pair[1];
+  return 0;
+}
+
 static int64_t gort_syscall_socketpair(int64_t domain, int64_t type, int64_t proto,
                                        int32_t *first, int32_t *second) {
   int pair[2];

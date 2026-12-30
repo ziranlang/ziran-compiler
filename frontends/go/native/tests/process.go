@@ -1,11 +1,36 @@
 package main
 
 import (
+	"io"
 	"os"
 	"syscall"
 )
 
+func pipes() {
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		panic(err)
+	}
+	n, err := null.WriteString("discard")
+	println(n, err == nil)
+	var buf [8]byte
+	n, err = null.Read(buf[:])
+	println(n, err == io.EOF, null.Close() == nil)
+	r, w, err := os.Pipe()
+	if err != nil {
+		panic(err)
+	}
+	n, err = w.WriteString("pipe")
+	println(n, err == nil, w.Close() == nil)
+	n, err = r.Read(buf[:])
+	println(string(buf[:n]), err == nil)
+	n, err = r.Read(buf[:])
+	println(n, err == io.EOF, r.Close() == nil)
+	println(syscall.Pipe2(make([]int, 1), 0) == syscall.EINVAL)
+}
+
 func main() {
+	pipes()
 	println(os.Getpid() > 0, os.Getpid() == syscall.Getpid(), os.Getppid() == syscall.Getppid())
 	p, err := os.FindProcess(os.Getpid())
 	if err != nil {

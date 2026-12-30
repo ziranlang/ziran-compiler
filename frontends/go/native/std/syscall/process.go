@@ -84,3 +84,17 @@ func (w WaitStatus) TrapCause() int {
 }
 func (w WaitStatus) CoreDump() bool  { return w.Signaled() && w&128 != 0 }
 func (w WaitStatus) Continued() bool { return w == 65535 }
+
+func pipe2(first, second *int32, flags int) int
+func Pipe(p []int) error { return Pipe2(p, 0) }
+func Pipe2(p []int, flags int) error {
+	if len(p) != 2 {
+		return EINVAL
+	}
+	var r, w int32
+	if _, err := check(pipe2(&r, &w, flags)); err != nil {
+		return err
+	}
+	p[0], p[1] = int(r), int(w)
+	return nil
+}
