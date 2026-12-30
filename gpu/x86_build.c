@@ -6,6 +6,7 @@
 #include "../codegen/native/native_emit.h"
 #include "build.h"
 #include <stdlib.h>
+#include <string.h>
 
 void x86_native(GpuDevice *gpu, const ZxProgram *program, CompilerImage image,
                 const char *app_root, const char *object) {
@@ -14,7 +15,17 @@ void x86_native(GpuDevice *gpu, const ZxProgram *program, CompilerImage image,
 #endif
   char digest[65];
   zx_sha256_hex((const char *)image.data, image.length, digest);
-  unsigned char *selected = compiler_native_selection(program, digest);
+  unsigned char *selected;
+  if (app_root) {
+    selected = compiler_native_selection(program, digest);
+  } else {
+    /* AOT binds every body, including one-shot module initializers. */
+    selected = malloc((size_t)program->function_count + 1);
+    if (!selected) {
+      zx_error("out of memory");
+    }
+    memset(selected, 1, program->function_count);
+  }
   X86Plan *plan = x86_plan(program, selected);
   free(selected);
   X86Code code;

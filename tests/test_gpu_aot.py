@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Exercise both GPU AOT entry points with the Linux package runner."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+COMPILER = ROOT / 'build/ziran-compile'
+
+
+def compile_gpu(*args, **settings):
+    result = subprocess.run([COMPILER, *args, '--gpu'], cwd=ROOT, text=True, capture_output=True,
+                            env=dict(os.environ, ZIRAN_ROOT=str(ROOT), **settings))
+    if settings:
+        assert result.returncode and next(iter(settings)) in result.stderr, result.stderr
+        return
+    assert not result.returncode, result.stderr
+    counts = re.search(r'machine code for (\d+) of (\d+) functions', result.stderr)
+    assert counts and int(counts[1]) > 0 and counts[1] == counts[2], result.stderr
+    assert 'code: write' in result.stderr, result.stderr
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='gpu-aot-') as work:
+        package = Path(work) / 'app'
+        source = ROOT / 'tests/benchmarks/gpu/hello.c'
+        compile_gpu('package', source, '-o', package)
+        config = json.loads((package / 'launch.json').read_text())
+        image = package / config['image']
+        library = package / config['aot']
+        original = image.read_bytes()
+        build = ['build', image, '--target', 'aot', '-o', library]
+        for mode in ('package', 'build', 'repeat'):
+            if mode != 'package':
+                library.unlink()
+                compile_gpu(*build)
+            assert image.read_bytes() == original
+            run = subprocess.run(['./ziran-run', '--config', 'launch.json', image.name],
+                                 cwd=package, check=True, text=True, capture_output=True)
+            assert run.stdout == '1083855598\n', run.stdout
+            print(mode, 'passed')
+        library.unlink()
+        compile_gpu(*build, ZIRAN_ZX01_PROFILE='unsupported')
+        assert not library.exists()
+
+
+if __name__ == '__main__':
+    main()

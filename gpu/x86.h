@@ -68,7 +68,7 @@ void x86_report(FILE *, const X86Plan *);
 /* Writes a relocatable ELF object with the code, the image and its tables. */
 void x86_object(FILE *, const X86Plan *, const X86Code *, CompilerImage,
                 const char *digest, const char *app_root);
-/* The whole stage: writes the object file OBJECT, or stops the build. */
+/* A NULL app_root builds an AOT library with every body and no embedded image. */
 void x86_native(GpuDevice *, const ZxProgram *, CompilerImage, const char *app_root,
                 const char *object);
 #endif

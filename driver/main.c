@@ -305,8 +305,8 @@ static void usage(void) {
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
        "       ziran build IMAGE.zx --target asm [-o FILE.s]\n"
-       "       ziran build IMAGE.zx --target aot -o FILE.so\n"
-       "       ziran package SOURCE|IMAGE.zx -o DIRECTORY\n"
+       "       ziran build IMAGE.zx --target aot -o FILE.so [--gpu]\n"
+       "       ziran package SOURCE|IMAGE.zx -o DIRECTORY [--gpu]\n"
        "       ziran build SOURCE|IMAGE.zx [--target zx|zx01|native|web|windows] "
        "[-o "
        "PATH]\n"
@@ -618,9 +618,10 @@ int main(int argc, char **argv) {
   if (units && (strcmp(command, "emit-native") || !output || !*output)) {
     zx_error("--units requires emit-native with -o DIRECTORY");
   }
-  if (gpu && (strcmp(command, "build") ||
-              (!image_target(target) && strcmp(target, "native")))) {
-    zx_error("--gpu requires a ZX or native build");
+  if (gpu && strcmp(command, "package") &&
+      (strcmp(command, "build") ||
+       (!image_target(target) && strcmp(target, "native") && strcmp(target, "aot")))) {
+    zx_error("--gpu requires a ZX, native or AOT build or package");
   }
   int bindings = !strcmp(command, "bindings");
   if (bindings && (argc != 3 || !ends(input, ".c"))) {

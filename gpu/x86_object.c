@@ -223,13 +223,13 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
   constant(&constants, &symbols, "zx_body_count", &count, sizeof count, 4);
   constant(&constants, &symbols, "zx_leaf_count", &no_leaves, sizeof no_leaves, 4);
   constant(&constants, &symbols, "zx_leaves", no_leaf, sizeof no_leaf, 8);
-  constant(&constants, &symbols, "zx_image_size", &image_size, sizeof image_size, 8);
   constant(&constants, &symbols, "zx_frameless", frameless, count, 1);
   constant(&constants, &symbols, "zx_image_digest", digest, strlen(digest) + 1, 1);
   if (app_root) {
     constant(&constants, &symbols, "zx_app_root", app_root, strlen(app_root) + 1, 1);
+    constant(&constants, &symbols, "zx_image_size", &image_size, sizeof image_size, 8);
+    constant(&constants, &symbols, "zx_image", image.data, image.length, 16);
   }
-  constant(&constants, &symbols, "zx_image", image.data, image.length, 16);
   free(frameless);
 
   static const struct {

@@ -16,7 +16,10 @@ compute shaders, so AMD, Intel and NVIDIA cards work alike.
   `ZIRAN_GPU_C99_BYTES` changes the limit; 0 sends it every C file. Large files gain when
   their names repeat, and lose when most of them are different strings.
 - [x86.h](x86.h) writes the x86-64 machine code of a program's functions for
-  `ziran build --target native --gpu`, in the place of LLVM.
+  `ziran build --target native --gpu`, `ziran build app.zx --target aot --gpu -o program.so`
+  and `ziran package app.c --gpu -o app`. AOT and packages compile every function, including
+  module starts. The CPU still builds the runtime adapter and links the shared library.
+  GPU AOT rejects `ZIRAN_ZX01_PROFILE` because the shaders do not use LLVM profile hints.
 - [machine/rules_gpu.c](../machine/rules_gpu.c) writes the machine code of
   [`ziran cc --gpu`](../machine/plan.h) with `machine_rules.glsl`. Without `--gpu` the
   processor runs the same file and writes the same bytes. This is the last of many steps, so
@@ -52,6 +55,8 @@ never let one workgroup wait for another: Vulkan promises neither.
 
 ```sh
 python3 src/compiler/tests/test_gpu_build.py --compiler PATH     # ziran build --gpu
+python3 src/compiler/tests/test_gpu_aot.py                      # Linux packages and AOT
+python3 src/compiler/benchmarks/gpu_package.py                 # source to package, 3 pairs
 python3 src/compiler/tests/test_gpu_c99_tokens.py                # C tokens, --time for times
 python3 src/compiler/tests/test_gpu_x86.py --compiler PATH       # machine code, --random 200
 python3 src/compiler/tests/test_gpu_machine.py --compiler PATH   # ziran cc --gpu

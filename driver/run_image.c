@@ -1326,6 +1326,7 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
 
 #ifdef __linux__
 #include "aot_cache.h"
+#include "../gpu/x86.h"
 #endif
 
 void driver_aot(Driver *d, const char *output, CompilerImage image) {
@@ -1335,15 +1336,27 @@ void driver_aot(Driver *d, const char *output, CompilerImage image) {
   }
   driver_directory(output);
   const ZxProgram *program = &d->runtime->program;
-  char digest[65], profile_digest[65];
-  zx_sha256_hex((const char *)image.data, image.length, digest);
-  signed char *heat = compiler_aot_profile(program, digest, profile_digest);
   const char *scratch = driver_build_scratch(d);
-  const char *ir = driver_path(d, scratch, "program.ll");
-  FILE *out = zx_open_output(NULL, ir);
-  compiler_llvm(out, program, image, 1, NULL, heat, profile_digest);
-  zx_finish_output(out);
-  free(heat);
+  const char *input;
+#ifdef ZIRAN_GPU
+  if (d->gpu) {
+    if (getenv("ZIRAN_ZX01_PROFILE")) {
+      zx_error("--gpu does not support ZIRAN_ZX01_PROFILE for AOT builds");
+    }
+    input = driver_path(d, scratch, "program.o");
+    x86_native(d->gpu, program, image, NULL, input);
+  } else
+#endif
+  {
+    char digest[65], profile_digest[65];
+    zx_sha256_hex((const char *)image.data, image.length, digest);
+    signed char *heat = compiler_aot_profile(program, digest, profile_digest);
+    input = driver_path(d, scratch, "program.ll");
+    FILE *out = zx_open_output(NULL, input);
+    compiler_llvm(out, program, image, 1, NULL, heat, profile_digest);
+    zx_finish_output(out);
+    free(heat);
+  }
   Driver cc = {0};
   const char *clang = driver_environment(d, "ZIRAN_CLANG");
   driver_argument(&cc, clang && *clang ? clang : "clang");
@@ -1356,7 +1369,7 @@ void driver_aot(Driver *d, const char *output, CompilerImage image) {
   driver_argument(&cc, "-I");
   driver_argument(&cc, driver_path(d, d->root, "src"));
   driver_argument(&cc, driver_path(d, d->root, "src/zx/compiled.c"));
-  driver_argument(&cc, ir);
+  driver_argument(&cc, input);
   driver_argument(&cc, "-lm");
   int status = aot_compile(d, &cc, scratch, output);
   free(cc.args);
