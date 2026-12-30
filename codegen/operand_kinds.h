@@ -1563,6 +1563,10 @@ static void scan_kinds(KindScan *scan, Node *n) {
   Symbol *named = scan->named, *outer = scan->function;
   scan->named = NULL;
   switch (n->kind) {
+  case N_IMPORT:
+    /* Import bindings alias the export. Their missing initializer is not a
+     * write of undefined, especially for exports initialized outside JS. */
+    return;
   case N_FUNCTION: {
     Symbol *symbol = named ? named : n->symbol;
     int callback = n == scan->callback;
