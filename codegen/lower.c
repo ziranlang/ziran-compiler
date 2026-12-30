@@ -2028,28 +2028,48 @@ static void try_dispatch(Function *f, uint32_t tag, uint32_t value) {
   }
 }
 
-/* Collects the positions that the module's frontend kept, newest last. A
-   frontend that writes one program from several files marks every file, so the
-   positions of the files it merged in are anchors as well. */
-static void source_anchors(Frontend *frontend, SourceModule *module) {
-  const char *text = module->source.text;
-  const Source *generated =
-      module->tree && module->tree->source ? module->tree->source : NULL;
+/* Diagnostics need exact token positions, but the emitted line table only
+ * needs the first position in each run on one source line. Walk backwards,
+ * including merged files, and keep the earliest offset of every run. Limit
+ * the comparison distance so out-of-order code never scans a file per token. */
+static int same_source_line(const SourcePosition *a, const SourcePosition *b) {
+  if (!b || a->original != b->original) {
+    return 0;
+  }
+  size_t first = a->origin < b->origin ? a->origin : b->origin;
+  size_t last = a->origin < b->origin ? b->origin : a->origin;
+  return last <= a->original->length && last - first <= 256 &&
+         !memchr(a->original->text + first, '\n', last - first);
+}
+
+static size_t collect_anchors(Frontend *frontend, SourceModule *module,
+                              const Source *generated, struct SourceAnchor *end) {
   size_t count = 0;
-  module->anchored = 1;
+  const SourcePosition *newer = NULL;
   for (SourcePosition *p = frontend->arena.positions; p; p = p->previous) {
-    count += p->original->text == text || (generated && p->generated == generated);
-  }
-  if (!count) {
-    return;
-  }
-  module->anchors = source_alloc(&frontend->arena, count * sizeof *module->anchors);
-  module->anchor_count = count;
-  for (SourcePosition *p = frontend->arena.positions; p; p = p->previous) {
-    if (p->original->text == text || (generated && p->generated == generated)) {
-      module->anchors[--count] =
-          (struct SourceAnchor){p->offset, p->origin, p->original};
+    if (p->original->text != module->source.text &&
+        (!generated || p->generated != generated)) {
+      continue;
     }
+    if (!same_source_line(p, newer)) {
+      count++;
+    }
+    if (end) {
+      *(end - count) = (struct SourceAnchor){p->offset, p->origin, p->original};
+    }
+    newer = p;
+  }
+  return count;
+}
+
+static void source_anchors(Frontend *frontend, SourceModule *module) {
+  const Source *generated = module->tree ? module->tree->source : NULL;
+  module->anchored = 1;
+  size_t count = collect_anchors(frontend, module, generated, NULL);
+  if (count) {
+    module->anchors = source_alloc(&frontend->arena, count * sizeof *module->anchors);
+    module->anchor_count = count;
+    collect_anchors(frontend, module, generated, module->anchors + count);
   }
 }
 
