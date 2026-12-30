@@ -375,7 +375,7 @@ static uint32_t declared_read(Function *f, Node *member, uint32_t value) {
   return kind == ZX_BOOLEAN ? TEMP(f, TYPED_UNBOX, ZX01_BOOL, value) : value;
 }
 
-static void mark_writes(Node *);
+static unsigned mark_writes(Node *);
 
 /* Modules loaded after operand analysis first reach this step in lowering. */
 static void mark_module_writes(SourceModule *m) {
@@ -748,7 +748,7 @@ static uint32_t direct_callee(Function *f, Symbol *resolved, int method, int spr
     return 0;
   }
   return resolved->declaration && resolved->declaration->direct_ready
-             ? resolved->declaration->function_index
+             ? resolved->declaration->target.function_index
              : 0;
 }
 
@@ -3208,9 +3208,9 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     name = lambda_name(f, name);
   }
   int reserved = node->direct_ready == DIRECT_RESERVED;
-  start_reserved(&child, f->frontend, f->module, f, name ? name : "<lambda>",
-                 node->start,
-                 reserved ? node->function_index : reserve_function(f->frontend));
+  start_reserved(
+      &child, f->frontend, f->module, f, name ? name : "<lambda>", node->start,
+      reserved ? node->target.function_index : reserve_function(f->frontend));
   child.function = node;
   Type *type = frontend_infer(f->frontend, node->scope, node);
   if (node->flags & F_GENERATOR) {
@@ -3384,7 +3384,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   if (reserved && child.ncaptures) {
     zx_error("%s: a function of the module captures a local", f->module->path);
   }
-  node->function_index = child.index;
+  node->target.function_index = child.index;
   node->direct_ready = child.ncaptures == 0 &&
                        !(node->flags & (F_ASYNC | F_GENERATOR)) &&
                        !frontend_javascript(f->module);
@@ -4509,10 +4509,11 @@ static uint32_t number_list(Function *f, const uint32_t *values, size_t count) {
 /* The module slot that holds the state of the literal N. */
 static uint32_t regexp_slot(Function *f, Node *n) {
   if (!n->direct_ready) {
-    n->function_index = f->frontend->runtime->program.modules[f->module->index].slots++;
+    n->target.function_index =
+        f->frontend->runtime->program.modules[f->module->index].slots++;
     n->direct_ready = 1;
   }
-  return n->function_index;
+  return n->target.function_index;
 }
 
 /* The hidden state of the RegExp objects that a literal makes: [pattern, shape,
@@ -5282,7 +5283,8 @@ static uint32_t expression_value(Function *f, Node *n) {
   case N_UNDEFINED:
     return undefined(f);
   case N_NUMBER:
-    return number(f, n->module_reference ? n->module_reference->index : n->number);
+    return number(f, n->target.module_reference ? n->target.module_reference->index
+                                                : n->number);
   case N_REGEXP: {
     double shape;
     uint32_t state = regexp_state(f, n, &shape);
@@ -6320,7 +6322,7 @@ static void block_declarations(Function *f, Node *node, int global) {
     for (Node *n = node->items; n; n = n->next) {
       if (n->kind == N_FUNCTION && n->symbol->declaration == n && n->symbol->module &&
           !(n->flags & (F_ASYNC | F_GENERATOR))) {
-        n->function_index = reserve_function(f->frontend);
+        n->target.function_index = reserve_function(f->frontend);
         n->direct_ready = DIRECT_RESERVED;
       }
     }
@@ -7203,9 +7205,9 @@ static void mark_written_names(Node *node) {
   }
 }
 
-static void mark_writes(Node *node) {
+static unsigned mark_writes(Node *node) {
   if (!node) {
-    return;
+    return 0;
   }
   if (node->kind == N_BINARY && parse_assignment_operator(node->text)) {
     /* A member or index write rebinds no binding; only a bare name or a
@@ -7224,16 +7226,24 @@ static void mark_writes(Node *node) {
     /* An existing binding as the loop target is written every iteration. */
     mark_written_names(node->a->items->a);
   }
+  /* With no inherited guard, only subtrees containing one of these tests
+   * can introduce an exclusion in narrow_names. */
+  unsigned tests = node->kind == N_IF || node->kind == N_WHILE ||
+                   node->kind == N_CONDITIONAL ||
+                   (node->kind == N_BINARY &&
+                    (!strcmp(node->text, "&&") || !strcmp(node->text, "||")));
   /* The children of an element are a list. */
   for (Node *child = node->a; child; child = node->kind == N_JSX ? child->next : NULL) {
-    mark_writes(child);
+    tests |= mark_writes(child);
   }
-  mark_writes(node->b);
-  mark_writes(node->c);
-  mark_writes(node->d);
+  tests |= mark_writes(node->b);
+  tests |= mark_writes(node->c);
+  tests |= mark_writes(node->d);
   for (Node *item = node->items; item; item = item->next) {
-    mark_writes(item);
+    tests |= mark_writes(item);
   }
+  node->has_tests = tests != 0;
+  return tests;
 }
 
 /* Whether MODULE starts before every other one with patterns, or by itself. */

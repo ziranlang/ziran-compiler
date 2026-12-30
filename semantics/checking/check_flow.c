@@ -571,9 +571,12 @@ void check_remember(Check *c, Node *n, Type *t) {
   uint32_t since = prior && check_doubtful(c, n, prior->since)
                        ? prior->since
                        : ++c->frontend->flow_clock;
+  /* A bare name has no receiver or index to invalidate it. Its visible
+   * fact already answers the assignment query. */
+  int assigned = n->kind == N_NAME ? prior && prior->assigned : check_assigned(c, n);
   Narrow *value =
-      push_fact(&c->frontend->arena, (Narrow){n, t, c->flow, check_assigned(c, n), 0,
-                                              since, 0, c->execution, place_start(n)});
+      push_fact(&c->frontend->arena, (Narrow){n, t, c->flow, assigned, 0, since, 0,
+                                              c->execution, place_start(n)});
   note_narrowed(n);
   c->flow = value;
 }

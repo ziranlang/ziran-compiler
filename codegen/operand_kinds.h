@@ -557,6 +557,9 @@ static void narrow_items(Node *n, const Narrowed *known) {
 }
 
 static void narrow_names(Node *n, const Narrowed *known) {
+  if (!known && !n->has_tests) {
+    return;
+  }
   switch (n->kind) {
   case N_NAME: {
     const Symbol *symbol = known ? frontend_resolve(n->symbol) : NULL;
@@ -1880,7 +1883,7 @@ unsigned frontend_operand_rules(Frontend *f) {
     }
   }
   for (SourceModule *m = f->modules; m; m = m->next) {
-    if (ecmascript_operators(m)) {
+    if ((scan.records || scan.arrays) && ecmascript_operators(m)) {
       scan.module = m;
       container_uses(&scan, m->tree, NULL, NULL);
     }

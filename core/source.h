@@ -366,7 +366,25 @@ typedef struct {
 } MemberName;
 
 struct Node {
-  int kind, flags;
+  /* Keep the discriminant and small state in one word. Source offsets and
+   * identifiers below retain their full width. */
+  signed int kind : 11;
+  unsigned direct_ready : 2, neutral_output : 1, has_tests : 1;
+  /* Array patterns: PATTERN_INDEX when every checked source is an array. */
+  unsigned pattern_source : 3;
+  /* A read with a type from the flow that another function can undo, and an expression
+   * whose value can differ from what the checker says, or only be null besides. See
+   * held_types.h. */
+  unsigned narrowed : 1, loose : 1, nullable : 1;
+  /* An array pattern that only takes items of arrays and texts. */
+  unsigned plain_items : 1;
+  /* A complete module containing only literal print calls. */
+  unsigned literal_print : 1;
+  /* The kinds of value that a test before this name rules out. */
+  unsigned excluded : 8;
+  /* The checker has noted a type for a place that starts here: see flow_root. */
+  unsigned place_known : 1;
+  int flags;
   size_t start, end, text_length;
   size_t name_start; /* Member identifier, unary operand or binary right operand. */
   const char *text;
@@ -379,27 +397,13 @@ struct Node {
   Symbol *symbol;
   Scope *scope;
   Source *source;
-  /* A script import may refer back to a module still being bound. */
-  SourceModule *module_reference;
-  /* Emitted ZX function for a definition node, valid once direct_ready is
-     set: the lowered body takes no captures, so a call site may target it
-     directly by function id. DIRECT_RESERVED is one whose body follows. */
-  uint32_t function_index;
-  unsigned char direct_ready, neutral_output;
-  /* Array patterns: PATTERN_INDEX when every checked source is an array. */
-  unsigned char pattern_source : 3;
-  /* A read with a type from the flow that another function can undo, and an expression
-   * whose value can differ from what the checker says, or only be null besides. See
-   * held_types.h. */
-  unsigned char narrowed : 1, loose : 1, nullable : 1;
-  /* An array pattern that only takes items of arrays and texts. */
-  unsigned char plain_items : 1;
-  /* A complete module containing only literal print calls. */
-  unsigned char literal_print : 1;
-  /* The kinds of value that a test before this name rules out. */
-  unsigned char excluded;
-  /* The checker has noted a type for a place that starts here: see flow_root. */
-  unsigned char place_known;
+
+  /* Only synthetic import numbers refer to a module. Functions and regexps
+   * use the same slot for their emitted function id or module slot. */
+  union {
+    SourceModule *module_reference;
+    uint32_t function_index;
+  } target;
 };
 
 /* The last two are for an item of an object pattern: whether a record declares it. */
