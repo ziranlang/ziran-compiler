@@ -35,3 +35,38 @@ func Fstatat(fd int, name string, st *Stat_t, flags int) error {
 func Stat(name string, st *Stat_t) error { return Fstatat(-100, name, st, 0) }
 
 func Lstat(name string, st *Stat_t) error { return Fstatat(-100, name, st, 0x100) }
+
+type Fsid struct{ X__val [2]int32 }
+type Statfs_t struct {
+	Type, Bsize                         int64
+	Blocks, Bfree, Bavail, Files, Ffree uint64
+	Fsid                                Fsid
+	Namelen, Frsize, Flags              int64
+}
+
+func volumeFields(fd int, name string, byFD bool, out []int64) int
+func volume(fd int, name string, byFD bool, st *Statfs_t) error {
+	if containsByte(name, 0) {
+		return EINVAL
+	}
+	var v [12]int64
+	if _, err := check(volumeFields(fd, name, byFD, v[:])); err != nil {
+		return err
+	}
+	*st = Statfs_t{Type: v[0], Bsize: v[1], Blocks: uint64(v[2]), Bfree: uint64(v[3]), Bavail: uint64(v[4]), Files: uint64(v[5]), Ffree: uint64(v[6]),
+		Fsid: Fsid{[2]int32{int32(v[7]), int32(v[8])}}, Namelen: v[9], Frsize: v[10], Flags: v[11]}
+	return nil
+}
+
+func Statfs(name string, st *Statfs_t) error { return volume(-1, name, false, st) }
+func Fstatfs(fd int, st *Statfs_t) error     { return volume(fd, "", true, st) }
+
+const (
+	LOCK_SH = 1
+	LOCK_EX = 2
+	LOCK_NB = 4
+	LOCK_UN = 8
+)
+
+func flock(fd, op int) int
+func Flock(fd, op int) error { _, err := check(flock(fd, op)); return err }

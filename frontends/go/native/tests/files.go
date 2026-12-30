@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"syscall"
 )
 
 func main() {
@@ -33,6 +34,7 @@ func main() {
 	println(err != nil)
 	_, err = os.Open("no-such-file")
 	println(os.IsNotExist(err))
+	volume(name)
 	roots()
 }
 
@@ -98,4 +100,23 @@ func roots() {
 	st, err := os.Lstat("base/second")
 	must(err)
 	println(st.Mode().Perm(), st.Size())
+}
+
+func volume(name string) {
+	a, err := os.Open(name)
+	must(err)
+	defer a.Close()
+	b, err := os.Open(name)
+	must(err)
+	defer b.Close()
+	var path, descriptor syscall.Statfs_t
+	must(syscall.Statfs(name, &path))
+	must(syscall.Fstatfs(int(a.Fd()), &descriptor))
+	println(path.Blocks > 0, path.Bsize > 0, path.Bavail <= path.Bfree, path.Bfree <= path.Blocks, path.Fsid == descriptor.Fsid, path.Bsize == descriptor.Bsize)
+	println(os.IsNotExist(syscall.Statfs("missing", &path)), syscall.Statfs(name+"\x00x", &path) == syscall.EINVAL)
+	const lock = syscall.LOCK_EX | syscall.LOCK_NB
+	must(syscall.Flock(int(a.Fd()), lock))
+	println(syscall.Flock(int(b.Fd()), lock) == syscall.EWOULDBLOCK)
+	must(syscall.Flock(int(a.Fd()), syscall.LOCK_UN))
+	must(syscall.Flock(int(b.Fd()), lock))
 }

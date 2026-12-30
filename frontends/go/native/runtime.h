@@ -1242,7 +1242,9 @@ static void go_trace_value(GoAny v) {
 /* Functions that the replaced packages declare without a body. */
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1303,6 +1305,31 @@ static int64_t gort_syscall_syncFile(int64_t fd) {
 
 #define gort_syscall_seek(fd, offset, whence)                                          \
   go_or_error(lseek((int)(fd), offset, (int)(whence)))
+
+static int64_t go_volume_fields(int fd, GoString path, bool by_fd, int64_t *v) {
+  struct statfs st;
+  int result = by_fd ? fstatfs(fd, &st) : statfs(go_c_path(path), &st);
+  if (result < 0) {
+    return -errno;
+  }
+  v[0] = st.f_type;
+  v[1] = st.f_bsize;
+  v[2] = st.f_blocks;
+  v[3] = st.f_bfree;
+  v[4] = st.f_bavail;
+  v[5] = st.f_files;
+  v[6] = st.f_ffree;
+  v[7] = st.f_fsid.__val[0];
+  v[8] = st.f_fsid.__val[1];
+  v[9] = st.f_namelen;
+  v[10] = st.f_frsize;
+  v[11] = st.f_flags;
+  return 0;
+}
+
+#define gort_syscall_volumeFields(fd, path, by_fd, out)                                \
+  go_volume_fields((int)(fd), path, by_fd, (out).p)
+#define gort_syscall_flock(fd, op) go_or_error(flock((int)(fd), (int)(op)))
 
 static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
                               int64_t *v) {
