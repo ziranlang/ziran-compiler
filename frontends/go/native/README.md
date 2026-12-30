@@ -38,6 +38,8 @@ Other raw traps and dynamic syscall numbers fail at compile time.
 On Linux, `os.StartProcess`
 uses `posix_spawn` with arguments, environment, working directory and descriptor
 actions. `Process.Wait` returns the exit status and resource usage from `wait4`.
+`os/signal` relays notifications through the goroutine scheduler. ZX observes
+signals raised within the image. The embedding host owns external signals.
 Non-nil `SysProcAttr` values are rejected with `ENOTSUP`. Internet sockets,
 calls through reflection, finalizers and call stack information are missing.
 

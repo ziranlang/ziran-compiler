@@ -4,7 +4,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"syscall"
+	"time"
 )
 
 func pipes() {
@@ -59,7 +61,35 @@ func child() {
 	println(err != nil)
 }
 
+func signals() {
+	sig := syscall.SIGWINCH
+	first, second := make(chan os.Signal, 1), make(chan os.Signal, 1)
+	signal.Notify(first, sig)
+	signal.Notify(second, sig)
+	for i := 0; i < 2; i++ {
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			panic(err)
+		}
+		select {
+		case got := <-second:
+			println(got == sig)
+		case <-time.After(2 * time.Second):
+			panic("missing signal")
+		}
+		if i == 0 {
+			println((<-first) == sig)
+			signal.Stop(first)
+		}
+	}
+	signal.Stop(second)
+	println(len(first))
+	signal.Ignore(sig)
+	println(signal.Ignored(sig))
+	signal.Reset(sig)
+}
+
 func main() {
+	signals()
 	child()
 	pipes()
 	println(os.Getpid() > 0, os.Getpid() == syscall.Getpid(), os.Getppid() == syscall.Getppid())

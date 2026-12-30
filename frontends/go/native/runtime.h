@@ -2219,6 +2219,98 @@ static void go_run_timers(int64_t now) {
 
 static int64_t gort_time_runtimeNano(void);
 
+/* Signal handlers can interrupt any part of the host C runtime. Only set
+ * coalescing flags here. The scheduler wakes the Go signal loop itself. */
+static volatile sig_atomic_t go_signals[65], go_signal_event;
+static struct sigaction go_saved_action[65];
+static bool go_signal_saved[65], go_signal_enabled[65];
+static int go_signal_count;
+static bool go_signal_waiting, go_signal_delivering;
+static void go_wake(const void *key, bool all);
+
+static void go_catch_signal(int n) {
+  if (n > 0 && n <= 64) {
+    go_signals[n] = 1;
+    go_signal_event = 1;
+  }
+}
+
+#ifndef GO_ON_ZX
+static void go_host_signal(int n, siginfo_t *info, void *context) {
+  (void)context;
+  /* A synchronous hardware fault cannot resume at the same instruction.
+   * Only asynchronous deliveries belong in the notification queue. */
+  if (info->si_code > 0 &&
+      (n == SIGSEGV || n == SIGBUS || n == SIGFPE || n == SIGILL || n == SIGTRAP)) {
+    signal(n, SIG_DFL);
+    raise(n);
+    return;
+  }
+  go_catch_signal(n);
+}
+#endif
+
+static void go_set_signal(uint32_t n, bool enable) {
+  if (!n || n > 64 || n == SIGKILL || n == SIGSTOP) {
+    return;
+  }
+  struct sigaction action = {0};
+  sigemptyset(&action.sa_mask);
+  action.sa_flags = SA_RESTART;
+  if (enable) {
+#ifdef GO_ON_ZX
+    action.sa_handler = go_catch_signal;
+#else
+    action.sa_flags |= SA_SIGINFO;
+    action.sa_sigaction = go_host_signal;
+#endif
+  } else {
+    action.sa_handler = SIG_IGN;
+  }
+  if (sigaction((int)n, &action, go_signal_saved[n] ? NULL : &go_saved_action[n]) ==
+      0) {
+    go_signal_saved[n] = true;
+    go_signal_count += (int)enable - (int)go_signal_enabled[n];
+    go_signal_enabled[n] = enable;
+    if (!enable) {
+      go_signals[n] = 0;
+    }
+  }
+}
+
+#define gort_os_signal_signal_enable(n) go_set_signal(n, true)
+#define gort_os_signal_signal_ignore(n) go_set_signal(n, false)
+
+static void gort_os_signal_signal_disable(uint32_t n) {
+  if (n <= 64 && go_signal_saved[n] && !sigaction((int)n, &go_saved_action[n], NULL)) {
+    go_signal_count -= go_signal_enabled[n];
+    go_signal_enabled[n] = go_signal_saved[n] = false;
+  }
+}
+
+static bool gort_os_signal_signal_ignored(uint32_t n) {
+  struct sigaction action;
+  return n && n <= 64 && !sigaction((int)n, NULL, &action) &&
+         action.sa_handler == SIG_IGN;
+}
+
+#ifndef GO_ON_ZX
+#include <sys/select.h>
+
+/* Block signals between testing the flag and entering pselect. Restore
+ * the goroutine's mask atomically while sleeping, including with no timer. */
+static void go_signal_sleep(int64_t left) {
+  sigset_t all, previous;
+  sigfillset(&all);
+  sigprocmask(SIG_BLOCK, &all, &previous);
+  if (!go_signal_event) {
+    struct timespec timeout = {left / 1000000000, left % 1000000000};
+    pselect(0, NULL, NULL, NULL, left < 0 ? NULL : &timeout, &previous);
+  }
+  sigprocmask(SIG_SETMASK, &previous, NULL);
+}
+#endif
+
 static void go_schedule(GoFunc *start) {
   go_start(start);
   GoRoutine *first = go_first;
@@ -2226,8 +2318,22 @@ static void go_schedule(GoFunc *start) {
     if (go_timer_count && (!go_first || turn % 64 == 0)) {
       go_run_timers(gort_time_runtimeNano());
     }
+    if (go_signal_waiting && go_signal_event) {
+      go_signal_waiting = false;
+      go_wake(&go_signal_waiting, false);
+    }
     GoRoutine *g = go_first;
     if (!g) {
+#ifndef GO_ON_ZX
+      if (go_signal_waiting && go_signal_count) {
+        go_flush();
+        int64_t ns = go_timer_count ? go_timers[1]->when - gort_time_runtimeNano() : -1;
+        if (!go_timer_count || ns > 0) {
+          go_signal_sleep(ns);
+        }
+        continue;
+      }
+#endif
       if (!go_timer_count) {
         go_fatal("all goroutines are asleep - deadlock!");
       }
@@ -2293,6 +2399,28 @@ static void go_wake(const void *key, bool all) {
 static void gort_runtime_Gosched(void) {
   go_ready(go_current);
   go_yield();
+}
+
+static uint32_t gort_os_signal_signal_recv(void) {
+  go_signal_delivering = false;
+  for (;;) {
+    go_signal_event = 0;
+    for (uint32_t n = 1; n <= 64; n++) {
+      if (go_signals[n]) {
+        go_signals[n] = 0;
+        go_signal_delivering = true;
+        return n;
+      }
+    }
+    go_signal_waiting = true;
+    go_park(&go_signal_waiting);
+  }
+}
+
+static void gort_os_signal_signalWaitUntilIdle(void) {
+  while (go_signal_event || go_signal_delivering) {
+    gort_runtime_Gosched();
+  }
 }
 
 #define gort_runtime_NumGoroutine() go_alive
