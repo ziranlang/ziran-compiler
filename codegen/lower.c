@@ -3982,10 +3982,13 @@ static uint32_t integer_array(Function *f, Node *items, size_t count) {
   return result;
 }
 
-/* A BigInt grows by a BigInt. ONE holds the step, a number until then. */
+/* The operator adapter has already applied ToNumeric exactly once. Only
+ * numbers and BigInts can reach this point. Inspect the storage tag without
+ * constructing a language type name or asking the operand to convert again. */
 static void bigint_unit(Function *f, uint32_t value, uint32_t one) {
-  uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
-  uint32_t skip = EMIT(f, BRANCH, TEMP(f, ARITH, 6, kind, string(f, "bigint")), 0);
+  uint32_t kind = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_VALUE_TYPE), value);
+  uint32_t big = TEMP(f, ARITH, 7, kind, number(f, ZX_NUMBER));
+  uint32_t skip = EMIT(f, BRANCH, big, 0);
   EMIT(f, MOVE, one, TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_BIGINT), one));
   output(f)->code[skip].args[1] = output(f)->length;
 }
