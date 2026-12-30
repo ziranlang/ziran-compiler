@@ -1,5 +1,5 @@
 /* From machine_shrink.comp by tools/gpu-shaders.py. Do not edit.
- * Sources 189f5665e4d2e2cb249096e7a5c4ccf89b9a3294e466c309e310ea5f1a5dda6e */
+ * Sources 5272b563b657d778ec4348f65535f30a37e21de0629c31e3c79addb16946adb4 */
 /* clang-format off */
 static const uint32_t gpu_machine_shrink_words[] = {
   0x07230203, 0x00010600, 0x0008000b, 0x000000bc, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,

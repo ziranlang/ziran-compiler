@@ -304,28 +304,64 @@ typedef struct {
   Address memory; /* of the operand that is V_MEMORY */
 } Condition;
 
+/* Lets C compare its number with the first byte in memory, if X is only loaded for that
+ * and the other bytes make no difference. */
+static void compare_byte(const Select *s, Condition *c) {
+  const MachineOp *load = NULL;
+  if (c->flags & FLAG_TEST) {
+    for (unsigned kind = ML_U8; !load && kind <= ML_I64; kind++) {
+      load = c->value > 0 && c->value < 256 ? loaded(s, c->x, kind) : NULL;
+    }
+  } else if (c->value >= 0 && c->value < 256 && (load = loaded(s, c->x, ML_U8))) {
+    /* Both are positive, but the byte with the highest bit is not. */
+    c->which += c->which >= MC_LT && c->which <= MC_GE ? MC_ULT - MC_LT : 0;
+  } else if (c->value >= -128 && c->value < 128 && c->which <= MC_GE) {
+    load = loaded(s, c->x, ML_S8);
+  }
+  if (load) {
+    c->flags |= FLAG_BYTE;
+    c->x = V_MEMORY;
+    c->memory = address_of(s, load->a, load->value);
+  }
+}
+
+/* The comparison of A and the number VALUE as one step can make it. */
+static Condition compare_number(const Select *s, unsigned type, unsigned which,
+                                uint32_t a, int64_t value) {
+  Condition c = {.type = type, .which = which, .x = a, .y = V_NUMBER, .value = value};
+  uint32_t d = definition(&s->facts, a);
+  const MachineOp *op = d == V_NONE ? NULL : s->facts.out + d;
+  if (!value && (which == MC_EQ || which == MC_NE) && op && op->op == MO_AND &&
+      op->type == type && unchanged(&s->facts, op->a, d) &&
+      unchanged(&s->facts, op->b, d)) {
+    c.flags = FLAG_TEST;
+    c.x = op->a;
+    c.y = op->b;
+    if (is_short(s, op->b, &value)) {
+      c.y = V_NUMBER;
+      c.value = value;
+      if (s->reads[a] == 1) {
+        compare_byte(s, &c);
+      }
+    }
+    return c;
+  }
+  compare_byte(s, &c);
+  const MachineOp *load = c.x == V_MEMORY ? NULL : loaded(s, a, load_kind(type));
+  if (load) {
+    c.x = V_MEMORY;
+    c.memory = address_of(s, load->a, load->value);
+  }
+  return c;
+}
+
 /* The comparison of A and B as one step can make it. */
 static Condition compare(const Select *s, unsigned type, unsigned which, uint32_t a,
                          uint32_t b) {
   Condition c = {.type = type, .which = which, .x = a, .y = b};
   int64_t value;
   if (type < MT_F32 && is_short(s, b, &value)) {
-    c.y = V_NUMBER;
-    c.value = value;
-    uint32_t d = definition(&s->facts, a);
-    const MachineOp *op = d == V_NONE ? NULL : s->facts.out + d;
-    if (!value && (which == MC_EQ || which == MC_NE) && op && op->op == MO_AND &&
-        op->type == type && unchanged(&s->facts, op->a, d) &&
-        unchanged(&s->facts, op->b, d)) {
-      c.flags = FLAG_TEST;
-      c.x = op->a;
-      c.y = op->b;
-      if (is_short(s, op->b, &value)) {
-        c.y = V_NUMBER;
-        c.value = value;
-      }
-      return c;
-    }
+    return compare_number(s, type, which, a, value);
   }
   if (type >= MT_F32) {
     /* The rules compare less in reverse, so that Y has to be a register. */
@@ -340,7 +376,7 @@ static Condition compare(const Select *s, unsigned type, unsigned which, uint32_
   const MachineOp *load = loaded(s, a, load_kind(type));
   if (load) {
     c.x = V_MEMORY;
-  } else if (c.y != V_NUMBER && (load = loaded(s, b, load_kind(type)))) {
+  } else if ((load = loaded(s, b, load_kind(type)))) {
     c.y = V_MEMORY;
   }
   if (load) {
@@ -373,8 +409,7 @@ static Condition condition_of(const Select *s, uint32_t r) {
     c.swapped = 1;
     return c;
   }
-  Condition c = {.type = s->f->types[r], .which = MC_NE, .x = r, .y = V_NUMBER};
-  return c;
+  return compare_number(s, s->f->types[r], MC_NE, r, 0);
 }
 
 static void set_condition(MachineStep *made, Condition c) {

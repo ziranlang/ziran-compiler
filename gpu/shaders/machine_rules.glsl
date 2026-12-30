@@ -515,6 +515,12 @@ RULE uint put_compare() {
     put_at(type == T_F64 ? P66 : PLAIN, 0u, 0x12eu, use_float(left, 0u, type), right);
     return condition_of(which, true);
   }
+  if (((ITEM(MI_KIND) >> MI_FLAG_SHIFT) & FLAG_BYTE) != 0u) {
+    find_address();
+    put_at(PLAIN, 0u, is_test() ? 0xf6u : 0x80u, is_test() ? 0u : 7u, AT_MEMORY);
+    with_number(1u, value, 0u);
+    return condition_of(which, false);
+  }
   uint wide = wide_of(type);
   if (is_test()) {
     if (y == AT_NUMBER) {
