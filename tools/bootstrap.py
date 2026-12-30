@@ -23,14 +23,12 @@ COMPILER = ROOT / 'src/compiler'
 TOOLS = runpy.run_path(str(COMPILER / 'tools/frontend_package.py'))
 # Inventory comes from the same ordered source list as the native compiler.
 # Discover names without opening any unselected frontend repositories.
-OPTIONAL = sorted({path.split('/')[1] for path in
+LANGUAGES = sorted({path.split('/')[1] for path in
                    (COMPILER / 'tools/sources.list').read_text().splitlines()
                    if path.startswith('frontends/')})
-# Python currently uses a host python3 process to read its syntax tree.
-LANGUAGES = tuple(name for name in OPTIONAL if name != 'python')
 # These builds still compile C library sources in addition to the host imports
 # declared by their own package. Remove entries as records replace those sources.
-C_LIBRARIES = {'lua', 'go', 'java', 'kotlin', 'pascalscript'}
+C_LIBRARIES = {'lua', 'go', 'java', 'kotlin', 'pascalscript', 'python'}
 # The checker and the lowering of trees, which only languages with trees use.
 TREES = ('semantics/types/types.c', 'semantics/types/type_operators.c',
          'semantics/types/member_lookup.c', 'semantics/types/object_spread.c',
@@ -76,7 +74,7 @@ def sources(languages=LANGUAGES):
          '--eval=' + rule, 'bootstrap-inputs'], cwd=ROOT, text=True).splitlines()
     if not paths or paths[0] != 'src/compiler/driver/portable.c':
         raise SystemExit('missing portable compiler entry in SDK build inputs')
-    left_out = tuple(f'src/compiler/frontends/{name}/' for name in OPTIONAL
+    left_out = tuple(f'src/compiler/frontends/{name}/' for name in LANGUAGES
                      if name not in languages)
     if not {'java', 'kotlin'}.intersection(languages):
         left_out += ('src/compiler/shared/jvm/',)
@@ -99,7 +97,7 @@ def portable_options(languages=LANGUAGES):
     return ['-DZX_PORTABLE', '-D_GNU_SOURCE', '-DZX_NO_INTERPRETER', '-DZX_NO_ASYNC', '-Isrc',
             '-include', 'src/compiler/frontends/c99/include/zx/runtime.h',
             '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX',
-            *(f'-DZIRAN_WITHOUT_{name.upper()}' for name in OPTIONAL if name not in languages)]
+            *(f'-DZIRAN_WITHOUT_{name.upper()}' for name in LANGUAGES if name not in languages)]
 
 
 def digest(path):
