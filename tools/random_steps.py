@@ -45,9 +45,36 @@ class RandomSteps:
         number = self.random.choice(NUMBERS)
         return f"(-{number})" if r < 4 else f"{number}{self.random.choice(['', '', '', 'u', 'l'])}"
 
+    def real(self):
+        """A variable or a number with a fraction."""
+        r = self.random.randrange(12)
+        if r < 8 and self.reals:
+            return self.random.choice(self.reals)
+        if r < 10:
+            return f"({self.random.choice(['double', 'float'])}){self.random.choice(self.names)}"
+        return self.random.choice(["0.5", "-2.25", "1e9", "3.0f", "-0.0", "real", "0.1", "1e-3f"])
+
+    def real_step(self):
+        r = self.random.randrange(8)
+        if r == 0:
+            return f"-{self.random.choice(self.reals)}"
+        if r == 1:
+            return f"{self.condition()} ? {self.real()} : {self.real()}"
+        if r == 2:
+            return f"half({self.real()}, {self.value()})"
+        if r == 3:
+            return f"(float){self.real()}"
+        operation = ["+", "-", "*"]
+        if r == 4:
+            return (f"({self.real()} {self.random.choice(operation)} {self.real()}) {self.random.choice(operation)} "
+                    f"{self.real()}")
+        return f"{self.real()} {self.random.choice(operation)} {self.real()}"
+
     def value(self):
         """A variable, a number or a place in memory."""
         r = self.random.randrange(20)
+        if r == 19 and self.reals:
+            return f"whole({self.real()})"
         if r < 12:
             return self.random.choice(self.names)
         if r < 16:
@@ -61,6 +88,8 @@ class RandomSteps:
 
     def condition(self):
         r = self.random.randrange(5)
+        if self.reals and self.random.randrange(4) == 0:
+            return f"{self.real()} {self.random.choice(['<', '>', '<=', '>=', '==', '!='])} {self.real()}"
         a = self.value()
         if r == 0:
             return a
@@ -109,6 +138,9 @@ class RandomSteps:
 
     def statement(self, depth, loop):
         r = self.random.randrange(20 if depth else 12)
+        if self.reals and r < 4:
+            target = "real" if self.random.randrange(6) == 0 else self.random.choice(self.reals)
+            return [f"{target} {self.random.choice(['=', '=', '=', '+=', '*='])} {self.real_step()};"]
         if r < 8:
             return [f"{self.target()} = {self.step()};"]
         if r < 10:
@@ -143,8 +175,18 @@ class RandomSteps:
         many = self.random.randrange(6) == 0
         count = self.random.randrange(1, 11 if many else 5)
         self.names = [f"v{i}" for i in range(count)]
-        parameters = ", ".join(f"{self.random.choice(TYPES)} {name}" for name in self.names)
+        self.reals = []
+        reals = 0 if self.random.randrange(3) else self.random.randrange(1, 18 if many else 5)
+        given = self.random.randrange(reals + 1) if reals else 0
+        parameters = [f"{self.random.choice(TYPES)} {name}" for name in self.names]
+        parameters += [f"{self.random.choice(['double', 'double', 'float'])} r{i}" for i in range(given)]
+        order = list(range(len(parameters)))
+        self.random.shuffle(order)
         lines = []
+        self.reals = [f"r{i}" for i in range(given)]
+        for i in range(given, reals):
+            lines.append(f"  {self.random.choice(['double', 'double', 'float'])} r{i} = {self.real()};")
+            self.reals.append(f"r{i}")
         for i in range(count, count + (self.random.randrange(6, 20) if many else self.random.randrange(1, 5))):
             lines.append(f"  {self.random.choice(TYPES)} v{i} = {self.step()};")
             self.names.append(f"v{i}")
@@ -152,9 +194,12 @@ class RandomSteps:
                                  False, "  ")
         if many:  # They are all still needed at the end.
             lines += [f"  {self.names[0]} ^= {name};" for name in self.names[1:]]
+        lines += [f"  {self.names[0]} += whole({name});" for name in self.reals]
         lines.append(f"  return {self.step()};")
         kind = self.random.choice(["static ", "static ", "", "__attribute__((noinline)) static "])
-        arguments = ", ".join(f"in[({(k * 7 + 3)} * k + {k}) % INPUTS]" for k in range(count))
+        arguments = [f"in[({(k * 7 + 3)} * k + {k}) % INPUTS]" for k in range(count)]
+        arguments += [f"in[({k + 2} * k + {k}) % INPUTS] / 8.0" for k in range(given)]
+        parameters, arguments = (", ".join(items[k] for k in order) for items in (parameters, arguments))
         return (f"{kind}{self.random.choice(TYPES)} f{number}({parameters}) {{\n" + "\n".join(lines) + "\n}\n",
                 f"  reset();\n  for (unsigned long k = 0; k < 2 * INPUTS; k++) note(f{number}({arguments}));\n"
                 f"  show({number});\n")
@@ -169,24 +214,28 @@ static const long in[] = {0, 1, -1, 2, 5, 7, 10, 100, -7, 127, 128, 255, 256, -1
 struct place { int a[4]; unsigned char b; short c; long d; };
 static long m[8];
 long shared, *p = m + 2;
+static double real, halves;
 static struct place small;
 struct place *at = &small;
 static unsigned long total;
+static long whole(double d) { return d > -1e18 && d < 1e18 ? (long)d : 3; }
 static void note(long n) { total = (total ^ (unsigned long)n) * 0x100000001b3ul + (total >> 29); }
 static void reset(void) {
   total = 0;
   for (int i = 0; i < 8; i++) m[i] = in[3 * i % INPUTS];
   shared = 3;
+  real = halves = -1.5;
   small = (struct place){{1, -2, 300, 40000}, 5, -6, 7};
 }
 static void show(int number) {
   for (int i = 0; i < 8; i++) note(m[i]);
   note(shared); note(small.a[0]); note(small.a[1]); note(small.a[2]); note(small.a[3]); note(small.b);
-  note(small.c); note(small.d);
+  note(small.c); note(small.d); note(whole(real * 64)); note(whole(halves));
   printf("f%d %lx\\n", number, total);
 }
 static long twice(long a, long b) { a += b; b = a; return a + b; }
 __attribute__((noinline)) static int added(int a, long b) { shared += b; return a + (int)shared; }
+__attribute__((noinline)) static double half(double a, int b) { halves += b; return a / 2 + b; }
 static inline unsigned low(unsigned a, unsigned char b) { return a > b ? b : a; }
 """ + "\n".join(text for text, _ in made) + "\nint main(void) {\n" + "".join(call for _, call in made) + \
             "  return 0;\n}\n"
