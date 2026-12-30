@@ -90,34 +90,40 @@ def archive(repo, revision, output, paths=()):
             source.extractall(output, filter="data")
 
 
-def frontend_pins(revision):
-    """Read gitlinks from the compiler tree, including mixed migration revisions."""
+def module_pins(revision):
+    """Read exact module revisions, including trees from before extraction."""
     entries = subprocess.check_output(
-        ["git", "-C", str(ROOT), "ls-tree", f"{revision}:frontends"], text=True)
+        ["git", "-C", str(ROOT), "ls-tree", "-rz", revision, "--", "frontends", "shared"],
+        text=True)
     pins = {}
-    for entry in entries.splitlines():
-        metadata, name = entry.split("\t", 1)
-        mode, kind, oid = metadata.split()
-        if mode == "160000" and kind == "commit":
-            pins[name] = oid
+    for entry in entries.split("\0"):
+        if entry.startswith("160000 commit "):
+            metadata, path = entry.split("\t", 1)
+            pins[path] = metadata.split()[2]
     return pins
 
 
-def frontend_repo(name):
-    repo = ROOT / "frontends" / name
+def frontend_pins(revision):
+    return {path.removeprefix("frontends/"): pin for path, pin in module_pins(revision).items()
+            if path.startswith("frontends/")}
+
+
+def module_repo(path):
+    repo = ROOT / path
     if not (repo / ".git").exists():
-        raise ValueError(f"missing frontend repository at {repo}")
+        raise ValueError(f"missing compiler module repository at {repo}")
     return repo
 
 
 def committed_file(revision, path):
-    """Read bytes at a compiler commit, crossing a frontend gitlink when present."""
+    """Read a compiler file at its recorded revision, even across a gitlink."""
     repo = ROOT
-    parts = Path(path).parts
-    if len(parts) >= 3 and parts[0] == "frontends":
-        pin = frontend_pins(revision).get(parts[1])
-        if pin:
-            repo, revision, path = frontend_repo(parts[1]), pin, "/".join(parts[2:])
+    path = Path(path).as_posix()
+    if path.startswith(("frontends/", "shared/")):
+        for mount, pin in module_pins(revision).items():
+            if path.startswith(mount + "/"):
+                repo, revision, path = module_repo(mount), pin, path[len(mount) + 1:]
+                break
     return subprocess.check_output(["git", "-C", str(repo), "show", f"{revision}:{path}"])
 
 
@@ -158,8 +164,8 @@ def staged_sources(sdk, runtime=None, spec=None, committed=False):
         shutil.rmtree(compiler)
         if committed:
             archive(ROOT, compiler_revision, compiler)
-            for name, pin in frontend_pins(compiler_revision).items():
-                archive(frontend_repo(name), pin, compiler / "frontends" / name)
+            for mount, pin in module_pins(compiler_revision).items():
+                archive(module_repo(mount), pin, compiler / mount)
         else:
             shutil.copytree(ROOT, compiler, ignore=shutil.ignore_patterns(
                 ".git", "build", "__pycache__"))
@@ -251,6 +257,7 @@ def main():
         executable.chmod(0o755)
         result = {"sdk": lock, "compiler_committed": bool(args.committed),
                   "compiler_revision": compiler_revision,
+                  "module_pins": module_pins(compiler_revision) if args.committed else {},
                   "frontend_pins": frontend_pins(compiler_revision) if args.committed else {},
                   "compiler_sources_sha256": {
                       str(path.relative_to(compiler)): hashlib.sha256(path.read_bytes()).hexdigest()

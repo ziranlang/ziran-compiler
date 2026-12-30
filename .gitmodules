@@ -22,3 +22,6 @@
 [submodule "frontends/typescript"]
 	path = frontends/typescript
 	url = https://git.waozi.xyz/ziran/ziran-compiler-typescript.git
+[submodule "shared/jvm"]
+	path = shared/jvm
+	url = ../ziran-compiler-jvm.git
