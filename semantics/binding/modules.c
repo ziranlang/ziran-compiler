@@ -419,6 +419,10 @@ typedef struct ResolvedImport {
 
 typedef struct ModuleEntry {
   SourceModule module;
+  /* Discovery selects the lowering path once. A literal-only source can
+   * select the neutral tree even when its language normally emits directly. */
+  void (*prepare)(Frontend *, SourceModule *, int early);
+  void (*lower)(Frontend *, SourceModule *);
   uint32_t reserved;
   struct LibraryRecord *library;
   struct ModuleEntry *next, *next_source;
@@ -872,6 +876,17 @@ static int number_asset(Frontend *f, SourceModule *m, const char *name) {
   return 0;
 }
 
+static void prepare_c_module(Frontend *, SourceModule *, int);
+static void lower_c_module(Frontend *, SourceModule *);
+
+static void lower_tree(Frontend *f, SourceModule *m) {
+  CompilerProfile phase;
+  compiler_profile_enter(&phase, "frontend.lower", m->path);
+  frontend_exports(f, m);
+  frontend_lower(f, m);
+  compiler_profile_leave(&phase);
+}
+
 static void append_module(Frontend *f, SourceModule *m) {
   ZxProgram *p = &f->runtime->program;
   m->index = p->module_count++;
@@ -880,6 +895,14 @@ static void append_module(Frontend *f, SourceModule *m) {
    * code, and type-only imports join this list only if promoted to runtime. */
   ImportCache *cache = f->import_cache;
   ModuleEntry *entry = (ModuleEntry *)m; /* module is the first member. */
+  if (m->c99) {
+    entry->prepare = prepare_c_module;
+    entry->lower = lower_c_module;
+  } else if (m->tree) {
+    entry->lower = lower_tree;
+  } else if (language_direct(m)) {
+    entry->lower = m->language->lower;
+  }
   if (cache->last_source) {
     cache->last_source->next_source = entry;
   } else {
@@ -3616,294 +3639,6 @@ imports:
   return m;
 }
 
-// Tarjan's algorithm over static JS imports. A cycle shares an evaluation
-// failure, even when a member returned before another member threw. The
-// lowest image index is the first initializer on standalone ZX runners.
-static void javascript_cycles(SourceModule *m, SourceModule **stack, unsigned *visit) {
-  m->ancestor = m->visit = ++*visit;
-  m->stack_next = *stack;
-  *stack = m;
-  for (ModuleImport *edge = m->imports; edge; edge = edge->next) {
-    if (edge->mixed) {
-      continue;
-    }
-    SourceModule *dep = edge->target;
-    unsigned low = dep->visit;
-    if (!low) {
-      javascript_cycles(dep, stack, visit);
-      low = dep->ancestor;
-    }
-    if (dep->ancestor && low < m->ancestor) {
-      m->ancestor = low;
-    }
-  }
-  if (m->ancestor != m->visit) {
-    return;
-  }
-  SourceModule *first = m;
-  for (SourceModule *p = *stack; p != m; p = p->stack_next) {
-    if (p->index < first->index) {
-      first = p;
-    }
-  }
-  int cyclic = *stack != m;
-  for (ModuleImport *edge = m->imports; !cyclic && edge; edge = edge->next) {
-    cyclic = edge->target == m;
-  }
-  while (*stack) {
-    SourceModule *p = *stack;
-    *stack = p->stack_next;
-    p->ancestor = 0;
-    p->cycle = cyclic ? first : NULL;
-    if (p == m) {
-      break;
-    }
-  }
-}
-
-static int awaits(const Node *n) {
-  if (!n || n->kind == N_FUNCTION) {
-    return 0;
-  }
-  if (n->kind == N_AWAIT || (n->kind == N_FOR_OF && (n->flags & F_ASYNC)) ||
-      awaits(n->a) || awaits(n->b) || awaits(n->c) || awaits(n->d)) {
-    return 1;
-  }
-  for (const Node *item = n->items; item; item = item->next) {
-    if (awaits(item)) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-/* A module with a top-level await makes the ones that import it wait too. */
-static void mark_waiting(Frontend *f) {
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    m->has_tla = !m->script && m->index >= 0 && m->tree && awaits(m->tree);
-    m->waits = m->has_tla;
-  }
-  for (int again = 1; again;) {
-    again = 0;
-    for (SourceModule *m = f->modules; m; m = m->next) {
-      for (ModuleImport *e = m->imports; !m->script && e; e = e->next) {
-        if (!m->waits && e->target->waits) {
-          again = m->waits = 1;
-        }
-        /* Dynamic requests start separate graphs. Propagate link errors
-         * across all static edges, including deferred ones, before pruning. */
-        if (!m->missing_request && e->target->missing_request) {
-          m->missing_request = e->target->missing_request;
-          m->link_error = e->target->link_error;
-          again = 1;
-        }
-      }
-    }
-  }
-}
-
-static void mark_evaluation(SourceModule *module, int eager) {
-  /* C units can have a synthetic import tree for compatibility libraries.
-   * Their initializer owns the globals and never creates a script evaluator. */
-  if (module->c99 || module->eager || (!eager && module->deferred)) {
-    return;
-  }
-  module->eager = eager;
-  module->deferred = !eager;
-  for (ModuleImport *edge = module->imports; edge; edge = edge->next) {
-    if (!edge->mixed || edge->target->waits) {
-      mark_evaluation(edge->target, eager);
-    }
-  }
-}
-
-/* A deferred edge starts only the transitive modules with top-level await.
- * Keep their order at the original request site. The synchronous ancestors
- * run on the first namespace access, after those awaits have completed. */
-static void gather_async(Frontend *f, SourceModule *module, ModuleImport ***tail,
-                         unsigned visit) {
-  if (module->visit == visit || module->c99) {
-    return;
-  }
-  module->visit = visit;
-  if (module->has_tla) {
-    ModuleImport *edge = source_alloc(&f->arena, sizeof *edge);
-    edge->target = module;
-    **tail = edge;
-    *tail = &edge->next;
-    return;
-  }
-  module->sync_evaluation = 1;
-  for (ModuleImport *e = module->imports; e; e = e->next) {
-    if (!e->mixed || e->target->waits) {
-      gather_async(f, e->target, tail, visit);
-    }
-  }
-}
-
-static void deferred_dependencies(Frontend *f) {
-  unsigned visit = 0;
-  /* Gather before replacing any edge, including cycles and dynamic-only
-   * targets. A dynamic request starts its list when the expression runs. */
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    if (m->defer_target) {
-      ModuleImport **end = &m->defer_waits;
-      gather_async(f, m, &end, ++visit);
-    }
-  }
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    m->visit = 0;
-    ModuleImport **tail = &m->imports;
-    while (*tail) {
-      ModuleImport *edge = *tail;
-      if (!edge->defer) {
-        tail = &edge->next;
-        continue;
-      }
-      for (ModuleImport *e = edge->target->defer_waits; e; e = e->next) {
-        *tail = source_alloc(&f->arena, sizeof **tail);
-        (*tail)->target = e->target;
-        tail = &(*tail)->next;
-      }
-      *tail = edge->next;
-    }
-  }
-}
-
-/* The function that the declaration DECL alone gives a name. */
-static Node *declared_function(Node *decl) {
-  if (decl->kind == N_BIND && (decl->flags & F_CONST) && decl->a->kind == N_NAME) {
-    decl = decl->b;
-  }
-  return decl && decl->kind == N_FUNCTION && !(decl->flags & F_CLASS) ? decl : NULL;
-}
-
-/* Notes in read_early the first position in M at which code can read each variable of
- * the module. The body of a function that a declaration names runs from the first
- * position that reads this name: FROM is that position, or SIZE_MAX for other code. */
-static int first_reads(SourceModule *m, Node *n, size_t from) {
-  int changed = 0;
-  for (; n; n = n->next) {
-    Symbol *named = n->kind == N_FUNCTION                       ? n->symbol
-                    : n->kind == N_BIND && n->a->kind == N_NAME ? n->a->symbol
-                                                                : NULL;
-    Node *fn = named && named->module == m && named->declaration == n
-                   ? declared_function(n)
-                   : NULL;
-    if (fn) {
-      if (named->read_early) {
-        changed |= first_reads(m, fn->a, named->read_early - 1) |
-                   first_reads(m, fn->items, named->read_early - 1);
-      }
-      continue;
-    }
-    Symbol *s = n->kind == N_NAME && n->symbol ? frontend_resolve(n->symbol) : NULL;
-    size_t at = from == SIZE_MAX ? n->start : from;
-    if (s && s->module == m && s->declaration && n != s->declaration->a &&
-        (!s->read_early || at + 1 < s->read_early)) {
-      s->read_early = at + 1;
-      changed = 1;
-    }
-    changed |= first_reads(m, n->a, from) | first_reads(m, n->b, from) |
-               first_reads(m, n->c, from) | first_reads(m, n->d, from) |
-               first_reads(m, n->items, from);
-  }
-  return changed;
-}
-
-/* Whether code can read the variable S before its declaration gives it a value. */
-static int reads_before_declaration(const Symbol *s) {
-  const Node *decl = s->declaration;
-  size_t end = decl->b && decl->b->end > decl->end ? decl->b->end : decl->end;
-  return s->read_early && s->read_early <= (end > decl->start ? end : decl->start);
-}
-
-static void link_javascript(Frontend *f) {
-  mark_waiting(f);
-  Node *missing = f->entry->missing_request;
-  if (missing && f->entry->link_error) {
-    source_error(missing->source, missing->start, "%s", f->entry->link_error);
-  }
-  if (missing) {
-    source_error(missing->source, missing->start,
-                 "module or resource does not exist: %s", missing->text);
-  }
-  /* A waiting entry and what it imports run when the program starts, in the order of
-   * the imports, and not with the initializers. */
-  int has_defer = 0;
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    if (f->computed_defer && m->tree && m->index >= 0 && !m->script &&
-        frontend_javascript(m)) {
-      m->defer_target = 1;
-    }
-    if (m->defer_target) {
-      has_defer = 1;
-      m->defer_slot = f->runtime->program.modules[m->index].slots++;
-    }
-  }
-  /* The first request for a module can be deferred and a later one eager.
-   * Evaluate this graph in request order, independently of image order. */
-  if (has_defer) {
-    deferred_dependencies(f);
-  }
-  mark_evaluation(f->entry, !f->entry->waits && !has_defer);
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    if (m->object_maker) {
-      m->object_maker = ++f->runtime->program.modules[m->index].slots;
-    }
-    if (m->dynamic_target || m->namespace_used) {
-      m->namespace_slot = f->runtime->program.modules[m->index].slots++;
-    }
-    if ((m->dynamic_target || m->linked_target || m->defer_target) && m->tree) {
-      mark_evaluation(m, 0);
-    }
-  }
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    if (m->deferred) {
-      if (has_defer) {
-        m->sync_evaluation |= !m->waits;
-        m->evaluating_slot = ++f->runtime->program.modules[m->index].slots;
-      }
-      m->evaluator = f->runtime->program.modules[m->index].slots++;
-    }
-  }
-  SourceModule *stack = NULL;
-  unsigned visit = 0;
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    if (m->index < 0 || !m->tree || !frontend_javascript(m)) {
-      continue;
-    }
-    if (!m->visit) {
-      javascript_cycles(m, &stack, &visit);
-    }
-    ZxModule *out = &f->runtime->program.modules[m->index];
-    if (m->script) {
-      m->evaluator = out->slots++;
-    }
-    if ((m->script || m->deferred) && m->cycle == m) {
-      m->failure_slot = out->slots++;
-      if (m->waits) {
-        m->cycle_task = ++out->slots;
-      }
-    }
-    if (!m->script && !m->cycle && javascript_namespace_source(m->path)) {
-      while (first_reads(m, m->tree->items, SIZE_MAX)) {
-      }
-    }
-    if (!m->script) {
-      for (Symbol *s = m->scope->symbols; s; s = s->next) {
-        Node *n = s->declaration;
-        if (s->module == m && !s->is_type && !(n->flags & F_VAR) &&
-            (m->cycle || reads_before_declaration(s)) &&
-            (n->kind == N_BIND || n->kind == N_EXPORT)) {
-          s->lexical_ready = out->slots++;
-          m->reads_early = 1;
-        }
-      }
-    }
-  }
-}
-
 /* C imports share package and resource resolution with static TS imports. */
 static const char *c_import_path(Frontend *f, SourceModule *from, const char *name) {
   Node *node = source_node(&from->source, N_IMPORT, 0);
@@ -4007,6 +3742,7 @@ SourceModule *frontend_script(Frontend *f, const char *path, const char *source,
   return m;
 }
 
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
 /* A project can select ambient libraries and strict JavaScript checks. Use the
  * source lexer for JSONC comments, escaped keys and trailing commas. Ignore
  * similarly named keys outside compilerOptions and keep non-TS hosts intact. */
@@ -4086,6 +3822,7 @@ static void typescript_options(Frontend *f, const char *entry) {
   f->arena.no_implicit_this = receiver < 0 ? strict : receiver;
   f->arena.no_implicit_any = parameter < 0 ? strict : parameter;
 }
+#endif
 
 static void declare_core(Frontend *f, Scope *scope) {
   static const struct {
@@ -4188,104 +3925,9 @@ static void declare_core(Frontend *f, Scope *scope) {
   }
 }
 
-/* Whether code below N may replace a function of Math: it writes a member of
- * Math, or passes Math on. PARENT and OUTER are the nodes around N. */
-static int changes_math(Node *n, Node *parent, Node *outer) {
-  if (!n) {
-    return 0;
-  }
-  Symbol *symbol = n->kind == N_NAME ? frontend_resolve(n->symbol) : NULL;
-  if (symbol && symbol->builtin == -2 && !strcmp(symbol->name, "Math")) {
-    if (!parent || parent->kind != N_GET || !outer) {
-      return 1;
-    }
-    switch (outer->kind) {
-    case N_CALL:
-    case N_GET:
-    case N_BIND:
-    case N_EXPR:
-    case N_RETURN:
-    case N_CONDITIONAL:
-      return 0;
-    case N_BINARY:
-      return outer->a == parent && parse_assignment_operator(outer->text);
-    case N_UNARY:
-      return !strcmp(outer->text, "delete") || !strcmp(outer->text, "++") ||
-             !strcmp(outer->text, "--");
-    default:
-      return 1;
-    }
-  }
-  if (changes_math(n->a, n, parent) || changes_math(n->b, n, parent) ||
-      changes_math(n->c, n, parent) || changes_math(n->d, n, parent)) {
-    return 1;
-  }
-  for (Node *item = n->items; item; item = item->next) {
-    if (changes_math(item, n, parent)) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-/* The declared and inferred types say which operators need ECMAScript's rules. */
-static void link_operator_rules(Frontend *f) {
-  int math = 0;
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    math |= m->inlines_math;
-    f->changes_math |= m->changes_math;
-  }
-  for (SourceModule *m = f->modules; math && m && !f->changes_math; m = m->next) {
-    f->changes_math = (m->inlines_math || m->needs_javascript_math) &&
-                      changes_math(m->tree, NULL, NULL);
-  }
-  unsigned rules = frontend_operand_rules(f);
-  for (SourceModule *m = f->modules; f->changes_math && m; m = m->next) {
-    if (m->inlines_math && !m->javascript_math) {
-      require_javascript_library(f, m, f->builtins, &m->javascript_math,
-                                 "javascript/math");
-    }
-  }
-  /* Where a static method of Object can be replaced or read as a value, every
-   * module reads them at run time, and ziran/javascript/object-statics defines
-   * them. */
-  int replaceable = 0;
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    replaceable |= m->escapes_object_statics;
-  }
-  for (SourceModule *m = f->modules; replaceable && m; m = m->next) {
-    if (m->reads_object_statics && !m->escapes_object_statics) {
-      m->escapes_object_statics = 1;
-      require_javascript_library(f, m, f->builtins, &m->javascript_object_statics,
-                                 "javascript/object-statics");
-    }
-  }
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    if (m->console_text_only && !frontend_console_text_only(m)) {
-      m->console_text_only = 0;
-      /* This module's log, info and debug calls are the program's only uses of
-       * console. */
-      f->console_without_json = !frontend_console_json(m);
-      require_javascript_library(f, m, f->builtins, &m->javascript_console,
-                                 "javascript/console");
-    }
-  }
-  static const char *const names[] = {"operands", "operators"};
-  SourceModule **modules[] = {&f->operand_rules, &f->operator_rules};
-  for (int i = 0; i < 2; i++) {
-    if (!(rules & (1u << i))) {
-      continue;
-    }
-    const char *root =
-        f->compiler_root && *f->compiler_root ? f->compiler_root : getenv("ZIRAN_ROOT");
-    if (!root || !*root) {
-      source_error(&f->entry->source, 0, "ECMAScript operators require ZIRAN_ROOT");
-    }
-    char *path = source_alloc(&f->arena, strlen(root) + 64);
-    sprintf(path, "%s/modules/javascript/%s.c", root, names[i]);
-    *modules[i] = load_module(f, path, f->builtins, 1, NULL);
-  }
-}
+#ifndef ZIRAN_WITHOUT_TREE
+#include "tree_pipeline.h"
+#endif
 
 /* The maker of the parents that ECMAScript's plain values share. Without code of that
  * language only buffers and numeric arrays have one, for their members, and the kinds
@@ -4316,6 +3958,31 @@ static void link_value_parents(Frontend *f) {
   f->only_asked_parents = !needed;
   f->parents_path = source_alloc(&f->arena, strlen(root) + 64);
   sprintf(f->parents_path, "%s%sparents.c", root, library);
+}
+
+static void prepare_c_module(Frontend *f, SourceModule *m, int early) {
+  CompilerProfile phase;
+  compiler_profile_enter(&phase, "c99.prepare", m->path);
+  prepare_library(f, m, early);
+  compiler_profile_leave(&phase);
+}
+
+/* Reserve IDs in discovery order. Publish exports in dependency order. A
+ * deferred parent import runs the same passes over only its new modules. */
+static void lower_modules(Frontend *f, SourceModule *early, int first) {
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    if (m->index >= first) {
+      ModuleEntry *entry = (ModuleEntry *)m;
+      if (entry->prepare) {
+        entry->prepare(f, m, m == early);
+      }
+    }
+  }
+  for (ModuleEntry *e = f->import_cache->first_source; e; e = e->next_source) {
+    if (e->module.index >= first && e->lower) {
+      e->lower(f, &e->module);
+    }
+  }
 }
 
 static void lower_c_module(Frontend *f, SourceModule *m) {
@@ -4357,19 +4024,7 @@ static void load_value_parents(Frontend *f) {
   int known = (int)f->runtime->program.module_count;
   f->value_parents = load_module(f, f->parents_path, f->builtins, 1, NULL);
   f->parents_path = NULL;
-  for (SourceModule *m = f->modules; m; m = m->next) {
-    if (m->index >= known) {
-      CompilerProfile phase;
-      compiler_profile_enter(&phase, "c99.prepare", m->path);
-      prepare_library(f, m, 0);
-      compiler_profile_leave(&phase);
-    }
-  }
-  for (ModuleEntry *e = f->import_cache->first_source; e; e = e->next_source) {
-    if (e->module.index >= known) {
-      lower_c_module(f, &e->module);
-    }
-  }
+  lower_modules(f, NULL, known);
 }
 
 /* The project folder as the driver finds it for a native build (driver_project):
@@ -4467,7 +4122,9 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   host_parent(directory);
   f.entry_dir = directory;
   f.import_cache = source_alloc(&f.arena, sizeof *f.import_cache);
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
   typescript_options(&f, resolved);
+#endif
   package_source_roots(&f);
   package_library_entry(&f, resolved);
   Scope *builtins = frontend_scope(&f, NULL, NULL);
@@ -4479,33 +4136,23 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   }
   f.entry = load_sources(&f, resolved, builtins, 1, NULL, files, count, input);
   frontend_website(&f);
+#ifndef ZIRAN_WITHOUT_TREE
   link_javascript(&f);
+#endif
   /* No more grammar requests. Overlap parser shutdown with lowering. */
   languages_finish(&f.arena);
   free(resolved);
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "types", input);
   CompilerProfile analysis;
-  compiler_profile_enter(&analysis, "types.accessors", input);
-  frontend_find_accessors(&f);
-  compiler_profile_leave(&analysis);
-  for (ModuleEntry *e = f.import_cache->first_source; e; e = e->next_source) {
-    SourceModule *m = &e->module;
-    if (m->tree) {
-      CompilerProfile checking;
-      compiler_profile_enter(&checking, "frontend.check", m->path);
-      frontend_check(&f, m);
-      compiler_profile_leave(&checking);
-    }
-  }
+#ifndef ZIRAN_WITHOUT_TREE
+  check_trees(&f, input);
+#endif
   source_finish_diagnostics(&f.arena);
   f.late_modules = (int)runtime->program.module_count;
-  compiler_profile_enter(&analysis, "types.held", input);
-  frontend_held_types(&f);
-  compiler_profile_leave(&analysis);
-  compiler_profile_enter(&analysis, "types.operators", input);
-  link_operator_rules(&f);
-  compiler_profile_leave(&analysis);
+#ifndef ZIRAN_WITHOUT_TREE
+  resolve_tree_libraries(&f, input);
+#endif
   SourceModule *early = f.modules;
   if (early &&
       (early->next || early->tree || !early->c99 || !c99_reach_local(early->c99))) {
@@ -4515,33 +4162,14 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   link_value_parents(&f);
   compiler_profile_leave(&analysis);
   compiler_profile_leave(&phase);
-  /* Reserve C function IDs before lowering any translation unit. Then publish
-   * each module's exports in dependency order, including C importing TS/Lua. */
-  for (SourceModule *m = f.modules; m; m = m->next) {
-    if (m->c99) {
-      compiler_profile_enter(&phase, "c99.prepare", m->path);
-      prepare_library(&f, m, m == early);
-      compiler_profile_leave(&phase);
-    }
-  }
-  for (ModuleEntry *e = f.import_cache->first_source; e; e = e->next_source) {
-    SourceModule *m = &e->module;
-    if (m->c99) {
-      lower_c_module(&f, m);
-    } else if (m->tree) {
-      compiler_profile_enter(&phase, "frontend.lower", m->path);
-      frontend_exports(&f, m);
-      frontend_lower(&f, m);
-      compiler_profile_leave(&phase);
-    } else if (language_direct(m)) {
-      m->language->lower(&f, m);
-    }
-  }
+  lower_modules(&f, early, 0);
+#ifndef ZIRAN_WITHOUT_TREE
   for (SourceModule *m = f.modules; m; m = m->next) {
     if (m->evals.uses || m->scripts.uses) {
       frontend_lower_eval(&f, m);
     }
   }
+#endif
   ZxProgram *p = &runtime->program;
   compiler_profile_enter(&phase, "descriptors", input);
   p->root = f.entry->index;
