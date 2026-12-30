@@ -2582,7 +2582,7 @@ static Node *primary(Parser *p) {
       n->kind = N_YIELD;
       return n;
     }
-    if (frontend_javascript_source(l->source)) {
+    if (frontend_javascript_source(l->source) && (p->strict || !p->script_literal)) {
       source_error(l->source, n->start, "TS1212: 'yield' is reserved in strict mode.");
     }
     /* Bare yield is an identifier outside a generator. Check strict-mode
@@ -4851,6 +4851,15 @@ static Node *parse_statement_body(Parser *p) {
     lex_next(&after);
     lexical =
         after.token.kind == TOK_NAME || token_is(&after, "[") || token_is(&after, "{");
+  } else if (lexical && p->script_literal && !p->strict) {
+    /* A name in sloppy code, unless a declaration can stand here. */
+    Lexer after = *l;
+    lex_next(&after);
+    int binds = after.token.kind == TOK_NAME && !token_is(&after, "in") &&
+                !token_is(&after, "instanceof");
+    lexical = token_is(&after, "[") ||
+              ((!p->single_statement || !after.token.line_break_before) &&
+               (binds || token_is(&after, "{")));
   }
   if (token_is(l, "const") || lexical || token_is(l, "var") ||
       using_declaration(p, 0)) {
