@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "c_program.h"
 #include "json.h"
+#include "memory.h"
 #include "../core/profile.h"
 #include "../gpu/build.h"
 #include "../../platform/image.h"
@@ -423,6 +424,7 @@ int ziran_main(int argc, char **argv) {
 #else
 int main(int argc, char **argv) {
 #endif
+  driver_prepare_memory();
   compiler_profile_count("commands", 1);
 #ifndef ZX_PORTABLE
   cache_begin();

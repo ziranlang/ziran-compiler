@@ -11,6 +11,7 @@ driver/compiled_functions.c
 driver/natives.c
 driver/build.c
 driver/c_program.c
+driver/memory.c
 driver/windows_program.c
 driver/windows_details.c
 driver/windows_objects.c
