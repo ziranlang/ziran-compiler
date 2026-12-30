@@ -446,11 +446,15 @@ static void write_compiled_functions(Driver *d, const char *scratch) {
   ZxRuntime image = {0};
   zx_load(&image, d->web_image.data, d->web_image.length);
   zx_raise_runtime(d->runtime);
-  unsigned char *selected = driver_compiled_functions(d, &image.program);
+  int own;
+  unsigned char *selected = driver_compiled_functions(d, &image.program, &own);
   if (selected) {
     const char *directory = driver_path(d, scratch, "compiled");
     driver_directory(driver_path(d, directory, "units.list"));
     compiler_llvm_units(directory, &image.program, d->web_image, 1, NULL, selected);
+    if (own) {
+      write_preview_record(d, driver_path(d, directory, "own.list"), "", 0);
+    }
   }
   compiler_dispose(&image);
   zx_raise_runtime(d->runtime);

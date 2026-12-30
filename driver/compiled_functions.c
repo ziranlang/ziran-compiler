@@ -200,8 +200,10 @@ static int read_list(Driver *d, const ZxProgram *p, const FunctionList *list,
   return found;
 }
 
-/* One byte for each function of PROGRAM, or NULL when no list names one. */
-unsigned char *driver_compiled_functions(Driver *d, const ZxProgram *program) {
+/* One byte for each function of PROGRAM, or NULL when no list names one. OWN tells
+ * whether the project's own list does. */
+unsigned char *driver_compiled_functions(Driver *d, const ZxProgram *program,
+                                         int *own) {
   FunctionList project = {.directory = d->project_root}, *lists = NULL;
   if (d->project_root) {
     lists = &project;
@@ -225,9 +227,13 @@ unsigned char *driver_compiled_functions(Driver *d, const ZxProgram *program) {
   if (!selected) {
     zx_error("out of memory");
   }
-  int found = 0;
+  int found = *own = 0;
   for (FunctionList *list = lists; list; list = list->next) {
-    found |= read_list(d, program, list, selected);
+    int named = read_list(d, program, list, selected);
+    found |= named;
+    if (list == &project) {
+      *own = named;
+    }
   }
   if (!found) {
     free(selected);
