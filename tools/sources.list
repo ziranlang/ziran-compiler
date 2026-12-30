@@ -10,6 +10,7 @@ driver/services.c
 driver/compiled_functions.c
 driver/natives.c
 driver/build.c
+../zx/wasm/typed_module.c
 driver/c_program.c
 driver/memory.c
 driver/windows_program.c

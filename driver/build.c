@@ -362,6 +362,9 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   unsigned char *selected =
       editing ? NULL : driver_compiled_functions(d, &image.program);
   write_web_inputs(d, &image, scratch, parts, stock, selected != NULL, editing);
+  if (!parts->stock_wasm && driver_environment(d, "ZIRAN_WEB_TYPED")) {
+    zx_error("ZIRAN_WEB_TYPED requires a compatible stock engine");
+  }
   if (parts->stock_wasm) {
     free(selected);
   } else if (selected) {
@@ -384,6 +387,11 @@ int driver_web(Driver *d, const char *output) {
                      "application/vnd.ziran.site+json");
   const char *runner = driver_environment(d, "ZIRAN_WEB_RUNNER");
   site = site && !(runner && !strcmp(runner, "1"));
+  const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
+  if (typed && (!*typed || site || driver_environment(d, "ZIRAN_WEB_PREVIEW") ||
+                driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER"))) {
+    zx_error("ZIRAN_WEB_TYPED requires a function name and a fixed stock build");
+  }
   const char *host = NULL, *pack_key = NULL;
   const char *record =
       site ? NULL : preview_record(d, output, services, natives, &host, &pack_key);

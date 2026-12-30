@@ -86,8 +86,8 @@ typedef struct {
 } WebStock;
 
 static int web_ascii_at(const ZxHeap *, size_t, const char *);
-static int web_stock(Driver *, const WebStock *, const char *, const ZxProgram *,
-                     WebParts *, int, int);
+static int web_stock(Driver *, const WebStock *, const char *, ZxRuntime *, WebParts *,
+                     int, int);
 
 static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
                              WebParts *selected, const WebStock *stock, int units,
@@ -147,7 +147,8 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
     }
   }
   *selected = parts;
-  if ((stock && web_stock(d, stock, scratch, p, selected, units, editing)) || editing) {
+  if ((stock && web_stock(d, stock, scratch, image, selected, units, editing)) ||
+      editing) {
     free(names);
     return;
   }

@@ -183,8 +183,52 @@ static const char *web_stock_directory(Driver *d, const char *services,
   return dir;
 }
 
+#include "zx/wasm/typed_module.h"
+
+/* Only numbers and digests enter the script. Never interpolate source names. */
+static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
+                      const char *name, WasmBuffer *script) {
+  const ZxProgram *p = &image->program;
+  uint32_t id = UINT32_MAX;
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    char *text = zx_to_utf8(image, p->strings[p->functions[i].name]);
+    int matches = !strcmp(text, name);
+    free(text);
+    if (matches) {
+      if (id != UINT32_MAX) {
+        zx_error("ambiguous compiled ZX function: %s", name);
+      }
+      id = i;
+    }
+  }
+  if (id == UINT32_MAX) {
+    zx_error("unknown compiled ZX function: %s", name);
+  }
+  size_t size;
+  unsigned char *bytes = zx_wasm_typed_module(image, id, &size);
+  if (!bytes) {
+    zx_error("unsupported compiled ZX function: %s", name);
+  }
+  char source[65], code[65], prefix[384];
+  zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, source);
+  zx_sha256_hex((const char *)bytes, size, code);
+  int n = snprintf(prefix, sizeof prefix,
+                   "import zxFactory from './native-module.mjs';\n"
+                   "zxFactory.zxTyped={id:%u,image:'%s',code:'%s'};\n",
+                   id, source, code);
+  if (n < 0 || (size_t)n >= sizeof prefix) {
+    zx_error("cannot write compiled ZX metadata");
+  }
+  wasm_copy(script, prefix, (size_t)n);
+  driver_publish(
+      &(DriverOutput){driver_path(d, scratch, "typed.wasm"), (const char *)bytes, size},
+      1);
+  free(bytes);
+}
+
 static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
-                     const ZxProgram *p, WebParts *parts, int units, int editing) {
+                     ZxRuntime *image, WebParts *parts, int units, int editing) {
+  const ZxProgram *p = &image->program;
   const char *directory = stock->directory;
   int view = p->view >= 0;
   if (parts->graph || parts->operations[ZX_OP_SERVICE] ||
@@ -249,6 +293,11 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     zx_error("invalid web SDK payload for %s", name);
   }
   WasmBuffer script = {0};
+  const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
+  if (typed) {
+    web_typed(d, scratch, image, typed, &script);
+    parts->values[ZX_PART_LIVE] = 1;
+  }
   wasm_copy(&script, before.at, wasm_left(before));
   if (view && !editing) {
     char index[16];
