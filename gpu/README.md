@@ -15,7 +15,10 @@ compute shaders, so AMD, Intel and NVIDIA cards work alike.
   build gives it only files of 1 MB and more, because smaller ones gain little.
   `ZIRAN_GPU_C99_BYTES` changes the limit; 0 sends it every C file. Large files gain when
   their names repeat, and lose when most of them are different strings.
-- [shaders](shaders/) holds the GLSL sources and what they compile to.
+- [x86.h](x86.h) writes the x86-64 machine code of a program's functions for
+  `ziran build --target native --gpu`, in the place of LLVM.
+- [shaders](shaders/) holds the GLSL sources and what they compile to. The processor runs
+  `machine_rules.glsl` too: [`ziran cc`](../machine/plan.h) makes its machine code with it.
 
 A software device such as Mesa's llvmpipe counts as no GPU unless `ZIRAN_GPU` names it. The
 same variable picks one of several GPUs by a part of its name.
@@ -47,6 +50,7 @@ never let one workgroup wait for another: Vulkan promises neither.
 ```sh
 python3 src/compiler/tools/test_gpu_build.py --compiler PATH     # ziran build --gpu
 python3 src/compiler/tools/test_gpu_c99_tokens.py                # C tokens, --time for times
+python3 src/compiler/tools/test_gpu_x86.py --compiler PATH       # machine code, --random 200
 python3 src/compiler/tools/test_gpu_device.py                    # this computer's GPU
 python3 src/compiler/tools/test_gpu_device.py --device llvmpipe  # without one
 python3 src/compiler/tools/test_gpu_device.py --time             # times of the primitives
@@ -55,7 +59,8 @@ python3 src/compiler/tools/test_gpu_device.py --time             # times of the 
 `test_gpu_device.py` compares the primitives with plain C on edge cases and random input, the
 declarations with Vulkan's own header if it is installed, and checks the reasons given
 when there is no usable GPU. `test_gpu_build.py` needs a `ziran-compile` that FTLC did not
-build, and checks that `--gpu` leaves the images as they are. `test_gpu_c99_tokens.py`
-compares the tokens of every C file here, edge cases and random text with those of the C
-reader, and with `--images --compiler PATH` whole images. `--sanitize` also finds memory
-errors and leaks.
+build, and checks that `--gpu` leaves the images as they are. `test_gpu_x86.py` needs one
+too. It runs programs interpreted, built with Clang and built on the GPU, and compares what
+they do. `test_gpu_c99_tokens.py` compares the tokens of every C file here, edge cases and
+random text with those of the C reader, and with `--images --compiler PATH` whole images.
+`--sanitize` also finds memory errors and leaks.
