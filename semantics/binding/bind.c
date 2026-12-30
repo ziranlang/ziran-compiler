@@ -589,6 +589,29 @@ static void writable_global(Frontend *f, SourceModule *m, Scope *scope, Node *ta
   declare_global(f, m, cell);
 }
 
+/* An assignment to a name of a window that Ziran has no value for sets a property of
+ * the global object, which need not be a window. */
+static void assigned_global(Frontend *f, SourceModule *m, Scope *scope, Node *target) {
+  writable_global(f, m, scope, target);
+  Symbol *s = target->kind == N_NAME && !m->script && frontend_javascript(m)
+                  ? frontend_find(scope, target->text, 0)
+                  : NULL;
+  if (!s || s->scope != f->builtins || s->builtin != FRONTEND_WINDOW_MEMBER ||
+      !strcmp(s->name, "globalThis")) {
+    return;
+  }
+  Scope *globals = script_globals(f, m);
+  Node *decl = source_node(target->source, N_VARIABLES, target->start);
+  Node *holder = source_node(target->source, N_NAME, target->start);
+  holder->text = "globalThis";
+  holder->scope = f->builtins;
+  holder->symbol = frontend_find(f->builtins, "globalThis", 0);
+  Symbol *cell = frontend_declare(f, globals, target->text, decl, 0);
+  declare_global(f, m, cell);
+  cell->type = frontend_primitive(f, TYPE_ANY);
+  cell->holder = holder;
+}
+
 /* Functions bound before a write (or a script declaration) must read the
  * same global cell as the code which runs after it. */
 static void resolve_globals(Node *n, Scope *globals) {
@@ -2271,7 +2294,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       require_object_key(m, NULL, n->a);
     }
     if (parse_assignment_operator(n->text)) {
-      writable_global(f, m, scope, n->a);
+      assigned_global(f, m, scope, n->a);
       note_new_global(f, m, scope, n->a);
     }
     break;
@@ -2284,7 +2307,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     if (!strcmp(n->text, "++") || !strcmp(n->text, "--") ||
         (!strcmp(n->text, "delete") &&
          (n->a->kind == N_GET || n->a->kind == N_INDEX))) {
-      writable_global(f, m, scope, n->a);
+      assigned_global(f, m, scope, n->a);
     }
     break;
   case N_CALL:
