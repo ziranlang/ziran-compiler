@@ -35,11 +35,6 @@ int token_take(Lexer *l, const char *s) {
   return token_is(l, s);
 }
 
-int parse_assignment_operator(const char *op) {
-  (void)op;
-  return 0;
-}
-
 Node *parse_class_factory(Node *value) {
   (void)value;
   return NULL;
@@ -55,7 +50,52 @@ Symbol *frontend_jsx_runtime(Frontend *f) {
   return NULL;
 }
 
-#ifdef ZIRAN_WITHOUT_TREE
+#ifndef ZIRAN_WITHOUT_TREE
+/* Direct tree producers do not create JSX, TypeScript class factories or
+ * ambient declarations. Text type requests still need the named parser. */
+Node *compiler_parse_type(Source *s) {
+  refuse(s->path);
+}
+
+void parse_pair_computed_accessors(Node *getter, Node *setter) {
+  (void)setter;
+  refuse(getter->source->path);
+}
+
+Node *parse_class_receiver(Node *factory) {
+  (void)factory;
+  return NULL;
+}
+
+Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
+  (void)f, (void)scope, (void)usage;
+  return NULL;
+}
+
+int frontend_jsx_components(Frontend *f) {
+  (void)f;
+  return 0;
+}
+
+Symbol *frontend_jsx_form_event(Frontend *f) {
+  (void)f;
+  return NULL;
+}
+
+Symbol *frontend_jsx_alias(Frontend *f, const char *name) {
+  (void)f, (void)name;
+  return NULL;
+}
+
+int frontend_jsx_text_control(const Node *element) {
+  refuse(element->source->path);
+}
+
+void frontend_jsx_ignored(Frontend *f, const Node *element, const Node *attribute) {
+  (void)f, (void)attribute;
+  refuse(element->source->path);
+}
+#else
 static _Noreturn void refuse_program(const Frontend *f) {
   refuse(f->entry ? f->entry->path : f->modules ? f->modules->path : "program");
 }

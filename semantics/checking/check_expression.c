@@ -1,9 +1,44 @@
 #include "check.h"
+#include "../../core/tree.h"
 #include "../../frontends/typescript/parser.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Evaluate only constant numeric operands. In particular a name cannot be
+ * treated as a global constant until the binder has resolved its symbol. */
+int source_enum_number(Node *n, double *out) {
+  if (n->kind == N_NUMBER) {
+    *out = n->number;
+    return 1;
+  }
+  if (n->kind == N_NAME && n->symbol &&
+      n->symbol->builtin == FRONTEND_GLOBAL_CONSTANT &&
+      (!strcmp(n->text, "NaN") || !strcmp(n->text, "Infinity"))) {
+    *out = !strcmp(n->text, "NaN") ? NAN : INFINITY;
+    return 1;
+  }
+  double a, b;
+  if (n->kind == N_UNARY &&
+      (!strcmp(n->text, "+") || !strcmp(n->text, "-") || !strcmp(n->text, "~")) &&
+      source_enum_number(n->a, &a)) {
+    *out = !strcmp(n->text, "~")   ? zx_unary(NULL, 3, zx_number(a)).number
+           : !strcmp(n->text, "-") ? -a
+                                   : a;
+    return 1;
+  }
+  if (n->kind == N_BINARY) {
+    int op = binary_id(n->text);
+    /* Arithmetic and bitwise operations on numbers require no runtime state. */
+    if (((op >= 0 && op <= 5) || (op >= 12 && op <= 17)) &&
+        source_enum_number(n->a, &a) && source_enum_number(n->b, &b)) {
+      *out = zx_binary(NULL, op, zx_number(a), zx_number(b)).number;
+      return 1;
+    }
+  }
+  return 0;
+}
 
 /* TypeScript sources are always strict: eval and arguments cannot be written. */
 static void check_strict_write(Check *c, Node *target) {

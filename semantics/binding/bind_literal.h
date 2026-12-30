@@ -2,6 +2,9 @@
  * document or runtime compiler is required by a standalone executable. */
 #include "../../frontends/typescript/parser.h"
 
+static int with_block(Node *);
+
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
 static Source *literal_source(Node *at, const char *text, size_t length) {
   Source *s = source_alloc(at->source->arena, sizeof *s);
   *s = (Source){at->source->path, text, length, at->source->arena, .evaluated = 1};
@@ -77,8 +80,6 @@ static Node *keep_completion(Node *at, Node *value) {
   assign->b = value ? value : completion_node(at, N_UNDEFINED, NULL);
   return statement;
 }
-
-static int with_block(Node *);
 
 static int completes_anew(Node *n) {
   switch (n->kind) {
@@ -161,27 +162,6 @@ static int keep_completions(Node *n, int change) {
 /* Parse the entire script before binding it. A syntax error prevents even
  * statements earlier in the string from running. All partial nodes are owned
  * by the source arena and can be discarded together. */
-/* The text of a constant that is not a string itself, or NULL. */
-static const char *constant_text(Scope *scope, Node *n) {
-  if (n->kind == N_NUMBER && n->number >= 0 && n->number < 1e9 &&
-      n->number == (int)n->number) {
-    char *text = source_alloc(n->source->arena, 12);
-    snprintf(text, 12, "%d", (int)n->number);
-    return text;
-  }
-  if (n->kind == N_NAME && !strcmp(n->text, "undefined")) {
-    Symbol *known = frontend_find(scope, n->text, 0);
-    return !known || known->builtin ? n->text : NULL;
-  }
-  if (n->kind == N_UNARY && !strcmp(n->text, "void")) {
-    return n->a->kind == N_NUMBER ? "undefined" : NULL;
-  }
-  return n->kind == N_NULL        ? "null"
-         : n->kind == N_UNDEFINED ? "undefined"
-         : n->kind == N_BOOL      ? (n->number ? "true" : "false")
-                                  : NULL;
-}
-
 /* Sloppy functions with plain parameters can give a name to several of them, and the
  * last one has it. Everywhere else that is an error of syntax. */
 static void repeated_parameters(Node *n, int strict, int root, int depth) {
@@ -272,6 +252,34 @@ static Node *literal_script(Node *call, Node *body, unsigned flags) {
     tail->next->a = completion_node(fn, N_NAME, "[[Completion]]");
   }
   return fn;
+}
+
+#else
+static Node *literal_script(Node *call, Node *body, unsigned flags) {
+  (void)body, (void)flags;
+  zx_error("%s: this compiler has no TypeScript support", call->source->path);
+}
+#endif
+
+/* The text of a constant that is not a string itself, or NULL. */
+static const char *constant_text(Scope *scope, Node *n) {
+  if (n->kind == N_NUMBER && n->number >= 0 && n->number < 1e9 &&
+      n->number == (int)n->number) {
+    char *text = source_alloc(n->source->arena, 12);
+    snprintf(text, 12, "%d", (int)n->number);
+    return text;
+  }
+  if (n->kind == N_NAME && !strcmp(n->text, "undefined")) {
+    Symbol *known = frontend_find(scope, n->text, 0);
+    return !known || known->builtin ? n->text : NULL;
+  }
+  if (n->kind == N_UNARY && !strcmp(n->text, "void")) {
+    return n->a->kind == N_NUMBER ? "undefined" : NULL;
+  }
+  return n->kind == N_NULL        ? "null"
+         : n->kind == N_UNDEFINED ? "undefined"
+         : n->kind == N_BOOL      ? (n->number ? "true" : "false")
+                                  : NULL;
 }
 
 /* Emit an immediate throw at the original call site. Bind the error against
