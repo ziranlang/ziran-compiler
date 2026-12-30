@@ -367,6 +367,20 @@ static OperandRule operator_rule(Function *f, Node *n) {
   return ecmascript_operators(f->module) ? node_rule(f->module, n) : (OperandRule){0};
 }
 
+/* Whether VALUE, which N gives, == null in ECMAScript, which document.all is too. The
+ * names that a generator makes for itself look for a missing method. */
+static uint32_t equals_nothing(Function *f, const Node *n, uint32_t value) {
+  uint32_t result = is_nothing(f, value);
+  if (f->frontend->document_all && ecmascript_operators(f->module) &&
+      (n->kind != N_NAME || *n->text != '#')) {
+    uint32_t end = EMIT(f, BRANCH, TEMP(f, UNARY, 0, result), 0);
+    uint32_t type = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME), value);
+    EMIT(f, MOVE, result, TEMP(f, ARITH, 6, type, string(f, "undefined")));
+    output(f)->code[end].args[1] = output(f)->length;
+  }
+  return result;
+}
+
 /* The operator ID of N on two values. */
 static uint32_t binary_value(Function *f, Node *n, int id, uint32_t a, uint32_t b) {
   OperandRule rule = operator_rule(f, n);
@@ -375,9 +389,9 @@ static uint32_t binary_value(Function *f, Node *n, int id, uint32_t a, uint32_t 
     if (rule.rules) {
       same = TEMP(f, CALL, TEMP(f, CLOSURE, rule_function(f, rule)), a, b);
     } else if (expression_kinds(f->module, n->a) == K_NOTHING) {
-      same = is_nothing(f, b);
+      same = equals_nothing(f, n->b, b);
     } else if (expression_kinds(f->module, n->b) == K_NOTHING) {
-      same = is_nothing(f, a);
+      same = equals_nothing(f, n->a, a);
     } else {
       return TEMP(f, ARITH, id == 19 ? 6 : 7, a, b);
     }

@@ -2456,6 +2456,8 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     if (bind_global_namespace(f, m, scope, n, parent, outer)) {
       return;
     }
+    f->document_all |= n->kind == N_GET && !strcmp(n->text, "all") &&
+                       n->a->kind == N_NAME && !strcmp(n->a->text, "document");
     if (n->kind == N_GET && strcmp(n->text, "now") && strcmp(n->text, "timeOrigin")) {
       document_clock(scope, n->a);
     }

@@ -764,6 +764,7 @@ struct Frontend {
   Scope *builtins, *library;
   /* The program can add names to the global object, which bare names then find. */
   int global_names;
+  int document_all; /* A program reads document.all, which equals null and undefined. */
   /* Calls with text for a parameter, and calls that compile text of unknown value. */
   struct SourceCall *text_calls, *unknown_sources;
   /* Calls of values that can be an eval, and calls that give one to a parameter. */
