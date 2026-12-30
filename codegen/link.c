@@ -691,7 +691,7 @@ static void regexp_demands(Link *link, int library) {
   link->text_method = frontend_name(f, "toString");
   link->regexp_strings =
       source_alloc(&f->arena, p->string_count * sizeof *link->regexp_strings);
-  /* Python's own runtime never asks a pattern for its class. */
+  /* Python uses its own compile method and never asks a pattern for its class. */
   int python = 1;
   for (SourceModule *source = f->modules; source; source = source->next) {
     python &= !source->javascript_regexp || python_module(source);
@@ -699,7 +699,9 @@ static void regexp_demands(Link *link, int library) {
   for (size_t i = 0; i < REGEXP_NAMES; i++) {
     unsigned parts = regexp_names[i].parts;
     link->regexp_strings[names[i]] =
-        (uint16_t)(python && parts & REGEXP_CONSTRUCTOR ? 0 : parts);
+        (uint16_t)(python && (parts & (REGEXP_CONSTRUCTOR | REGEXP_TRANSLATOR))
+                       ? 0
+                       : parts);
   }
   const ZxModule *module = &p->modules[link->regexp];
   link->regexp_slots =
