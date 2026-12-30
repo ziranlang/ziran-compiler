@@ -46,25 +46,6 @@ JS = ('operands', 'operators', 'json', 'console', 'console-no-json')
 LUA_UNITS = ('lua', 'state', 'number_format', 'location', 'number_parse', 'base', 'text',
              'bit', 'coroutine', 'debug', 'ffi', 'io', 'jit', 'os', 'package', 'string', 'table')
 COMPILER = ROOT / 'src/compiler'
-PYTHON = {
-    'python': ('printable', 'floats', 'os', 'builtin_io', 'exceptions', 'exception_registry',
-               'awaiting', 'buffers', 'format', 'dictionary', 'edge', 'special_math',
-               'json_strings', 'json_errors', 'slices', 'strings', 'string_methods', 'system'),
-    'python-pathlib': ('os_path',),
-    'python-codecs': ('codecs',),
-    'python-struct': ('struct',),
-    'json': ('reader',),
-    'javascript': ('object', 'reflect', 'string-number', 'regexp', 'regexp-pattern',
-                   'operands', 'operators', 'parents'),
-}
-EXTRA = {
-    'python': ({'imports.py': ('import importlib, math, sys, os, struct\n'
-                               'async def wait(x): await x\n'
-                               'print(bytearray([1]), [1,2][1:])\n'
-                               'print(__import__("json").dumps([1]))')},
-               {'python-' + name: ROOT / 'modules' / package / (name + '.c')
-                for package, names in PYTHON.items() for name in names}),
-}
 INCLUDE = re.compile(rb'^\s*#\s*include\s*([<"])([^">]+)[">]', re.MULTILINE)
 
 
@@ -195,8 +176,6 @@ def ensure(languages, output=DEFAULT):
                 ((modules / 'bytes/hex.ts',) if package == 'bytes' else ()))
     if 'lua' in selected:
         groups['lua'] = LUA, LUA_UNITS
-    if 'python' in selected:
-        groups['python'] = EXTRA['python']
     for provider in sorted(providers):
         for group, spec in runpy.run_path(str(provider))['GROUPS'].items():
             if group in groups:

@@ -24,6 +24,8 @@ struct Language {
   const char *await_library; /* Optional module exporting awaitable(value). */
   /* Optional prelink variant for a package path relative to package://. */
   const char *(*record_prefix)(const char *path);
+  /* Select the layout for the first libraries in discovery order. */
+  const char *(*record_layout)(const char *first, const char *second);
   unsigned ieee_power : 1;
   unsigned trace_source : 1;
   unsigned replace_binary_classes : 1;

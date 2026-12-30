@@ -70,7 +70,14 @@ if __name__ == '__main__':
             'simple.java': OTHER['Main.java'], 'main.kt': OTHER['main.kt'],
         })
     elif args.group == 'python':
-        selected({'python', 'typescript'}, {'main.py': ROOT / 'src/compiler/frontends/python/tests/main.py'})
+        selected({'python', 'typescript'}, {
+            'main.py': ROOT / 'src/compiler/frontends/python/tests/main.py',
+            'comprehension.py': 'print([i for i in range(4)])',
+            'bytes.py': 'print(bytearray([2, 3]))',
+            'formatted.py': 'print("{}".format(2))',
+            'objects.py': 'import json\nprint(json.dumps([2, 3]))',
+            'binary.py': 'import struct\nprint(struct.pack("i", 42))',
+        })
     elif args.group == 'lua':
         selected({'lua'}, LUA)
     elif args.group == 'pascal':

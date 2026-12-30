@@ -104,6 +104,23 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
     }
     if (entry->language && entry->language->record_prefix) {
       variant = entry->language->record_prefix(id + sizeof(PACKAGE_ID) - 1);
+      if (variant && entry->language->record_layout) {
+        const char *first = id, *second = NULL;
+        for (SourceModule *prior = m->next; prior; prior = prior->next) {
+          if (prior->c99 || ((ModuleEntry *)prior)->library) {
+            second = first;
+            first = library_id(f, prior->path);
+          }
+        }
+        if (!strncmp(first, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
+          const size_t n = sizeof(PACKAGE_ID) - 1;
+          const char *layout = entry->language->record_layout(
+              first + n, second && !strncmp(second, PACKAGE_ID, n) ? second + n : NULL);
+          if (layout) {
+            variant = layout;
+          }
+        }
+      }
     }
   }
   for (size_t i = 0; !variant && library_variants[i].id; i++) {
