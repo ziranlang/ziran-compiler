@@ -7,7 +7,8 @@
 
 static int with_block(Node *n) {
   Node *first = n->items;
-  return first && first->kind == N_VARIABLES && first->items->a->kind == N_NAME &&
+  return first && first->kind == N_VARIABLES && first->items &&
+         first->items->a->kind == N_NAME &&
          !strcmp(first->items->a->text, "[[object]]");
 }
 
