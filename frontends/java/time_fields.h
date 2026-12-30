@@ -53,7 +53,7 @@ static const char *time_field_call(Java *j) {
 
 /* ChronoField display name, base and range units, minimum, smallest and
  * largest maximum, then ChronoUnit duration seconds and nanos. Both tables
- * follow OpenJDK 21 values() order, as in jdk_enums.h. */
+ * follow OpenJDK 21 values() order, as in the JVM enum table. */
 static const char time_field_support[] =
     "const $fields:any[]=[ "
     "['NanoOfSecond','NANOS','SECONDS',0,999999999,999999999], "

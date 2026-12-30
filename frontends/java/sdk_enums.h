@@ -1,5 +1,3 @@
-#include "android_enums.h"
-#include "jdk_enums.h"
 #include "time_enums.h"
 
 static int time_enum_type(const char *owner) {
@@ -10,24 +8,7 @@ static int time_enum_type(const char *owner) {
          !strncmp(owner, "java.time.chrono.", 17);
 }
 
-typedef enum { JAVA_JDK, JAVA_ANDROID_JAR, JAVA_ANDROID_SOURCE } JavaProfile;
-
-static JavaProfile java_profile(void) {
-  const char *sdk = getenv("ZIRAN_JAVA_ENUM_SDK");
-  if (!sdk || !strcmp(sdk, "jdk-21")) {
-    return JAVA_JDK;
-  }
-  if (!strcmp(sdk, "android-37.0")) {
-    return JAVA_ANDROID_JAR;
-  }
-  if (!strcmp(sdk, "android-37.0-source")) {
-    return JAVA_ANDROID_SOURCE;
-  }
-  zx_error("ZIRAN_JAVA_ENUM_SDK must be android-37.0, android-37.0-source or jdk-21");
-  return JAVA_JDK;
-}
-
-static const char *sdk_enum(const char *owner) {
+static const char *sdk_enum(Java *j, const char *owner) {
   JavaProfile profile = java_profile();
   int android = !strncmp(owner, "android.", 8) || profile != JAVA_JDK;
   /* The jar alphabetizes these fields. orders.py checks every shared order
@@ -41,26 +22,12 @@ static const char *sdk_enum(const char *owner) {
        !strcmp(owner, "java.util.concurrent.TimeUnit"))) {
     android = 0;
   }
-  const char *const *table = android ? android_enums : jdk_enums;
-  size_t lo = 0, hi = android ? sizeof android_enums / sizeof *android_enums
-                              : sizeof jdk_enums / sizeof *jdk_enums;
-  while (lo < hi) {
-    size_t mid = lo + (hi - lo) / 2;
-    int order = strcmp(owner, table[mid]);
-    if (!order) {
-      return table[mid] + strlen(owner) + 1;
-    }
-    if (order < 0) {
-      hi = mid;
-    } else {
-      lo = mid + 1;
-    }
-  }
-  return NULL;
+  return sdk_metadata(j->l.source->arena, j->frontend->compiler_root,
+                      android ? 'E' : 'F', owner);
 }
 
 static const char *sdk_enum_member(Java *j, const char *owner, const char *field) {
-  const char *names = sdk_enum(owner);
+  const char *names = sdk_enum(j, owner);
   if (!names) {
     return NULL;
   }

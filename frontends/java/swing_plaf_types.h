@@ -1,20 +1,20 @@
 #include "swing_delegate_types.h"
 
-static const char *plaf_storage(const char *owner) {
+static const char *plaf_storage(Java *j, const char *owner) {
   if ((!strncmp(owner, "javax.swing.plaf.basic.BasicBorders.", 36) ||
        !strncmp(owner, "javax.swing.plaf.metal.MetalBorders.", 36)) &&
-      sdk_public_type(owner)) {
+      sdk_public_type(j, owner)) {
     return "$UIBorder";
   }
   if (!strcmp(owner, "javax.swing.plaf.IconUIResource")) {
     return "$IconResource";
   }
-  if (ui_delegate_type(owner)) {
+  if (ui_delegate_type(j, owner)) {
     return !strncmp(owner + 17, "multi.Multi", 11) ? "$MultiUIDelegate" : "$UIDelegate";
   }
   if (!strcmp(owner, "javax.swing.Icon") ||
       (!strncmp(owner, "javax.swing.plaf.metal.MetalIconFactory.", 40) &&
-       sdk_public_type(owner))) {
+       sdk_public_type(j, owner))) {
     return "$PlafIcon";
   }
 

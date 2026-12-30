@@ -246,11 +246,6 @@ static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "rs_matrices.h"
 #include "rs_field_packer.h"
 
-const char *java_sdk_binary_name(const char *canonical) {
-  const SdkType *type = sdk_type_info(canonical);
-  return type ? type->binary : NULL;
-}
-
 #include "module_info.h"
 
 /* A named package describes its directory below the source root. */
@@ -758,7 +753,7 @@ static void qualified_imports(Java *j) {
       if (strlen(name) > 512) {
         break;
       }
-      if (lookup(j->android_qualified, name) || !sdk_public_type(name)) {
+      if (lookup(j->android_qualified, name) || !sdk_public_type(j, name)) {
         continue;
       }
       int contract = prescribed_type(name) || splitter_type(name) || span_kind(name);
@@ -822,7 +817,7 @@ static void path(Java *j, int imported) {
           const char *prefix = format(j, "%s#", name);
           size_t length = strlen(prefix);
           const char *table =
-              sdk_constants(j->l.source->arena, j->frontend->compiler_root);
+              sdk_tables(j->l.source->arena, j->frontend->compiler_root);
           for (size_t index = sdk_lower_bound(table, prefix);
                index < sdk_count(table) &&
                !strncmp(sdk_name(table, index), prefix, length);
@@ -978,9 +973,9 @@ static const char *collection_type(const char *owner) {
 
 static const char *swing_text_type(const char *owner);
 static const char *awt_type(const char *owner);
-static int ui_delegate_type(const char *owner);
-static int swing_type(const char *owner);
-static const char *swing_storage(const char *owner);
+static int ui_delegate_type(Java *j, const char *owner);
+static int swing_type(Java *j, const char *owner);
+static const char *swing_storage(Java *j, const char *owner);
 static int print_set_type(const char *owner);
 static const char *print_value_type(const char *owner);
 
@@ -1122,14 +1117,14 @@ static const char *mapped_type(Java *j, const char *base) {
     sdk_descriptor(j, "javax.swing.plaf.synth.Region.PANEL");
     return "$jdkRegion";
   }
-  if (imported_owner && ui_delegate_type(imported_owner)) {
+  if (imported_owner && ui_delegate_type(j, imported_owner)) {
     j->swing = 1;
     const char *role = specialized_ui(imported_owner);
     if (role) {
       j->multi_ui = 1;
       return format(j, "$%s", role);
     }
-    const char *storage = swing_storage(imported_owner);
+    const char *storage = swing_storage(j, imported_owner);
     if (!strcmp(storage, "$MultiUIDelegate")) {
       j->multi_ui = 1;
     }
@@ -1423,7 +1418,7 @@ static const char *mapped_type(Java *j, const char *base) {
   /* Callback annotations can name an imported desktop type by its simple
    * name. Resolve it just as we do for a fully qualified local. */
   if (bean_import && imported_owner &&
-      (awt_type(imported_owner) || swing_type(imported_owner))) {
+      (awt_type(imported_owner) || swing_type(j, imported_owner))) {
     base = imported_owner;
   }
   if (awt_type(base)) {
@@ -1432,9 +1427,9 @@ static const char *mapped_type(Java *j, const char *base) {
     j->numeric |= 1;
     return awt_type(base);
   }
-  if (swing_type(base)) {
+  if (swing_type(j, base)) {
     j->swing = 1;
-    return swing_storage(base);
+    return swing_storage(j, base);
   }
   if ((!strcmp(base, "Exception") || !strcmp(base, "RuntimeException")) &&
       !lookup(j->declared_types, base)) {
@@ -2769,7 +2764,7 @@ static const char *sdk_constructor(Java *j) {
   if (!strncmp(owner, "javax.print.", 12)) {
     return print_constructor(j, owner, look);
   }
-  if (swing_type(owner) == 2) {
+  if (swing_type(j, owner) == 2) {
     return swing_constructor(j, owner, look);
   }
   return event_constructor(j, owner, look);
@@ -4230,7 +4225,7 @@ static void expression(Java *j, const char *target) {
   if (target && !strcmp(target, "var") &&
       (!strcmp(from, "$Lanes") || !strcmp(from, "double[]") ||
        !strcmp(from, "double") || !strcmp(from, "float") || builder_type(j, from) ||
-       !strcmp(from, "java.util.HexFormat") || swing_type(from) ||
+       !strcmp(from, "java.util.HexFormat") || swing_type(j, from) ||
        !strcmp(from, "String") || future_type(from) || stream_type(from) ||
        xml_transform_type(from) || logging_type(from) || naming_type(from) ||
        midi_type(from) || image_stream_type(from) || image_param_type(from) ||
@@ -4620,10 +4615,11 @@ static void statement_body(Java *j) {
               !strcmp(owner, "java.awt.AWTEventMulticaster") ||
               !strcmp(owner, "java.util.EventListener") || sync_type(owner) ||
               function_type(owner) || swing_text_type(owner) || awt_type(owner) ||
-              swing_type(owner) || print_set_type(owner) || print_value_type(owner) ||
-              data_buffer_type(owner) >= 0 || sample_type(owner) ||
-              raster_type(owner) || image_type(owner) || stream_type(owner) ||
-              !strcmp(owner, "java.nio.Buffer") || !strcmp(owner, "java.util.BitSet") ||
+              swing_type(j, owner) || print_set_type(owner) ||
+              print_value_type(owner) || data_buffer_type(owner) >= 0 ||
+              sample_type(owner) || raster_type(owner) || image_type(owner) ||
+              stream_type(owner) || !strcmp(owner, "java.nio.Buffer") ||
+              !strcmp(owner, "java.util.BitSet") ||
               !strcmp(owner, "java.util.HexFormat") || logging_type(owner) ||
               xml_transform_type(owner) || naming_type(owner) || midi_type(owner) ||
               image_stream_type(owner) || image_param_type(owner) ||
@@ -5380,7 +5376,7 @@ static void class_declaration(Java *j, Name *nested, int local, const char *anon
         j->awt_adapters = 1;
         write_word(j, adapter);
       } else if (parent && parent->type &&
-                 (ui_delegate_type(parent->type) || synth_type(parent->type) ||
+                 (ui_delegate_type(j, parent->type) || synth_type(parent->type) ||
                   !strcmp(parent->type, "javax.imageio.metadata.IIOMetadataNode") ||
                   !strcmp(parent->type, "javax.swing.filechooser.FileView"))) {
         write_word(j, mapped_type(j, base));
@@ -5650,12 +5646,6 @@ const char *java_calendar_source(Source *source, const char *root) {
 
 const char *java_monitor_source(void) {
   return monitors;
-}
-
-static const char jdk_profile[] = "const $androidLibcore=false; ";
-
-const char *java_jdk_profile(void) {
-  return jdk_profile;
 }
 
 const char *const *java_network_sources(void) {

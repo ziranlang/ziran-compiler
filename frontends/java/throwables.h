@@ -196,7 +196,7 @@ static const char stack_frame_support[] =
 
 static void construct_throwable(Java *j, const ThrowableType *type) {
   j->throwables = 1;
-  const char *binary = sdk_type_info(type->name)->binary;
+  const char *binary = sdk_type_info(j, type->name)->binary;
   size_t start = j->length;
   expect(j, "(");
   unsigned signature = 1;

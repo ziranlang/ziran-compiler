@@ -27,14 +27,14 @@ static const char *source_visitor_type(Java *j, const char *owner) {
     return NULL;
   }
 
-  if (sdk_enum(owner)) {
+  if (sdk_enum(j, owner)) {
     sdk_enum_member(j, owner, "values");
     return "$JdkEnum";
   }
   /* Subinterfaces inherit the same node contract. Keep the two unrelated
    * families separate even for names shared by both (e.g. LiteralTree). */
   size_t n = strlen(owner);
-  if (n > 4 && !strcmp(owner + n - 4, "Tree") && sdk_type_info(owner)) {
+  if (n > 4 && !strcmp(owner + n - 4, "Tree") && sdk_type_info(j, owner)) {
     if (!strncmp(owner, "com.sun.source.tree.", 20)) {
       j->source_visitors |= 1;
       return source_node_contract(j, java_tree_nodes, owner + 20, "$JavaTree");

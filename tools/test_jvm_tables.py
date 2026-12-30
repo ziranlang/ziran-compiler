@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 HOST = ROOT / 'build/ziran-compile'
-TABLE = Path('src/compiler/shared/jvm/constants.bin')
+TABLE = Path('src/compiler/shared/jvm/tables.bin')
 PROGRAMS = {
     'Main.java': '''import static android.graphics.Color.*;
 class Main { public static void main(String[] args) {
@@ -15,8 +15,18 @@ class Main { public static void main(String[] args) {
 } }
 ''',
     'main.kt': 'fun main() { println(android.graphics.Color.RED) }\n',
+    'Types.java': '''import java.util.Map;
+class Types { public static void main(String[] args) {
+  System.out.println(Map.Entry.class.getName());
+  System.out.println(java.lang.annotation.RetentionPolicy.RUNTIME.ordinal());
+} }
+''',
+    'types.kt': 'fun main() { println(android.view.View.OnClickListener::class.java.name) }\n',
     'Plain.java': '''class Plain { static int twice(int x) { return x + x; }
   public static void main(String[] args) { int y = twice(2); } }
+''',
+    'Local.java': '''class Local { static int x = 9;
+  public static void main(String[] args) { int y = Local.x; } }
 ''',
     'main.c': 'int main(void) { return 0; }\n',
 }
@@ -34,15 +44,15 @@ def check(work, guest):
     for name, text in PROGRAMS.items():
         source = work / name
         source.write_text(text)
-        needs = name in ('Main.java', 'main.kt')
+        needs = name not in ('Plain.java', 'Local.java', 'main.c')
         reference = None
-        for label, command in [('native', [HOST]), ('portable', [HOST, 'run', guest, '--'])]:
+        for label, command in [('native', [HOST]), ('portable', [ROOT / 'build/ziran-run'])]:
             image = work / f'{name}-{label}.zx'
             args = [*command, 'build', source, '--target', 'zx', '-o', image]
             trace = work / 'opens'
             subprocess.run(['strace', '-f', '-qq', '-e', 'openat', '-P', ROOT / TABLE,
                             '-o', trace, *args], env=dict(os.environ, ZIRAN_ROOT=str(ROOT)),
-                           cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+                           cwd=work, check=True, stdout=subprocess.DEVNULL)
             assert trace.read_text().count('openat(') == int(needs), (name, label, trace.read_text())
             actual = image.read_bytes()
             if reference is not None:
@@ -51,8 +61,6 @@ def check(work, guest):
             if not needs:
                 continue
             image.unlink()
-            if label == 'portable':
-                args = [ROOT / 'build/ziran-run', *args[len(command):]]
             for fixture, error in [(None, 'cannot open'), (b'ZJVM0000' + data[8:80], 'incompatible'),
                                    (data[:8] + b'0' * 64 + data[72:80], 'incompatible'),
                                    (data[:79], 'corrupt'), (data[:-1] + b'!', 'corrupt')]:
@@ -62,7 +70,7 @@ def check(work, guest):
                     target.write_bytes(fixture)
                 result = subprocess.run(args, cwd=work, env=dict(os.environ, ZIRAN_ROOT=str(bad)),
                                         capture_output=True, text=True)
-                assert result.returncode and error + ' Java SDK constants' in result.stderr, (name, label, result.stderr)
+                assert result.returncode and error + ' Java SDK tables' in result.stderr, (name, label, result.stderr)
                 assert not image.exists()
         print(name, 'passed')
 

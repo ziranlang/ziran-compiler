@@ -123,7 +123,7 @@ static const char *binary_name(Java *j, const char *name) {
   if (primitive_descriptor(name)) {
     return name;
   }
-  const SdkType *sdk = sdk_type_info(name);
+  const SdkType *sdk = sdk_type_info(j, name);
   if (sdk) {
     return sdk->binary;
   }
@@ -224,9 +224,9 @@ static void emit_class_objects(Java *j) {
   for (Name *item = j->literals; item; item = item->next) {
     const char *name = binary_name(j, item->name);
     const char *code = primitive_descriptor(item->name);
-    const SdkType *sdk = sdk_type_info(name);
+    const SdkType *sdk = sdk_type_info(j, name);
     if (!sdk) {
-      sdk = sdk_type_info(item->name);
+      sdk = sdk_type_info(j, item->name);
     }
     const char *test =
         code ? "false"
@@ -279,7 +279,7 @@ static void inspect_class_load(Java *j, Lexer scan) {
       *c = '.';
     }
   }
-  const SdkType *type = sdk_type_info(canonical);
+  const SdkType *type = sdk_type_info(j, canonical);
   if (type && !strcmp(name.text, type->binary)) {
     class_object(j, type->canonical);
   }

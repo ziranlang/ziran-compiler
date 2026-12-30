@@ -1,62 +1,27 @@
 /* SDK ConstantValue fields are Java compile-time constants, not host
  * calls. Keep their declared Java type for promotion, overloads and casts. */
-#include "../../shared/jvm/constants.h"
+#include "../../shared/jvm/tables.h"
 #include "sdk_enums.h"
 #include "descriptors.h"
 
-typedef struct {
-  const char *canonical, *binary;
-  int modifiers;
-} SdkType;
-
-#include "android_types.h"
-#include "android_java_types.h"
-#include "jdk_types.h"
-
-static const SdkType *sdk_type_info(const char *name) {
-  /* A Java class can be missing or have different modifiers on the host JDK.
-   * Resolve all java.* names against the selected platform, including nested types. */
-  int android_java = java_profile() != JAVA_JDK && !strncmp(name, "java.", 5);
-  int android = !strncmp(name, "android.", 8) || !strncmp(name, "dalvik.", 7) ||
-                !strncmp(name, "org.apache.", 11) || !strncmp(name, "org.json.", 9) ||
-                !strncmp(name, "org.xmlpull.", 12) ||
-                !strncmp(name, "javax.microedition.", 19);
-  const SdkType *types = android ? android_types : jdk_types;
-  size_t lo = 0, hi = android ? sizeof android_types / sizeof *android_types
-                              : sizeof jdk_types / sizeof *jdk_types;
-  if (android_java) {
-    types = android_java_types;
-    hi = sizeof android_java_types / sizeof *android_java_types;
-  }
-  while (lo < hi) {
-    size_t mid = lo + (hi - lo) / 2;
-    int order = strcmp(name, types[mid].canonical);
-    if (!order) {
-      return &types[mid];
-    }
-    if (order < 0) {
-      hi = mid;
-    } else {
-      lo = mid + 1;
-    }
-  }
-  return NULL;
+static const SdkType *sdk_type_info(Java *j, const char *name) {
+  return sdk_type(j->l.source->arena, j->frontend->compiler_root, name);
 }
 
 static const char *class_object(Java *j, const char *name);
 
 /* A binary lookup can see protected members without granting source access. */
-static int sdk_public_type(const char *name) {
-  const SdkType *type = sdk_type_info(name);
+static int sdk_public_type(Java *j, const char *name) {
+  const SdkType *type = sdk_type_info(j, name);
   return type && (type->modifiers & 1);
 }
 
 static int sdk_class(Java *j, const char *name) {
-  if (sdk_public_type(name)) {
+  if (sdk_public_type(j, name)) {
     return 1;
   }
   const char *prefix = format(j, "%s#", name);
-  const char *table = sdk_constants(j->l.source->arena, j->frontend->compiler_root);
+  const char *table = sdk_tables(j->l.source->arena, j->frontend->compiler_root);
   size_t index = sdk_lower_bound(table, prefix);
   return index < sdk_count(table) &&
          !strncmp(sdk_name(table, index), prefix, strlen(prefix));
@@ -356,7 +321,7 @@ static const char *sdk_expression(Java *j) {
   }
   while (!constant && token_take(&look, ".") && look.token.kind == TOK_NAME) {
     const char *field = look.token.text;
-    if (!strcmp(field, "class") && sdk_public_type(owner)) {
+    if (!strcmp(field, "class") && sdk_public_type(j, owner)) {
       lex_next(&look);
       while (j->l.token.start < look.token.start) {
         next(j);

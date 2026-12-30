@@ -88,7 +88,7 @@ static Text class_binary_name(Parser *p, Text type) {
       return type;
     }
   }
-  return java_sdk_binary_name(type);
+  return java_sdk_binary_name(p->src->arena, p->compiler_root, type);
 }
 
 /* HealthPermission in the same connect-client AAR as health_records.h.

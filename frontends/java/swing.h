@@ -115,7 +115,7 @@ static const char *edit_type(const char *owner) {
   return NULL;
 }
 
-static const char *swing_value_type(const char *owner) {
+static const char *swing_value_type(Java *j, const char *owner) {
   if (!strcmp(owner, "javax.swing.plaf.synth.SynthContext")) {
     return "$SynthContext";
   }
@@ -184,7 +184,7 @@ static const char *swing_value_type(const char *owner) {
   if (!strcmp(owner, "javax.swing.Timer")) {
     return "$TimerState";
   }
-  const char *plaf = plaf_storage(owner);
+  const char *plaf = plaf_storage(j, owner);
   if (plaf) {
     return plaf;
   }
@@ -223,8 +223,8 @@ static const char *swing_value_type(const char *owner) {
   return NULL;
 }
 
-static int swing_type(const char *owner) {
-  if (swing_value_type(owner)) {
+static int swing_type(Java *j, const char *owner) {
+  if (swing_value_type(j, owner)) {
     return 2;
   }
   if (edit_type(owner)) {
@@ -330,9 +330,9 @@ static int swing_type(const char *owner) {
   return 0;
 }
 
-static const char *swing_storage(const char *owner) {
-  if (swing_value_type(owner)) {
-    return swing_value_type(owner);
+static const char *swing_storage(Java *j, const char *owner) {
+  if (swing_value_type(j, owner)) {
+    return swing_value_type(j, owner);
   }
   if (edit_type(owner)) {
     return edit_type(owner);
@@ -435,14 +435,14 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
       return NULL;
     }
   }
-  if (!token_is(&look, "(") || swing_type(owner) != 2) {
+  if (!token_is(&look, "(") || swing_type(j, owner) != 2) {
     return NULL;
   }
   while (j->l.token.start < look.token.start) {
     next(j);
   }
   j->swing = 1;
-  const char *storage = swing_storage(owner);
+  const char *storage = swing_storage(j, owner);
   if (!strcmp(storage, "$SynthContext")) {
     j->synth = 1;
   }
@@ -496,7 +496,7 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
                                                                          : "false");
   } else if (!strcmp(storage, "$Box")) {
     argument_list(j, "'Dimension'");
-  } else if (!strcmp(storage, "$Border") && plaf_storage(owner)) {
+  } else if (!strcmp(storage, "$Border") && plaf_storage(j, owner)) {
     argument_list(j, strlen(owner) == 33
                          ? "'Delegate'"
                          : format(j, "'%.*s'", (int)strlen(owner) - 44, owner + 34));
@@ -504,7 +504,7 @@ static const char *swing_constructor(Java *j, const char *owner, Lexer look) {
     argument_list(j, format(j, "'%s'", owner + 17));
   } else if (!strcmp(storage, "$SpinnerModel")) {
     argument_list(j, !strcmp(owner, "javax.swing.SpinnerListModel") ? "true" : "false");
-  } else if (edit_type(owner) || swing_value_type(owner)) {
+  } else if (edit_type(owner) || swing_value_type(j, owner)) {
     arguments(j);
   } else if (border_type(owner)) {
     argument_list(j, format(j, "'%s'", owner + 19));

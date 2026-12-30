@@ -13,19 +13,19 @@ static const char *default_ui_class(Java *j, const char *owner) {
     role = "ToolBarSeparator";
   }
   const char *metal = format(j, "javax.swing.plaf.metal.Metal%sUI", role);
-  if (sdk_public_type(metal)) {
+  if (sdk_public_type(j, metal)) {
     return class_object(j, metal);
   }
   const char *basic = format(j, "javax.swing.plaf.basic.Basic%sUI", role);
-  return sdk_public_type(basic) ? class_object(j, basic) : NULL;
+  return sdk_public_type(j, basic) ? class_object(j, basic) : NULL;
 }
 
-static int ui_delegate_type(const char *owner) {
+static int ui_delegate_type(Java *j, const char *owner) {
   if (strncmp(owner, "javax.swing.plaf.", 17)) {
     return 0;
   }
   size_t n = strlen(owner);
-  return !strcmp(owner + n - 2, "UI") && sdk_public_type(owner);
+  return !strcmp(owner + n - 2, "UI") && sdk_public_type(j, owner);
 }
 
 static const char *delegate_call(Java *j) {
@@ -76,7 +76,7 @@ static const char *delegate_call(Java *j) {
     fn = "$makeBorder";
     arg = format(j, "'%s.%s'", owner + 17, m);
     result = "javax.swing.border.Border";
-  } else if (ui_delegate_type(owner) && !strcmp(m, "createUI")) {
+  } else if (ui_delegate_type(j, owner) && !strcmp(m, "createUI")) {
     if (!strncmp(owner + 17, "multi.", 6)) {
       fn = "$defaultUI";
     } else if (!strncmp(owner + 17, "basic.", 6) || !strncmp(owner + 17, "metal.", 6) ||
