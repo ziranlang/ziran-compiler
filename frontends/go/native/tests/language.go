@@ -32,6 +32,7 @@ func gmap[T, U any](in []T, f func(T) U) []U {
 }
 
 func main() {
+	compareTexts()
 	a := [3]int{1, 2, 3}
 	b := a
 	b[0] = 9
@@ -64,4 +65,27 @@ func main() {
 	case point:
 		println("point", v.y)
 	}
+}
+
+// Texts of all short lengths that differ in one byte, or not at all.
+func compareTexts() {
+	wrong := 0
+	for n := range 40 {
+		a := make([]byte, n)
+		for i := range a {
+			a[i] = byte(200 - i*3)
+		}
+		if string(a) != string(append([]byte{}, a...)) {
+			wrong++
+		}
+		for i := range a {
+			b := append([]byte{}, a...)
+			b[i]++
+			x, y := string(a), string(b)
+			if x == y || !(x < y) || y <= x || x[:i] != y[:i] || !(x[:i] < y) {
+				wrong++
+			}
+		}
+	}
+	println("texts", wrong)
 }

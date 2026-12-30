@@ -370,11 +370,46 @@ static GoString go_c_text(const char *s) {
 }
 
 static inline bool go_same_text(GoString a, GoString b) {
-  return a.n == b.n && (a.n == 0 || a.p == b.p || memcmp(a.p, b.p, (size_t)a.n) == 0);
+  if (a.n != b.n) {
+    return false;
+  }
+  if (a.n == 0 || a.p == b.p) {
+    return true;
+  }
+  if (a.n >= 8) {
+    uint64_t x, y;
+    memcpy(&x, a.p, 8);
+    memcpy(&y, b.p, 8);
+    if (x != y || a.n > 16) {
+      return x == y && memcmp(a.p, b.p, (size_t)a.n) == 0;
+    }
+    memcpy(&x, a.p + a.n - 8, 8);
+    memcpy(&y, b.p + b.n - 8, 8);
+    return x == y;
+  }
+  if (a.n >= 4) {
+    uint32_t x, y, u, v;
+    memcpy(&x, a.p, 4);
+    memcpy(&y, b.p, 4);
+    memcpy(&u, a.p + a.n - 4, 4);
+    memcpy(&v, b.p + b.n - 4, 4);
+    return x == y && u == v;
+  }
+  return a.p[0] == b.p[0] && a.p[a.n / 2] == b.p[b.n / 2] &&
+         a.p[a.n - 1] == b.p[b.n - 1];
 }
 
-static int go_compare(GoString a, GoString b) {
+static inline int go_compare(GoString a, GoString b) {
   int64_t n = a.n < b.n ? a.n : b.n;
+  if (n >= 8) {
+    /* Most texts differ in their first bytes. */
+    uint64_t x, y;
+    memcpy(&x, a.p, 8);
+    memcpy(&y, b.p, 8);
+    if (x != y) {
+      return __builtin_bswap64(x) < __builtin_bswap64(y) ? -1 : 1;
+    }
+  }
   int order = n ? memcmp(a.p, b.p, (size_t)n) : 0;
   return order ? order : a.n < b.n ? -1 : a.n > b.n;
 }

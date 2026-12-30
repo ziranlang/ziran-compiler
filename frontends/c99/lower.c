@@ -2553,6 +2553,24 @@ static uint32_t linear_word_const(Emit *e, uint32_t value) {
   return typed_const(e, ZX01_I32, value);
 }
 
+/* A slot of TYPE holds an i32 as an i64. Compiled code reads that as it is, while other
+ * numbers in slots are float64. */
+static uint32_t linear_slot_kind(uint32_t type) {
+  return type == ZX01_I32 ? ZX01_I64 : type;
+}
+
+static uint32_t linear_slot_get(Emit *e, uint32_t slot, uint32_t type) {
+  uint32_t v = TEMP(e, GLOBAL_GET, (uint32_t)e->m->module->index, slot);
+  return type == ZX01_I32 ? typed_convert(e, 0, ZX01_I64, ZX01_I32, v) : v;
+}
+
+static void linear_slot_set(Emit *e, uint32_t slot, uint32_t type, uint32_t v) {
+  if (type == ZX01_I32) {
+    v = typed_convert(e, 2, ZX01_I32, ZX01_I64, v);
+  }
+  EMIT(e, GLOBAL_SET, (uint32_t)e->m->module->index, slot, v);
+}
+
 static uint32_t linear_offset(Emit *e, uint32_t address, size_t offset) {
   return offset ? typed_op(e, ZX01_I32, ZX01_ADD, address,
                            linear_word_const(e, (uint32_t)offset))
@@ -3245,11 +3263,10 @@ static uint32_t linear_assign(Emit *e, CExpr *x) {
   CExpr *target = x->a;
   CType *type = target->type;
   if (target->kind == CX_NAME && linear_slot((CVar *)target->cast)) {
-    uint32_t module = (uint32_t)e->m->module->index,
-             slot = linear_slot((CVar *)target->cast);
-    uint32_t old = x->op == '=' ? 0 : TEMP(e, GLOBAL_GET, module, slot);
+    uint32_t slot = linear_slot((CVar *)target->cast), kind = linear_kind(e, type);
+    uint32_t old = x->op == '=' ? 0 : linear_slot_get(e, slot, kind);
     uint32_t updated = linear_combine(e, x, old, type);
-    EMIT(e, GLOBAL_SET, module, slot, updated);
+    linear_slot_set(e, slot, kind, updated);
     return updated;
   }
   if (target->kind == CX_NAME) {
@@ -3295,11 +3312,10 @@ static uint32_t linear_step(Emit *e, uint32_t v, CType *type, int up) {
 static uint32_t linear_update(Emit *e, CExpr *target, int up, int postfix) {
   CType *type = target->type;
   if (target->kind == CX_NAME && linear_slot((CVar *)target->cast)) {
-    uint32_t module = (uint32_t)e->m->module->index,
-             slot = linear_slot((CVar *)target->cast);
-    uint32_t old = TEMP(e, GLOBAL_GET, module, slot);
+    uint32_t slot = linear_slot((CVar *)target->cast), kind = linear_kind(e, type);
+    uint32_t old = linear_slot_get(e, slot, kind);
     uint32_t updated = linear_step(e, old, type, up);
-    EMIT(e, GLOBAL_SET, module, slot, updated);
+    linear_slot_set(e, slot, kind, updated);
     return postfix ? old : updated;
   }
   if (target->kind == CX_NAME) {
@@ -4099,7 +4115,7 @@ static uint32_t linear_name(Emit *e, CVar *var) {
     return linear_function(e, var);
   }
   if (linear_slot(var)) {
-    return TEMP(e, GLOBAL_GET, (uint32_t)e->m->module->index, linear_slot(var));
+    return linear_slot_get(e, linear_slot(var), linear_kind(e, var->type));
   }
   if (var->storage == 0 && !variable_memory(var)) {
     return var->reg;
@@ -4744,6 +4760,12 @@ static int reads_static(const Emit *e, const ZxInstruction *op) {
   return 0;
 }
 
+/* Reads the static base through the register WIDE. */
+static void linear_static_base(Emit *e, uint32_t wide) {
+  EMIT(e, GLOBAL_GET, wide, (uint32_t)e->m->module->index, SLOT_STATIC_BLOCK);
+  EMIT(e, TYPED_CONVERT, e->static_reg, 0, ZX01_I64, ZX01_I32, wide);
+}
+
 /* Enter the frame and read the static base, then leave the frame before every return.
    A few uses, often of messages for errors, each read the base themselves. Branch
    targets shift past the prologue. */
@@ -4765,9 +4787,9 @@ static void linear_prologue(Emit *e) {
     uses += (uint32_t)reads_static(e, &body[i]);
   }
   int apart = uses <= 3;
+  uint32_t wide = e->static_used ? fresh(e) : 0;
   if (e->static_used && !apart) {
-    EMIT(e, GLOBAL_GET, e->static_reg, (uint32_t)e->m->module->index,
-         SLOT_STATIC_BLOCK);
+    linear_static_base(e, wide);
   }
   C99 *unit = e->m->alt_unit;
   CFn *stack = unit && e->fn != unit->alt_frame ? unit->alt_frame : NULL;
@@ -4797,7 +4819,7 @@ static void linear_prologue(Emit *e) {
   for (uint32_t i = 0; i < length; i++) {
     map[i] = at;
     at += body[i].op == ZX_OP_RETURN && size ? (stack ? 3 : 2) : 1;
-    at += (uint32_t)(apart && reads_static(e, &body[i]));
+    at += apart && reads_static(e, &body[i]) ? 2 : 0;
   }
   map[length] = at;
   for (SourceInitializer *span = e->module->initializers; span; span = span->next) {
@@ -4810,8 +4832,7 @@ static void linear_prologue(Emit *e) {
     ZxInstruction *op = &body[i];
     e->code.line = lines ? lines[i] : 0;
     if (apart && reads_static(e, op)) {
-      EMIT(e, GLOBAL_GET, e->static_reg, (uint32_t)e->m->module->index,
-           SLOT_STATIC_BLOCK);
+      linear_static_base(e, wide);
     }
     if (op->op == ZX_OP_RETURN && size) {
       if (stack) {
@@ -5053,13 +5074,13 @@ static void emit_linear_static(CModule *m, CFn *base, uint32_t index, uint32_t i
                       .result = ZX01_TYPED_TAG | ZX01_I32};
   out->parameters = resize_array(NULL, 1, 1);
   out->parameters[0] = ZX_VOID;
-  uint32_t module = (uint32_t)m->module->index;
-  uint32_t value = fresh(&e);
-  EMIT(&e, GLOBAL_GET, value, module, SLOT_STATIC_BLOCK);
+  uint32_t wide = fresh(&e), value = fresh(&e);
+  e.static_reg = value;
+  linear_static_base(&e, wide);
   uint32_t missing = typed_compare(&e, ZX01_I32, 0, value, linear_word_const(&e, 0));
   uint32_t ready = EMIT(&e, BRANCH, missing, 0);
   TEMP(&e, CALL, TEMP(&e, CLOSURE, init));
-  EMIT(&e, GLOBAL_GET, value, module, SLOT_STATIC_BLOCK);
+  linear_static_base(&e, wide);
   patch(&e, ready, 1, here(&e));
   EMIT(&e, RETURN, value);
   out->registers = e.peak;
@@ -5196,7 +5217,7 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   out->parameters = resize_array(NULL, 1, 1);
   out->parameters[0] = ZX_VOID;
   uint32_t module = (uint32_t)m->module->index;
-  uint32_t current = TEMP(&e, GLOBAL_GET, module, SLOT_STATIC_BLOCK);
+  uint32_t current = linear_slot_get(&e, SLOT_STATIC_BLOCK, ZX01_I32);
   uint32_t missing = typed_compare(&e, ZX01_I32, 0, current, linear_word_const(&e, 0));
   uint32_t ready = EMIT(&e, BRANCH, missing, 0);
   /* Each store publishes its closure before the next definition. Use one
@@ -5222,13 +5243,14 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
   uint32_t bytes = linear_word_const(&e, (uint32_t)m->static_bytes);
   e.static_reg = fresh(&e);
   EMIT(&e, TYPED_MEMORY, e.static_reg, ZX_MEMORY_ZEROED, one, bytes, one);
-  EMIT(&e, GLOBAL_SET, module, SLOT_STATIC_BLOCK, e.static_reg);
+  linear_slot_set(&e, SLOT_STATIC_BLOCK, ZX01_I32, e.static_reg);
   e.reserved = e.registers;
   /* Promoted objects have the same C zero value as objects in linear memory,
    * including when a deferred initializer observes a later declaration. */
   for (CStatic *s = m->statics; s; s = s->next) {
     if (s->var && s->var->pointer_slot) {
-      EMIT(&e, GLOBAL_SET, module, s->var->pointer_slot, linear_zero(&e, s->var->type));
+      linear_slot_set(&e, s->var->pointer_slot, linear_kind(&e, s->var->type),
+                      linear_zero(&e, s->var->type));
       clear_above(&e, e.reserved);
     }
     /* A literal passed straight to a ZX value is a ZX string; only literals
@@ -5265,7 +5287,7 @@ static void emit_linear_init(CModule *m, CFn *init, uint32_t index) {
         uint32_t value =
             init ? typed_cast(&e, linear_value(&e, init), init->type, s->var->type)
                  : linear_zero(&e, s->var->type);
-        EMIT(&e, GLOBAL_SET, module, s->var->pointer_slot, value);
+        linear_slot_set(&e, s->var->pointer_slot, linear_kind(&e, s->var->type), value);
         clear_above(&e, e.reserved);
         continue;
       }
@@ -7036,7 +7058,7 @@ void c99_lower(C99 *c) {
   zm->slots = mod->slots;
   zm->types = resize_array(NULL, zm->slots, 1);
   memset(zm->types, 0, zm->slots);
-  zm->types[SLOT_STATIC_BLOCK] = ZX01_I32;
+  zm->types[SLOT_STATIC_BLOCK] = ZX01_I64;
   memset(zm->types + SLOT_JUMP_FRAME, ZX01_I32, SLOT_HELPERS - SLOT_JUMP_FRAME);
   /* Read after every call that may jump. Only an i64 slot is stored as it is. */
   zm->types[SLOT_JUMPING] = ZX01_I64;
@@ -7044,7 +7066,8 @@ void c99_lower(C99 *c) {
   for (CStatic *s = mod->statics; s; s = s->next) {
     if (s->var && s->var->pointer_slot) {
       uint32_t kind = linear_kind(&(Emit){.m = mod}, s->var->type);
-      zm->types[s->var->pointer_slot] = kind == ZX01_DYN ? 0 : (unsigned char)kind;
+      zm->types[s->var->pointer_slot] =
+          (unsigned char)linear_slot_kind(kind == ZX01_DYN ? 0 : kind);
     }
   }
   c99_exports(c, mod);
