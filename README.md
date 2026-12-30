@@ -19,9 +19,9 @@ make check SDK=/absolute/path/to/ziran JOBS=2
 python3 tools/standalone.py --sdk /absolute/path/to/ziran --jobs 2 --check --committed
 ```
 
-`sdk.lock.json` pins the SDK, its required module repositories, `zx-spec`, and `zx-runtime`.
+`sdk.lock.json` pins the SDK, its required module repositories, `zx-spec`, `zx-runtime` and `zx-runner`.
 The spec checkout defaults to `SDK/spec/zx-spec`; use `--spec PATH` to select
-another checkout of that same repository. The runtime defaults to `SDK/zx-runtime`;
+another checkout of that same repository. The runner lives at `SDK/zx-runner`. The runtime defaults to `SDK/zx-runtime`;
 use `--runtime PATH` for another checkout of that repository. All dependency objects must already
 be available locally. Builds export those exact commits into temporary cache
 storage and overlay this compiler's sources, replacing the SDK compiler sources.
@@ -48,6 +48,19 @@ Each contains its own source history, license, tests, Makefile and `package.py`.
 The compiler revision selects the matching versions of all eight. Provision the
 nested repositories recursively when setting up the SDK. Commit frontend changes
 in their own repository first, then advance the compiler pin and the SDK pin.
+
+Run `make -C frontends/c99 check SDK=/absolute/path/to/ziran` to check only C99
+fixtures. `make check SDK=...` selects changed frontend repositories from the
+working tree or the latest commit. Set `BASE` to compare a longer range. JVM
+changes select Java and Kotlin. Shared compiler changes run the full suite,
+which can also be requested with `make check-all SDK=...`.
+
+From the SDK, `npm run check -- --frontend c99` checks the saved images, portable
+compiler and the C99 regressions listed in `frontends/c99/tests/sdk/suite.txt`.
+`npm run check -- --base REV` compares SDK pins across a push. Use `--list` to
+inspect selection, or `npm run check:all` for the complete SDK suite. Tests
+specific to one language live under its `tests/` directory. Cross-language
+comparisons remain in the SDK.
 
 Each package declares a core interface version, host units, exports and required
 frontends. The SDK and standalone compiler link the resulting archives. The
@@ -107,19 +120,19 @@ lexing across modules; it is not a persistent preprocessed or module cache.
 Profiles count `c99.header.lex.hits`, `misses`, `bytes_read` (misses only) and
 `bytes_reused`; guard skips count `c99.header.guard.hits` and `tokens_skipped`.
 `ZIRAN_C99_HEADER_GUARDS=0` disables the skip for differential measurements;
-the default and `1` enable it. Run `python3 src/compiler/tools/test_header_reuse.py` from the
+the default and `1` enable it. Run `python3 src/compiler/frontends/c99/tests/sdk/test_header_reuse.py` from the
 SDK root for macro, include-guard, overlay, content-change and shadowing checks.
 
 C99 macro names use a growing hash index shared by nested expansions. Optional
 profiles report `c99.macro.lookups` and bucket-entry `c99.macro.probes`; counters
-are inactive during ordinary builds. Run `python3 src/compiler/tools/test_c99_macros.py`
+are inactive during ordinary builds. Run `python3 src/compiler/frontends/c99/tests/sdk/test_c99_macros.py`
 for comparison with native C across growth, colliding names, removal/redefinition,
 nested and recursive macros, and preservation of output after a failed build.
 
 C99 scopes with more than eight declarations index ordinary names separately
 from their declaration lists. Optional profiles count `c99.names.lookups` and
 candidate `c99.names.probes`; ordinary builds do not increment these counters.
-Run `python3 src/compiler/tools/test_c99_names.py` for native-oracle checks of
+Run `python3 src/compiler/frontends/c99/tests/sdk/test_c99_names.py` for native-oracle checks of
 growth, collisions, typedef shadowing, parameter order and diagnostics.
 
 ## Faults of other compilers
