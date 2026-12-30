@@ -449,15 +449,6 @@ static int can_occur(Frontend *f, const ParentUse *use, const ValueParent *paren
   }
 }
 
-/* Whether a page's code names what can bring scripts into its document. */
-static int runs_scripts(Frontend *f, const ParentUse *use) {
-  return names_one(f, use,
-                   "script SCRIPT iframe IFRAME srcdoc innerHTML outerHTML "
-                   "insertAdjacentHTML setHTMLUnsafe createContextualFragment write "
-                   "writeln eval Function",
-                   AS_VALUE | AS_METHOD | AS_KEY | AS_FIELD | AS_OWN);
-}
-
 /* Whether code asks for methods that the parent of KIND has. */
 static int asked_part(const ParentUse *use, unsigned kind, int occurs) {
   for (size_t i = 0; occurs && i < sizeof value_parts / sizeof *value_parts; i++) {
@@ -626,7 +617,8 @@ static void demand_parents(Link *link) {
   /* The page or an earlier script can have made a parent. Then a script finds only the
    * parts that it has, so what such a page or a script makes is whole. */
   int script = page_script(f->entry->path);
-  int whole_kinds = script || (use->document && runs_scripts(f, use));
+  /* The engine loads its own scripts for parts of the page, whatever this one names. */
+  int whole_kinds = script || use->document;
   use->script = script;
   /* A page's own scripts come later. */
   if (all || script || f->website ||
