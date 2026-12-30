@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 COMPILER = ROOT.parents[1]
 NAME = "kotlin"
+CORE_CONTRACT = 1
 MAKE_PREFIX = "KOTLIN_FRONTEND"
 ARCHIVE = "libziran-kotlin.a"
 UNITS = ("parser.c", "script.c")

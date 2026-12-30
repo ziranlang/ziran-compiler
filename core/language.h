@@ -2,6 +2,9 @@
 #define ZIRAN_LANGUAGE_H
 #include "source.h"
 
+/* Increment for incompatible frontend source changes. Rebuild against exact headers. */
+#define ZIRAN_FRONTEND_CORE_CONTRACT 1
+
 /* What shared code asks of a source language. Each language defines one record beside
  * its parser, and core/languages.c lists it. A build may leave any of them out.
  * TypeScript reads every other file, and C is part of the core. */

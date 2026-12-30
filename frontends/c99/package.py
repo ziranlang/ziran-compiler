@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 COMPILER = ROOT.parents[1]
 NAME = "c99"
+CORE_CONTRACT = 1
 MAKE_PREFIX = "C99_FRONTEND"
 ARCHIVE = "libziran-c99.a"
 UNITS = (
