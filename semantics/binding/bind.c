@@ -3345,10 +3345,7 @@ void frontend_bind(Frontend *f, SourceModule *m) {
   } else {
     block(f, m, m->scope, m->tree, 1);
     /* Typed modules bind declarations as a block, but share the same host. */
-    const char *ext = strrchr(m->source.path, '.');
-    if (ext &&
-        (!strcmp(ext, ".ts") || !strcmp(ext, ".tsx") || !strcmp(ext, ".mts") ||
-         !strcmp(ext, ".cts")) &&
+    if (javascript_namespace_source(m->source.path) && !frontend_javascript(m) &&
         strstr(m->source.text, "globalThis")) {
       bind_language_values(f, m);
     }
