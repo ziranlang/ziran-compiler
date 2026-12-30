@@ -23,15 +23,27 @@ go build -o gonative .
 - `std/` replaces the packages that depend on Go's own runtime, such as
   `runtime`, `sync`, `reflect`, `os` and `syscall`.
 
-Memory is not reclaimed yet. `os` covers standard streams, arguments and the
+ZX uses a nonmoving mark-and-sweep heap on hosts that provide live roots.
+The host C comparison builds do not collect. `os` covers standard streams, arguments and the
 environment. Networking, calls through reflection, finalizers and call stack
 information are missing.
 
 ```sh
 python3 tests/check.py               # this folder's programs against Go
 python3 tests/check.py --zx          # the same programs as ZX images
+python3 tests/check.py --zx --collect # force early collections
 python3 tests/check.py --go --part 0/8   # Go's own language tests
 ```
 
 `tests/failing.txt` lists the Go language tests that do not pass yet. The check
 fails when any other test fails.
+
+## Library benchmarks
+
+Run `python3 tests/benchmark.py` on Linux to compile `tests/library_speed.go`
+with Go and with the typed frontend through a ZX image and a native build.
+The driver alternates execution order, checks the printed results on every
+run and reports the median of 11 runs. Each program times its best of five
+iterations per workload. `--rounds N` changes the number of runs. A ZX/Go
+ratio below one means less time in the ZX build. These measurements exclude
+build and startup time. They cover individual operations, not server throughput.
