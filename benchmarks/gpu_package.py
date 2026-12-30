@@ -48,8 +48,7 @@ def main():
             with tempfile.TemporaryDirectory(prefix='gpu-package-') as folder:
                 package = Path(folder) / 'app'
                 cmd = [ROOT / 'build/ziran-compile', 'package', EXAMPLE / 'main.c', '-o', package]
-                if backend == 'gpu':
-                    cmd.append('--gpu')
+                cmd.append('--gpu' if backend == 'gpu' else '--no-gpu')
                 start = time.monotonic()
                 build = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
                 elapsed = time.monotonic() - start

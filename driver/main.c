@@ -305,8 +305,8 @@ static void usage(void) {
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
        "       ziran build IMAGE.zx --target asm [-o FILE.s]\n"
-       "       ziran build IMAGE.zx --target aot -o FILE.so [--gpu]\n"
-       "       ziran package SOURCE|IMAGE.zx -o DIRECTORY [--gpu]\n"
+       "       ziran build IMAGE.zx --target aot -o FILE.so [--gpu|--no-gpu]\n"
+       "       ziran package SOURCE|IMAGE.zx -o DIRECTORY [--gpu|--no-gpu]\n"
        "       ziran build SOURCE|IMAGE.zx [--target zx|zx01|native|web|windows] "
        "[-o "
        "PATH]\n"
@@ -519,7 +519,7 @@ int main(int argc, char **argv) {
   const char *sdk_from = NULL;
   int external_packages = 0;
   int functions_only = 0, units = 0, overlay = 0;
-  int graph = 0, ops = 0, gpu = 0;
+  int graph = 0, ops = 0, gpu = 0, cpu = 0;
   ZxImageLayout layout = {0}, *details = NULL;
   ZxRuntime runtime = {0};
   Driver d = {.runtime = &runtime};
@@ -593,6 +593,8 @@ int main(int argc, char **argv) {
       units = 1;
     } else if (!strcmp(argv[i], "--gpu")) {
       gpu = 1;
+    } else if (!strcmp(argv[i], "--no-gpu")) {
+      cpu = 1;
     } else {
       zx_error("unknown compiler option %s", argv[i]);
     }
@@ -651,8 +653,20 @@ int main(int argc, char **argv) {
               host_same_file(input, output) > 0)) {
     zx_error("AOT requires a linked ZX01 image and a distinct .so output");
   }
-  if (gpu && (aot || !strcmp(command, "package")) &&
-      driver_environment(&d, "ZIRAN_ZX01_PROFILE")) {
+  int package_aot = aot || !strcmp(command, "package");
+  if (cpu && (!package_aot || gpu)) {
+    zx_error("--no-gpu requires an AOT build or package without --gpu");
+  }
+#ifdef ZIRAN_GPU
+  if (package_aot && !cpu && !gpu) {
+    char *config = host_config_home();
+    if (config) {
+      gpu = host_exists(driver_path(&d, config, "ziran/gpu-aot"));
+      free(config);
+    }
+  }
+#endif
+  if (gpu && package_aot && driver_environment(&d, "ZIRAN_ZX01_PROFILE")) {
     zx_error("--gpu does not support ZIRAN_ZX01_PROFILE for AOT builds");
   }
   /* Saved images contain the complete graph, even without an SDK tree. */

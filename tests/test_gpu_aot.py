@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[3]
 COMPILER = ROOT / 'build/ziran-compile'
 
 
-def compile_gpu(*args, **settings):
-    result = subprocess.run([COMPILER, *args, '--gpu'], cwd=ROOT, text=True, capture_output=True,
+def compile_gpu(*args, explicit=True, **settings):
+    result = subprocess.run([COMPILER, *args, *(['--gpu'] if explicit else [])], cwd=ROOT, text=True, capture_output=True,
                             env=dict(os.environ, ZIRAN_ROOT=str(ROOT), **settings))
     if settings:
         assert result.returncode and next(iter(settings)) in result.stderr, result.stderr
@@ -28,7 +28,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='gpu-aot-') as work:
         package = Path(work) / 'app'
         source = ROOT / 'tests/benchmarks/gpu/hello.c'
-        compile_gpu('package', source, '-o', package)
+        os.environ['XDG_CONFIG_HOME'] = work
+        marker = Path(work) / 'ziran/gpu-aot'
+        marker.parent.mkdir()
+        marker.touch()
+        compile_gpu('package', source, '-o', package, explicit=False)
         config = json.loads((package / 'launch.json').read_text())
         image = package / config['image']
         library = package / config['aot']
@@ -37,7 +41,7 @@ def main():
         for mode in ('package', 'build', 'repeat'):
             if mode != 'package':
                 library.unlink()
-                compile_gpu(*build)
+                compile_gpu(*build, explicit=mode == 'repeat')
             assert image.read_bytes() == original
             profile = package / f"{mode}.profile"
             run = subprocess.run(['./ziran-run', '--config', 'launch.json', image.name],
@@ -52,6 +56,18 @@ def main():
         refused = Path(work) / 'refused'
         compile_gpu('package', source, '-o', refused, ZIRAN_ZX01_PROFILE='unsupported')
         assert not refused.exists()
+        env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_GPU='missing-test-device')
+        failed = subprocess.run([COMPILER, *build], cwd=ROOT, env=env, capture_output=True)
+        assert failed.returncode and b'missing-test-device' in failed.stderr
+        assert not library.exists()
+        for flags in (['--no-gpu'], []):
+            if not flags:
+                marker.unlink()
+            cpu = subprocess.run([COMPILER, *build, *flags], cwd=ROOT, env=env,
+                                 check=True, capture_output=True)
+            assert library.is_file() and b'gpu:' not in cpu.stderr
+            library.unlink()
+        print('GPU default, failure, CPU override and unset preference passed')
 
 
 if __name__ == '__main__':
