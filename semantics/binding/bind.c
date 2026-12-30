@@ -2503,8 +2503,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     if (n->kind == N_GET && strcmp(n->text, "now") && strcmp(n->text, "timeOrigin")) {
       document_clock(scope, n->a);
     }
-    if (n->kind == N_GET && m->script && !strcmp(n->text, "meta") &&
-        n->a->kind == N_NAME && !strcmp(n->a->text, "import")) {
+    if (n->kind == N_GET && !strcmp(n->text, "meta") && n->a->kind == N_NAME &&
+        !strcmp(n->a->text, "import") &&
+        (m->script || frontend_find(m->scope, "[[import.meta]]", 0))) {
       n->kind = N_NAME;
       n->text = "[[import.meta]]";
       n->a = NULL;

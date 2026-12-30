@@ -38,7 +38,9 @@ typedef struct {
   size_t branch_start; /* Where the first branch of the last conditional starts. */
   int unconstructed;   /* Nothing constructs this body: new.target is undefined. */
   Node *script_paths;  /* Requests for the scripts that texts name. */
+  Node *text_imports;  /* What texts import when a program evaluates them. */
   int computed_import;
+  Node *import_meta; /* The first use of import.meta. */
   Node *module_body, *synthetic_imports, *json_members, *import_attributes;
   int json_typed; /* The last module request names its type: "json". */
   Node *strict_identifiers, *global_augmentations, *top_level_await_using,

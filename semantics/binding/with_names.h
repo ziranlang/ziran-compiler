@@ -23,7 +23,7 @@ static Scope *with_scope(Scope *scope, Node *name) {
                     : name->b                     ? name->b->text
                                                   : name->text;
   if (!strncmp(key, "[[", 2) || !strcmp(key, "eval") || !strcmp(key, "Function") ||
-      (name->flags & F_INTRINSIC_OBJECT)) {
+      !strcmp(key, "import") || (name->flags & F_INTRINSIC_OBJECT)) {
     return NULL;
   }
   if (name->b) {

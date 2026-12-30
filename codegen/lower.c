@@ -6896,6 +6896,21 @@ static uint32_t module_evaluator(Frontend *frontend, SourceModule *module,
 
 // Scripts use ordinary ZX globals and closures. A module body runs on first
 // evaluation, after its dependencies. Classic script tags run at each use.
+/* Gives the promise in SLOT, of the one evaluation of MODULE that BODY starts. */
+static uint32_t shared_job(Frontend *frontend, SourceModule *module, uint32_t body,
+                           uint32_t slot) {
+  Function start_job;
+  start(&start_job, frontend, module, NULL, "<evaluate>", 0);
+  uint32_t job = TEMP(&start_job, GLOBAL_GET, module->index, slot);
+  uint32_t first = EMIT(&start_job, BRANCH, job, 0);
+  EMIT(&start_job, RETURN, job);
+  output(&start_job)->code[first].args[1] = output(&start_job)->length;
+  uint32_t run = TEMP(&start_job, CLOSURE, body);
+  EMIT(&start_job, RETURN, TEMP(&start_job, CALL, run));
+  finish(&start_job);
+  return start_job.index;
+}
+
 static void lower_script(Function *init, SourceModule *module) {
   Frontend *frontend = init->frontend;
   ZxModule *m = &frontend->runtime->program.modules[module->index];
@@ -6906,19 +6921,17 @@ static void lower_script(Function *init, SourceModule *module) {
   start(&body, frontend, module, NULL, "<script>", 0);
   int async = module->deferred && !module->sync_evaluation &&
               (frontend_javascript(module) || module->waits);
+  uint32_t job = 0; /* The slot of the promise, plus one. */
   if (async && !module->cycle) {
     /* Publish this task before the first dependency or top-level await.
      * Concurrent imports share both the pending job and its eventual error. */
     output(&body)->result = ZX_RESULT_ASYNC;
     uint32_t slot = m->slots++;
-    uint32_t pending = TEMP(&body, GLOBAL_GET, module->index, slot);
-    uint32_t first = EMIT(&body, BRANCH, pending, 0);
-    EMIT(&body, RETURN, pending);
-    output(&body)->code[first].args[1] = output(&body)->length;
+    job = slot + 1;
     uint32_t current = TEMP(&body, BUILTIN, ZX_BUILTIN_TASK_AWAITABLE);
     EMIT(&body, GLOBAL_SET, module->index, slot, TEMP(&body, CALL, current));
   }
-  /* A linked import() enters here directly. Reject before evaluating
+  /* An import() starts here. Reject before evaluating
    * even the first sibling of an unresolved dependency. */
   if (module->missing_request) {
     reject_missing_request(&body, module);
@@ -6955,7 +6968,8 @@ static void lower_script(Function *init, SourceModule *module) {
          undefined(&body));
   }
   finish(&body);
-  uint32_t evaluator = body.index;
+  uint32_t evaluator =
+      job ? shared_job(frontend, module, body.index, job - 1) : body.index;
   if (!module->classic && module->script_entry != SCRIPT_HANDLER &&
       (!async || module->cycle)) {
     evaluator = module_evaluator(frontend, module, body.index);

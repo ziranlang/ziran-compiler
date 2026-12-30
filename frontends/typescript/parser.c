@@ -1552,6 +1552,44 @@ static Node *literal_accessors(Node *object, Node *prototype) {
   return typed;
 }
 
+static void script_request(Parser *p, Node **list, const char *path) {
+  Node *request = source_node(p->lex.source, N_IMPORT, p->lex.token.start);
+  request->text = path;
+  request->flags = F_ASYNC;
+  request->next = *list;
+  *list = request;
+}
+
+/* `import("./file.js")` in a TEXT that the program may evaluate asks for that file. */
+static void requests_of_text(Parser *p, const char *text) {
+  while ((text = strstr(text, "import"))) {
+    text += strlen("import");
+    text += strncmp(text, ".defer", 6) ? 0 : 6;
+    if (*text != '(') {
+      continue;
+    }
+    text++;
+    text += strspn(text, " \t\r\n");
+    if (*text != '"' && *text != '\'') {
+      continue;
+    }
+    size_t length = strcspn(text + 1, *text == '"' ? "\"\\\n" : "'\\\n");
+    if (text[length + 1] == *text) {
+      const char *path = source_text(p->lex.source->arena, text + 1, length);
+      if (frontend_relative_script(path)) {
+        script_request(p, &p->text_imports, path);
+      }
+    }
+  }
+}
+
+static void append_requests(Node *root, Node **tail, Node *requests) {
+  while (*tail && (*tail)->next) {
+    *tail = (*tail)->next;
+  }
+  parse_append(&root->items, tail, requests);
+}
+
 /* Leave computed specifiers and import options to JavaScript expression
  * parsing, where evaluating either argument may have side effects. */
 static int literal_import(Parser *p) {
@@ -1650,6 +1688,11 @@ static Node *computed_defer(Parser *p, Node *n) {
   request->items = class_node(n, N_NAME, "[[Specifier]]");
   request->items->next = class_node(n, N_NAME, "[[Options]]");
   return n;
+}
+
+static int names_import_meta(Lexer look) {
+  return token_take(&look, "import") && token_take(&look, ".") &&
+         token_is(&look, "meta");
 }
 
 static int source_import(Lexer look) {
@@ -1780,13 +1823,16 @@ static Node *primary(Parser *p) {
     n->text = "import.meta";
     return n;
   }
+  if (!p->website && !web_script(l->source) && names_import_meta(*l)) {
+    p->import_meta = p->import_meta ? p->import_meta : n;
+  }
   if (token_is(l, "import") && !web_script(l->source) &&
       frontend_javascript_source(l->source) && source_import(*l)) {
     return source_phase_import(p, n);
   }
   /* Document modules keep import() calls for the live browser module loader.
    * The synthetic namespace expression below belongs to headless modules. */
-  int defer = token_is(l, "import") && deferred_literal(*l);
+  int defer = token_is(l, "import") && !p->script_literal && deferred_literal(*l);
   if (!defer && token_is(l, "import") && !p->website && !web_script(l->source)) {
     Lexer look = *l;
     lex_next(&look);
@@ -2473,13 +2519,12 @@ static Node *primary(Parser *p) {
   }
   if (l->token.kind == TOK_STRING || l->token.kind == TOK_BIGINT) {
     if (l->token.kind == TOK_STRING && !p->website &&
-        frontend_javascript_source(l->source) &&
-        frontend_relative_script(l->token.text)) {
-      Node *request = source_node(l->source, N_IMPORT, l->token.start);
-      request->text = l->token.text;
-      request->flags = F_ASYNC;
-      request->next = p->script_paths;
-      p->script_paths = request;
+        frontend_javascript_source(l->source)) {
+      if (frontend_relative_script(l->token.text)) {
+        script_request(p, &p->script_paths, l->token.text);
+      } else {
+        requests_of_text(p, l->token.text);
+      }
     }
     n->kind = l->token.kind == TOK_BIGINT ? N_BIGINT : N_STRING;
     if (n->kind == N_BIGINT && !frontend_javascript_source(l->source)) {
@@ -6339,14 +6384,23 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
   if (p.syntax_error) {
     source_finish_diagnostics(s->arena);
   }
-  parse_append(&root->items, &tail, p.synthetic_imports);
+  append_requests(root, &tail, p.synthetic_imports);
+  if (p.text_imports && (strstr(s->text, "eval") || strstr(s->text, "Function"))) {
+    append_requests(root, &tail, p.text_imports);
+  }
   if (p.computed_import) {
     /* The program computes which module it imports, so each script that it names can be
      * one. A path without a file is left out. */
-    while (tail && tail->next) {
-      tail = tail->next;
-    }
-    parse_append(&root->items, &tail, p.script_paths);
+    append_requests(root, &tail, p.script_paths);
+  }
+  if (p.import_meta) {
+    Node *name = class_node(p.import_meta, N_NAME, "[[import.meta]]");
+    Node *made = object_call(name, "create", class_node(name, N_NULL, NULL));
+    made->a->a->flags |= F_INTRINSIC_OBJECT;
+    Node *meta = class_binding(name, made);
+    meta->items->annotation = class_node(name, N_TYPE_NAME, "any");
+    meta->next = root->items;
+    root->items = meta;
   }
   if (p.json_members) {
     Node *last = p.json_members;
