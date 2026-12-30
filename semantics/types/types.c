@@ -6725,6 +6725,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "PushManager",
                                              "PushSubscription",
                                              "PushSubscriptionOptions",
+                                             "CookieStoreManager",
+                                             "NavigationPreloadManager",
                                              "ServiceWorker",
                                              "ServiceWorkerContainer",
                                              "ServiceWorkerRegistration",
