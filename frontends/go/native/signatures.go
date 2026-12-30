@@ -103,7 +103,7 @@ func socketAddressFunction(fn *ast.FuncDecl) bool {
 		return fn.Name.Name == "sockaddr"
 	}
 	switch fn.Name.Name {
-	case "Bind", "Connect", "Getpeername", "Getsockname", "Accept", "Accept4", "anyToSockaddr":
+	case "Bind", "Connect", "Recvfrom", "Sendto", "Getpeername", "Getsockname", "Accept", "Accept4", "anyToSockaddr":
 		return true
 	}
 	return false

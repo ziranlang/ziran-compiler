@@ -77,3 +77,14 @@ func getsockname(fd int, addr *RawSockaddrAny, n *_Socklen) error {
 	_, err := check(localAddress(fd, addr, n))
 	return err
 }
+
+func receiveFrom(fd int, p []byte, flags int, addr *RawSockaddrAny, n *_Socklen) int
+func sendTo(fd int, p []byte, flags int, addr unsafe.Pointer, n _Socklen) int
+
+func recvfrom(fd int, p []byte, flags int, addr *RawSockaddrAny, n *_Socklen) (int, error) {
+	return check(receiveFrom(fd, p, flags, addr, n))
+}
+func sendto(fd int, p []byte, flags int, addr unsafe.Pointer, n _Socklen) error {
+	_, err := check(sendTo(fd, p, flags, addr, n))
+	return err
+}

@@ -10,6 +10,7 @@ func must(err error) {
 
 func main() {
 	listener()
+	datagrams()
 	println(syscall.SOMAXCONN, syscall.IPPROTO_TCP, syscall.TCP_NODELAY, syscall.IP_TTL, syscall.IPV6_V6ONLY)
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	must(err)
@@ -79,4 +80,31 @@ func listener() {
 	n, err := syscall.Read(fd, b[:])
 	must(err)
 	println(string(b[:n]))
+}
+
+func datagrams() {
+	var fd [2]int
+	var addr [2]syscall.Sockaddr
+	for i := range fd {
+		var err error
+		fd[i], err = syscall.Socket(syscall.AF_UNIX, syscall.SOCK_DGRAM|syscall.SOCK_NONBLOCK, 0)
+		must(err)
+		defer syscall.Close(fd[i])
+		must(syscall.Bind(fd[i], &syscall.SockaddrUnix{}))
+		addr[i], err = syscall.Getsockname(fd[i])
+		must(err)
+	}
+	var b [4]byte
+	must(syscall.Sendto(fd[0], []byte("hello"), 0, addr[1]))
+	n, from, err := syscall.Recvfrom(fd[1], b[:], syscall.MSG_PEEK|syscall.MSG_TRUNC)
+	must(err)
+	println(n, string(b[:]), from.(*syscall.SockaddrUnix).Name == addr[0].(*syscall.SockaddrUnix).Name)
+	n, _, err = syscall.Recvfrom(fd[1], b[:], 0)
+	must(err)
+	println(n, string(b[:n]))
+	_, _, err = syscall.Recvfrom(fd[1], b[:], 0)
+	println(err == syscall.EAGAIN)
+	must(syscall.Sendto(fd[0], nil, 0, addr[1]))
+	n, _, err = syscall.Recvfrom(fd[1], b[:], 0)
+	println(n, err == nil)
 }

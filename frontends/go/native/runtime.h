@@ -1398,6 +1398,12 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #ifndef GO_ON_ZX
 extern int accept4(int, struct sockaddr *, socklen_t *, int);
 #endif
+#define gort_syscall_receiveFrom(fd, b, flags, addr, len)                              \
+  go_or_error(recvfrom((int)(fd), (b).p, (size_t)(b).n, (int)(flags),                  \
+                       (struct sockaddr *)(addr), (socklen_t *)(len)))
+#define gort_syscall_sendTo(fd, b, flags, addr, len)                                   \
+  go_or_error(sendto((int)(fd), (b).p, (size_t)(b).n, (int)(flags),                    \
+                     (const struct sockaddr *)(addr), (socklen_t)(len)))
 #define gort_syscall_bindAddress(fd, ptr, len)                                         \
   go_or_error(bind((int)(fd), (const struct sockaddr *)(ptr), (socklen_t)(len)))
 #define gort_syscall_connectAddress(fd, ptr, len)                                      \
