@@ -85,13 +85,19 @@ static int split_record(Emit *e, CType *type, CObject *fields) {
          fields->count <= SPLIT_FIELDS;
 }
 
-/* Whether FN takes the fields of small records as values. Only the direct calls of its
- * own unit reach such a function, so no other code knows its parameters. */
+/* Whether only the direct calls of its own unit, and its entry adapter, reach the typed
+ * body of FN. No other code knows how that body takes and returns records. */
+static int own_calls(const CFn *fn) {
+  return fn->is_static && fn->body && !fn->reads_arguments && !fn->number_entry &&
+         !fn->type->variadic &&
+         (!fn->needs_closure || fn->typed_index != (uint32_t)fn->index);
+}
+
+/* Whether FN takes the fields of small records as values. */
 static int splits_records(Emit *e, const CFn *fn) {
   size_t count = 0, values = 1;
   int records = 0;
-  if (!fn->is_static || !fn->body || fn->needs_closure || fn->reads_arguments ||
-      fn->number_entry || fn->type->variadic) {
+  if (!own_calls(fn)) {
     return 0;
   }
   for (const CVar *p = fn->params; p; p = p->next, count++) {
@@ -103,6 +109,12 @@ static int splits_records(Emit *e, const CFn *fn) {
   return records && values <= SPLIT_VALUES && count == fn->type->param_count;
 }
 
+/* Whether FN returns the first field of a small record and leaves the others in the
+ * result slots of its module, which the caller reads at once. */
+static int splits_result(Emit *e, const CFn *fn, CObject *fields) {
+  return own_calls(fn) && split_record(e, fn->type->base, fields);
+}
+
 /* Read the fields of the record at ADDRESS into WORDS. */
 static size_t field_values(Emit *e, uint32_t address, const CObject *fields,
                            uint32_t *words) {
@@ -111,6 +123,38 @@ static size_t field_values(Emit *e, uint32_t address, const CObject *fields,
                     linear_offset(e, address, fields->fields[i].offset));
   }
   return fields->count;
+}
+
+/* Take the record that a call returned in VALUE and the result slots to ADDRESS. */
+static void store_result(Emit *e, uint32_t address, const CObject *fields,
+                         uint32_t value) {
+  for (uint32_t i = 0; i < fields->count; i++) {
+    const CField *field = &fields->fields[i];
+    uint32_t type = field_type(field->load), v = value;
+    if (i) {
+      v = TEMP(e, GLOBAL_GET, (uint32_t)e->m->module->index, SLOT_RESULT + i - 1);
+      if (type != ZX01_I64) {
+        v = typed_convert(e, type == ZX01_I32 ? 0 : 9, ZX01_I64, type, v);
+      }
+    }
+    uint32_t at = linear_offset(e, address, field->offset);
+    EMIT(e, TYPED_STORE, field_store(field->load), at, v);
+  }
+}
+
+/* The value that a function returns for the record at ADDRESS. The rest goes to the
+ * result slots, which hold i64 words because native code stores those as they are. */
+static uint32_t load_result(Emit *e, uint32_t address, const CObject *fields) {
+  uint32_t words[SPLIT_FIELDS];
+  field_values(e, address, fields, words);
+  for (uint32_t i = 1; i < fields->count; i++) {
+    uint32_t type = field_type(fields->fields[i].load);
+    if (type != ZX01_I64) {
+      words[i] = typed_convert(e, type == ZX01_I32 ? 2 : 9, type, ZX01_I64, words[i]);
+    }
+    EMIT(e, GLOBAL_SET, (uint32_t)e->m->module->index, SLOT_RESULT + i - 1, words[i]);
+  }
+  return words[0];
 }
 
 #endif

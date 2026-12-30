@@ -4588,10 +4588,9 @@ static void typed_fill(TypedEmitter *t, uint32_t to, uint32_t byte, uint32_t byt
                to, byte, bytes, label, label);
 }
 
-/* The address of a field of a module slot. The runtime owning %mem keeps
+/* The address of the value of a module slot. The runtime owning %mem keeps
    its module table fixed while code runs. */
-static uint32_t typed_slot(TypedEmitter *t, uint32_t module, uint32_t slot,
-                           uint32_t field) {
+static uint32_t typed_slot(TypedEmitter *t, uint32_t module, uint32_t slot) {
   /* zx_ir_typed_memory made the table of each module's slots. Both addresses resolve
    * per target; no host offsets or strides reach the IR. */
   uint32_t field_at = typed_temp(t), table = typed_temp(t), entry = typed_temp(t);
@@ -4611,9 +4610,9 @@ static uint32_t typed_slot(TypedEmitter *t, uint32_t module, uint32_t slot,
       "  %%t%u = load ptr, ptr %%t%u, !tbaa !2, !invariant.load !17\n"
       "  %%t%u = getelementptr ptr, ptr %%t%u, i32 %s\n"
       "  %%t%u = load ptr, ptr %%t%u, !tbaa !2, !invariant.load !17\n"
-      "  %%t%u = getelementptr %%Value, ptr %%t%u, i32 %u, i32 %u\n",
+      "  %%t%u = getelementptr %%Value, ptr %%t%u, i32 %u, i32 1\n",
       field_at, table, field_at, entry, table, module_text, globals, entry, at, globals,
-      slot, field);
+      slot);
   return at;
 }
 
@@ -5119,7 +5118,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     }
     case ZX_OP_GLOBAL_GET: {
       /* A scalar function reads only typed slots, kept as Numbers or i64 words. */
-      uint32_t slot = typed_slot(&t, a[1], a[2], 1);
+      uint32_t slot = typed_slot(&t, a[1], a[2]);
       uint32_t raw = typed_temp(&t);
       const char *stored = type == ZX01_I64 ? "i64" : "double";
       typed_printf(&body, "  %%t%u = load %s, ptr %%t%u, !tbaa !6\n", raw, stored,
@@ -5148,13 +5147,9 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       } else if (slot_type != ZX01_I64 && slot_type != ZX01_F64) {
         zx_error("unsupported typed global");
       }
-      uint32_t tag = typed_slot(&t, a[0], a[1], 0);
-      uint32_t payload = typed_slot(&t, a[0], a[1], 1);
-      typed_printf(&body,
-                   "  store i32 %d, ptr %%t%u, !tbaa !6\n  store %s %%t%u, ptr %%t%u, "
-                   "!tbaa !6\n",
-                   slot_type == ZX01_I64 ? ZX_WORD : ZX_NUMBER, tag, stored, raw,
-                   payload);
+      /* The loader gave the slot the tag of its type, and no store changes it. */
+      typed_printf(&body, "  store %s %%t%u, ptr %%t%u, !tbaa !6\n", stored, raw,
+                   typed_slot(&t, a[0], a[1]));
       break;
     }
     case ZX_OP_TYPED_LOAD:
