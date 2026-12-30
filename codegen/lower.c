@@ -4027,6 +4027,16 @@ static uint32_t script_holder(Function *f, Node *global) {
   return result;
 }
 
+/* Gives the document, if there is one, the function that finds built-in values. */
+static void give_language_values(Function *f, Node *fn) {
+  uint32_t html = TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
+  uint32_t document = TEMP(f, CALL, html, TEMP(f, BOOLEAN, 0));
+  uint32_t none =
+      EMIT(f, BRANCH, TEMP(f, ARITH, binary_id("!=="), document, undefined(f)), 0);
+  EMIT(f, SET, document, string(f, "[[language]]"), expression(f, fn));
+  output(f)->code[none].args[1] = output(f)->length;
+}
+
 static void refuse_variable(Function *f, const char *name) {
   uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
   EMIT(f, THROW,
@@ -7342,6 +7352,9 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
         write_symbol(&f, s, compiled_constructor(&f, decl), decl);
       }
     }
+  }
+  if (module->language_values) {
+    give_language_values(&f, module->language_values);
   }
   if (module->script || module->deferred) {
     lower_script(&f, module);

@@ -2851,6 +2851,120 @@ static void bind_known_sources(Frontend *f, SourceModule *m) {
   }
 }
 
+/* The names of the language that the global object has. */
+static const char *const language_names[] = {"Array",
+                                             "ArrayBuffer",
+                                             "Atomics",
+                                             "BigInt",
+                                             "BigInt64Array",
+                                             "BigUint64Array",
+                                             "Boolean",
+                                             "DataView",
+                                             "Date",
+                                             "FinalizationRegistry",
+                                             "Float16Array",
+                                             "Float32Array",
+                                             "Float64Array",
+                                             "Int16Array",
+                                             "Int32Array",
+                                             "Int8Array",
+                                             "Intl",
+                                             "Iterator",
+                                             "JSON",
+                                             "Map",
+                                             "Math",
+                                             "Number",
+                                             "Object",
+                                             "Promise",
+                                             "Proxy",
+                                             "Reflect",
+                                             "RegExp",
+                                             "Set",
+                                             "SharedArrayBuffer",
+                                             "String",
+                                             "Uint16Array",
+                                             "Uint32Array",
+                                             "Uint8Array",
+                                             "Uint8ClampedArray",
+                                             "WeakMap",
+                                             "WeakRef",
+                                             "WeakSet",
+                                             "decodeURI",
+                                             "decodeURIComponent",
+                                             "encodeURI",
+                                             "encodeURIComponent",
+                                             "escape",
+                                             "isFinite",
+                                             "isNaN",
+                                             "parseFloat",
+                                             "parseInt",
+                                             "unescape"};
+
+enum { LANGUAGE_NAMES = sizeof language_names / sizeof *language_names };
+
+/* Marks in NAMED the names of the language that are texts of N. Gives whether N uses
+ * the global object. */
+static int named_values(const Node *n, unsigned char *named) {
+  if (!n) {
+    return 0;
+  }
+  int global = 0;
+  if (n->kind == N_STRING && n->text) {
+    for (int i = 0; i < LANGUAGE_NAMES; i++) {
+      named[i] |= !strcmp(n->text, language_names[i]);
+    }
+  } else if (n->kind == N_NAME && n->symbol) {
+    const Symbol *s = frontend_resolve(n->symbol);
+    global = s && s->builtin == FRONTEND_WINDOW_MEMBER &&
+             (!strcmp(s->name, "globalThis") || !strcmp(s->name, "window") ||
+              !strcmp(s->name, "self"));
+  }
+  global |= named_values(n->a, named);
+  global |= named_values(n->b, named);
+  global |= named_values(n->c, named);
+  global |= named_values(n->d, named);
+  for (const Node *item = n->items; item; item = item->next) {
+    global |= named_values(item, named);
+  }
+  return global;
+}
+
+/* The host makes a member such as globalThis[name] when a program first asks for it. It
+ * cannot compile the name of a built-in value in a native program, so the module gives
+ * it a function with the values that its texts name. */
+static void bind_language_values(Frontend *f, SourceModule *m) {
+  unsigned char named[LANGUAGE_NAMES] = {0};
+  if (m->script || (m->tree->flags & F_WEB_SCRIPT) || !named_values(m->tree, named)) {
+    return;
+  }
+  size_t size = 1;
+  for (int i = 0; i < LANGUAGE_NAMES; i++) {
+    size += named[i] ? 2 * strlen(language_names[i]) + 32 : 0;
+  }
+  if (size == 1) {
+    return;
+  }
+  char *text = source_alloc(&f->arena, size), *end = text;
+  for (int i = 0; i < LANGUAGE_NAMES; i++) {
+    if (named[i]) {
+      end += snprintf(end, size - (size_t)(end - text),
+                      "if (name === \"%s\") return %s;\n", language_names[i],
+                      language_names[i]);
+    }
+  }
+  Node *at = m->tree, *call = annex_node(at, N_CALL, NULL);
+  call->a = annex_node(at, N_NAME, "Function");
+  call->items = with_text(at, "name");
+  call->items->next = with_text(at, text);
+  if (bind_literal_call(f, m, f->builtins, call, 0) && call->kind == N_FUNCTION) {
+    m->language_values = call;
+    Node *holder = annex_node(at, N_CALL, NULL), *entry = annex_node(at, N_CALL, NULL);
+    entry->a = call;
+    holder->items = entry;
+    keep_constructed(m->tree, holder);
+  }
+}
+
 void frontend_bind(Frontend *f, SourceModule *m) {
   for (Symbol *s = m->scope->symbols; s; s = s->next) {
     if (s->module == m && s->slot < 0 && !s->is_type) {
@@ -2884,6 +2998,7 @@ void frontend_bind(Frontend *f, SourceModule *m) {
     if (realm) {
       keep_constructed(m->tree, realm);
     }
+    bind_language_values(f, m);
   } else {
     block(f, m, m->scope, m->tree, 1);
   }

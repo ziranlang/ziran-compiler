@@ -597,6 +597,7 @@ struct SourceModule {
   int needs_javascript_iterator;
   int needs_javascript_collections;
   int needs_javascript_arguments; /* A function names its arguments. */
+  Node *language_values; /* Gives the built-in values that texts of the module name. */
   int needs_javascript_tables; /* A Map or Set may be filled by the language's rules. */
   int changes_tables;          /* Code may change how one of those adds entries. */
   unsigned needs_javascript_methods; /* A bit for each kind of plain value. */
