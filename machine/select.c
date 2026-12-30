@@ -385,14 +385,13 @@ static uint32_t load_half(Select *s, Address a, uint32_t done, uint32_t size,
                      : size - read >= 4 ? 4
                      : size - read >= 2 ? 2
                                         : 1;
-    unsigned type = bytes == 8 ? MT_I64 : MT_I32;
     uint32_t part = temporary(s, MT_I64);
     access_piece(s, K_LOAD,
                  bytes == 8   ? ML_I64
                  : bytes == 4 ? ML_I32
                  : bytes == 2 ? ML_U16
                               : ML_U8,
-                 type, a, done + read)
+                 MT_I64, a, done + read)
         ->to = part;
     if (read) {
       uint32_t higher = temporary(s, MT_I64), sum = temporary(s, MT_I64);

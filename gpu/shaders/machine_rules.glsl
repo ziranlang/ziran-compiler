@@ -684,10 +684,16 @@ RULE void item_convert() {
   } else if (how <= 4u) {
     put_at(PLAIN, wide_of(from), how == 3u ? 0x1beu : 0x1bfu, reg, x);
   } else if (how == 6u || (how == 7u && from == T_I32)) {
-    /* An unsigned word is a positive number of 64 bits. */
-    uint source = how == 7u ? use(x, RAX, 0u) : x;
-    if (how == 7u && !is_register(x)) {
+    uint source = x;
+    if (how == 7u) {
+      /* An unsigned word is a positive number of 64 bits. Its upper half in a register
+       * can be anything. */
       source = RAX;
+      if (is_register(x)) {
+        put_rr(PLAIN, 0u, 0x8bu, RAX, x);
+      } else {
+        get(RAX, x, 0u);
+      }
     }
     put_rr(PLAIN, 0u, 0x157u, made, made);
     put_at(float_prefix(result), how == 7u || from == T_I64 ? 1u : 0u, 0x12au, made,
