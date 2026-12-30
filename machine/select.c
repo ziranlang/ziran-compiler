@@ -1090,11 +1090,6 @@ static void select_operation(Select *s, const MachineOp *op) {
   case MO_OR:
   case MO_XOR: {
     uint32_t a = op->a, b = op->b;
-    if (op->op == MO_ADD && op->type == MT_I64 && !is_number(&s->facts, b, &value)) {
-      /* A sum with a shifted or longer part is an address. */
-      Address sum = address_of(s, op->to, 0);
-      (void)sum;
-    }
     if (op->op != MO_SUB && a != b && !is_short(s, b, &value) &&
         !loaded(s, b, load_kind(op->type)) && loaded(s, a, load_kind(op->type))) {
       uint32_t r = a;
