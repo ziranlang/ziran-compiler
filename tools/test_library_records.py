@@ -31,7 +31,7 @@ def main(folder):
         path = folder / ('main.' + ext)
         path.write_text(text + '\n')
         sources.append(path)
-    targets = {'string-number.c'}
+    targets = {'string-number.c', 'parents.c'}
     seen = set()
     for source in sources:
         baseline = folder / 'source.zx'
@@ -47,6 +47,8 @@ def main(folder):
                 assert ('package://ziran/javascript/' + name).encode() in data
                 if name == 'string-number.c':
                     assert b'stringNumber' in data and b'string_number' in data
+                if name == 'parents.c':
+                    assert b'listParent' in data and b'textParent' in data
             seen.update(selected)
         remaining, restored, counts = build(source, replay, ZIRAN_PRELINK_READ=str(folder))
         assert remaining == [name for name in parsed if name not in selected], remaining

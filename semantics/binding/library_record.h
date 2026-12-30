@@ -18,6 +18,8 @@ struct LibraryRecord {
   uint32_t original, base, count, module;
   LibraryName *names, *tentative;
   uint32_t initializer;
+  uint32_t number_module;
+  SourceModule *number;
   int uses_value_api;
 };
 typedef struct LibraryRecord LibraryRecord;
@@ -60,8 +62,12 @@ static char *record_name(LibraryRecord *r, const char *name) {
 static const char *record_path(Frontend *f, SourceModule *m, const char *option) {
   const char *dir = getenv(option);
   if (!dir || !*dir || !m->next || f->package_entry || f->module_lines || f->overlays ||
-      (f->c_defines && *f->c_defines) ||
-      strcmp(module_id(f, m->path), PACKAGE_ID "ziran/javascript/string-number.c")) {
+      (f->c_defines && *f->c_defines)) {
+    return NULL;
+  }
+  const char *id = module_id(f, m->path);
+  if (strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
+      strcmp(id, PACKAGE_ID "ziran/javascript/parents.c")) {
     return NULL;
   }
   const char *leaf = strrchr(m->path, '/') + 1;
@@ -77,7 +83,21 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       strcmp(record_name(r, module_id(f, m->path)), module_id(f, m->path))) {
     zx_error("different library identity");
   }
-  if (m->c99_imports || (c && (c->type_source || c->declared_public))) {
+  /* number.h imports the same reader from both conversion libraries. Use
+   * source discovery so it shares one identity with all other consumers. */
+  for (ModuleImport *edge = m->c99_imports; edge; edge = edge->next) {
+    if (strcmp(module_id(f, edge->target->path),
+               PACKAGE_ID "ziran/javascript/string-number.c")) {
+      zx_error("unsupported library import %s", edge->target->path);
+    }
+    r->number = edge->target;
+  }
+  r->number_module =
+      record_word(r, r->number ? (uint32_t)r->number->index : UINT32_MAX);
+  if (r->reading && r->number_module != UINT32_MAX) {
+    r->number = frontend_import(f, m, "./string-number.c");
+  }
+  if (c && (c->type_source || c->declared_public)) {
     zx_error("unsupported library declarations");
   }
   r->uses_value_api = record_word(r, c ? c->uses_value_api : 0);
@@ -335,6 +355,10 @@ static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
     }
     if (op->op == ZX_OP_GLOBAL_GET || op->op == ZX_OP_GLOBAL_SET) {
       uint32_t *index = op->args + (op->op == ZX_OP_GLOBAL_GET);
+      if (r->number && *index == r->number_module) {
+        *index = r->number->index;
+        continue;
+      }
       if (*index != r->module) {
         zx_error("external library slot");
       }
