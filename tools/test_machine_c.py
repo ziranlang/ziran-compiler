@@ -27,7 +27,10 @@ SOURCES += [TOOLS.parent / "gpu" / name for name in ("device.c", "primitives.c")
 # What happens to the unit before it becomes C or an object file.
 PASSES = (("inline", 2), ("objects",), ("loops",), ("inline", 9, "objects", "loops"),
           ("code", 0), ("code", 2), ("code", 9))
-FLAGS = "-fno-strict-aliasing -fwrapv -fno-math-errno -ffp-contract=off -w -fmax-errors=5".split()
+FLAGS = "-fno-strict-aliasing -fwrapv -fno-math-errno -ffp-contract=off -w".split()
+# With GCC 15.2, merging variables made about one in 200 of these programs print something
+# else than GCC -O0, Clang and Ziran, such as seed 10283 with size 6.
+GCC_FLAGS = ["-fno-tree-coalesce-vars", "-fmax-errors=5"]
 CHECKS = ["-std=gnu11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
           "-fno-sanitize-recover"]
 
@@ -42,7 +45,7 @@ def compilers():
 
 
 def build(command, source, program):
-    flags = [flag for flag in FLAGS if "clang" not in command[0] or not flag.startswith("-fmax")]
+    flags = FLAGS + (GCC_FLAGS if "gcc" in command[0] else [])
     done = subprocess.run([*command, *flags, source, "-o", program, "-lm"], capture_output=True, text=True)
     if done.returncode:
         sys.exit(f"{' '.join(command)} {source}\n{done.stderr[:2000]}")
