@@ -207,6 +207,20 @@ static _Noreturn void jump(int code) {
   longjmp(place, code);
 }
 
+/* The structs still go through registers when those of the other class ran out. */
+__attribute__((noinline)) static double after_integers(long a, long b, long c, long d,
+                                                       long e, long f, long g, long h,
+                                                       Point p, Mixed m) {
+  return (double)(a + b + c + d + e + f + g + h) * p.x - p.y + m.a * m.b;
+}
+
+__attribute__((noinline)) static double after_floats(double a, double b, double c,
+                                                     double d, double e, double f,
+                                                     double g, double h, double i,
+                                                     double j, Three t, Both both) {
+  return a + b + c + d + e + f + g + h * i * j + t.c[2] + (double)both.a / both.b;
+}
+
 int main(void) {
   Three t = three((Three){{1, 2, 3}}, 1);
   Mixed m = mixed((Mixed){21, 5});
@@ -225,6 +239,8 @@ int main(void) {
   printf("%.17g\n", many(1, 2, 3, 4, 5, 6, b, p, 7, l, 8, 9, 10, 11, 12, 13));
   printf("%.17g\n", sum("ildsbpLmdddddddiiiii", -1, 1l << 40, 0.5, "four", b, p, l, m,
                         1., 2., 3., 4., 5., 6., 7., 1, 2, 3, 4, 5));
+  printf("%g %g\n", after_integers(1, 2, 3, 4, 5, 6, 7, 8, (Point){0.5, 3}, m),
+         after_floats(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, t, b));
   char text[64];
   printf("%d",
          print(text, sizeof text, "%s %d %c %.3f %lx", "text", -5, 'x', 2.5f, ~0ul));

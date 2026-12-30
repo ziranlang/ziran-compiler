@@ -690,8 +690,8 @@ void machine_parameters(MachineWork *w) {
     const MachineValue *v = f->parameters + k;
     w->parameter_object[k] = V_NONE;
     if (v->type) {
-      p.floats += v->type >= MT_F32;
-      p.integers += v->type < MT_F32;
+      p.floats += v->type >= MT_F32 && p.floats < 8;
+      p.integers += v->type < MT_F32 && p.integers < 6;
     } else if (takes_registers(&p, v)) {
       for (int n = 0; n < 2; n++) {
         p.integers += v->halves[n] == MP_INTEGER;
