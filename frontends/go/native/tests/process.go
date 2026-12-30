@@ -14,6 +14,10 @@ func main() {
 	}
 	host, err := os.Hostname()
 	println(host != "", err == nil, os.Interrupt == syscall.SIGINT, os.Kill == syscall.SIGKILL)
+	data := []byte("abc")
+	vec := []syscall.Iovec{{Base: &data[0]}}
+	vec[0].SetLen(len(data))
+	println(*vec[0].Base, vec[0].Len)
 	var conn syscall.RawConn
 	println(conn == nil, syscall.AF_INET != syscall.AF_INET6, syscall.MSG_PEEK != 0)
 	p := syscall.ProcAttr{Sys: &syscall.SysProcAttr{

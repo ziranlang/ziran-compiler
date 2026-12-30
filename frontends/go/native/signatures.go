@@ -20,7 +20,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	records := map[string]bool{
 		"Credential": true, "SysProcIDMap": true, "ProcAttr": true, "SysProcAttr": true,
 		"Timeval": true, "Rusage": true, "WaitStatus": true,
-		"Rlimit": true, "Conn": true, "RawConn": true,
+		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true,
 	}
 	known := maps.Clone(records)
 	for _, file := range item.files {

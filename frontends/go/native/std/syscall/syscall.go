@@ -88,3 +88,5 @@ func Getenv(name string) (string, bool) {
 	}
 	return "", false
 }
+
+func (iov *Iovec) SetLen(length int) { iov.Len = uint64(length) }
