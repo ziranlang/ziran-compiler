@@ -89,6 +89,8 @@ machine/select.c
 machine/registers.c
 machine/webs.c
 machine/split.c
+machine/blocks.c
+machine/saves.c
 machine/spare.c
 machine/items.c
 machine/rules.c

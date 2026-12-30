@@ -10,7 +10,7 @@ enum {
   CLASS_FLOAT,
   CLASSES,
   LARGEST = 16, /* registers of a class */
-  ONCE = 64,    /* the weight of a step that runs once for each call of the function */
+  ONCE = 256,   /* the weight of a step that runs once for each call of the function */
   NO_REGISTER = 255
 };
 
@@ -149,6 +149,8 @@ int machine_ends_block(const MachineStep *);
 
 /* Cuts the values that found no register into pieces, which may find one. Returns
  * whether there are any, so that all values have to choose again. */
+/* Finds the blocks and their edges, and in the first round their loops and weights. */
+void machine_find_blocks(Registers *);
 int machine_split(Registers *);
 
 #endif

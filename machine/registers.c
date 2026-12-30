@@ -18,93 +18,16 @@ static int class_of(const Registers *r, uint32_t value) {
   return r->w->f->types[value] >= MT_F32 ? CLASS_FLOAT : CLASS_INTEGER;
 }
 
-/* ---------- blocks ---------- */
-
-int machine_ends_block(const MachineStep *p) {
-  return p->kind == K_JUMP || p->kind == K_BRANCH || p->kind == K_RETURN ||
-         p->kind == K_TABLE || p->kind == K_TRAP || p->kind == K_SWITCH_STACK ||
-         ((p->kind == K_CALL_SYMBOL || p->kind == K_CALL_VALUE) &&
-          (p->flags & STEP_NEVER));
-}
-
-static void find_blocks(Registers *r) {
-  const MachineWork *w = r->w;
-  uint32_t steps = (uint32_t)w->step_count, blocks = 0;
-  uint32_t *label_block = NEW(r->m, uint32_t, w->label_count + (size_t)1);
-  for (uint32_t i = 0; i < steps; i++) {
-    int starts =
-        !i || w->steps[i].kind == S_LABEL || machine_ends_block(w->steps + i - 1);
-    blocks += (uint32_t)starts;
-    if (w->steps[i].kind == S_LABEL) {
-      label_block[w->steps[i].target] = blocks - 1;
-    }
-  }
-  r->blocks = NEW(r->m, Block, blocks + (size_t)1);
-  r->edges = NEW(r->m, uint32_t, 2 * (size_t)blocks + w->table_count + 2);
-  r->block_count = blocks;
-  uint32_t used = 0;
-  for (uint32_t k = 0, i = 0; k < blocks; k++) {
-    Block *b = r->blocks + k;
-    b->first = i++;
-    while (i < steps && w->steps[i].kind != S_LABEL &&
-           !machine_ends_block(w->steps + i - 1)) {
-      i++;
-    }
-    b->end = i;
-    const MachineStep *last = w->steps + i - 1;
-    b->next = used;
-    if (last->kind == K_JUMP) {
-      r->edges[used++] = label_block[last->target];
-    } else if (last->kind == K_BRANCH) {
-      r->edges[used++] = label_block[last->target];
-      r->edges[used++] = label_block[last->other];
-    } else if (last->kind == K_TABLE) {
-      MachineMoves table = w->tables[last->other];
-      for (uint32_t n = 0; n < table.count; n++) {
-        r->edges[used++] = label_block[w->table_labels[table.first + n]];
-      }
-    } else if (!machine_ends_block(last) && k + 1 < blocks) {
-      r->edges[used++] = k + 1;
-    }
-    b->next_count = used - b->next;
-    b->cold = last->kind == K_TRAP ||
-              (machine_ends_block(last) && (last->flags & STEP_NEVER) &&
-               (last->kind == K_CALL_SYMBOL || last->kind == K_CALL_VALUE));
-  }
-  /* What only leads to cold blocks is cold too. */
-  for (uint32_t k = blocks; k-- > 0;) {
-    Block *b = r->blocks + k;
-    int cold = b->next_count != 0;
-    for (uint32_t e = 0; e < b->next_count; e++) {
-      cold &= r->blocks[r->edges[b->next + e]].cold;
-    }
-    b->cold |= (unsigned char)cold;
-  }
-  int32_t *change = NEW(r->m, int32_t, blocks + (size_t)2), depth = 0;
-  for (uint32_t k = 0; k < blocks; k++) {
-    uint32_t back = V_NONE;
-    for (uint32_t e = 0; e < r->blocks[k].next_count; e++) {
-      uint32_t to = r->edges[r->blocks[k].next + e];
-      back = to <= k && to < back ? to : back;
-    }
-    if (back != V_NONE) {
-      change[back]++;
-      change[k + 1]--;
-    }
-  }
-  for (uint32_t k = 0; k < blocks; k++) {
-    depth += change[k];
-    r->blocks[k].weight =
-        r->blocks[k].cold ? 1 : (uint32_t)ONCE << 3 * (depth < 5 ? depth : 5);
-  }
-}
-
 /* ---------- where values are alive ---------- */
 
 /* Whether split.c has anything to do with it. */
 static int is_split(const Registers *r, uint32_t value) {
   const MachinePiece *piece = r->w->pieces + value;
   return piece->is_home || piece->home != V_NONE;
+}
+
+static void add_weight(uint32_t *sum, uint32_t weight) {
+  *sum = *sum + weight < weight ? UINT32_MAX : *sum + weight;
 }
 
 static void add_range(Registers *r, Value *v, uint32_t start) {
@@ -124,7 +47,7 @@ static void add_range(Registers *r, Value *v, uint32_t start) {
 static void read_value(void *data, uint32_t reg) {
   Registers *r = data;
   Value *v = r->values + reg;
-  v->weight += r->weight;
+  add_weight(&v->weight, r->weight);
   if (!v->open) {
     v->open = r->position + 1;
   }
@@ -133,7 +56,7 @@ static void read_value(void *data, uint32_t reg) {
 static void write_value(void *data, uint32_t reg) {
   Registers *r = data;
   Value *v = r->values + reg;
-  v->weight += r->weight;
+  add_weight(&v->weight, r->weight);
   if (!v->open) {
     v->open = r->position + 2;
   }
@@ -683,7 +606,7 @@ static void lay_out_frame(Registers *r) {
 /* Gives every value a place. Returns whether they have to choose again. */
 static int give_places(MachineWork *w, int first, int last) {
   Registers r = {.w = w, .m = w->memory, .count = w->f->register_count};
-  find_blocks(&r);
+  machine_find_blocks(&r);
   find_alive(&r);
   int quick = !w->level;
   if (first && !quick && !w->twice) {

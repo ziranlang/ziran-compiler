@@ -13,8 +13,10 @@
  *   fold.c      known values, repeated and unused operations, division by constants
  *   select.c    operations to steps of the processor, with addresses and conditions
  *   registers.c where every value lives
+ *   blocks.c    the blocks of the steps, loops, and how often each of them runs
  *   webs.c      gives the independent parts of a value their own names
  *   split.c     cuts those that found no register into pieces
+ *   saves.c     decides which pieces go to the frame only before calls
  *   spare.c     lets values have rax, rcx and rdx where no step needs them
  *   items.c     steps to items
  *   rules.c     runs the rules on the processor
@@ -57,7 +59,6 @@ typedef struct {
   uint32_t order; /* its place in reverse postorder plus one, or 0 if unreachable */
   uint32_t dominator;
   uint32_t enter, leave; /* The blocks it dominates have ENTER within these. */
-  uint32_t depth;        /* loops around it */
 } MachineBlock;
 
 typedef struct {
@@ -68,6 +69,10 @@ typedef struct {
 } MachineFlow;
 
 void machine_flow(MachineMemory *, const MachineFunction *, MachineFlow *);
+/* Finds the rest from BLOCKS, COUNT, NEXT and NEXT_COUNT. EDGES has room for twice as
+ * many. SORTED gets the blocks that are reached in reverse postorder. Returns how many.
+ */
+uint32_t machine_order(MachineMemory *, MachineFlow *, uint32_t *sorted);
 
 static inline int machine_dominates(const MachineFlow *flow, uint32_t a, uint32_t b) {
   const MachineBlock *x = flow->blocks + a, *y = flow->blocks + b;
@@ -191,8 +196,10 @@ typedef struct {
   uint32_t out_bytes;         /* for arguments on the stack */
   MachinePiece *pieces;       /* each register of the function */
   uint32_t piece_count;
-  MachineLoop *loops;
+  MachineLoop *loops; /* of the steps, the largest first */
   uint32_t loop_count;
+  uint32_t *block_loop;   /* the innermost loop around each block of the steps, */
+  uint32_t *weights;      /* and how often it runs */
   uint32_t *places;       /* where each register of the function lives: an AT_ */
   uint32_t *object_place; /* the offset of each stack object in the frame */
   uint32_t saved;         /* the processor registers that it has to preserve */

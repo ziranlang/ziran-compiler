@@ -204,6 +204,30 @@ static void find_dominators(MachineMemory *m, MachineFlow *flow, const uint32_t 
   }
 }
 
+uint32_t machine_order(MachineMemory *m, MachineFlow *flow, uint32_t *sorted) {
+  uint32_t blocks = flow->count, used = 0;
+  for (uint32_t k = 0; k < blocks; k++) {
+    used += flow->blocks[k].next_count;
+    for (uint32_t e = 0; e < flow->blocks[k].next_count; e++) {
+      flow->blocks[flow->edges[flow->blocks[k].next + e]].before_count++;
+    }
+  }
+  for (uint32_t k = 0; k < blocks; k++) {
+    flow->blocks[k].before = used;
+    used += flow->blocks[k].before_count;
+    flow->blocks[k].before_count = 0;
+  }
+  for (uint32_t k = 0; k < blocks; k++) {
+    for (uint32_t e = 0; e < flow->blocks[k].next_count; e++) {
+      MachineBlock *to = flow->blocks + flow->edges[flow->blocks[k].next + e];
+      flow->edges[to->before + to->before_count++] = k;
+    }
+  }
+  uint32_t reached = order_blocks(m, flow, sorted);
+  find_dominators(m, flow, sorted, reached);
+  return reached;
+}
+
 void machine_flow(MachineMemory *m, const MachineFunction *f, MachineFlow *flow) {
   uint32_t count = (uint32_t)f->count, most = 0;
   unsigned char *starts = NEW(m, unsigned char, count + (size_t)1);
@@ -263,46 +287,7 @@ void machine_flow(MachineMemory *m, const MachineFunction *f, MachineFlow *flow)
     b->next_count = used - b->next;
     k++;
   }
-  for (uint32_t k = 0; k < blocks; k++) {
-    for (uint32_t e = 0; e < flow->blocks[k].next_count; e++) {
-      flow->blocks[flow->edges[flow->blocks[k].next + e]].before_count++;
-    }
-  }
-  for (uint32_t k = 0; k < blocks; k++) {
-    flow->blocks[k].before = used;
-    used += flow->blocks[k].before_count;
-    flow->blocks[k].before_count = 0;
-  }
-  for (uint32_t k = 0; k < blocks; k++) {
-    for (uint32_t e = 0; e < flow->blocks[k].next_count; e++) {
-      MachineBlock *to = flow->blocks + flow->edges[flow->blocks[k].next + e];
-      flow->edges[to->before + to->before_count++] = k;
-    }
-  }
-  uint32_t *sorted = NEW(m, uint32_t, blocks + (size_t)1);
-  uint32_t reached = order_blocks(m, flow, sorted);
-  find_dominators(m, flow, sorted, reached);
-  /* A jump back makes a loop of what is between, which is close enough. */
-  int32_t *change = NEW(m, int32_t, blocks + (size_t)2);
-  for (uint32_t k = 0; k < blocks; k++) {
-    if (!flow->blocks[k].order) {
-      continue;
-    }
-    uint32_t back = V_NONE;
-    for (uint32_t e = 0; e < flow->blocks[k].next_count; e++) {
-      uint32_t to = flow->edges[flow->blocks[k].next + e];
-      back = to <= k && to < back ? to : back;
-    }
-    if (back != V_NONE) {
-      change[back]++;
-      change[k + 1]--;
-    }
-  }
-  int32_t depth = 0;
-  for (uint32_t k = 0; k < blocks; k++) {
-    depth += change[k];
-    flow->blocks[k].depth = (uint32_t)depth;
-  }
+  machine_order(m, flow, NEW(m, uint32_t, blocks + (size_t)1));
 }
 
 void machine_reads(MachineFunction *f, MachineOp *op, MachineVisit *visit, void *data) {

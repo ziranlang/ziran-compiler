@@ -4,154 +4,7 @@
  * holds the value, and what it reads comes from there: at the beginning and after each
  * call. A piece that finds no register either is cut again or shares the home, which
  * makes the moves between them disappear. */
-#include "registers.h"
-
-enum { NOT_CUT, CUT_ALL, CUT_LOOPS };
-
-typedef struct {
-  uint32_t value, loop, piece;
-} LoopPiece;
-
-/* How often a block reads a value that is cut. */
-typedef struct {
-  uint32_t block, reads;
-  uint32_t next; /* of the same value, plus one */
-} Reads;
-
-/* Somebody needs the value after a call, and before the next one. The reload is after
- * the call, or behind the loop around it if nothing in there reads the value. */
-typedef struct {
-  uint32_t value, block;
-  uint32_t next; /* of the same value, plus one */
-  uint32_t here; /* the next one at the same place, plus one */
-} Reload;
-
-typedef struct {
-  Registers *r;
-  MachineWork *w;
-  MachineMemory *m;
-  uint32_t count;       /* of values before this pass */
-  uint32_t *instead;    /* the value to use in the place of each */
-  char *cut;            /* NOT_CUT and so on, of homes */
-  uint32_t *block_loop; /* the innermost loop around each block, or V_NONE */
-  LoopPiece *failed;    /* pieces that found no register */
-  size_t failed_count;
-  LoopPiece *made;
-  size_t made_count, made_capacity;
-  Reads *reads;
-  size_t read_count, read_capacity;
-  uint32_t *first_reads; /* of each value, plus one */
-  uint32_t *steps;       /* the ones that use a value that is cut, and calls */
-  uint32_t *first_step;  /* of each block in STEPS */
-  int is_used;           /* by the present step */
-  /* Which calls a value has to be read again after, if a piece stands for it there */
-  uint32_t numbers; /* of the values that are cut */
-  uint32_t *number; /* of each value plus one */
-  uint32_t *value_of;
-  Reload *reloads;
-  size_t reload_count, reload_capacity;
-  uint32_t *first_reload; /* of each value plus one */
-  uint32_t *call_reload;  /* of each step plus one */
-  uint32_t *exit_reload;  /* at the start of each block, plus one */
-  uint64_t *unread;       /* for each loop with calls: the values that it never reads */
-  uint32_t *now;          /* the piece that stands for each value here, or V_NONE */
-  /* The part of a block between two calls */
-  uint32_t part;
-  uint32_t *part_of, *part_reads, *part_piece;
-  char *part_starts_with_write;
-  MachineStep *out;
-  size_t out_count, out_capacity;
-  unsigned round;
-} Split;
-
-/* ---------- loops ---------- */
-
-static int by_size(const void *a, const void *b) {
-  const MachineLoop *x = a, *y = b;
-  if (x->size != y->size) {
-    return x->size < y->size ? 1 : -1;
-  }
-  return (x->head > y->head) - (x->head < y->head);
-}
-
-static int is_call(const MachineStep *p) {
-  return p->kind == K_CALL_SYMBOL || p->kind == K_CALL_VALUE;
-}
-
-/* All loops with one way in, the largest first. */
-static void find_loops(MachineWork *w, const Registers *r) {
-  MachineMemory *m = w->memory;
-  uint32_t blocks = r->block_count, words = blocks / 64 + 1, heads = 0;
-  uint32_t *loop_of = NEW(m, uint32_t, blocks + (size_t)1); /* by head, plus one */
-  uint32_t *before = NEW(m, uint32_t, blocks + (size_t)2), edges = 0;
-  for (uint32_t k = 0; k < blocks; k++) {
-    for (uint32_t e = 0; e < r->blocks[k].next_count; e++) {
-      uint32_t to = r->edges[r->blocks[k].next + e];
-      before[to + 1]++;
-      edges++;
-      if (to <= k && !loop_of[to]) {
-        loop_of[to] = ++heads;
-      }
-    }
-  }
-  w->loops = NEW(m, MachineLoop, heads + (size_t)1);
-  w->loops[0] = (MachineLoop){.head = V_NONE,
-                              .outer = V_NONE,
-                              .size = UINT32_MAX,
-                              .blocks = NEW(m, uint64_t, words)};
-  memset(w->loops[0].blocks, 0xff, words * sizeof *w->loops[0].blocks);
-  w->loop_count = 1;
-  uint32_t *from = NEW(m, uint32_t, edges + (size_t)1);
-  uint32_t *used = NEW(m, uint32_t, blocks + (size_t)1);
-  for (uint32_t k = 0; k < blocks; k++) {
-    before[k + 1] += before[k];
-  }
-  for (uint32_t k = 0; k < blocks; k++) {
-    for (uint32_t e = 0; e < r->blocks[k].next_count; e++) {
-      uint32_t to = r->edges[r->blocks[k].next + e];
-      from[before[to] + used[to]++] = k;
-    }
-  }
-  uint32_t *list = NEW(m, uint32_t, blocks + (size_t)1);
-  for (uint32_t head = 0; head < blocks; head++) {
-    if (!loop_of[head]) {
-      continue;
-    }
-    MachineLoop loop = {
-        .head = head, .outer = V_NONE, .size = 1, .blocks = NEW(m, uint64_t, words)};
-    uint32_t count = 0;
-    set_bit(loop.blocks, head);
-    for (uint32_t e = before[head]; e < before[head + 1]; e++) {
-      if (from[e] >= head && !has_bit(loop.blocks, from[e])) {
-        set_bit(loop.blocks, from[e]);
-        list[count++] = from[e];
-      }
-    }
-    while (count) {
-      uint32_t k = list[--count];
-      loop.size++;
-      for (uint32_t e = before[k]; e < before[k + 1]; e++) {
-        if (!has_bit(loop.blocks, from[e])) {
-          set_bit(loop.blocks, from[e]);
-          list[count++] = from[e];
-        }
-      }
-    }
-    if (head && has_bit(loop.blocks, 0)) {
-      continue; /* It has another way in. */
-    }
-    w->loops[w->loop_count++] = loop;
-  }
-  qsort(w->loops, w->loop_count, sizeof *w->loops, by_size);
-  for (uint32_t k = 0; k < w->loop_count; k++) {
-    for (uint32_t n = k; n-- > 0;) {
-      if (has_bit(w->loops[n].blocks, w->loops[k].head)) {
-        w->loops[k].outer = n;
-        break;
-      }
-    }
-  }
-}
+#include "split.h"
 
 /* ---------- which values are cut ---------- */
 
@@ -190,7 +43,7 @@ static int find_cut(Split *s) {
     const MachinePiece *piece = w->pieces + v;
     if (piece->home != V_NONE) {
       if (root != v && piece->loop != V_NONE) {
-        s->failed[s->failed_count++] = (LoopPiece){piece->home, piece->loop, v};
+        s->failed[s->failed_count++] = (LoopPiece){piece->home, piece->loop, v, 0};
         s->instead[v] = piece->home;
         s->cut[piece->home] = CUT_LOOPS;
         any = 1;
@@ -282,7 +135,7 @@ static void find_uses(Split *s) {
       if (p->kind == K_NOTHING || is_gone(s, p)) {
         continue;
       }
-      s->is_used = is_call(p);
+      s->is_used = machine_is_call(p);
       machine_step_reads(w, p, note_read, &use);
       machine_step_writes(w, p, note_write, &use);
       s->steps[count] = i;
@@ -332,7 +185,7 @@ static void go_back(Split *s, uint32_t k, uint64_t *needed, uint32_t words, int 
     const MachineStep *p = w->steps + i;
     needs.writes = 1;
     machine_step_writes(w, p, need, &needs);
-    if (is_call(p)) {
+    if (machine_is_call(p)) {
       for (uint32_t n = 0; n < words; n++) {
         for (uint64_t bits = note ? needed[n] : 0; bits; bits &= bits - 1) {
           uint32_t v = s->value_of[64 * n + lowest_bit(bits)];
@@ -353,17 +206,17 @@ static void find_unread(Split *s, uint32_t words) {
   for (uint32_t k = 0; k < s->r->block_count; k++) {
     int calls = 0;
     for (uint32_t at = s->first_step[k]; at < s->first_step[k + 1] && !calls; at++) {
-      calls = is_call(w->steps + s->steps[at]);
+      calls = machine_is_call(w->steps + s->steps[at]);
     }
-    for (uint32_t loop = calls ? s->block_loop[k] : V_NONE; loop != V_NONE;
+    for (uint32_t loop = calls ? s->w->block_loop[k] : V_NONE; loop != V_NONE;
          loop = w->loops[loop].outer) {
       memset(s->unread + (size_t)loop * words, 0xff, words * sizeof *s->unread);
     }
   }
   for (uint32_t n = 0; n < s->numbers; n++) {
     for (uint32_t i = s->first_reads[s->value_of[n]]; i; i = s->reads[i - 1].next) {
-      for (uint32_t loop = s->reads[i - 1].reads ? s->block_loop[s->reads[i - 1].block]
-                                                 : V_NONE;
+      for (uint32_t loop =
+               s->reads[i - 1].reads ? s->w->block_loop[s->reads[i - 1].block] : V_NONE;
            loop != V_NONE; loop = w->loops[loop].outer) {
         s->unread[(size_t)loop * words + n / 64] &= ~(UINT64_C(1) << n % 64);
       }
@@ -380,10 +233,9 @@ static void need_after(Split *s, uint32_t k, const uint64_t *before, uint32_t wo
   for (uint32_t e = 0; e < b->next_count; e++) {
     uint32_t to = r->edges[b->next + e];
     const uint64_t *next = before + (size_t)to * words;
-    int leaves = r->blocks[to].weight < b->weight;
     for (uint32_t n = 0; n < words; n++) {
       uint64_t here = 0;
-      for (uint32_t loop = leaves ? s->block_loop[k] : V_NONE;
+      for (uint32_t loop = s->w->block_loop[k];
            loop != V_NONE && !has_bit(s->w->loops[loop].blocks, to);
            loop = s->w->loops[loop].outer) {
         here |= next[n] & s->unread[(size_t)loop * words + n];
@@ -472,7 +324,7 @@ static int comes_in(const Split *s, uint32_t v, const LoopPiece *failed,
 static void make_loop_piece(Split *s, uint32_t v, uint32_t k) {
   const LoopPiece *failed = s->cut[v] == CUT_LOOPS ? failed_at(s, v, k) : NULL;
   uint32_t inside = failed ? failed->loop : V_NONE, found = V_NONE;
-  for (uint32_t loop = s->block_loop[k]; loop != inside;
+  for (uint32_t loop = s->w->block_loop[k]; loop != inside;
        loop = s->w->loops[loop].outer) {
     int is_made = 0;
     for (size_t n = 0; n < s->made_count; n++) {
@@ -490,7 +342,7 @@ static void make_loop_piece(Split *s, uint32_t v, uint32_t k) {
   }
   s->made =
       machine_longer(s->m, s->made, s->made_count, &s->made_capacity, sizeof *s->made);
-  s->made[s->made_count++] = (LoopPiece){v, found, new_piece(s, v, found)};
+  s->made[s->made_count++] = (LoopPiece){v, found, new_piece(s, v, found), 0};
 }
 
 /* A larger loop may turn out worth it after a smaller one within it was made. */
@@ -566,7 +418,7 @@ static void begin_part(Split *s, uint32_t k, uint32_t i) {
     }
     count.writes = 0;
     machine_step_reads(s->w, p, count_use, &count);
-    if (is_call(p)) {
+    if (machine_is_call(p)) {
       break;
     }
     count.writes = 1;
@@ -619,6 +471,16 @@ static void enter_loops(Split *s, uint32_t k, uint32_t line) {
   }
 }
 
+/* Writes the pieces to the frame that are saved before a call, from N on. */
+static void save(Split *s, uint32_t n, uint32_t line) {
+  for (; n; n = s->saves[n - 1].here) {
+    const LoopPiece *p = s->made + s->saves[n - 1].made;
+    if (p->late) {
+      put_move(s, p->value, p->piece, line);
+    }
+  }
+}
+
 /* Writes the reloads of one place, from N on. */
 static void reload(Split *s, uint32_t n, uint32_t line) {
   for (; n; n = s->reloads[n - 1].here) {
@@ -629,6 +491,11 @@ static void reload(Split *s, uint32_t n, uint32_t line) {
   }
 }
 
+/* Whether what is written to the piece of HOME stays there for now. */
+static int is_late(const Split *s, uint32_t home) {
+  return home < s->count && s->now[home] != V_NONE && s->late[home];
+}
+
 static void rewrite_step(Split *s, uint32_t k, MachineStep p) {
   MachineWork *w = s->w;
   p.x = piece_for(s, k, p.x, 0, p.line);
@@ -636,7 +503,7 @@ static void rewrite_step(Split *s, uint32_t k, MachineStep p) {
   p.base = piece_for(s, k, p.base, 0, p.line);
   p.index = piece_for(s, k, p.index, 0, p.line);
   uint32_t homes[2] = {V_NONE, V_NONE}, to[2] = {p.to, p.to2};
-  if (is_call(&p) || p.kind == K_RETURN) {
+  if (machine_is_call(&p) || p.kind == K_RETURN) {
     for (uint32_t n = 0; n < w->groups[p.other].count; n++) {
       MachineMove *move = w->moves + w->groups[p.other].first + n;
       move->value = piece_for(s, k, move->value, 0, p.line);
@@ -648,7 +515,7 @@ static void rewrite_step(Split *s, uint32_t k, MachineStep p) {
     }
     uint32_t home = to[n] < s->count ? s->instead[to[n]] : to[n];
     to[n] = piece_for(s, k, to[n], 1, p.line);
-    homes[n] = to[n] == home ? V_NONE : home;
+    homes[n] = to[n] == home || is_late(s, home) ? V_NONE : home;
   }
   p.to = to[0];
   p.to2 = to[1];
@@ -663,7 +530,7 @@ static void rewrite_step(Split *s, uint32_t k, MachineStep p) {
       MachineMove *move = w->moves + w->groups[p.other].first + n;
       uint32_t home = s->instead[move->value];
       move->value = piece_for(s, k, move->value, 1, p.line);
-      if (move->value != home) {
+      if (move->value != home && !is_late(s, home)) {
         put_move(s, home, move->value, p.line);
       }
     }
@@ -676,11 +543,13 @@ static void rewrite_block(Split *s, uint32_t k) {
   for (size_t n = 0; n < s->made_count; n++) {
     const LoopPiece *p = s->made + n;
     s->now[p->value] = has_bit(w->loops[p->loop].blocks, k) ? p->piece : V_NONE;
+    s->late[p->value] = (char)p->late;
     /* The largest loops come first, and only one of a value is around a block. */
     for (size_t other = 0; other < n && s->now[p->value] == V_NONE; other++) {
       const LoopPiece *q = s->made + other;
       if (q->value == p->value && has_bit(w->loops[q->loop].blocks, k)) {
         s->now[p->value] = q->piece;
+        s->late[p->value] = (char)q->late;
       }
     }
   }
@@ -694,13 +563,16 @@ static void rewrite_block(Split *s, uint32_t k) {
     if (last && ends) {
       enter_loops(s, k, p.line);
     }
+    if (machine_is_call(&p)) {
+      save(s, s->call_save[i], p.line);
+    }
     if (p.kind != K_NOTHING && !is_gone(s, &p)) {
       rewrite_step(s, k, p);
     }
     if (i == b.first && p.kind == S_LABEL) {
       reload(s, s->exit_reload[k], p.line);
     }
-    if (is_call(&p) && !(p.flags & STEP_NEVER)) {
+    if (machine_is_call(&p) && !(p.flags & STEP_NEVER)) {
       reload(s, s->call_reload[i], p.line);
       begin_part(s, k, i + 1);
     }
@@ -725,17 +597,6 @@ int machine_split(Registers *r) {
   if (!find_cut(&s)) {
     return 0;
   }
-  if (!w->loop_count) {
-    find_loops(w, r);
-  }
-  s.block_loop = NEW(m, uint32_t, r->block_count + (size_t)1);
-  for (uint32_t n = 0; n < w->loop_count; n++) {
-    for (uint32_t k = 0; k < r->block_count; k++) {
-      if (has_bit(w->loops[n].blocks, k)) {
-        s.block_loop[k] = n;
-      }
-    }
-  }
   s.number = NEW(m, uint32_t, values);
   s.value_of = NEW(m, uint32_t, values);
   s.first_reload = NEW(m, uint32_t, values);
@@ -749,6 +610,11 @@ int machine_split(Registers *r) {
     }
   }
   drop_inner_pieces(&s);
+  s.call_save = NEW(m, uint32_t, w->step_count + 1);
+  s.late = NEW(m, char, values);
+  if (!w->twice) {
+    machine_find_saves(&s);
+  }
   s.now = NEW(m, uint32_t, values);
   memset(s.now, 0xff, values * sizeof *s.now);
   s.part_of = NEW(m, uint32_t, values);
