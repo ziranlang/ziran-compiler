@@ -37,13 +37,12 @@ func (f *fn) stmt(s ast.Stmt) {
 	case *ast.IncDecStmt:
 		t := f.t(s.X)
 		if m := f.mapIndex(s.X); m != nil {
-			one := "1"
-			old := f.tmp(t, f.expr(s.X))
-			op := "+"
-			if s.Tok == token.DEC {
-				op = "-"
+			place := f.putMap(m)
+			if basicInfo(t)&types.IsComplex != 0 {
+				f.line("%s.re%s;", place, s.Tok)
+			} else {
+				f.line("%s%s;", place, s.Tok)
 			}
-			f.storeMap(m, "("+f.g.c(t)+")("+old+" "+op+" "+one+")")
 			return
 		}
 		if basicInfo(t)&types.IsComplex != 0 {
@@ -187,11 +186,31 @@ func (f *fn) storeMap(m *mapTarget, value string) {
 	f.line("*(%s *)go_map_put(%s, &%s) = %s;", f.g.c(m.t.Elem()), m.m, m.key, held)
 }
 
+// fails has the operators that can panic. They must not leave a new entry in a map.
+var fails = map[token.Token]bool{token.QUO: true, token.REM: true, token.SHL: true, token.SHR: true}
+
+// putMap finds or adds the entry and returns its value as a place to store.
+func (f *fn) putMap(m *mapTarget) string {
+	c := f.g.c(m.t.Elem())
+	at := f.next("t")
+	f.line("%s *%s = (%s *)go_map_put(%s, &%s);", c, at, c, m.m, m.key)
+	return "(*" + at + ")"
+}
+
 func (f *fn) assign(s *ast.AssignStmt) {
 	if s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
 		op := assignOps[s.Tok]
 		t := f.t(s.Lhs[0])
 		if m := f.mapIndex(s.Lhs[0]); m != nil {
+			if !fails[op] {
+				right := f.expr(s.Rhs[0])
+				if f.info.Types[s.Rhs[0]].Value == nil {
+					right = f.tmp(f.t(s.Rhs[0]), right)
+				}
+				place := f.putMap(m)
+				f.line("%s = %s;", place, f.binary(s.Pos(), op, place, right, t, f.t(s.Rhs[0]), s.Rhs[0]))
+				return
+			}
 			old := f.tmp(t, fmt.Sprintf("*(%s *)go_map_get(%s, &%s, &(%s){0})", f.g.c(t), m.m, m.key, f.g.c(t)))
 			f.storeMap(m, f.binary(s.Pos(), op, old, f.expr(s.Rhs[0]), t, f.t(s.Rhs[0]), s.Rhs[0]))
 			return
@@ -848,18 +867,24 @@ func (f *fn) exit(s *ast.BranchStmt) {
 	f.line("return 0;")
 }
 
-// captured shares with INNER the variables that BODY uses.
+// captured shares with INNER the variables that BODY uses, or copies them.
 func (f *fn) captured(inner *fn, body ast.Node, env string) (fields, stores []string) {
 	var used []types.Object
 	for object := range f.names {
-		if f.boxed[object] && uses(f.info, body, object) {
+		if _, shared := f.boxed[object]; shared && uses(f.info, body, object) {
 			used = append(used, object)
 		}
 	}
 	sort.Slice(used, func(i, j int) bool { return used[i].Pos() < used[j].Pos() })
 	for i, object := range used {
-		field := fmt.Sprintf("a%d", i)
-		fields = append(fields, f.g.c(subst(object.Type(), f.with))+" *"+field+";")
+		field, c := fmt.Sprintf("a%d", i), f.g.c(subst(object.Type(), f.with))
+		if !f.boxed[object] {
+			fields = append(fields, c+" "+field+";")
+			stores = append(stores, fmt.Sprintf("%s->%s = %s;", env, field, f.names[object]))
+			inner.names[object] = "env->" + field
+			continue
+		}
+		fields = append(fields, c+" *"+field+";")
 		stores = append(stores, fmt.Sprintf("%s->%s = &%s;", env, field, f.names[object]))
 		inner.names[object] = "(*env->" + field + ")"
 	}

@@ -3,7 +3,6 @@ convert4.go
 deferfin.go
 devirtualization_nil_panics.go
 finprofiled.go
-fixedbugs/bug196.go
 fixedbugs/bug328.go
 fixedbugs/bug347.go
 fixedbugs/bug348.go

@@ -607,6 +607,44 @@ static inline uint64_t go_mix(uint64_t h) {
   return h;
 }
 
+static inline uint64_t go_word(const char *p) {
+  uint64_t w;
+  memcpy(&w, p, 8);
+  return w;
+}
+
+/* The two halves of the 128-bit product, folded into one word. */
+static inline uint64_t go_fold(uint64_t a, uint64_t b) {
+  uint64_t al = a & 0xffffffffull, ah = a >> 32, bl = b & 0xffffffffull, bh = b >> 32;
+  uint64_t middle = ah * bl + (al * bl >> 32);
+  uint64_t low = (middle & 0xffffffffull) + al * bh;
+  return (ah * bh + (middle >> 32) + (low >> 32)) ^ a * b;
+}
+
+static uint64_t go_hash_text(const char *p, int64_t n) {
+  uint64_t a = 0, b = 0, h = (uint64_t)n ^ 0xa0761d6478bd642full;
+  if (n >= 16) {
+    for (int64_t i = 0; i < n - 16; i += 16) {
+      h = go_fold(go_word(p + i) ^ 0xe7037ed1a0b428dbull, go_word(p + i + 8) ^ h);
+    }
+    a = go_word(p + n - 16);
+    b = go_word(p + n - 8);
+  } else if (n >= 8) {
+    a = go_word(p);
+    b = go_word(p + n - 8);
+  } else if (n >= 4) {
+    uint32_t first, last;
+    memcpy(&first, p, 4);
+    memcpy(&last, p + n - 4, 4);
+    a = first;
+    b = last;
+  } else if (n > 0) {
+    a = (uint64_t)(uint8_t)p[0] << 16 | (uint64_t)(uint8_t)p[n >> 1] << 8 |
+        (uint8_t)p[n - 1];
+  }
+  return go_fold(a ^ 0x8ebc6af09c88c6e3ull, b ^ h);
+}
+
 static bool go_comparable(const GoType *t) {
   switch (t->kind) {
   case GO_SLICE_KIND:
@@ -630,19 +668,7 @@ static uint64_t go_hash(const GoType *t, const void *p) {
   switch (t->kind) {
   case GO_STRING: {
     GoString s = *(const GoString *)p;
-    h = (uint64_t)s.n * 0x9e3779b97f4a7c15ull;
-    int64_t i = 0;
-    for (; i + 8 <= s.n; i += 8) {
-      uint64_t w;
-      memcpy(&w, s.p + i, 8);
-      h = (h ^ w) * 0x9fb21c651e98df25ull;
-      h ^= h >> 29;
-    }
-    uint64_t w = 0;
-    for (; i < s.n; i++) {
-      w = w << 8 | s.p[i];
-    }
-    return go_mix(h ^ w);
+    return go_hash_text((const char *)s.p, s.n);
   }
   case GO_FLOAT32: {
     double x = *(const float *)p;
@@ -696,13 +722,15 @@ static uint64_t go_hash(const GoType *t, const void *p) {
   return go_mix(*(const uint8_t *)p);
 }
 
-/* Maps keep entries in insertion order beside an open-addressed index. */
+/* Maps keep entries in insertion order beside an open-addressed index. A slot holds the
+ * hash of an entry above its number, which counts from one. */
 typedef struct GoMap {
   const GoType *key, *elem;
+  int64_t plain; /* GO_INT for keys of 8 bytes, GO_STRING, or zero. */
   int64_t live, used, room, value_at, stride;
   uint32_t *hashes; /* Zero marks a deleted entry. */
   char *entries;
-  int32_t *slots;
+  uint64_t *slots;
   uint32_t mask;
 } GoMap;
 
@@ -710,6 +738,9 @@ static GoMap *go_map_new(const GoType *key, const GoType *elem, int64_t size) {
   GoMap *m = go_new(sizeof *m);
   m->key = key;
   m->elem = elem;
+  m->plain = (key->kind == GO_INT || key->kind == GO_UINT) && key->size == 8 ? GO_INT
+             : key->kind == GO_STRING                                        ? GO_STRING
+                                                                             : 0;
   m->value_at = (key->size + 7) & ~(int64_t)7;
   m->stride = m->value_at + ((elem->size + 7) & ~(int64_t)7);
   if (size > 8) {
@@ -726,7 +757,7 @@ static void go_map_rebuild(GoMap *m) {
   }
   char *entries = go_new(room * m->stride);
   uint32_t *hashes = go_new(room * 4);
-  m->slots = go_new((int64_t)slots * 4);
+  m->slots = go_new((int64_t)slots * 8);
   m->mask = slots - 1;
   int64_t n = 0;
   for (int64_t i = 0; i < m->used; i++) {
@@ -739,7 +770,8 @@ static void go_map_rebuild(GoMap *m) {
     while (m->slots[at]) {
       at = (at + 1) & m->mask;
     }
-    m->slots[at] = (int32_t)++n;
+    uint64_t hash = hashes[n];
+    m->slots[at] = hash << 32 | (uint64_t)++n;
   }
   m->entries = entries;
   m->hashes = hashes;
@@ -748,38 +780,55 @@ static void go_map_rebuild(GoMap *m) {
 }
 
 static inline uint32_t go_map_hash(const GoMap *m, const void *key) {
-  return (uint32_t)go_hash(m->key, key) | 0x80000000u;
+  uint64_t hash;
+  if (m->plain == GO_INT) {
+    hash = go_mix(*(const uint64_t *)key);
+  } else if (m->plain == GO_STRING) {
+    GoString s = *(const GoString *)key;
+    hash = go_hash_text((const char *)s.p, s.n);
+  } else {
+    hash = go_hash(m->key, key);
+  }
+  return (uint32_t)hash | 0x80000000u;
 }
 
-static int64_t go_map_at(const GoMap *m, const void *key, uint32_t hash) {
-  if (!m->slots) {
-    return -1;
+/* The slot of KEY, or the empty one that ends its search. */
+static uint32_t go_map_at(const GoMap *m, const void *key, uint32_t hash) {
+  const uint64_t *slots = m->slots;
+  const char *entries = m->entries;
+  int64_t stride = m->stride;
+  uint32_t mask = m->mask, at = hash & mask;
+  if (m->plain == GO_INT) {
+    int64_t wanted = *(const int64_t *)key;
+    for (uint64_t slot; (slot = slots[at]); at = (at + 1) & mask) {
+      if ((uint32_t)(slot >> 32) == hash &&
+          *(const int64_t *)(entries + ((int64_t)(uint32_t)slot - 1) * stride) ==
+              wanted) {
+        break;
+      }
+    }
+    return at;
   }
-  int kind = m->key->kind;
-  int64_t size = m->key->size;
-  for (uint32_t at = hash & m->mask; m->slots[at]; at = (at + 1) & m->mask) {
-    int64_t i = m->slots[at] - 1;
-    if (m->hashes[i] != hash) {
+  for (uint64_t slot; (slot = slots[at]); at = (at + 1) & mask) {
+    if ((uint32_t)(slot >> 32) != hash) {
       continue;
     }
-    const char *entry = m->entries + i * m->stride;
-    if ((kind == GO_INT || kind == GO_UINT) && size == 8
-            ? *(const int64_t *)entry == *(const int64_t *)key
-        : kind == GO_STRING
-            ? go_same_text(*(const GoString *)entry, *(const GoString *)key)
-            : go_equal(m->key, entry, key)) {
-      return i;
+    const char *entry = entries + ((int64_t)(uint32_t)slot - 1) * stride;
+    if (m->plain ? go_same_text(*(const GoString *)entry, *(const GoString *)key)
+                 : go_equal(m->key, entry, key)) {
+      break;
     }
   }
-  return -1;
+  return at;
 }
 
 static void *go_map_find(GoMap *m, const void *key) {
   if (!m || !m->live) {
     return 0;
   }
-  int64_t i = go_map_at(m, key, go_map_hash(m, key));
-  return i < 0 ? 0 : m->entries + i * m->stride + m->value_at;
+  uint64_t slot = m->slots[go_map_at(m, key, go_map_hash(m, key))];
+  return slot ? m->entries + ((int64_t)(uint32_t)slot - 1) * m->stride + m->value_at
+              : 0;
 }
 
 static void *go_map_get(GoMap *m, const void *key, void *missing) {
@@ -792,20 +841,26 @@ static void *go_map_put(GoMap *m, const void *key) {
     go_panic_text("assignment to entry in nil map");
   }
   uint32_t hash = go_map_hash(m, key);
-  int64_t i = go_map_at(m, key, hash);
+  uint32_t at = m->slots ? go_map_at(m, key, hash) : 0;
+  int64_t i = m->slots ? (int64_t)(uint32_t)m->slots[at] - 1 : -1;
   if (i < 0) {
-    if (!m->slots || m->used >= m->room) {
+    if (m->used >= m->room) {
       go_map_rebuild(m);
+      at = hash & m->mask;
+      while (m->slots[at]) {
+        at = (at + 1) & m->mask;
+      }
     }
     i = m->used++;
     m->live++;
-    memcpy(m->entries + i * m->stride, key, (size_t)m->key->size);
-    m->hashes[i] = hash;
-    uint32_t at = hash & m->mask;
-    while (m->slots[at]) {
-      at = (at + 1) & m->mask;
+    char *entry = m->entries + i * m->stride;
+    if (m->plain == GO_INT) {
+      *(int64_t *)entry = *(const int64_t *)key;
+    } else {
+      memcpy(entry, key, (size_t)m->key->size);
     }
-    m->slots[at] = (int32_t)(i + 1);
+    m->hashes[i] = hash;
+    m->slots[at] = (uint64_t)hash << 32 | (uint64_t)(i + 1);
   }
   return m->entries + i * m->stride + m->value_at;
 }
@@ -814,10 +869,13 @@ static void go_map_delete(GoMap *m, const void *key) {
   if (!m || !m->live) {
     return;
   }
-  int64_t i = go_map_at(m, key, go_map_hash(m, key));
-  if (i < 0) {
+  uint64_t *slot = &m->slots[go_map_at(m, key, go_map_hash(m, key))];
+  if (!*slot) {
     return;
   }
+  /* The slot stays used, so that searches go on behind it, but fits no hash. */
+  *slot = (uint32_t)*slot;
+  int64_t i = (int64_t)*slot - 1;
   m->hashes[i] = 0;
   memset(m->entries + i * m->stride, 0, (size_t)m->stride);
   m->live--;
@@ -892,7 +950,8 @@ static const char *go_format(const char *format, const char *a, const char *b,
   return text;
 }
 
-static _Noreturn void go_assert_failed(GoAny value, const GoType *from, const GoType *wanted) {
+static _Noreturn void go_assert_failed(GoAny value, const GoType *from,
+                                       const GoType *wanted) {
   const char *want = (const char *)wanted->name.p, *source = (const char *)from->name.p;
   if (!value.t) {
     go_panic_text(go_format("interface conversion: %s is nil, not %s",

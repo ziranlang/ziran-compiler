@@ -39,6 +39,8 @@ type gen struct {
 	shapes          map[string]*shape
 	shapeOrder      []*shape
 	codes           int
+	trees           map[ast.Node]map[ast.Node]ast.Node
+	leaking         map[paramKey]level
 	prototypes      strings.Builder
 	data            strings.Builder
 	code            strings.Builder
@@ -51,7 +53,7 @@ type fn struct {
 	with     map[*types.TypeParam]types.Type
 	sig      *types.Signature
 	names    map[types.Object]string
-	boxed    map[types.Object]bool
+	boxed    map[types.Object]bool // See findBoxed.
 	results  []string
 	named    bool
 	deferred bool
@@ -83,7 +85,8 @@ func compile(p *program, main *pkg, header string) []byte {
 	g := &gen{p: p, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
 		wrappers: map[wrapperKey]string{}, shapes: map[string]*shape{}, called: map[string]bool{}, declared: map[*types.Func]*ast.FuncDecl{},
 		home: map[*types.Package]*pkg{}, linked: map[string]*types.Func{}, instances: map[*types.Func][]*instance{},
-		globals: map[*types.Var]string{}, values: map[string]string{}}
+		globals: map[*types.Var]string{}, values: map[string]string{},
+		trees: map[ast.Node]map[ast.Node]ast.Node{}, leaking: map[paramKey]level{}}
 	var links [][3]string // Package, its name, the name elsewhere.
 	for _, item := range p.order {
 		g.home[item.types] = item
@@ -482,82 +485,6 @@ func ends(list []ast.Stmt) bool {
 	}
 	_, ok := list[len(list)-1].(*ast.ReturnStmt)
 	return ok
-}
-
-// findBoxed collects variables that can outlive or be changed outside their
-// C block: those whose address is taken and those used by a closure.
-func (f *fn) findBoxed(root ast.Node) {
-	var closures []ast.Node
-	var visit func(n ast.Node) bool
-	address := func(e ast.Expr) {
-		for {
-			switch x := e.(type) {
-			case *ast.ParenExpr:
-				e = x.X
-				continue
-			case *ast.SelectorExpr:
-				if s := f.info.Selections[x]; s != nil && s.Kind() == types.FieldVal && pointee(f.info.TypeOf(x.X)) == nil {
-					e = x.X
-					continue
-				}
-			case *ast.IndexExpr:
-				if _, ok := under(subst(f.info.TypeOf(x.X), f.with)).(*types.Array); ok {
-					e = x.X
-					continue
-				}
-			case *ast.Ident:
-				if v, ok := f.info.Uses[x].(*types.Var); ok {
-					f.boxed[v] = true
-				}
-			}
-			return
-		}
-	}
-	visit = func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.FuncLit:
-			closures = append(closures, n)
-			ast.Inspect(n.Body, visit)
-			closures = closures[:len(closures)-1]
-			return false
-		case *ast.RangeStmt:
-			if _, ok := under(subst(f.info.TypeOf(n.X), f.with)).(*types.Signature); ok {
-				ast.Inspect(n.X, visit)
-				closures = append(closures, n)
-				for _, part := range []ast.Node{n.Key, n.Value, n.Body} {
-					if part != nil && part != ast.Expr(nil) {
-						ast.Inspect(part, visit)
-					}
-				}
-				closures = closures[:len(closures)-1]
-				return false
-			}
-		case *ast.UnaryExpr:
-			if n.Op == token.AND {
-				address(n.X)
-			}
-		case *ast.SliceExpr:
-			if _, ok := under(subst(f.info.TypeOf(n.X), f.with)).(*types.Array); ok {
-				address(n.X)
-			}
-		case *ast.SelectorExpr:
-			if s := f.info.Selections[n]; s != nil && s.Kind() == types.MethodVal && !isInterface(s.Recv()) && pointee(s.Recv()) == nil {
-				if m := s.Obj().(*types.Func); m.Signature().Recv() != nil && pointee(m.Signature().Recv().Type()) != nil {
-					address(n.X)
-				}
-			}
-		case *ast.Ident:
-			if v, ok := f.info.Uses[n].(*types.Var); ok && len(closures) > 0 && !v.IsField() && v.Pkg() != nil && v.Parent() != v.Pkg().Scope() {
-				if inner := closures[len(closures)-1]; v.Pos() < inner.Pos() || v.Pos() > inner.End() {
-					f.boxed[v] = true
-				}
-			}
-		}
-		return true
-	}
-	if root != nil {
-		ast.Inspect(root, visit)
-	}
 }
 
 func (f *fn) t(e ast.Expr) types.Type { return types.Unalias(subst(f.info.TypeOf(e), f.with)) }

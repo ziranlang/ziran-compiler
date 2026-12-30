@@ -1,0 +1,92 @@
+package main
+
+import "fmt"
+
+type point struct{ x, y int }
+
+var calls int
+
+func next() int { calls++; return calls }
+
+func text(i int) string {
+	s := ""
+	for range i % 41 {
+		s += string(rune('a' + i%26))
+	}
+	return s + fmt.Sprint(i)
+}
+
+func main() {
+	m := map[int]int{}
+	for i := range 3000 {
+		m[i*7%1009] += i
+	}
+	for i := 0; i < 1009; i += 3 {
+		delete(m, i)
+	}
+	_, zero := m[0]
+	delete(m, 0)
+	fmt.Println(len(m), zero, m[0], m[1], m[1008])
+	m[0]++
+	m[3] -= 5
+	fmt.Println(len(m), m[0], m[3])
+	sum, count := 0, 0
+	for k, v := range m {
+		sum += k*31 + v
+		count++
+	}
+	fmt.Println(sum, count)
+
+	s := map[string]int{}
+	for i := range 5000 {
+		s[text(i%700)] += i
+	}
+	for i := range 350 {
+		delete(s, text(i*2))
+	}
+	missing := 0
+	for i := range 700 {
+		if _, ok := s[text(i)]; !ok {
+			missing++
+		}
+	}
+	s[""]++
+	delete(s, "")
+	_, empty := s[""]
+	fmt.Println(len(s), missing, empty, s[text(1)], s[text(699)])
+
+	once := map[int]string{}
+	once[next()] += "a"
+	once[next()] += "b"
+	n := map[int]int{}
+	n[next()]++
+	n[next()]--
+	fmt.Println(once, n, calls)
+
+	p := map[point]float64{}
+	a := map[any]int{}
+	for i := range 40 {
+		p[point{i % 5, i % 3}] += float64(i) / 2
+		a[i%4]++
+		a[fmt.Sprint(i%3)]++
+		a[point{i % 2, 1}]++
+	}
+	delete(p, point{0, 0})
+	fmt.Println(len(p), p[point{4, 2}], p[point{0, 0}], len(a), a[1], a["1"], a[point{1, 1}], a[int64(1)])
+
+	c := map[string]complex128{}
+	c["x"]++
+	c["x"] *= 2i
+	fmt.Println(c)
+
+	for _, by := range []int{0, 2} {
+		func() {
+			defer func() { fmt.Println(recover(), len(n)) }()
+			n[77] /= by
+		}()
+	}
+	var none map[string]int
+	defer func() { fmt.Println(recover()) }()
+	fmt.Println(none["a"], len(none))
+	none["a"]++
+}
