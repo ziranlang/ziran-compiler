@@ -73,7 +73,7 @@ def sources(languages=LANGUAGES):
     # differs from guest C, where size_t is 32 bits and pointers are 64 bits.
     # Read the SDK source variables without including unused host archive rules.
     rule = ('bootstrap-inputs: ; @printf "%s\\n" src/compiler/driver/portable.c '
-            '$(filter-out src/compiler/driver/% src/compiler/codegen/native/% src/compiler/gpu/% src/compiler/machine/%,'
+            '$(filter-out src/compiler/driver/% src/compiler/codegen/native/% src/compiler/gpu/% src/compiler/machine/% src/compiler/../zx/wasm/%,'
             '$(addprefix src/compiler/,$(file <$(COMPILER_LIST)))) '
             'src/compiler/driver/packages/packages.c src/compiler/driver/web/html.c src/compiler/driver/web/website.c '
             '$(HTML_DOCUMENT_SRCS) $(HOST_COMMON) $(ZX_JSON_HOST) '
