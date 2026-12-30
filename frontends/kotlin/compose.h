@@ -1270,6 +1270,7 @@ static const char activity_launcher_support[] =
 /* Use the platform service for the actual Android permission dialog. Keep
  * the launcher stable, but deliver results to the latest committed callback. */
 static const char permission_support[] =
+    "import type {Permission as $Permission} from 'ziran/react/native';\n"
     "import {PermissionsAndroid as $permissions} from 'ziran/react/native';\n"
     "function $permissionLauncher(scope:any,site:string,callback:any,request:any){"
     "const entry:any=$remember(scope,site,[],()=>{const state:any={active:false};"
@@ -1285,12 +1286,12 @@ static const char permission_support[] =
     "$singlePermission(scope:any,site:string,callback:(ok:boolean)=>void):{launch:("
     "input:string)=>void}{"
     "return "
-    "$permissionLauncher(scope,site,callback,(input:string)=>$permissions.request("
+    "$permissionLauncher(scope,site,callback,(input:$Permission)=>$permissions.request("
     "input).then((status:any)=>status==='granted'));}\n"
     "function "
     "$multiplePermissions(scope:any,site:string,callback:(ok:$KMap<string,boolean>)=>"
     "void):{launch:(input:string[])=>void}{"
-    "return $permissionLauncher(scope,site,callback,(input:string[])=>{const "
+    "return $permissionLauncher(scope,site,callback,(input:$Permission[])=>{const "
     "names=input.slice();"
     "const result=new $KMap<string,boolean>([],false);if(!names.length)return "
     "Promise.resolve(result);"
