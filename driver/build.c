@@ -749,7 +749,7 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
 
 #ifndef _WIN32
 static void native_llvm_compile(Driver *d, const char *scratch, const char *object,
-                                CompilerImage image) {
+                                CompilerImage image, int assembly) {
   compiler_llvm_units(scratch, &d->runtime->program, image, 0,
                       d->app_root ? d->app_root : "", NULL);
   const char *clang = driver_environment(d, "ZIRAN_CLANG");
@@ -776,7 +776,7 @@ static void native_llvm_compile(Driver *d, const char *scratch, const char *obje
   const char *cache = package_project_cache(&d->arena, d->root);
   driver_argument(d, "python3");
   driver_argument(d, driver_path(d, d->root, "tools/compiler-cache.py"));
-  driver_argument(d, "--llvm-units");
+  driver_argument(d, assembly ? "--llvm-assembly" : "--llvm-units");
   driver_argument(d, driver_path(d, cache, "compiler/native/llvm"));
   driver_argument(d, plan);
   int status = driver_cache_status(d);
@@ -817,6 +817,9 @@ void driver_native(Driver *d, const char *target, const char *output,
                    CompilerImage image) {
   d->windows = !strcmp(target, "windows");
 #ifdef _WIN32
+  if (!strcmp(target, "asm")) {
+    zx_error("assembly export requires the Linux LLVM toolchain");
+  }
   int native_target = !strcmp(target, "native");
   if (!strcmp(target, "native")) {
     d->windows = 1;
@@ -831,13 +834,17 @@ void driver_native(Driver *d, const char *target, const char *output,
   const char *object = driver_path(d, scratch, "app.o");
   const char *details = d->windows ? driver_windows_details(d, output, scratch) : NULL;
 #ifndef _WIN32
+  if (!strcmp(target, "asm")) {
+    native_llvm_compile(d, scratch, output, image, 1);
+    return;
+  }
   if (!d->windows) {
 #ifdef ZIRAN_GPU
     if (d->gpu) {
       x86_native(d->gpu, p, image, d->app_root ? d->app_root : "", object);
     } else
 #endif
-      native_llvm_compile(d, scratch, object, image);
+      native_llvm_compile(d, scratch, object, image, 0);
   } else
 #endif
   {

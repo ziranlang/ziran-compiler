@@ -304,6 +304,7 @@ static void usage(void) {
        "       ziran cc FILE.c|FILE.o ... [-O2] [-c] [-lNAME ...] [-o OUTPUT] [--gpu]\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
+       "       ziran build IMAGE.zx --target asm [-o FILE.s]\n"
        "       ziran build IMAGE.zx --target aot -o FILE.so\n"
        "       ziran package SOURCE|IMAGE.zx -o DIRECTORY\n"
        "       ziran build SOURCE|IMAGE.zx [--target zx|zx01|native|web|windows] "
@@ -636,8 +637,13 @@ int main(int argc, char **argv) {
     zx_error("package requires a source file or ZX image and -o DIRECTORY");
   }
   if (!strcmp(command, "build") && !image_target(target) && strcmp(target, "native") &&
-      strcmp(target, "web") && strcmp(target, "windows") && strcmp(target, "aot")) {
+      strcmp(target, "web") && strcmp(target, "windows") && strcmp(target, "aot") &&
+      strcmp(target, "asm")) {
     zx_error("unsupported target %s", target);
+  }
+  int assembly = !strcmp(command, "build") && !strcmp(target, "asm");
+  if (assembly && !ends(input, ".zx")) {
+    zx_error("assembly output requires a saved .zx image");
   }
   int aot = !strcmp(command, "build") && !strcmp(target, "aot");
   if (aot && (!ends(input, ".zx") || !output || !ends(output, ".so") ||
@@ -657,7 +663,7 @@ int main(int argc, char **argv) {
       ZxRuntime manifest_runtime = {0};
       input = package_run_entry(&manifest_runtime, &d.arena, input);
       zx_dispose(&manifest_runtime);
-    } else if (strcmp(command, "build")) {
+    } else if (assembly || strcmp(command, "build")) {
       zx_error("%s is a folder; %s takes a source file or ZX image", input, command);
     } else {
       if (external_packages) {
@@ -682,7 +688,7 @@ int main(int argc, char **argv) {
   }
   int source_input =
       !strcmp(command, "source") || (strcmp(input, "-") && !ends(input, ".zx"));
-  int native = !strcmp(command, "emit-native") ||
+  int native = assembly || !strcmp(command, "emit-native") ||
                (!strcmp(command, "build") &&
                 (!strcmp(target, "native") || !strcmp(target, "windows")));
   if (strcmp(command, "build") && strcmp(command, "services") &&
@@ -853,7 +859,8 @@ int main(int argc, char **argv) {
     if (dot) {
       *dot = 0;
     }
-    const char *extension = image_target(target) ? ".zx"
+    const char *extension = assembly               ? ".s"
+                            : image_target(target) ? ".zx"
                             : (!strcmp(target, "windows")
 #ifdef _WIN32
                                || !strcmp(target, "native")
@@ -881,7 +888,10 @@ int main(int argc, char **argv) {
         output = named;
       }
     }
-    if (!strcmp(target, "native") || !strcmp(target, "windows")) {
+    if (assembly && host_same_file(input, output) > 0) {
+      zx_error("assembly output must be distinct from the ZX image");
+    }
+    if (native) {
       driver_native(&d, target, output, image);
       puts(output);
     } else if (!strcmp(target, "web")) {
