@@ -9,7 +9,7 @@ import tempfile
 SOURCE = r'''
 #include <stdio.h>
 
-int scan(int limit, int seed) {
+static int scan(int limit, int seed) {
   int left = seed, right = seed + 3;
   for (int i = 0; i < limit; ++i) {
     if (i % 5 == 0) {
