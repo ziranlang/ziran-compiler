@@ -31,6 +31,7 @@ enum { X86_REASONS = 64 };
 
 typedef struct {
   const ZxProgram *program;
+  const char *body_cache;
   X86Words items, functions;
   /* Constants and operands that the code reads, a part of the code section. */
   X86Words data;
@@ -70,6 +71,6 @@ void x86_object(FILE *, const X86Plan *, const X86Code *, CompilerImage,
                 const char *digest, const char *app_root);
 /* A NULL app_root builds an AOT library with every body and no embedded image. */
 void x86_native(GpuDevice *, const ZxProgram *, CompilerImage, const char *app_root,
-                const char *object);
+                const char *object, const char *body_cache);
 #endif
 #endif

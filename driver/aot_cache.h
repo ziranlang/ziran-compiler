@@ -32,7 +32,7 @@ static void aot_key_file(Driver *d, ZxValue key, const char *path, const char *n
 }
 
 static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch,
-                                  const char *digest) {
+                                  const char *digest, const char **bodies) {
   const char *setting = driver_environment(d, "ZIRAN_ZX01_AOT_CACHE");
   if (setting && !strcmp(setting, "0")) {
     return NULL;
@@ -52,7 +52,22 @@ static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch,
      * (including embedded shaders) identify the object before generating it. */
     key_text(d, key, "zx-gpu-aot-1");
     key_text(d, key, digest);
-    aot_key_file(d, key, "/proc/self/exe", "ziran-compile");
+    char compiler_id[65];
+    if (!aot_checksum("/proc/self/exe", compiler_id)) {
+      zx_error("cannot hash running compiler");
+    }
+    key_text(d, key, "ziran-compile");
+    key_text(d, key, compiler_id);
+    if (bodies) {
+      /* One previous generation per compiler and program shape. Only the
+       * per-function checks in x86_gpu.c can authorize reusing code. */
+      char shape[100], hash[65], filename[80];
+      snprintf(shape, sizeof shape, "%s:%u:%u", compiler_id,
+               d->runtime->program.module_count, d->runtime->program.function_count);
+      zx_sha256_hex(shape, strlen(shape), hash);
+      snprintf(filename, sizeof filename, "aot-%s.code", hash);
+      *bodies = driver_path(d, cache_directory(d), filename);
+    }
   } else {
     key_text(d, key, "zx-llvm-aot-2");
   }
@@ -146,7 +161,8 @@ static char *aot_stage(Driver *d, const char *path) {
 
 static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *output,
                        CompilerImage image, const char *input, const char *digest) {
-  const char *path = aot_cache_path(d, cc, scratch, digest);
+  const char *bodies = NULL;
+  const char *path = aot_cache_path(d, cc, scratch, digest, &bodies);
   char *receipt = NULL;
   HostLock *lock = NULL;
   if (path) {
@@ -158,7 +174,7 @@ static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *o
   int hit = path && aot_valid(path, receipt);
 #ifdef ZIRAN_GPU
   if (d->gpu && !hit) {
-    x86_native(d->gpu, &d->runtime->program, image, NULL, input);
+    x86_native(d->gpu, &d->runtime->program, image, NULL, input, bodies);
   }
 #else
   (void)image;
@@ -181,7 +197,7 @@ static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *o
   }
   /* Inputs may change while compiling or waiting for a concurrent builder.
    * Verify both newly built libraries and cache hits before publication. */
-  const char *now = aot_cache_path(d, cc, scratch, digest);
+  const char *now = aot_cache_path(d, cc, scratch, digest, NULL);
   cc->count = 0;
   if (!status && (!now || strcmp(now, path))) {
     if (temporary) {

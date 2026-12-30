@@ -1,4 +1,7 @@
 /* Runs the shaders that write machine code. See x86.h. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "x86.h"
 #ifdef ZIRAN_GPU
 #include "primitives.h"
@@ -10,6 +13,7 @@
 #include "shaders/x86_uses.h"
 #include "../../zx/heap.h"
 #include <stdlib.h>
+#include "x86_cache.h"
 
 /* The buffers in the order of shaders/x86.glsl. */
 enum {
@@ -51,18 +55,45 @@ static GpuBuffer *copied(GpuDevice *gpu, const X86Words *from) {
 }
 
 /* Runs PROGRAM once for each of COUNT items or functions. */
-static void dispatch(Work *work, GpuProgram *program, uint32_t count) {
+static void dispatch_range(Work *work, GpuProgram *program, uint32_t start,
+                           uint32_t count) {
   const GpuInfo *info = gpu_info(work->gpu);
   uint32_t groups = info->group_count < 1u << 16 ? info->group_count : 1u << 16;
   gpu_together(work->gpu, 1);
   for (uint32_t first = 0; first < count; first += groups * GROUP) {
     uint32_t rest = count - first;
-    work->push.first = first;
+    work->push.first = start + first;
     work->push.count = rest < groups * GROUP ? rest : groups * GROUP;
     gpu_dispatch(work->gpu, program, work->buffers, BUFFERS, &work->push,
                  sizeof work->push, (work->push.count + GROUP - 1) / GROUP);
   }
   gpu_together(work->gpu, 0);
+}
+
+static void dispatch(Work *work, GpuProgram *program, uint32_t count) {
+  dispatch_range(work, program, 0, count);
+}
+
+static void write_bodies(Work *work, GpuProgram *write, const X86Plan *plan,
+                         const BodyCache *cache) {
+  if (!cache->previous) {
+    dispatch(work, write, cache->items);
+    return;
+  }
+  uint32_t start = 0;
+  for (uint32_t f = 0, i = 0; f < cache->count; f++) {
+    uint32_t end = body_end(plan, i, cache->items, f);
+    if (cache->keys[f].reused) {
+      if (start < i) {
+        dispatch_range(work, write, start, i - start);
+      }
+      start = end;
+    }
+    i = end;
+  }
+  if (start < cache->items) {
+    dispatch_range(work, write, start, cache->items - start);
+  }
 }
 
 int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
@@ -113,10 +144,24 @@ int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
     work.buffers[NEW_SIZES] = spare;
   }
   uint32_t bytes = 0;
-  gpu_read(gpu, work.buffers[SIZES], 2 * (size_t)item_count * 4, &bytes, 4);
+  BodyCache cache = {.count = function_count, .items = item_count};
+  size_t size_bytes = (2 * (size_t)item_count + 1) * 4;
+  if (plan->body_cache && size_bytes <= BODY_LIMIT) {
+    cache.sizes = malloc(size_bytes);
+    if (!cache.sizes) {
+      zx_error("out of memory");
+    }
+    gpu_read(gpu, work.buffers[SIZES], 0, cache.sizes, size_bytes);
+  } else {
+    gpu_read(gpu, work.buffers[SIZES], size_bytes - 4, &bytes, 4);
+  }
   int done = gpu_submit(gpu);
   uint32_t *facts = NULL;
   if (done) {
+    if (cache.sizes) {
+      bytes = cache.sizes[2 * (size_t)item_count];
+      body_load(&cache, plan, bytes);
+    }
     size_t words = bytes / 4 + (size_t)1;
     code->words = malloc(words * 4);
     code->entries = malloc(function_count * sizeof *code->entries);
@@ -129,7 +174,7 @@ int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
     gpu_release(gpu, work.buffers[CODE]);
     work.buffers[CODE] = filled(gpu, words, 0);
     work.push.mode = MODE_WRITE;
-    dispatch(&work, write, item_count);
+    write_bodies(&work, write, plan, &cache);
     gpu_read(gpu, work.buffers[CODE], 0, code->words, words * 4);
     gpu_read(gpu, work.buffers[FACTS], 0, facts,
              function_count * (size_t)FACT_WORDS * 4);
@@ -146,6 +191,26 @@ int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
     }
     code->entries[f] = facts[f * FACT_WORDS + FACT_ENTRY];
   }
+  if (done && cache.previous) {
+    for (uint32_t f = 0, i = 0; f < function_count; f++) {
+      uint32_t end = body_end(plan, i, item_count, f);
+      if (cache.keys[f].reused) {
+        code->entries[f] = work.push.code_base + cache.sizes[i];
+        for (uint32_t side = 0; side < 2; side++) {
+          uint32_t *layout = cache.sizes + side * item_count;
+          memcpy((unsigned char *)code->words + layout[i], cache.previous + layout[i],
+                 layout[end] - layout[i]);
+        }
+      }
+      i = end;
+    }
+  }
+  if (done) {
+    body_save(&cache, plan->body_cache, code);
+  }
+  free(cache.previous);
+  free(cache.sizes);
+  free(cache.keys);
   free(facts);
   for (uint32_t i = 0; i < BUFFERS; i++) {
     gpu_release(gpu, work.buffers[i]);

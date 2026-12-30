@@ -9,7 +9,7 @@
 #include <string.h>
 
 void x86_native(GpuDevice *gpu, const ZxProgram *program, CompilerImage image,
-                const char *app_root, const char *object) {
+                const char *app_root, const char *object, const char *body_cache) {
 #ifndef __x86_64__
   zx_error("--gpu writes machine code for x86-64 only");
 #endif
@@ -27,6 +27,7 @@ void x86_native(GpuDevice *gpu, const ZxProgram *program, CompilerImage image,
     memset(selected, 1, program->function_count);
   }
   X86Plan *plan = x86_plan(program, selected);
+  plan->body_cache = body_cache;
   free(selected);
   X86Code code;
   x86_generate(gpu, plan, &code);

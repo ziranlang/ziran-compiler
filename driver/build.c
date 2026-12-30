@@ -841,7 +841,7 @@ void driver_native(Driver *d, const char *target, const char *output,
   if (!d->windows) {
 #ifdef ZIRAN_GPU
     if (d->gpu) {
-      x86_native(d->gpu, p, image, d->app_root ? d->app_root : "", object);
+      x86_native(d->gpu, p, image, d->app_root ? d->app_root : "", object, NULL);
     } else
 #endif
       native_llvm_compile(d, scratch, object, image, 0);
