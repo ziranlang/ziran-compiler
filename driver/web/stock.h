@@ -1,0 +1,239 @@
+/* tools/web/stock.ts produces independent shell and engine packs. The digest
+ * covers the ABI/variant, dependency list and every length-prefixed payload. */
+#ifndef ZIRAN_DRIVER_WEB_STOCK_H
+#define ZIRAN_DRIVER_WEB_STOCK_H
+
+static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name) {
+  const char *file = driver_path(d, dir, suffix(d, name, ".pack"));
+  size_t length;
+  const char *data = driver_read(d, file, &length);
+  if (length < 64) {
+    zx_error("truncated web SDK pack: %s", file);
+  }
+  char digest[65];
+  zx_sha256_hex(data + 64, length - 64, digest);
+  if (memcmp(digest, data, 64)) {
+    zx_error("web SDK checksum mismatch: %s", file);
+  }
+  WasmReader r = {(const unsigned char *)data + 64,
+                  (const unsigned char *)data + length};
+  if (!wasm_is(wasm_chunk(&r), suffix(d, "zx-web-v1/", name))) {
+    zx_error("wrong web SDK variant or ABI: %s", file);
+  }
+  size_t count = 0;
+  for (;;) {
+    WasmReader input = wasm_chunk(&r);
+    if (!wasm_left(input)) {
+      break;
+    }
+    const char *path = source_text(&d->arena, (const char *)input.at, wasm_left(input));
+    if (strlen(path) != wasm_left(input) || path[0] == '/' || strpbrk(path, "\\:") ||
+        !strncmp(path, "../", 3) || strstr(path, "/../") || !strcmp(path, "..") ||
+        (strlen(path) >= 3 && !strcmp(path + strlen(path) - 3, "/.."))) {
+      zx_error("invalid web SDK input path in %s", file);
+    }
+    memcpy(digest, wasm_take(&r, 64).at, 64);
+    digest[64] = 0;
+    /* SDK headers can be links into the runtime module. Verify the target. */
+    char *resolved = host_realpath(driver_path(d, d->root, path));
+    if (!resolved) {
+      zx_error("missing web SDK input: %s", path);
+    }
+    package_verify(resolved, digest);
+    free(resolved);
+    count++;
+  }
+  if (!count) {
+    zx_error("missing web SDK inputs: %s", file);
+  }
+  return r;
+}
+
+static int web_ascii_at(const ZxHeap *text, size_t offset, const char *ascii) {
+  for (size_t i = 0; ascii[i]; i++) {
+    if (offset + i >= text->length ||
+        text->text[offset + i] != (unsigned char)ascii[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* Keep this in step with usesAsync in src/platform/web/execution.ts. */
+static int web_stock_async(const WebParts *parts, const ZxProgram *p) {
+  if (parts->async || parts->operations[ZX_OP_AWAIT]) {
+    return 1;
+  }
+  static const unsigned ids[] = {58,
+                                 59,
+                                 60,
+                                 61,
+                                 62,
+                                 63,
+                                 98,
+                                 99,
+                                 100,
+                                 101,
+                                 102,
+                                 113,
+                                 192,
+                                 194,
+                                 195,
+                                 196,
+                                 ZX_BUILTIN_FIBER_NEW,
+                                 ZX_BUILTIN_FIBER_RESUME,
+                                 ZX_BUILTIN_FIBER_YIELD,
+                                 ZX_BUILTIN_FIBER_STATE,
+                                 ZX_BUILTIN_FIBER_CURRENT,
+                                 ZX_BUILTIN_AWAITABLE_NEW,
+                                 ZX_BUILTIN_AWAITABLE_SETTLE,
+                                 ZX_BUILTIN_AWAITABLE_REACT,
+                                 ZX_BUILTIN_AWAITABLE_PARENT,
+                                 ZX_BUILTIN_JOB_ENQUEUE,
+                                 ZX_BUILTIN_TASK_FINISH};
+  for (size_t i = 0; i < sizeof ids / sizeof *ids; i++) {
+    if (parts->builtins[ids[i]]) {
+      return 1;
+    }
+  }
+  if (parts->builtins[ZX_BUILTIN_DOCUMENT]) {
+    static const char *const timers[] = {"setTimeout", "setInterval",
+                                         "requestAnimationFrame", "queueMicrotask"};
+    for (uint32_t i = 0; i < p->string_count; i++) {
+      const ZxHeap *text = p->strings[i].heap;
+      for (size_t j = 0; j < sizeof timers / sizeof *timers; j++) {
+        if (text->length == strlen(timers[j]) && web_ascii_at(text, 0, timers[j])) {
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+static int web_stock_mounted(const ZxProgram *p) {
+  const ZxModule *root = p->modules + p->root;
+  for (uint32_t i = 0; i < root->export_count; i++) {
+    const ZxHeap *name = p->strings[root->exports[i].name].heap;
+    if (name->length < 8 || name->text[0] < 'A' || name->text[0] > 'Z' ||
+        !web_ascii_at(name, name->length - 7, "Service")) {
+      continue;
+    }
+    size_t j = 1;
+    for (; j < name->length - 7; j++) {
+      unsigned c = name->text[j];
+      if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+          !(c >= '0' && c <= '9')) {
+        break;
+      }
+    }
+    if (j == name->length - 7) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Only unextended engines use the SDK packs. Never discard a selected LLVM
+ * unit, custom library, asset, provider or an explicit toolchain request. */
+static const char *web_stock_directory(Driver *d, const char *services,
+                                       const char *natives) {
+  const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
+  if ((engine && !strcmp(engine, "build")) || strcmp(services, "{}") ||
+      driver_environment(d, "ZIRAN_WEB_ASSETS") ||
+      driver_environment(d, "ZIRAN_WEB_WAITS") ||
+      driver_environment(d, "ZIRAN_WEB_AOT") ||
+      driver_environment(d, "ZIRAN_WEB_RUNNER") ||
+      driver_environment(d, "EMCC_CFLAGS")) {
+    return NULL;
+  }
+  const char *dir = driver_environment(d, "ZIRAN_WEB_STOCK");
+  if (!dir || !*dir) {
+    const char *build = driver_environment(d, "BUILD_DIR");
+    dir = driver_path(d, driver_path(d, d->root, build && *build ? build : "build"),
+                      "web-stock");
+    if (!package_exists(dir)) {
+      return NULL;
+    }
+  }
+  ZxRuntime *r = d->runtime;
+  ZxValue config = compiler_json_read(r, zx_utf8(r, natives), "web native inputs");
+  static const char *const empty[] = {"initializers", "sources", "includes", "ports",
+                                      "files"};
+  for (size_t i = 0; i < sizeof empty / sizeof *empty; i++) {
+    ZxValue list = package_field(r, config, empty[i]);
+    if (list.type != ZX_ARRAY || list.heap->length) {
+      return NULL;
+    }
+  }
+  for (size_t i = 0; i < d->web_features.heap->length; i++) {
+    const ZxHeap *name = d->web_features.heap->items[i].heap;
+    if (!(name->length == 11 && web_ascii_at(name, 0, "no-patterns")) &&
+        !(name->length == 10 && web_ascii_at(name, 0, "c-executor"))) {
+      return NULL;
+    }
+  }
+  return dir;
+}
+
+static int web_stock(Driver *d, const char *directory, const char *scratch,
+                     const WebParts *parts) {
+  const ZxProgram *p = &d->runtime->program;
+  int view = p->view >= 0;
+  if (parts->graph || parts->operations[ZX_OP_SERVICE] ||
+      parts->operations[ZX_OP_VALUE_SERVICE] || (view && web_stock_mounted(p)) ||
+      package_exists(driver_path(d, scratch, "compiled"))) {
+    return 0;
+  }
+  const char *kind = view ? "view" : "console";
+  const char *name = web_stock_async(parts, p) ? suffix(d, kind, "-async") : kind;
+  if (driver_patterns(d)) {
+    name = suffix(d, name, "-patterns");
+  }
+  const char *shell = suffix(d, "shell-", kind);
+  if (parts->builtins[ZX_BUILTIN_LOCALE]) {
+    shell = suffix(d, shell, "-locale");
+  }
+  WasmReader engine = web_stock_pack(d, directory, name);
+  WasmReader page = web_stock_pack(d, directory, shell);
+  WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
+  WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
+             after = wasm_chunk(&page);
+  if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
+      !wasm_left(html) || !wasm_left(before) || !!wasm_left(after) != view) {
+    zx_error("invalid web SDK payload for %s", name);
+  }
+  WasmBuffer script = {0};
+  wasm_copy(&script, before.at, wasm_left(before));
+  if (view) {
+    char index[16];
+    snprintf(index, sizeof index, "%d", p->view);
+    wasm_copy(&script, index, strlen(index));
+    wasm_copy(&script, after.at, wasm_left(after));
+  }
+  unsigned char flags = 4;
+  for (uint32_t i = 0; i < p->string_count && flags == 4; i++) {
+    const ZxHeap *text = p->strings[i].heap;
+    for (size_t j = 0; j + 11 <= text->length; j++) {
+      if (web_ascii_at(text, j, "ShadowRealm")) {
+        flags |= 8;
+        break;
+      }
+    }
+  }
+  if (host_unlink(driver_path(d, scratch, "web-inputs.json"))) {
+    zx_error("cannot remove staged web inputs");
+  }
+  DriverOutput files[] = {
+      {driver_path(d, scratch, "native-module.wasm"), (const char *)wasm.at,
+       wasm_left(wasm)},
+      {driver_path(d, scratch, "native-module.mjs"), (const char *)glue.at,
+       wasm_left(glue)},
+      {driver_path(d, scratch, "index.html"), (const char *)html.at, wasm_left(html)},
+      {driver_path(d, scratch, "main.js"), (const char *)script.bytes, script.n},
+      {driver_path(d, scratch, "web-fit"), (const char *)&flags, 1}};
+  driver_publish(files, sizeof files / sizeof *files);
+  free(script.bytes);
+  return 1;
+}
+#endif

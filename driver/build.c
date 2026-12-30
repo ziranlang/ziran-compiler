@@ -325,6 +325,7 @@ static void write_web_image(Driver *d, const char *path) {
 #include "web_publish.h"
 #include "web_inputs.h"
 #include "web/fit.h"
+#include "web/stock.h"
 
 /* Builds with the same output replace the same files, one after the other. */
 static HostLock *lock_web_output(Driver *d, const char *output) {
@@ -429,19 +430,23 @@ int driver_web(Driver *d, const char *output) {
   } else {
     inputs = write_compiled_functions(d, scratch, &parts);
   }
-  driver_argument(d, "node");
-  driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
-  driver_argument(d, inputs ? "--stage-fit" : "--stage");
-  driver_argument(d, scratch);
-  driver_argument(d, output);
-  driver_argument(d, services);
-  driver_argument(d, natives);
-  if (record) {
-    driver_argument(d, record);
-    driver_argument(d, host);
-    driver_argument(d, pack_key);
+  const char *stock = inputs ? web_stock_directory(d, services, natives) : NULL;
+  int status = 0;
+  if (!stock || !web_stock(d, stock, scratch, &parts)) {
+    driver_argument(d, "node");
+    driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
+    driver_argument(d, inputs ? "--stage-fit" : "--stage");
+    driver_argument(d, scratch);
+    driver_argument(d, output);
+    driver_argument(d, services);
+    driver_argument(d, natives);
+    if (record) {
+      driver_argument(d, record);
+      driver_argument(d, host);
+      driver_argument(d, pack_key);
+    }
+    status = driver_run_status(d);
   }
-  int status = driver_run_status(d);
   if (!status && inputs) {
     web_fit(d, scratch, &parts);
   }
