@@ -189,8 +189,8 @@ int main(void) {
   overflow(5, -6);
   overflow(1 << 24, 3);
   assembler(40);
-  _Alignas(64) char wide = 1;
-  struct aligned s = {0};
+  static _Alignas(64) char wide = 1;
+  static struct aligned s;
   printf("%d %zu %zu %zu %zu\n", read_last(), _Alignof(wide), _Alignof(s.a),
          _Alignof(s.b), _Alignof(s.c));
   printf("%d\n", list_end(2, 3, 4));
