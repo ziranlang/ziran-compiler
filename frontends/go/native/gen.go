@@ -332,6 +332,12 @@ func receiverArgs(method *types.Func, receiver types.Type) map[*types.TypeParam]
 
 // function names the C function of OBJECT with type arguments WITH.
 func (g *gen) function(object *types.Func, with map[*types.TypeParam]types.Type) string {
+	return g.functionAt(object, with, object.Pos())
+}
+
+// For declarations without an implementation, point at the use that made
+// the function necessary, rather than the toolchain's declaration.
+func (g *gen) functionAt(object *types.Func, with map[*types.TypeParam]types.Type, pos token.Pos) string {
 	object = object.Origin()
 	for _, old := range g.instances[object] {
 		same := len(old.with) == len(with)
@@ -351,12 +357,12 @@ func (g *gen) function(object *types.Func, with map[*types.TypeParam]types.Type)
 	name := fmt.Sprintf("%s%s_%d", path, mangle(object.Name()), g.serial)
 	decl := g.declared[object]
 	if decl == nil {
-		unsupported(object.Pos(), "%s has no source", object.FullName())
+		unsupported(pos, "%s has no source", object.FullName())
 	}
 	// The runtime also has the functions that Go compilers build in.
 	bodiless := decl.Body == nil || builtIn[qualified(object)]
 	if body := g.linked[qualified(object)]; bodiless && body != nil {
-		return g.function(body, with)
+		return g.functionAt(body, with, pos)
 	}
 	if bodiless {
 		// The runtime provides functions that Go declares without a body.

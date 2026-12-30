@@ -185,7 +185,7 @@ func (f *fn) instanceOf(e ast.Expr) (*types.Func, string) {
 			for i := range params.Len() {
 				with[params.At(i)] = subst(args.At(i), f.with)
 			}
-			return object, f.g.function(object, with)
+			return object, f.g.functionAt(object, with, x.Pos())
 		}
 	}
 	return nil, ""

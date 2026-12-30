@@ -40,6 +40,10 @@ func main() { ` + test.call + ` }
 				if got, ok := problem.(failure); !ok || test.failure == "" || !strings.Contains(got.why, test.failure) {
 					t.Fatalf("call %q: got %v, want %q", test.call, problem, test.failure)
 				}
+				pos := p.fset.Position(problem.(failure).pos)
+				if filepath.Base(pos.Filename) != "main.go" || pos.Line != 3 {
+					t.Fatalf("call %q: expected reference in main.go line 3, got %v", test.call, pos)
+				}
 			}()
 			compile(p, p.packages["command-line-arguments"], "")
 		}()
