@@ -507,14 +507,14 @@ static Application **application_place(Frontend *f, Symbol *s, Node *args) {
   if (!f->checking || f->resolving || f->expansions || f->inferring_returns) {
     return NULL;
   }
-  size_t hash = (size_t)s >> 4;
+  uintptr_t hash = (uintptr_t)s >> 4;
   for (Node *arg = args; arg; arg = arg->next) {
     if (!arg->type || arg->type->kind == TYPE_UNKNOWN ||
         (arg->type->syntax && arg->type->syntax->kind == N_TYPE_PARAMETER)) {
       return NULL;
     }
-    hash = hash * 31 + (plain_argument(arg->type) ? (size_t)arg->type->kind
-                                                  : (size_t)arg->type >> 4);
+    hash = hash * 31 + (plain_argument(arg->type) ? (uintptr_t)arg->type->kind
+                                                  : (uintptr_t)arg->type >> 4);
   }
   if (!f->applications) {
     f->applications =
