@@ -12,7 +12,6 @@
 #include "../core/regexp.h"
 #include "../driver/web/resource_mime.h"
 #include "../frontends/c99/c99.h"
-#include "../frontends/lua/lua.h"
 #include "../frontends/typescript/namespace.h"
 #include "../frontends/typescript/parser.h"
 #include "../semantics/checking/check.h"
@@ -2198,19 +2197,9 @@ static void start_reserved(Function *f, Frontend *frontend, SourceModule *module
                            uint32_t index) {
   *f = (Function){
       .frontend = frontend, .module = module, .parent = parent, .index = index};
-  if (parent) {
-    f->lua_library = parent->lua_library;
-  } else {
-    for (SourceModule *m = frontend->modules; m; m = m->next) {
-      if (m->lua) {
-        f->lua_library = ((LuaModule *)m->lua)->library;
-        break;
-      }
-    }
-    if (!f->lua_library) {
-      f->lua_library = frontend->lua_tables;
-    }
-  }
+  /* Both source imports and linked images register their table bridge during
+   * discovery. Lowering needs only its exports, never a parser's private tree. */
+  f->lua_library = parent ? parent->lua_library : frontend->lua_tables;
   *output(f) = (ZxFunction){.name = frontend_name(frontend, name),
                             .module = module->index,
                             .source_line = function_line(frontend, module, at)};

@@ -20,7 +20,6 @@
 #define BATCH_C_IMPORTS 1
 #endif
 #include "../../../../modules/asm/ziran_asm.h"
-#include "../../frontends/lua/lua.h"
 #include "../../frontends/python/parser.h"
 #include "../../driver/packages/packages.h"
 #include "../../driver/distribution.h"

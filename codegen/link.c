@@ -6,7 +6,6 @@
 #include "../driver/packages/packages.h"
 #include "../semantics/types/type_records.h"
 #include "../frontends/c99/c99.h"
-#include "../frontends/lua/lua.h"
 #include "encode.h"
 #include "parents.h"
 #include "../../zx/ops01.h"
