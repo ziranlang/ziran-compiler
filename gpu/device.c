@@ -692,6 +692,8 @@ static VkDescriptorSetLayout set_layout(GpuDevice *d, uint32_t count) {
   return d->layouts[count];
 }
 
+#include "pipeline_cache.h"
+
 static void create_pipeline(GpuDevice *d, GpuProgram *p, const uint32_t *constants,
                             uint32_t count) {
   const GpuShader *shader = p->shader;
@@ -746,10 +748,16 @@ static void create_pipeline(GpuDevice *d, GpuProgram *p, const uint32_t *constan
                 .pSpecializationInfo = count ? &special : NULL},
       .layout = p->layout,
       .basePipelineIndex = -1};
-  if (!check(d,
-             d->vkCreateComputePipelines(d->device, 0, 1, &create, NULL, &p->pipeline),
-             "prepare a shader")) {
+  PipelineFile file = {0};
+  VkPipelineCache cache = pipeline_open(d, &file, shader, constants, count);
+  if (!cache || !check(d,
+                       d->vkCreateComputePipelines(d->device, cache, 1, &create, NULL,
+                                                   &p->pipeline),
+                       "prepare a shader")) {
     p->pipeline = 0;
+  }
+  if (cache) {
+    pipeline_close(d, &file, cache);
   }
   d->vkDestroyShaderModule(d->device, module, NULL);
 }

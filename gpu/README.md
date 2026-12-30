@@ -31,6 +31,10 @@ same variable picks one of several GPUs by a part of its name.
 
 ## Shaders
 
+Vulkan stores compiled pipelines in `~/.cache/ziran-vulkan` so isolated SDK caches
+can share shader preparation. `ZIRAN_GPU_CACHE_HOME` chooses another parent directory.
+Entries are private to the user and keyed by device, driver, shader and specialization.
+
 `shaders/NAME.comp` is GLSL 4.60 for Vulkan 1.3 and may include `.glsl` files of that
 folder. `shaders/NAME.h` holds the same shader as SPIR-V, the form Vulkan takes. Both are
 committed, so building Ziran needs no shader compiler. After changing a shader, run:

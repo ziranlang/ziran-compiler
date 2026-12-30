@@ -46,6 +46,7 @@ enum {
   VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO = 11,
   VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO = 12,
   VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO = 16,
+  VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO = 17,
   VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO = 18,
   VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO = 29,
   VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO = 30,
@@ -260,6 +261,14 @@ typedef struct {
   size_t codeSize;
   const uint32_t *pCode;
 } VkShaderModuleCreateInfo;
+
+typedef struct {
+  int32_t sType;
+  const void *pNext;
+  uint32_t flags;
+  size_t initialDataSize;
+  const void *pInitialData;
+} VkPipelineCacheCreateInfo;
 
 typedef struct {
   uint32_t binding;
@@ -483,6 +492,10 @@ typedef struct {
   F(VkResult, vkCreatePipelineLayout,                                                  \
     (VkDevice, const VkPipelineLayoutCreateInfo *, const void *, VkPipelineLayout *))  \
   F(void, vkDestroyPipelineLayout, (VkDevice, VkPipelineLayout, const void *))         \
+  F(VkResult, vkCreatePipelineCache,                                                   \
+    (VkDevice, const VkPipelineCacheCreateInfo *, const void *, VkPipelineCache *))    \
+  F(VkResult, vkGetPipelineCacheData, (VkDevice, VkPipelineCache, size_t *, void *))   \
+  F(void, vkDestroyPipelineCache, (VkDevice, VkPipelineCache, const void *))           \
   F(VkResult, vkCreateComputePipelines,                                                \
     (VkDevice, VkPipelineCache, uint32_t, const VkComputePipelineCreateInfo *,         \
      const void *, VkPipeline *))                                                      \
