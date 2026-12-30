@@ -205,8 +205,15 @@ static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
   const char *options = driver_path(d, scratch, "web-fit");
   size_t length;
   const unsigned char *mode = (const unsigned char *)driver_read(d, options, &length);
-  if (length != 1 || mode[0] > 15 || host_unlink(options)) {
+  if (length != 1 || host_unlink(options)) {
     zx_error("invalid web engine selection");
+  }
+  /* A document graph can select the browser executor, with no engine to fit. */
+  if (*mode == 16 && parts->graph) {
+    return;
+  }
+  if (*mode != 1 && (*mode & ~14u)) {
+    zx_error("invalid web engine flags");
   }
   const char *file = driver_path(d, scratch, "native-module.wasm");
   const unsigned char *bytes = (const unsigned char *)driver_read(d, file, &length);

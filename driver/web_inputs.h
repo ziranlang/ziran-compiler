@@ -9,7 +9,7 @@ enum { WEB_PARTS = 0xfff };
 typedef struct {
   unsigned char operations[WEB_PARTS], builtins[WEB_PARTS], methods[WEB_PARTS];
   unsigned char values[ZX_PART_HOSTED + 1];
-  int dynamic, async;
+  int dynamic, async, graph;
 } WebParts;
 
 static void web_method(WebParts *parts, uint32_t core) {
@@ -99,8 +99,7 @@ static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
       case ZX_OP_NATIVE:
         if (!zx_page_question(p, ins, fn->length - j)) {
           if (zx_html_binding(p->strings[a[1]].heap)) {
-            free(names);
-            return 0;
+            parts.graph = 1;
           }
           names[a[1]] = 1;
         }
@@ -112,8 +111,7 @@ static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
       case ZX_OP_BUILTIN:
         if (a[1] == ZX_BUILTIN_DOM_PARSER || a[1] == ZX_BUILTIN_PARSE_HTML_UNSAFE ||
             a[1] == ZX_BUILTIN_QUERY_SELECTOR || a[1] == ZX_BUILTIN_ELEMENT_BY_ID) {
-          free(names);
-          return 0;
+          parts.graph = 1;
         }
         parts.builtins[a[1]] = 1;
         defines |= a[1] == ZX_BUILTIN_METHOD_DEFINE;
@@ -138,40 +136,46 @@ static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
   if (!out) {
     zx_error("cannot create %s", file);
   }
-  fprintf(out, "{\"view\":%d,\"root\":%u,\"asyncResult\":%s,\"modules\":[", p->view,
-          p->root, parts.async ? "true" : "false");
-  for (uint32_t i = 0; i < p->module_count; i++) {
-    const ZxModule *mod = p->modules + i;
-    fprintf(out, "%s{\"exports\":[", i ? "," : "");
-    for (uint32_t j = 0; j < mod->export_count; j++) {
-      fprintf(out, "%s{\"name\":%u}", j ? "," : "", mod->exports[j].name);
-    }
-    fputs("]}", out);
-  }
-  fputs("],\"strings\":[", out);
-  /* Preserve every UTF-16 code unit, including lone surrogates. */
-  for (uint32_t i = 0; i < p->string_count; i++) {
-    const ZxHeap *text = p->strings[i].heap;
-    fputs(i ? ",\"" : "\"", out);
-    for (size_t j = 0; j < text->length; j++) {
-      unsigned c = text->text[j];
-      if (c >= 32 && c < 127 && c != '"' && c != '\\') {
-        fputc(c, out);
-      } else {
-        fprintf(out, "\\u%04x", c);
+  /* Document users need the graph to select the executor. Keep the complete
+   * part sets here in case that selection requires the Wasm engine. */
+  if (parts.graph) {
+    fputs("{\"graph\":true}", out);
+  } else {
+    fprintf(out, "{\"view\":%d,\"root\":%u,\"asyncResult\":%s,\"modules\":[", p->view,
+            p->root, parts.async ? "true" : "false");
+    for (uint32_t i = 0; i < p->module_count; i++) {
+      const ZxModule *mod = p->modules + i;
+      fprintf(out, "%s{\"exports\":[", i ? "," : "");
+      for (uint32_t j = 0; j < mod->export_count; j++) {
+        fprintf(out, "%s{\"name\":%u}", j ? "," : "", mod->exports[j].name);
       }
+      fputs("]}", out);
     }
-    fputc('"', out);
+    fputs("],\"strings\":[", out);
+    /* Preserve every UTF-16 code unit, including lone surrogates. */
+    for (uint32_t i = 0; i < p->string_count; i++) {
+      const ZxHeap *text = p->strings[i].heap;
+      fputs(i ? ",\"" : "\"", out);
+      for (size_t j = 0; j < text->length; j++) {
+        unsigned c = text->text[j];
+        if (c >= 32 && c < 127 && c != '"' && c != '\\') {
+          fputc(c, out);
+        } else {
+          fprintf(out, "\\u%04x", c);
+        }
+      }
+      fputc('"', out);
+    }
+    fputc(']', out);
+    web_indices(out, "natives", names, p->string_count);
+    web_indices(out, "services", services, p->string_count);
+    web_indices(out, "operations", parts.operations, WEB_PARTS);
+    web_indices(out, "builtins", parts.builtins, WEB_PARTS);
+    web_indices(out, "methods", parts.methods, WEB_PARTS);
+    web_indices(out, "values", parts.values, sizeof(parts.values));
+    fputc('}', out);
   }
-  fputc(']', out);
-  web_indices(out, "natives", names, p->string_count);
-  web_indices(out, "services", services, p->string_count);
-  web_indices(out, "operations", parts.operations, WEB_PARTS);
-  web_indices(out, "builtins", parts.builtins, WEB_PARTS);
-  web_indices(out, "methods", parts.methods, WEB_PARTS);
-  web_indices(out, "values", parts.values, sizeof(parts.values));
   free(names);
-  fputc('}', out);
   int failed = ferror(out);
   if (fclose(out) || failed) {
     zx_error("cannot write %s", file);
