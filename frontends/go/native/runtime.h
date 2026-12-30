@@ -1911,6 +1911,7 @@ static void gort_time_now(int64_t *sec, int32_t *nsec, int64_t *mono) {
   *mono = gort_time_runtimeNano();
 }
 
+#define gort_crypto_internal_fips140deps_time_monoTime gort_time_runtimeNano
 #define gort_time_runtimeNow gort_time_now
 #define gort_time_runtimeIsBubbled() false
 
@@ -2759,6 +2760,9 @@ static uint64_t go_random(void) {
 static bool go_fill_random(uint8_t *p, int64_t n) {
   while (n > 0) {
     ssize_t some = getrandom(p, (size_t)(n < 256 ? n : 256), 0);
+    if (some < 0 && errno == EINTR) {
+      continue;
+    }
     if (some <= 0) {
       return false;
     }
@@ -2766,6 +2770,14 @@ static bool go_fill_random(uint8_t *p, int64_t n) {
     n -= some;
   }
   return true;
+}
+
+static uint64_t gort_net_runtime_rand(void) {
+  uint64_t value;
+  if (!go_fill_random((uint8_t *)&value, sizeof value)) {
+    go_fatal("net: cannot obtain random bytes");
+  }
+  return value;
 }
 
 #define gort_crypto_internal_sysrand_fill(b) go_fill_random((b).p, (b).n)
@@ -2781,5 +2793,7 @@ static void gort_crypto_internal_fips140_fatal(GoString s) {
   exit(2);
 }
 
+#define gort_crypto_rand_fatal gort_crypto_internal_fips140_fatal
+#define gort_crypto_internal_sysrand_fatal gort_crypto_internal_fips140_fatal
 #define gort_crypto_fips140_isBypassed() false
 #define gort_crypto_internal_constanttime_boolToUint8(b) ((uint8_t)(b))
