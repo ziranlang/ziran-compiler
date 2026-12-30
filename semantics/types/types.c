@@ -6553,6 +6553,8 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "Storage",
                                              "Lock",
                                              "LockManager",
+                                             "CompressionStream",
+                                             "DecompressionStream",
                                              "ReadableStream",
                                              "ReadableStreamDefaultReader",
                                              "ReadableStreamBYOBReader",
