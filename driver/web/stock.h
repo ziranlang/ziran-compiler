@@ -187,35 +187,44 @@ static const char *web_stock_directory(Driver *d, const char *services,
 
 /* Only numbers and digests enter the script. Never interpolate source names. */
 static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
-                      const char *name, WasmBuffer *script) {
+                      const char *name, const unsigned char *units,
+                      WasmBuffer *script) {
   const ZxProgram *p = &image->program;
-  uint32_t id = UINT32_MAX;
+  int listed = !strcmp(name, "@selected");
+  uint32_t count = 0;
+  uint32_t *ids = source_alloc(&d->arena, (size_t)p->function_count * sizeof *ids);
+  const ZxHeap *wanted = listed ? NULL : zx_utf8(d->runtime, name).heap;
   for (uint32_t i = 0; i < p->function_count; i++) {
-    char *text = zx_to_utf8(image, p->strings[p->functions[i].name]);
-    int matches = !strcmp(text, name);
-    free(text);
-    if (matches) {
-      if (id != UINT32_MAX) {
-        zx_error("ambiguous compiled ZX function: %s", name);
-      }
-      id = i;
+    const ZxHeap *own = p->strings[p->functions[i].name].heap;
+    if (listed ? (units && units[i])
+               : (own->length == wanted->length &&
+                  !memcmp(own->text, wanted->text, own->length * sizeof *own->text))) {
+      ids[count++] = i;
     }
   }
-  if (id == UINT32_MAX) {
+  if (!count) {
     zx_error("unknown compiled ZX function: %s", name);
   }
+  if (!listed && count != 1) {
+    zx_error("ambiguous compiled ZX function: %s", name);
+  }
   size_t size;
-  unsigned char *bytes = zx_wasm_typed_module(image, id, &size);
+  unsigned char *bytes = zx_wasm_typed_group(image, ids, count, &size);
   if (!bytes) {
     zx_error("unsupported compiled ZX function: %s", name);
   }
   char source[65], code[65], prefix[384];
   zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, source);
   zx_sha256_hex((const char *)bytes, size, code);
-  int n = snprintf(prefix, sizeof prefix,
-                   "import zxFactory from './native-module.mjs';\n"
-                   "zxFactory.zxTyped={id:%u,image:'%s',code:'%s'};\n",
-                   id, source, code);
+  static const char start[] = "import zxFactory from './native-module.mjs';\n"
+                              "zxFactory.zxTyped={id:[";
+  wasm_copy(script, start, sizeof start - 1);
+  for (uint32_t i = 0; i < count; i++) {
+    char number[16];
+    snprintf(number, sizeof number, "%s%u", i ? "," : "", ids[i]);
+    wasm_copy(script, number, strlen(number));
+  }
+  int n = snprintf(prefix, sizeof prefix, "],image:'%s',code:'%s'};\n", source, code);
   if (n < 0 || (size_t)n >= sizeof prefix) {
     zx_error("cannot write compiled ZX metadata");
   }
@@ -227,7 +236,8 @@ static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
 }
 
 static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
-                     ZxRuntime *image, WebParts *parts, int units, int editing) {
+                     ZxRuntime *image, WebParts *parts, const unsigned char *units,
+                     int editing) {
   const ZxProgram *p = &image->program;
   const char *directory = stock->directory;
   int view = p->view >= 0;
@@ -236,9 +246,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     return 0;
   }
   /* Like buildWeb, a suspending stock engine interprets selected functions.
-   * A synchronous engine still needs the project and package LLVM units. */
+   * For synchronous lists only an explicit direct selection replaces LLVM. */
   int waits = web_stock_async(parts, p);
-  if (units && !waits) {
+  const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
+  if (units && !waits && (!typed || strcmp(typed, "@selected"))) {
     return 0;
   }
   const char *kind = view ? "view" : "console";
@@ -293,9 +304,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     zx_error("invalid web SDK payload for %s", name);
   }
   WasmBuffer script = {0};
-  const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
   if (typed) {
-    web_typed(d, scratch, image, typed, &script);
+    web_typed(d, scratch, image, typed, units, &script);
     parts->values[ZX_PART_LIVE] = 1;
   }
   wasm_copy(&script, before.at, wasm_left(before));

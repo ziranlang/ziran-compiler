@@ -87,11 +87,11 @@ typedef struct {
 
 static int web_ascii_at(const ZxHeap *, size_t, const char *);
 static int web_stock(Driver *, const WebStock *, const char *, ZxRuntime *, WebParts *,
-                     int, int);
+                     const unsigned char *, int);
 
 static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
-                             WebParts *selected, const WebStock *stock, int units,
-                             int editing) {
+                             WebParts *selected, const WebStock *stock,
+                             const unsigned char *units, int editing) {
   const ZxProgram *p = &image->program;
   WebParts parts = {0};
   unsigned char *names = calloc(p->string_count, 2);

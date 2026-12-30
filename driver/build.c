@@ -361,7 +361,7 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   zx_raise_runtime(d->runtime);
   unsigned char *selected =
       editing ? NULL : driver_compiled_functions(d, &image.program);
-  write_web_inputs(d, &image, scratch, parts, stock, selected != NULL, editing);
+  write_web_inputs(d, &image, scratch, parts, stock, selected, editing);
   if (!parts->stock_wasm && driver_environment(d, "ZIRAN_WEB_TYPED")) {
     zx_error("ZIRAN_WEB_TYPED requires a compatible stock engine");
   }
