@@ -293,7 +293,7 @@ int frontend_page_name(const Symbol *s) {
       "requestAnimationFrame Function cancelAnimationFrame AbortController "
       "BroadcastChannel Request Response Headers URL MessageChannel WebSocket Event "
       "MessageEvent CloseEvent CustomEvent EventTarget Blob FormData URLSearchParams "
-      "TextEncoder TextDecoder escape unescape ";
+      "TextEncoder TextDecoder escape unescape Crypto CryptoKey SubtleCrypto ";
   if (!s || (s->builtin != FRONTEND_WINDOW_MEMBER &&
              s->builtin != FRONTEND_WINDOW_CONSTRUCTOR &&
              (s->builtin != -2 || strcmp(s->name, "document")))) {
