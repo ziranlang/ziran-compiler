@@ -129,10 +129,29 @@ static Node *with_test(Frontend *f, Node *at, Scope *with, const char *name) {
                       annex_binary(at, ",", set, allowed));
 }
 
+/* What strict code does when the property has left since the test. No scope or object
+ * has this name, so that its use is the ReferenceError. */
+static Node *with_missing(Node *at, const char *name) {
+  size_t size = strlen(name) + sizeof " is not defined";
+  char *text = source_alloc(at->source->arena, size);
+  snprintf(text, size, "%s is not defined", name);
+  return annex_name(at, text, "[[missing]]", NULL);
+}
+
 /* GetBindingValue: the property may have left since the test. */
-static Node *with_read(Node *at, Scope *with, const char *name) {
+static Node *with_read(Node *at, Scope *with, const char *name, int strict) {
   return with_choice(at, with_has(at, with, name), with_member(at, with, name),
-                     annex_node(at, N_UNDEFINED, NULL));
+                     strict ? with_missing(at, name)
+                            : annex_node(at, N_UNDEFINED, NULL));
+}
+
+/* SetMutableBinding asks for the property again, and only strict code minds. */
+static Node *with_write(Node *at, Scope *with, const char *name, Node *value,
+                        int strict) {
+  Node *has = with_has(at, with, name);
+  Node *set = annex_binary(at, "=", with_member(at, with, name), value);
+  return strict ? with_choice(at, has, set, with_missing(at, name))
+                : annex_binary(at, ",", has, set);
 }
 
 static Node *with_outer(Node *name, Scope *with) {
@@ -161,24 +180,24 @@ static Node *with_copy(Node *n, Node *operand) {
 static void with_assignment(Frontend *f, SourceModule *m, Scope *scope, Scope *with,
                             Node *n) {
   const char *name = n->a->text, *op = n->text;
+  int strict = !sloppy_scope(m, scope);
   const char *known = with_variable(f, m, scope, with, n, "found");
   const char *given = with_variable(f, m, scope, with, n, "given");
   Node *value = n->b,
        *test = annex_binary(n, "=", with_name(n, known), with_test(f, n, with, name));
   Node *kept = annex_name(n, name, given, NULL);
-  Node *write =
-      with_choice(n, with_name(n, known),
-                  annex_binary(n, "=", with_member(n, with, name), with_name(n, given)),
-                  annex_binary(n, "=", with_outer(n->a, with), with_name(n, given)));
+  Node *write = with_choice(
+      n, with_name(n, known), with_write(n, with, name, with_name(n, given), strict),
+      annex_binary(n, "=", with_outer(n->a, with), with_name(n, given)));
   if (strcmp(op, "=")) {
     size_t length = strlen(op) - 1;
     char *plain = source_alloc(n->source->arena, length + 1);
     memcpy(plain, op, length);
     const char *old = with_variable(f, m, scope, with, n, "old");
-    Node *read =
-        annex_binary(n, "=", with_name(n, old),
-                     with_choice(n, with_name(n, known), with_read(n, with, name),
-                                 with_outer(n->a, with)));
+    Node *read = annex_binary(n, "=", with_name(n, old),
+                              with_choice(n, with_name(n, known),
+                                          with_read(n, with, name, strict),
+                                          with_outer(n->a, with)));
     if (!strcmp(plain, "&&") || !strcmp(plain, "||") || !strcmp(plain, "??")) {
       Node *rest = annex_binary(n, ",", annex_binary(n, "=", kept, value), write);
       write = annex_binary(n, plain, with_name(n, old), rest);
@@ -193,6 +212,24 @@ static void with_assignment(Frontend *f, SourceModule *m, Scope *scope, Scope *w
   with_replace(n, annex_binary(n, ",", test, write));
 }
 
+/* `++` and `--` read the property and write it back. */
+static void with_step(Frontend *f, SourceModule *m, Scope *scope, Scope *with,
+                      Node *n) {
+  const char *name = n->a->text;
+  int strict = !sloppy_scope(m, scope);
+  const char *stepped = with_variable(f, m, scope, with, n, "stepped");
+  const char *result = with_variable(f, m, scope, with, n, "result");
+  Node *read =
+      annex_binary(n, "=", with_name(n, stepped), with_read(n, with, name, strict));
+  Node *step =
+      annex_binary(n, "=", with_name(n, result), with_copy(n, with_name(n, stepped)));
+  Node *write = with_write(n, with, name, with_name(n, stepped), strict);
+  Node *steps = annex_binary(n, ",", annex_binary(n, ",", read, step),
+                             annex_binary(n, ",", write, with_name(n, result)));
+  with_replace(n, with_choice(n, with_test(f, n, with, name), steps,
+                              with_copy(n, with_outer(n->a, with))));
+}
+
 /* A function that the object holds is called on it. */
 static void with_call(Frontend *f, SourceModule *m, Scope *scope, Scope *with,
                       Node *n) {
@@ -200,9 +237,11 @@ static void with_call(Frontend *f, SourceModule *m, Scope *scope, Scope *with,
   const char *known = with_variable(f, m, scope, with, n, "found");
   const char *callee = with_variable(f, m, scope, with, n, "callee");
   Node *test = annex_binary(n, "=", with_name(n, known), with_test(f, n, with, name));
-  Node *get = annex_binary(n, "=", with_name(n, callee),
-                           with_choice(n, with_name(n, known), with_read(n, with, name),
-                                       with_outer(n->a, with)));
+  Node *get =
+      annex_binary(n, "=", with_name(n, callee),
+                   with_choice(n, with_name(n, known),
+                               with_read(n, with, name, !sloppy_scope(m, scope)),
+                               with_outer(n->a, with)));
   Node *apply = annex_node(n, N_CALL, NULL);
   apply->a = annex_node(n, N_GET, "apply");
   apply->a->a = with_name(n, "[[Object]]");
@@ -220,14 +259,22 @@ static void bind_with_name(Frontend *f, SourceModule *m, Scope *scope, Node *n) 
   Scope *with;
   if (n->kind == N_NAME && (with = with_scope(scope, n))) {
     with_replace(n, with_choice(n, with_test(f, n, with, n->text),
-                                with_read(n, with, n->text), with_outer(n, with)));
+                                with_read(n, with, n->text, !sloppy_scope(m, scope)),
+                                with_outer(n, with)));
   } else if ((n->kind == N_UNARY || n->kind == N_POSTFIX) &&
              (!strcmp(n->text, "typeof") || !strcmp(n->text, "delete") ||
               !strcmp(n->text, "++") || !strcmp(n->text, "--")) &&
              (with = with_scope(scope, n->a))) {
     const char *name = n->a->text;
-    Node *inner = !strcmp(n->text, "typeof") ? with_read(n, with, name)
-                                             : with_member(n, with, name);
+    Node *inner;
+    if (!strcmp(n->text, "typeof")) {
+      inner = with_read(n, with, name, 0);
+    } else if (!strcmp(n->text, "delete")) {
+      inner = with_member(n, with, name);
+    } else {
+      with_step(f, m, scope, with, n);
+      return;
+    }
     with_replace(n, with_choice(n, with_test(f, n, with, name), with_copy(n, inner),
                                 with_copy(n, with_outer(n->a, with))));
   } else if (n->kind == N_BINARY && parse_assignment_operator(n->text) &&
