@@ -14,6 +14,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -107,7 +108,8 @@ def main():
             source.unlink()
             return None
 
-        with ThreadPoolExecutor(options.jobs) as pool:
+        parallel_jobs = runpy.run_path(str(TOOLS.parents[2] / "tools/compiler-cache.py"))["parallel_jobs"]
+        with parallel_jobs(options.jobs) as jobs, ThreadPoolExecutor(jobs) as pool:
             operations = [("C", pool.submit(results, "operations", ("operations",)))]
             operations += [(f"{' '.join(fixed)} level {level}",
                             pool.submit(results, f"operations{level}{''.join(fixed)}",
