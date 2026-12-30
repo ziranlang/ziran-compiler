@@ -7043,7 +7043,7 @@ static void native_unit_declarations(FILE *out, const NativeUnitNames *names,
       }
       fprintf(out, "declare hidden %s @", typed_ir(fn->types[fn->arity]));
       native_unit_function_name(out, names, "zx_tu_", f);
-      fputs("(i32,ptr", out);
+      fputs("(i32,ptr,ptr", out);
       for (uint32_t a = 0; a < fn->arity; a++) {
         fprintf(out, ",%s", typed_ir(fn->types[a]));
       }
