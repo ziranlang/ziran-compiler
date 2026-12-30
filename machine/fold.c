@@ -312,6 +312,30 @@ static uint32_t stored_value(const Fold *f, const MachineOp *op) {
   return V_NONE;
 }
 
+/* Whether the load OP reads whole numbers of a constant, such as a letter of a string.
+ */
+static int constant_value(const Fold *f, const MachineOp *op, int64_t *value) {
+  uint32_t d = definition(&f->facts, op->a);
+  if (d == V_NONE || f->facts.out[d].op != MO_SYMBOL || is_float_access(op) ||
+      op->kind == ML_V128) {
+    return 0;
+  }
+  const MachineSymbol *symbol = f->u->symbols + f->facts.out[d].a;
+  uint64_t bytes = (uint64_t)bytes_of(op),
+           offset = (uint64_t)f->facts.out[d].value + (uint64_t)op->value, word = 0;
+  if (symbol->place != MD_CONST || symbol->binding == MB_WEAK || !symbol->bytes ||
+      symbol->address_count || symbol->size < bytes || offset > symbol->size - bytes) {
+    return 0;
+  }
+  for (uint64_t k = 0; k < bytes; k++) {
+    word |= (uint64_t)symbol->bytes[offset + k] << 8 * k;
+  }
+  *value = op->kind == ML_S8    ? (int8_t)word
+           : op->kind == ML_S16 ? (int16_t)word
+                                : (int64_t)word;
+  return 1;
+}
+
 /* ---------- repeated work ---------- */
 
 static uint32_t hash_of(const Fold *f, const MachineOp *op) {
@@ -1206,6 +1230,10 @@ static void fold_operation(Fold *f, MachineOp op) {
     uint32_t from = op.is_volatile ? V_NONE : stored_value(f, &op);
     if (from != V_NONE) {
       write_copy(f, &op, from);
+      return;
+    }
+    if (!op.is_volatile && constant_value(f, &op, &value)) {
+      write_number(f, &op, value);
       return;
     }
     write_once(f, op);

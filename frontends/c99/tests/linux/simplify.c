@@ -125,6 +125,37 @@ static int high_bit(int x) {
   return x;
 }
 
+/* Numbers that are read from constants, which are known then. */
+static const signed char small[] = {-1, 2, -128, 127};
+static const unsigned short middle[] = {0xfffe, 3};
+static const short negative[] = {-2, 3};
+static const unsigned large[] = {0x80000001u, 4};
+static const long long whole_words[] = {-5, 0x123456789abcdef0};
+static const double fractions[] = {0.5, -0.0};
+static const volatile int changes = 6;
+
+static const struct {
+  const char *name;
+  int number;
+} named[] = {{"one", 1}, {"two", 2}};
+
+__attribute__((weak)) const int replaceable = 8;
+
+static void constants(void) {
+  const char *text = "a\xff";
+  unsigned long long halves;
+  memcpy(&halves, large, sizeof halves);
+  printf("%d %d %d %d\n", small[0], small[2], (unsigned char)small[0],
+         small[3] + small[1]);
+  printf("%d %d %d %u %lld\n", middle[0], middle[1], negative[0], large[0] + large[1],
+         (long long)large[0]);
+  printf("%lld %llx %llx %x\n", whole_words[0], (unsigned long long)whole_words[1],
+         halves, ((const unsigned char *)whole_words)[9]);
+  printf("%g %g %d %s %d %d\n", fractions[0], fractions[1], changes, named[1].name,
+         named[1].number, replaceable);
+  printf("%d %d %d\n", text[0], text[1], text[2]);
+}
+
 /* A variable that gets a number nobody reads on one of two ways */
 ALONE int written_in_vain(int x, int y) {
   int result = x * y;
@@ -167,6 +198,7 @@ int main(void) {
   printf("%d %d\n", left, all);
   printf("%ld %ld\n", narrow_before(123456789), add_before(10, 3));
   printf("%d\n", high_bit(0x8000fffe));
+  constants();
   printf("%d %d %d\n", written_in_vain(9, 5), written_in_vain(9, 2),
          written_in_vain(2, 9));
   printf("%ld\n", small_minus_large());
