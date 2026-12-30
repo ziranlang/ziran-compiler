@@ -1374,6 +1374,46 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #define gort_internal_syscall_unix_symlinkAt(target, fd, path)                         \
   go_or_error(symlinkat(go_c_path(target), (int)(fd), go_c_path(path)))
 
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+
+static int64_t go_interface_addresses(unsigned index, uint8_t *out, int64_t room) {
+  struct ifaddrs *list = NULL;
+  if (getifaddrs(&list) < 0) {
+    return -errno;
+  }
+  int64_t used = 0;
+  for (struct ifaddrs *item = list; item; item = item->ifa_next) {
+    struct sockaddr *addr = item->ifa_addr, *mask = item->ifa_netmask;
+    if (!addr || (addr->sa_family != AF_INET && addr->sa_family != AF_INET6)) {
+      continue;
+    }
+    if (index && if_nametoindex(item->ifa_name) != index) {
+      continue;
+    }
+    if (!mask || mask->sa_family != addr->sa_family) {
+      freeifaddrs(list);
+      return -EINVAL;
+    }
+    int v4 = addr->sa_family == AF_INET;
+    size_t width = v4 ? 4 : 16;
+    size_t offset = v4 ? offsetof(struct sockaddr_in, sin_addr)
+                       : offsetof(struct sockaddr_in6, sin6_addr);
+    if (used + 1 + 2 * (int64_t)width <= room) {
+      out[used] = (uint8_t)width;
+      memcpy(out + used + 1, (uint8_t *)addr + offset, width);
+      memcpy(out + used + 1 + width, (uint8_t *)mask + offset, width);
+    }
+    used += 1 + 2 * width;
+  }
+  freeifaddrs(list);
+  return used;
+}
+
+#define gort_net_interfaceAddresses(index, dst)                                        \
+  go_interface_addresses((unsigned)(index), (dst).p, (dst).n)
+
 #define gort_os_hostname(b) go_or_error(gethostname((char *)(b).p, (size_t)(b).n))
 
 static void gort_os_exit(int64_t code) {

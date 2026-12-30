@@ -27,7 +27,8 @@ ZX uses a nonmoving mark-and-sweep heap on hosts that provide live roots.
 The host C comparison builds do not collect. `os` covers standard streams,
 arguments, the environment, file I/O, metadata and directory-relative operations.
 `os.Root` uses the installed Go toolchain's path walker and the C99 descriptor
-API. The ZX file space is memory-backed and local to the image. Networking,
+API. The ZX file space is memory-backed and local to the image. `net.InterfaceAddrs`
+reads host addresses and masks using `getifaddrs`. Network connections,
 calls through reflection, finalizers and call stack information are missing.
 
 ```sh

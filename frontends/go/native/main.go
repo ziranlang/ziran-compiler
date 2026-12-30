@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -170,7 +171,7 @@ func (p *program) check(path string) (*types.Package, error) {
 		return item.types, nil
 	}
 	files := p.replaced(path)
-	if files == nil || item.Standard && (path == "os" || path == "internal/syscall/unix") {
+	if files == nil || item.Standard && (path == "os" || path == "internal/syscall/unix" || path == "net") {
 		for _, name := range item.GoFiles {
 			// Keep the installed toolchain's directory traversal, symlink
 			// resolution and inode comparisons. Only the descriptor operations
@@ -197,6 +198,13 @@ func (p *program) check(path string) (*types.Package, error) {
 		file, err := parser.ParseFile(p.fset, name, nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return nil, err
+		}
+		// The C99 host exposes getifaddrs, not Linux netlink messages.
+		if item.Standard && path == "net" && filepath.Base(name) == "interface_linux.go" {
+			file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
+				fn, ok := d.(*ast.FuncDecl)
+				return ok && fn.Recv == nil && fn.Name.Name == "interfaceAddrTable"
+			})
 		}
 		item.files = append(item.files, file)
 	}
