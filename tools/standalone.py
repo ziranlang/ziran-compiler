@@ -35,13 +35,17 @@ def check_cc():
     return shlex.split(os.environ.get("CC", "cc"))
 
 
-def build_check_tools(stage, spec_stage, output, flags):
+def check_registers(stage, output, flags):
     cc = check_cc()
     registers = output / "native-registers"
     run([*cc, *flags, "-ffunction-sections", "-fdata-sections",
          "src/compiler/tools/native-registers.c", "-Wl,--gc-sections",
          "-lm", "-o", str(registers)], cwd=stage)
     run([str(registers)], cwd=stage)
+
+
+def build_validator(spec_stage, output):
+    cc = check_cc()
     validator = output / "zx01-check"
     run([*cc, "-std=c99", "-pedantic-errors", "-O2", "-Wall", "-Wextra",
          "-Werror", "-Isrc", "tests/wire-framing.c", "-o", str(validator)], cwd=spec_stage)
@@ -208,6 +212,8 @@ def main():
     parser.add_argument("--spec", type=Path, help="pinned zx-spec checkout; default SDK/spec/zx-spec")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--frontend", action="append", choices=FRONTENDS, metavar="NAME",
+                        help="with --check, run only interoperability checks for NAME (repeatable)")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build",
                         help="final outputs and receipts; default: this compiler's build/")
     parser.add_argument("--committed", action="store_true",
@@ -215,6 +221,8 @@ def main():
     parser.add_argument("--revision",
                         help="build this compiler commit instead of HEAD; implies --committed")
     args = parser.parse_args()
+    if args.frontend and not args.check:
+        parser.error("--frontend requires --check")
     sdk = args.sdk.resolve(strict=True)
     if not (sdk / "src/zx/wire.h").is_file() or args.jobs < 1:
         parser.error("--sdk must name the SDK checkout; --jobs must be positive")
@@ -266,32 +274,34 @@ def main():
                   "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
                   "frontends": receipts, "frontend_boundaries_checked": True}
         if args.check:
-            # Runtime-loaded Lua chunks use a bridge outside the main executable.
-            run([*flags, "-fsyntax-only", "src/compiler/frontends/lua/compile.c"], cwd=stage)
-            result["lua_compiler_unit_checked"] = True
-            validator = build_check_tools(stage, spec_stage, output, flags[1:])
-            result["native_registers_checked"] = True
+            validator = build_validator(spec_stage, output)
             # Build an independent saved-image consumer from the same pinned SDK.
             runner = build_runner(stage, output, cache, helper,
                                   [flag for flag in flags if flag != "-DZIRAN_NATIVE"], core, env)
             result["runner_sha256"] = {
                 name: hashlib.sha256((output / name).read_bytes()).hexdigest()
                 for name in (runner.name, "zx-modules.so", "zx-process.so", validator.name)}
+            env = dict(os.environ, ZIRAN_ROOT=str(stage))
+            # BUILD_DIR belongs to the SDK checkout launcher, not this standalone tool.
+            env.pop("BUILD_DIR", None)
+            # Each frontend package checks its fixtures against its language oracle.
+            result["frontend_interoperability"] = {
+                name: tools.verify_package(package, executable, runner, validator, output, env)
+                for name, package in packages.items() if not args.frontend or name in args.frontend}
+        if args.check and not args.frontend:
+            # Runtime-loaded Lua chunks use a bridge outside the main executable.
+            run([*flags, "-fsyntax-only", "src/compiler/frontends/lua/compile.c"], cwd=stage)
+            result["lua_compiler_unit_checked"] = True
+            check_registers(stage, output, flags[1:])
+            result["native_registers_checked"] = True
             source = stage / "smoke.ts"
             source.write_text('import { print } from "ziran";\n'
                               'export function main() { print("compiler-extraction", 6 * 7); }\n')
             image = output / "smoke.zx"
-            env = dict(os.environ, ZIRAN_ROOT=str(stage))
-            # BUILD_DIR belongs to the SDK checkout launcher, not this standalone tool.
-            env.pop("BUILD_DIR", None)
             run([str(executable), "encode", str(source), "-o", str(image)], env=env)
             run([str(executable), "inspect", str(image), "--graph"], env=env,
                 stdout=subprocess.DEVNULL)
             run([str(validator), str(image)])
-            # Each frontend package checks its fixtures against its language oracle.
-            result["frontend_interoperability"] = {
-                name: tools.verify_package(package, executable, runner, validator, output, env)
-                for name, package in packages.items()}
             run(["python3", str(compiler / "tools/entry-constants.py"),
                  str(executable), str(runner)], cwd=stage, env=env)
             result["entry_constants_checked"] = True

@@ -190,10 +190,9 @@ def package_main(root, description):
         parser.error("--jobs must be positive")
     standalone = COMPILER / "tools/standalone.py"
     if args.check:
-        # The standalone link consumes every package archive and runs each
-        # package's saved-image fixture against its language oracle.
+        # Link every archive but require only this frontend’s language oracle.
         subprocess.run(["python3", str(standalone), "--sdk", str(args.sdk),
-                        "--jobs", str(args.jobs), "--check",
+                        "--jobs", str(args.jobs), "--check", "--frontend", root.name,
                         *(["--build-dir", str(args.build_dir)]
                           if args.build_dir != root / "build" else []),
                         *(["--committed"] if args.committed else [])], check=True)
