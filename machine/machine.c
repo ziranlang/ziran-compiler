@@ -85,7 +85,11 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
     }
     machine_jumps(memory, f);
     machine_fold(memory, u, f);
-    if (options->level > 1 && machine_vectors(memory, u, f)) {
+    int changed = options->level > 1 && machine_vectors(memory, u, f);
+    if (options->level > 1 && machine_ranges(memory, f)) {
+      changed = 1;
+    }
+    if (changed) {
       machine_fold(memory, u, f);
     }
   }
