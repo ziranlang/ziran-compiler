@@ -225,7 +225,10 @@ static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
     bytes = (const unsigned char *)driver_read(d, file, &length);
   }
   if (!web_has_parts(bytes, length)) {
-    if (parts->stock_wasm) {
+    if (parts->stock_wasm && mode == 1) {
+      /* A preview must support subsequent edits and has no cut metadata. */
+      write_preview_record(d, file, (const char *)bytes, length);
+    } else if (parts->stock_wasm) {
       zx_error("missing web SDK engine part metadata");
     }
     return;

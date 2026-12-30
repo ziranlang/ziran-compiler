@@ -352,14 +352,16 @@ static HostLock *lock_web_output(Driver *d, const char *output) {
 static int write_compiled_functions(Driver *d, const char *scratch, WebParts *parts,
                                     const char *stock) {
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
-  if (preview && *preview) {
+  int editing = preview && *preview;
+  if (editing && (!stock || strcmp(preview, "1"))) {
     return 0;
   }
   ZxRuntime image = {0};
   zx_load(&image, d->web_image.data, d->web_image.length);
   zx_raise_runtime(d->runtime);
-  unsigned char *selected = driver_compiled_functions(d, &image.program);
-  write_web_inputs(d, &image, scratch, parts, stock, selected != NULL);
+  unsigned char *selected =
+      editing ? NULL : driver_compiled_functions(d, &image.program);
+  write_web_inputs(d, &image, scratch, parts, stock, selected != NULL, editing);
   if (parts->stock_wasm) {
     free(selected);
   } else if (selected) {
@@ -369,7 +371,7 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   }
   compiler_dispose(&image);
   zx_raise_runtime(d->runtime);
-  return 1;
+  return !editing || parts->stock_wasm;
 }
 
 int driver_web(Driver *d, const char *output) {
@@ -432,8 +434,7 @@ int driver_web(Driver *d, const char *output) {
     }
     source_free(&arena);
   } else {
-    const char *stock =
-        mode && *mode ? NULL : web_stock_directory(d, services, extended);
+    const char *stock = web_stock_directory(d, services, extended);
     inputs = write_compiled_functions(d, scratch, &parts, stock);
   }
   int status = 0;

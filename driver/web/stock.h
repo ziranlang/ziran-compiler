@@ -171,7 +171,7 @@ static const char *web_stock_directory(Driver *d, const char *services, int exte
 }
 
 static int web_stock(Driver *d, const char *directory, const char *scratch,
-                     const ZxProgram *p, WebParts *parts, int units) {
+                     const ZxProgram *p, WebParts *parts, int units, int editing) {
   int view = p->view >= 0;
   if (parts->graph || parts->operations[ZX_OP_SERVICE] ||
       parts->operations[ZX_OP_VALUE_SERVICE] || (view && web_stock_mounted(p))) {
@@ -185,11 +185,18 @@ static int web_stock(Driver *d, const char *directory, const char *scratch,
   }
   const char *kind = view ? "view" : "console";
   const char *name = waits ? suffix(d, kind, "-async") : kind;
-  if (driver_patterns(d)) {
+  if (editing || driver_patterns(d)) {
     name = suffix(d, name, "-patterns");
   }
   const char *shell = suffix(d, "shell-", kind);
-  if (parts->builtins[ZX_BUILTIN_LOCALE]) {
+  if (editing) {
+    name = suffix(d, "preview-", name);
+    shell = suffix(d, "preview-", shell);
+    /* Preview packs are optional and always include locale and pattern support. */
+    if (!package_exists(driver_path(d, directory, suffix(d, shell, ".pack")))) {
+      return 0;
+    }
+  } else if (parts->builtins[ZX_BUILTIN_LOCALE]) {
     shell = suffix(d, shell, "-locale");
   }
   WasmReader engine = web_stock_pack(d, directory, name);
@@ -198,18 +205,19 @@ static int web_stock(Driver *d, const char *directory, const char *scratch,
   WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
              after = wasm_chunk(&page);
   if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
-      !wasm_left(html) || !wasm_left(before) || !!wasm_left(after) != view) {
+      !wasm_left(html) || !wasm_left(before) ||
+      !!wasm_left(after) != (view && !editing)) {
     zx_error("invalid web SDK payload for %s", name);
   }
   WasmBuffer script = {0};
   wasm_copy(&script, before.at, wasm_left(before));
-  if (view) {
+  if (view && !editing) {
     char index[16];
     snprintf(index, sizeof index, "%d", p->view);
     wasm_copy(&script, index, strlen(index));
     wasm_copy(&script, after.at, wasm_left(after));
   }
-  unsigned char flags = 4;
+  unsigned char flags = editing ? 1 : 4;
   for (uint32_t i = 0; i < p->string_count && flags == 4; i++) {
     const ZxHeap *text = p->strings[i].heap;
     for (size_t j = 0; j + 11 <= text->length; j++) {
