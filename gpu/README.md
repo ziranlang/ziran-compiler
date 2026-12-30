@@ -12,8 +12,9 @@ compute shaders, so AMD, Intel and NVIDIA cards work alike.
   [command line guide](https://git.waozi.xyz/ziran/ziran/src/branch/master/docs/cli.md).
 - [c99_tokens.h](c99_tokens.h) splits C into the same tokens as
   [the C reader](../frontends/c99/lexer.c) and pairs brackets, which nothing uses yet. A
-  build gives it only files of 1 MB and more, because the processor is faster below that.
-  `ZIRAN_GPU_C99_BYTES` changes the limit; 0 sends it every C file.
+  build gives it only files of 1 MB and more, because smaller ones gain little.
+  `ZIRAN_GPU_C99_BYTES` changes the limit; 0 sends it every C file. Large files gain when
+  their names repeat, and lose when most of them are different strings.
 - [shaders](shaders/) holds the GLSL sources and what they compile to.
 
 A software device such as Mesa's llvmpipe counts as no GPU unless `ZIRAN_GPU` names it. The

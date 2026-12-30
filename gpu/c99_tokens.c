@@ -559,8 +559,8 @@ void c99_gpu_finish(void) {
   if (g->small) {
     fprintf(
         stderr,
-        "gpu: the processor split %zu C files (%zu bytes) into tokens, because it is "
-        "faster below %zu bytes\n",
+        "gpu: the processor split %zu C files (%zu bytes) into tokens, because the GPU "
+        "gains little below %zu bytes\n",
         g->small, g->small_bytes, g->least);
   }
   c99_gpu_close(g);

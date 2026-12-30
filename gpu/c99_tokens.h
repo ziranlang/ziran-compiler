@@ -17,8 +17,10 @@ typedef struct {
   size_t length;
 } C99GpuText;
 
-/* From this many bytes on, one text is read faster than by c99_lex on both GPUs
- * measured (AMD RX 570, NVIDIA RTX 5060 Ti), once the device is open. */
+/* Below this many bytes the GPU saves a millisecond at best (AMD RX 570, NVIDIA RTX
+ * 5060 Ti). Above it takes half the time of c99_lex for C that repeats its names, and
+ * longer for tables of strings, because c99_lex still decodes each different spelling.
+ */
 enum { C99_GPU_BYTES = 1 << 20 };
 
 /* The first text prepares the shaders. `chunk` is the bytes that one invocation reads,
