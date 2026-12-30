@@ -2032,32 +2032,34 @@ static void try_dispatch(Function *f, uint32_t tag, uint32_t value) {
  * needs the first position in each run on one source line. Walk backwards,
  * including merged files, and keep the earliest offset of every run. Limit
  * the comparison distance so out-of-order code never scans a file per token. */
-static int same_source_line(const SourcePosition *a, const SourcePosition *b) {
-  if (!b || a->original != b->original) {
-    return 0;
-  }
-  size_t first = a->origin < b->origin ? a->origin : b->origin;
-  size_t last = a->origin < b->origin ? b->origin : a->origin;
-  return last <= a->original->length && last - first <= 256 &&
-         !memchr(a->original->text + first, '\n', last - first);
+static int same_source_line(const Source *file, size_t a, size_t b) {
+  size_t first = a < b ? a : b;
+  size_t last = a < b ? b : a;
+  return last <= file->length && last - first <= 256 &&
+         !memchr(file->text + first, '\n', last - first);
 }
 
 static size_t collect_anchors(Frontend *frontend, SourceModule *module,
                               const Source *generated, struct SourceAnchor *end) {
   size_t count = 0;
-  const SourcePosition *newer = NULL;
+  const Source *newer = NULL;
+  size_t origin = 0;
   for (SourcePosition *p = frontend->arena.positions; p; p = p->previous) {
     if (p->original->text != module->source.text &&
         (!generated || p->generated != generated)) {
       continue;
     }
-    if (!same_source_line(p, newer)) {
-      count++;
+    for (size_t i = source_point_count(p); i;) {
+      SourcePoint point = source_point(p, --i);
+      if (newer != p->original || !same_source_line(newer, origin, point.origin)) {
+        count++;
+      }
+      if (end) {
+        *(end - count) = (struct SourceAnchor){point.offset, point.origin, p->original};
+      }
+      newer = p->original;
+      origin = point.origin;
     }
-    if (end) {
-      *(end - count) = (struct SourceAnchor){p->offset, p->origin, p->original};
-    }
-    newer = p;
   }
   return count;
 }

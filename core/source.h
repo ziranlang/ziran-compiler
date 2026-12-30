@@ -18,12 +18,37 @@ typedef struct Accessor Accessor;
 
 /* Frontends which normalize syntax can map generated tokens back to the
  * original input without attaching a location to every syntax node. */
+typedef struct {
+  size_t offset, origin;
+} SourcePoint;
+
+enum { SOURCE_EARLIER_POINTS = 255 };
+
+/* Locations from a single source pair can share the file pointers and list
+ * link. The newest point stays in the header, earlier points in source order. */
+typedef struct {
+  size_t count;
+  SourcePoint points[SOURCE_EARLIER_POINTS];
+} SourcePoints;
+
 typedef struct SourcePosition {
   struct SourcePosition *previous;
   const Source *generated;
   Source *original;
   size_t offset, origin;
+  SourcePoints *earlier;
 } SourcePosition;
+
+static inline size_t source_point_count(const SourcePosition *p) {
+  return p->earlier ? p->earlier->count + 1 : 1;
+}
+
+static inline SourcePoint source_point(const SourcePosition *p, size_t index) {
+  if (p->earlier && index < p->earlier->count) {
+    return p->earlier->points[index];
+  }
+  return (SourcePoint){p->offset, p->origin};
+}
 
 typedef struct {
   Allocation *allocations;
@@ -381,9 +406,11 @@ struct Node {
 enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE, PATTERN_OWN, PATTERN_OTHER };
 
 Node *source_node(Source *, int, size_t);
+
 typedef struct {
   Node *root, *last;
 } PrintProgram;
+
 /* Start with a zeroed program. Append calls from one source in token order. */
 void source_append_print(PrintProgram *, Source *, size_t at, const char *, size_t);
 Node *source_print_line(Source *, size_t at, const char *, size_t);

@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- Compiling Java and other languages uses less memory for short names and numbers.
+- The compiler packs short names and numbers. Java builds also release temporary parser data sooner and store source locations in blocks.
 - GPU builds reuse Vulkan pipelines, verified AOT libraries and unchanged function encodings after edits. Concurrent Linux builds share worker slots. Linux users can make GPU compilation the default for AOT and package builds with `~/.config/ziran/gpu-aot` and override it with `--no-gpu`.
 - `Crypto`, `CryptoKey`, `SubtleCrypto`, `Storage`, `Lock` and `LockManager` are global names.
 - Classes with thousands of private fields compile.

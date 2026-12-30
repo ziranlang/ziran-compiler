@@ -19,12 +19,19 @@ typedef struct {
 
 static void print_position_from(Source *s, size_t at, DiagnosticCursor *cursor) {
   for (SourcePosition *p = s->arena ? s->arena->positions : NULL; p; p = p->previous) {
-    if (p->generated == s && p->offset <= at) {
-      s = p->original;
-      at = p->origin;
-      break;
+    if (p->generated != s) {
+      continue;
+    }
+    for (size_t i = source_point_count(p); i;) {
+      SourcePoint point = source_point(p, --i);
+      if (point.offset <= at) {
+        s = p->original;
+        at = point.origin;
+        goto mapped;
+      }
     }
   }
+mapped:
   /* Diagnostics normally arrive in source order. Generated locations can
    * map to a different file or an earlier byte in the same source. */
   if (cursor->source != s || at < cursor->offset) {
