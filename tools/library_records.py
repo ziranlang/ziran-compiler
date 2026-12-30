@@ -1,6 +1,10 @@
 """Generate compiler-private SDK records by lowering ordinary programs before link."""
 import argparse
+import fcntl
+import hashlib
+import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -9,11 +13,13 @@ ROOT = Path(__file__).resolve().parents[3]
 HOST = ROOT / 'build/ziran-compile'
 DEFAULT = ROOT / 'build/library-records'
 LUA = {
-    'total.lua': (ROOT / 'examples/lua-total/main.lua').read_text(),
+    'total.lua': ('local function total(t) local n = 0; for _,v in ipairs(t) do n = n + v end; '
+                  'return n end; print("sum: " .. total({2,3,5})); print("count: " .. #{"a","b"})'),
     'families.lua': 'print(type(_G))',
 }
 PROBES = {
-    'operands.ts': (ROOT / 'examples/lua-total/main.ts').read_text(),
+    'operands.ts': ('function sum(a: number[]) { let n = 0; for (const v of a) n += v; return n } '
+                    'console.log("sum: " + sum([2,3,5])); console.log("count: " + ["a","b"].length);'),
     'console.ts': 'function plus(a: any,b: any){return a+b} console.log(plus("3",4), +"2.3e4", (plus("3",4) & 7), [1,2].join("-"));',
     'simple.ts': 'function show(a: any){console.log(a)} show({x: 1});',
 }
@@ -31,15 +37,99 @@ def generate_group(output, probes):
                            env=env, check=True, stdout=subprocess.DEVNULL)
 
 
+# Dynamic Lua pulls in two JavaScript helpers with globals already owned by
+# number_format.c. Always produce those helpers independently for replay.
+BASE = {'parents.ts': 'let a: any = {}; a.toString();'}
+SHARED = ('parents', 'string-number')
+JS = ('operands', 'operators', 'json', 'console', 'console-no-json')
+LUA_UNITS = ('lua', 'state', 'number_format', 'location', 'number_parse', 'base', 'text',
+             'bit', 'coroutine', 'debug', 'ffi', 'io', 'jit', 'os', 'package', 'string', 'table')
+INCLUDE = re.compile(rb'^\s*#\s*include\s*([<"])([^">]+)[">]', re.MULTILINE)
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def dependencies(paths):
+    # Follow SDK quoted includes relative to the including file, and angle
+    # includes through the host compiler's portable headers, never /usr/include.
+    pending = list(paths)
+    inputs = {}
+    while pending:
+        path = Path(os.path.normpath(pending.pop()))
+        name = str(path.relative_to(ROOT))
+        if name in inputs:
+            continue
+        data = path.read_bytes()
+        inputs[name] = hashlib.sha256(data).hexdigest()
+        for delimiter, spelling in INCLUDE.findall(data):
+            header = spelling.decode()
+            local = path.parent / header
+            if delimiter == b'"' and local.is_file():
+                pending.append(local)
+            else:
+                pending.append(ROOT / 'src/compiler/frontends/c99/include' / header)
+    return inputs
+
+
+def inputs(group):
+    modules = ROOT / 'modules'
+    paths = [modules / 'javascript' / (name + '.c') for name in SHARED]
+    if group == 'javascript':
+        paths.extend(modules / 'javascript' / (name + '.c') for name in JS if name != 'console-no-json')
+    if group == 'lua':
+        paths.extend(modules / 'lua' / (name + '.c') for name in LUA_UNITS)
+    return dict(host=digest(HOST), generator=digest(Path(__file__)), sources=dependencies(paths))
+
+
+def update(output, group, probes, units):
+    prefix = 'lua-' if group == 'lua' else ''
+    names = [prefix + name + '.c.zlib' for name in units]
+    manifest = output / (group + '.json')
+    with (output / (group + '.lock')).open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        initial = inputs(group)
+        try:
+            saved = json.loads(manifest.read_bytes())
+            if saved == dict(inputs=initial, records={name: digest(output / name) for name in names}):
+                return initial
+        except (FileNotFoundError, ValueError):
+            pass
+        with tempfile.TemporaryDirectory(dir=output, prefix=group + '-') as directory:
+            staging = Path(directory)
+            generate_group(staging, probes)
+            records = {name: digest(staging / name) for name in names}
+            if initial != inputs(group):
+                raise RuntimeError(f'{group} library inputs changed during generation')
+            stamp = staging / manifest.name
+            stamp.write_text(json.dumps(dict(inputs=initial, records=records), sort_keys=True))
+            for name in names:
+                (staging / name).replace(output / name)
+            stamp.replace(manifest)
+            return initial
+
+
+def ensure(languages, output=DEFAULT):
+    languages = set(languages)
+    javascript = languages.intersection({'typescript', 'java', 'kotlin', 'go', 'pascalscript', 'python'})
+    if not javascript and 'lua' not in languages:
+        return
+    output.mkdir(parents=True, exist_ok=True)
+    snapshots = {'shared': update(output, 'shared', BASE, SHARED)}
+    if javascript:
+        snapshots['javascript'] = update(output, 'javascript', PROBES, JS)
+    if 'lua' in languages:
+        snapshots['lua'] = update(output, 'lua', LUA, LUA_UNITS)
+    # A host rebuild or header edit between groups must not mix SDK revisions.
+    for group, snapshot in snapshots.items():
+        if snapshot != inputs(group):
+            raise RuntimeError(f'{group} library inputs changed while preparing the SDK')
+
+
 def generate(output):
-    generate_group(output, PROBES)
-    # Dynamic Lua also lowers JS helpers with globals owned by number_format.c.
-    # Keep the independent JS records available to non-Lua builds throughout.
-    with tempfile.TemporaryDirectory(dir=output, prefix='lua-') as directory:
-        staging = Path(directory)
-        generate_group(staging, LUA)
-        for record in staging.glob('lua-*.zlib'):
-            record.replace(output / record.name)
+    ensure({'typescript', 'lua'}, output)
 
 
 if __name__ == '__main__':

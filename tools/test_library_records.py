@@ -1,11 +1,12 @@
 """Compare complete programs across independent source and prelink builds."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
-from library_records import generate, LUA, PROBES
+from library_records import ensure, generate, LUA, PROBES
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -36,8 +37,46 @@ def execute(path):
     return subprocess.run([ROOT / 'build/ziran-run', path], check=True, capture_output=True).stdout
 
 
-def main(folder):
+def check_cache(folder):
+    ensure({'c99'}, folder)
+    assert not list(folder.iterdir())
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda _: ensure({'lua'}, folder), range(3)))
+    shared = {'parents.c.zlib', 'string-number.c.zlib'}
+    assert {p.name for p in folder.glob('*.zlib') if not p.name.startswith('lua-')} == shared
+    lua = json.loads((folder / 'lua.json').read_text())['inputs']['sources']
+    assert 'modules/lua/state.c' in lua and 'modules/lua/library.h' in lua
+    assert 'modules/javascript/console.c' not in lua
+    before = {p: p.stat().st_mtime_ns for p in folder.glob('*.zlib')}
     generate(folder)
+    assert all(p.stat().st_mtime_ns == stamp for p, stamp in before.items())
+    manifest = folder / 'javascript.json'
+    info = json.loads(manifest.read_text())
+    sources = info['inputs']['sources']
+    assert not any(name.startswith('modules/lua/') for name in sources)
+    assert 'src/compiler/frontends/c99/include/ziran_value.h' in sources
+    # Simulate stamps from a different SDK without changing the shared checkout.
+    for section, key in [('sources', 'modules/json/reader.h'), ('sources', 'modules/javascript/console.c'),
+                         (None, 'host'), (None, 'generator')]:
+        stale = json.loads(manifest.read_text())['inputs']
+        target = stale[section] if section else stale
+        assert target[key]
+        target[key] = 'outdated'
+        manifest.write_text(json.dumps(dict(info, inputs=stale)))
+        ensure({'go', 'typescript'}, folder)
+        assert json.loads(manifest.read_text()) == info
+    record = folder / 'console-no-json.c.zlib'
+    original = record.read_bytes()
+    record.write_bytes(original[:-1])
+    ensure({'typescript'}, folder)
+    assert record.read_bytes() == original
+    record.unlink()
+    ensure({'typescript'}, folder)
+    assert record.read_bytes() == original
+
+
+def main(folder):
+    check_cache(folder)
     sources = [ROOT / 'examples/hello-world' / ('main.' + ext) for ext in ('java', 'ts', 'py', 'lua')]
     for ext, text in [('kt', 'fun main() { println("Hello World") }'),
                       ('go', 'package main\nimport "fmt"\nfunc main() { fmt.Println("Hello World") }'),
