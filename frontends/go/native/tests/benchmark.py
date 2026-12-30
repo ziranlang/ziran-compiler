@@ -49,12 +49,13 @@ def compare(reference, compiled, rounds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rounds', type=int, default=11)
+    parser.add_argument('--ed25519', action='store_true', help='time signing, repeated-key and rotating-key verification separately')
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error('--rounds must be positive')
     with tempfile.TemporaryDirectory(prefix='go-library-') as folder:
         work = Path(folder)
-        source = HERE / 'library_speed.go'
+        source = HERE / ('benchmarks/ed25519.go' if args.ed25519 else 'library_speed.go')
         reference, compiled = work / 'reference', work / 'compiled'
         tool, c, image = work / 'gonative', work / 'library.c', work / 'library.zx'
         for command in (['go', 'build', '-o', reference, source],

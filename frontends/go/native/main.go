@@ -171,7 +171,8 @@ func (p *program) check(path string) (*types.Package, error) {
 		return item.types, nil
 	}
 	files := p.replaced(path)
-	if files == nil || item.Standard && (path == "os" || path == "internal/syscall/unix" || path == "net") {
+	edwards := item.Standard && path == "crypto/internal/fips140/edwards25519"
+	if files == nil || edwards || item.Standard && (path == "os" || path == "internal/syscall/unix" || path == "net") {
 		for _, name := range item.GoFiles {
 			// Keep the installed toolchain's directory traversal, symlink
 			// resolution and inode comparisons. Only the descriptor operations
@@ -199,6 +200,15 @@ func (p *program) check(path string) (*types.Package, error) {
 		file, err := parser.ParseFile(p.fset, name, nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return nil, err
+		}
+		// Keep Go's implementation for single-use public keys. The overlay
+		// shares its point operations and fixed-base tables for repeated keys.
+		if edwards && filepath.Base(name) == "scalarmult.go" {
+			for _, d := range file.Decls {
+				if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil && fn.Name.Name == "VarTimeDoubleScalarBaseMult" {
+					fn.Name.Name = "singleUseDoubleScalarBaseMult"
+				}
+			}
 		}
 		// C99 process descriptors use PIDs. Keep the toolchain's PID signal
 		// checks and substitute only the entry points that require pidfds.

@@ -26,6 +26,12 @@ go build -o gonative .
   timers. Goroutines share one thread: ZX fibers in an image, `ucontext` in a
   host build. `netpoll.h` schedules descriptor waits alongside timers, wakes
   goroutines on close and tracks independent read and write deadlines.
+- The Ed25519 verification code in `std/crypto/internal/fips140/edwards25519`
+  uses the toolchain's point operations and scalar recoding. A new public
+  point uses Go's single-use calculation. A second consecutive verification
+  with the same point prepares a 40 KiB table of public multiples for reuse.
+  Changing points discards the table. Signing and all key and signature
+  validation still use the installed Go implementation.
 - `std/` replaces the packages that depend on Go's own runtime, such as
   `runtime`, `sync`, `reflect`, `os` and `syscall`.
 
@@ -69,3 +75,7 @@ run and reports the median of 11 runs. Each program times its best of five
 iterations per workload. `--rounds N` changes the number of runs. A ZX/Go
 ratio below one means less time in the ZX build. These measurements exclude
 build and startup time. They cover individual operations, not server throughput.
+
+`python3 tests/benchmark.py --ed25519` measures 64 signatures, 64 verifications
+with one public key and 64 verifications with rotating keys separately. These
+are steady-state times. Initial table setup is outside the best iteration.
