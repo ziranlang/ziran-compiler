@@ -126,6 +126,7 @@ void frontend_link_strings(ZxInstruction, uint32_t *map, uint32_t count, int rel
 /* Returns 0 before it changes the program when that needs the library at parents_path.
  */
 int frontend_link(Frontend *, int external_packages);
+uint32_t graph_string(ZxRuntime *, struct FrontendStringPool *, const char *, size_t);
 uint32_t frontend_string(Frontend *, const char *, size_t);
 uint32_t frontend_units(Frontend *, const uint16_t *, size_t);
 uint32_t frontend_name(Frontend *, const char *);

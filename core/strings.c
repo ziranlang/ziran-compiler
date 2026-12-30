@@ -33,9 +33,9 @@ static size_t frontend_string_hash(const uint16_t *units, size_t length) {
   return (size_t)h;
 }
 
-uint32_t frontend_units(Frontend *f, const uint16_t *units, size_t length) {
-  ZxProgram *p = &f->runtime->program;
-  struct FrontendStringPool *pool = f->string_pool;
+static uint32_t graph_units(ZxRuntime *runtime, struct FrontendStringPool *pool,
+                            const uint16_t *units, size_t length) {
+  ZxProgram *p = &runtime->program;
   /* A resident image can already have thousands of entries. A different
      producer can also append a binary chunk or roll back a rejected one.
      Rebuild on a count mismatch before looking up any old position. */
@@ -93,14 +93,15 @@ uint32_t frontend_units(Frontend *f, const uint16_t *units, size_t length) {
     zx_error("too many strings");
   }
   uint32_t i = p->string_count;
-  p->strings[i] = zx_string(f->runtime, units, length);
+  p->strings[i] = zx_string(runtime, units, length);
   p->string_count++;
   pool->indexed = p->string_count;
   pool->slots[at] = i + 1;
   return i;
 }
 
-uint32_t frontend_string(Frontend *f, const char *s, size_t length) {
+uint32_t graph_string(ZxRuntime *runtime, struct FrontendStringPool *pool,
+                      const char *s, size_t length) {
   if (length >= SIZE_MAX / sizeof(uint16_t)) {
     zx_error("source string too large");
   }
@@ -142,9 +143,17 @@ uint32_t frontend_string(Frontend *f, const char *s, size_t length) {
       units[n++] = code;
     }
   }
-  uint32_t index = frontend_units(f, units, n);
+  uint32_t index = graph_units(runtime, pool, units, n);
   free(units);
   return index;
+}
+
+uint32_t frontend_units(Frontend *f, const uint16_t *units, size_t length) {
+  return graph_units(f->runtime, f->string_pool, units, length);
+}
+
+uint32_t frontend_string(Frontend *f, const char *s, size_t length) {
+  return graph_string(f->runtime, f->string_pool, s, length);
 }
 
 uint32_t frontend_name(Frontend *f, const char *s) {
