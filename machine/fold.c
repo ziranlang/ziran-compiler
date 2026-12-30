@@ -364,6 +364,7 @@ static int repeats(const MachineOp *op) {
   case MO_SHL:
   case MO_SHR:
   case MO_SAR:
+  case MO_ROTL:
   case MO_NEG:
   case MO_NOT:
   case MO_COMPARE:
@@ -528,6 +529,9 @@ int machine_calculate(unsigned op, unsigned type, int64_t x, int64_t y, int64_t 
     break;
   case MO_SAR:
     value = (uint64_t)(x >= 0 ? x >> count : ~(~x >> count));
+    break;
+  case MO_ROTL:
+    value = count ? a << count | a >> ((type == MT_I32 ? 32 : 64) - count) : a;
     break;
   default:
     return 0;
@@ -841,6 +845,86 @@ static int load_word(Fold *f, const MachineOp *op) {
   return 1;
 }
 
+/* ---------- rotating ---------- */
+
+/* What a shift at AT counts: NUMBER, or REG or its negative, all modulo BITS. */
+typedef struct {
+  uint32_t reg;
+  int is_negative;
+  int64_t number;
+} Count;
+
+static Count count_of(const Fold *f, uint32_t r, uint32_t at, unsigned bits) {
+  Count count = {.reg = r};
+  int64_t value;
+  for (int depth = 0; depth < 4; depth++) {
+    if (is_number(&f->facts, count.reg, &value)) {
+      count.reg = MACHINE_NONE;
+      count.number = (count.is_negative ? 0 - value : value) & (bits - 1);
+      break;
+    }
+    uint32_t d = definition(&f->facts, count.reg), next;
+    if (d == V_NONE || d >= at) {
+      break;
+    }
+    const MachineOp *op = f->facts.out + d;
+    if (op->type != MT_I32) {
+      break;
+    }
+    if (op->op == MO_AND && was_number(&f->facts, op->b, d, &value) &&
+        (value & (bits - 1)) == bits - 1) {
+      next = op->a;
+    } else if (op->op == MO_NEG) {
+      next = op->a;
+    } else if (op->op == MO_SUB && was_number(&f->facts, op->a, d, &value) &&
+               !(value & (bits - 1))) {
+      next = op->b;
+    } else {
+      break;
+    }
+    if (!unchanged(&f->facts, next, d)) {
+      break;
+    }
+    count.is_negative ^= op->op != MO_AND;
+    count.reg = next;
+  }
+  return count;
+}
+
+/* x << n | x >> (width - n) */
+static int rotate(Fold *f, MachineOp *op) {
+  uint32_t a = definition(&f->facts, op->a), b = definition(&f->facts, op->b);
+  if (a == V_NONE || b == V_NONE) {
+    return 0;
+  }
+  const MachineOp *left = f->facts.out + a, *right = f->facts.out + b;
+  if (left->op == MO_SHR) {
+    const MachineOp *other = left;
+    uint32_t at = a;
+    left = right;
+    right = other;
+    a = b;
+    b = at;
+  }
+  if (left->op != MO_SHL || right->op != MO_SHR || left->type != op->type ||
+      right->type != op->type || left->a != right->a ||
+      !unchanged(&f->facts, left->a, a) || !unchanged(&f->facts, left->a, b) ||
+      !unchanged(&f->facts, left->b, a) || !unchanged(&f->facts, right->b, b)) {
+    return 0;
+  }
+  unsigned bits = op->type == MT_I32 ? 32 : 64;
+  Count x = count_of(f, left->b, a, bits), y = count_of(f, right->b, b, bits);
+  if (x.reg != y.reg ||
+      (x.reg == MACHINE_NONE ? x.number + y.number != bits
+                             : x.is_negative == y.is_negative || op->op != MO_OR)) {
+    return 0;
+  }
+  op->op = MO_ROTL;
+  op->a = left->a;
+  op->b = left->b;
+  return 1;
+}
+
 static void fold_pair(Fold *f, MachineOp op) {
   int64_t x = 0, y = 0, value;
   int floats = op.type >= MT_F32;
@@ -856,6 +940,10 @@ static void fold_pair(Fold *f, MachineOp op) {
     return;
   }
   if (op.op == MO_OR && load_word(f, &op)) {
+    return;
+  }
+  if ((op.op == MO_OR || op.op == MO_XOR || op.op == MO_ADD) && rotate(f, &op)) {
+    write_once(f, op);
     return;
   }
   int commutes = op.op == MO_ADD || op.op == MO_MUL || op.op == MO_AND ||
@@ -898,7 +986,8 @@ static void fold_pair(Fold *f, MachineOp op) {
     y = wrapped(op.type, 0 - (uint64_t)y);
     op.b = number(f, op.line, op.type, y);
   }
-  unsigned shift_type = op.op == MO_SHL || op.op == MO_SHR || op.op == MO_SAR;
+  unsigned shift_type =
+      op.op == MO_SHL || op.op == MO_SHR || op.op == MO_SAR || op.op == MO_ROTL;
   if (shift_type) {
     y &= op.type == MT_I32 ? 31 : 63;
   }
@@ -909,6 +998,7 @@ static void fold_pair(Fold *f, MachineOp op) {
   case MO_SHL:
   case MO_SHR:
   case MO_SAR:
+  case MO_ROTL:
     if (!y) {
       write_copy(f, &op, op.a);
       return;
@@ -1172,6 +1262,7 @@ static void fold_operation(Fold *f, MachineOp op) {
   case MO_SHL:
   case MO_SHR:
   case MO_SAR:
+  case MO_ROTL:
     fold_pair(f, op);
     return;
   case MO_NEG:

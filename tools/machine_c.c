@@ -23,7 +23,11 @@ static const char prelude[] = "typedef unsigned char u8;\n"
                               "/* Hides where a pointer comes from, so that GCC takes "
                               "the call as it is written. */\n"
                               "static inline void *hidden(const void *p) { "
-                              "__asm__(\"\" : \"+r\"(p)); return (void *)p; }\n";
+                              "__asm__(\"\" : \"+r\"(p)); return (void *)p; }\n"
+                              "static inline u32 rotate_32(u32 x, u32 n) { "
+                              "return x << (n & 31) | x >> (-n & 31); }\n"
+                              "static inline u64 rotate_64(u64 x, u32 n) { "
+                              "return x << (n & 63) | x >> (-n & 63); }\n";
 
 static const char vectors[] =
     "#include <immintrin.h>\n"
@@ -561,6 +565,10 @@ static int write_value(const Writer *w, const MachineOp *op) {
     fprintf(out, "r%u = (%s)((%s)r%u %s (r%u & %u));\n", op->to, type,
             op->op == MO_SAR ? with_sign : type, op->a, binary[op->op], op->b,
             wide ? 63 : 31);
+    break;
+  case MO_ROTL:
+    fprintf(out, "r%u = rotate_%s(r%u, r%u);\n", op->to, wide ? "64" : "32", op->a,
+            op->b);
     break;
   case MO_NEG:
     fprintf(out, "r%u = -r%u;\n", op->to, op->a);

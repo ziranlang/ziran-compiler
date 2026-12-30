@@ -99,6 +99,7 @@ enum {
   MO_SHL, /* The count is an i32 and taken modulo the width. */
   MO_SHR,
   MO_SAR,
+  MO_ROTL,
   MO_NEG,
   MO_NOT,     /* every bit */
   MO_COMPARE, /* to = a KIND b, an i32 */

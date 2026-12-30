@@ -179,7 +179,30 @@ static void integer_statement(Maker *m) {
                                         MO_XOR, MO_ADD, MO_SUB, MO_HIGH, MO_UHIGH};
   unsigned type = pick(m, 2) ? MT_I32 : MT_I64;
   uint32_t a = any(m, type), b = pick(m, 3) ? any(m, type) : constant(m, type, bits(m));
-  switch (pick(m, 9)) {
+  switch (pick(m, 10)) {
+  case 8: {
+    /* x << n | x >> (width - n), and nearly that */
+    uint32_t width = constant(m, MT_I32, (type == MT_I64 ? 64 : 32) - !pick(m, 8));
+    uint32_t n = any(m, MT_I32), back;
+    if (pick(m, 2)) {
+      uint32_t count = pick(m, 64);
+      n = constant(m, MT_I32, count);
+      back = constant(m, MT_I32, (type == MT_I64 ? 64 : 32) - count + !pick(m, 8));
+    } else if (pick(m, 2)) {
+      back = operate(m, MO_SUB, MT_I32, width, n);
+    } else {
+      uint32_t least = constant(m, MT_I32, (type == MT_I64 ? 63 : 31) >> !pick(m, 8));
+      back = operate(m, MO_AND, MT_I32, operate(m, MO_NEG, MT_I32, n, MACHINE_NONE),
+                     least);
+      n = operate(m, MO_AND, MT_I32, n, least);
+    }
+    uint32_t high = operate(m, MO_SHL, type, a, pick(m, 4) ? n : back);
+    uint32_t low = operate(m, MO_SHR, type, pick(m, 8) ? a : b, pick(m, 4) ? back : n);
+    unsigned op = pick(m, 2) ? MO_OR : pick(m, 2) ? MO_XOR : MO_ADD;
+    put(m, type,
+        pick(m, 2) ? operate(m, op, type, high, low) : operate(m, op, type, low, high));
+    break;
+  }
   case 0: {
     /* A divisor from 1 to 32768 */
     uint32_t low = operate(m, MO_AND, type, b, constant(m, type, 0x7fff));
@@ -1206,6 +1229,11 @@ static uint64_t whole_result(unsigned op, unsigned kind, int wide, uint64_t a,
     value = x < 0 && by ? ~(~(uint64_t)x >> by) : (uint64_t)x >> by;
     break;
   }
+  case MO_ROTL: {
+    unsigned by = b & (unsigned)(width - 1);
+    value = by ? a << by | a >> ((unsigned)width - by) : a;
+    break;
+  }
   case MO_NEG:
     value = 0 - a;
     break;
@@ -1406,7 +1434,7 @@ static void know_integers(KnownList *list) {
       uint64_t a = values[i] & mask;
       for (int k = 0; k < VALUES; k++) {
         uint64_t b = values[k] & mask;
-        for (unsigned op = MO_ADD; op <= MO_SAR; op++) {
+        for (unsigned op = MO_ADD; op <= MO_ROTL; op++) {
           int divides = op == MO_DIV || op == MO_REM || op == MO_UDIV || op == MO_UREM;
           if ((divides && !b) ||
               ((op == MO_DIV || op == MO_REM) && a == least && b == mask)) {
@@ -1673,9 +1701,9 @@ MachineUnit *machine_operations(void) {
       int64_t row = (int64_t)(ROW * i);
       uint32_t a, b = MACHINE_NONE, c = MACHINE_NONE;
       f->line = (uint32_t)i;
-      int shifts = k->op >= MO_SHL && k->op <= MO_SAR;
+      int shifts = k->op >= MO_SHL && k->op <= MO_ROTL;
       check_load(m, &a, base, k->op == MO_SELECT ? MT_I32 : k->type, row);
-      if (k->op <= MO_SAR || k->op == MO_COMPARE || k->op == MO_SELECT ||
+      if (k->op <= MO_ROTL || k->op == MO_COMPARE || k->op == MO_SELECT ||
           k->op == MO_COPYSIGN || k->op >= MO_HIGH) {
         check_load(m, &b, base, shifts ? MT_I32 : k->type, row + 8);
       }

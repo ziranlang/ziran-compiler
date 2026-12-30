@@ -1184,8 +1184,12 @@ static void select_operation(Select *s, const MachineOp *op) {
   case MO_SHL:
   case MO_SHR:
   case MO_SAR:
+  case MO_ROTL:
     made = step(s, K_SHIFT, op->type, op->to);
-    made->detail = op->op == MO_SHL ? 4 : op->op == MO_SHR ? 5 : 7;
+    made->detail = op->op == MO_SHL   ? 4
+                   : op->op == MO_SHR ? 5
+                   : op->op == MO_SAR ? 7
+                                      : 0;
     made->x = op->a;
     set_y(s, made, op->b);
     if (made->y == V_NUMBER) {
@@ -1497,6 +1501,7 @@ static int is_clean(const MachineOp *op) {
   case MO_SHL:
   case MO_SHR:
   case MO_SAR:
+  case MO_ROTL:
   case MO_NEG:
   case MO_NOT:
   case MO_COMPARE:

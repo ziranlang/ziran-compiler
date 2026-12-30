@@ -93,7 +93,7 @@ static int evaluate(const MachineOp *op, int64_t x, int64_t y, int64_t *number) 
 static int is_simple(const MachineOp *op) {
   return op->op == MO_COPY || op->op == MO_COMPARE ||
          (op->op == MO_CONVERT && op->kind <= MV_S32) ||
-         (op->op >= MO_ADD && op->op <= MO_SAR);
+         (op->op >= MO_ADD && op->op <= MO_ROTL);
 }
 
 static int number_of(const Jumps *j, const Fact *facts, int count, uint32_t reg,
