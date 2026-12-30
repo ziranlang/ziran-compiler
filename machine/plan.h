@@ -92,6 +92,11 @@ void machine_loops(MachineMemory *, const MachineUnit *, MachineFunction *);
 /* Sends the jumps of F straight to where they end up. */
 void machine_jumps(MachineMemory *, MachineFunction *);
 
+/* The number that MO_CONST writes. An i32 may be there without its sign. */
+static inline int64_t machine_number(const MachineOp *op) {
+  return op->type == MT_I32 ? (int32_t)op->value : op->value;
+}
+
 /* What integers give. The last two return 0 if that has no value. */
 int machine_compare(unsigned kind, unsigned type, int64_t x, int64_t y);
 int machine_calculate(unsigned op, unsigned type, int64_t x, int64_t y, int64_t *out);

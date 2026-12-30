@@ -141,7 +141,7 @@ static uint32_t passes(const Jumps *j, uint32_t at) {
     Fact fact = {.reg = op->to};
     if (op->op == MO_CONST) {
       fact.known = 1;
-      fact.number = op->value;
+      fact.number = machine_number(op);
     } else if (is_simple(op)) {
       fact.known = number_of(j, facts, count, op->a, &x) &&
                    (op->b == MACHINE_NONE || number_of(j, facts, count, op->b, &y)) &&
@@ -223,7 +223,7 @@ static void send_branch(Jumps *j, MachineOp *op) {
 static void note(Jumps *j, const MachineOp *op) {
   int64_t x = 0, y = 0, number;
   if (op->op == MO_CONST) {
-    now_is(j, op->to, op->value);
+    now_is(j, op->to, machine_number(op));
     return;
   }
   int known = is_simple(op) && number_of(j, NULL, 0, op->a, &x) &&

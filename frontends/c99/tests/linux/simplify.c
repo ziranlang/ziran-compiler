@@ -117,6 +117,14 @@ ALONE long add_before(long x, long n) {
   return (y + 2) * n;
 }
 
+/* Numbers with the highest bit set, with a sign and without. */
+static int high_bit(int x) {
+  if ((int)(x & 0x80ffffff) != (int)0x8000fffe) {
+    printf("another number\n");
+  }
+  return x;
+}
+
 int main(void) {
   unsigned char bytes[] = {0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8, 0x19, 0x2a};
   uint32_t words[3];
@@ -138,6 +146,7 @@ int main(void) {
   left = turns_left(1, &all);
   printf("%d %d\n", left, all);
   printf("%ld %ld\n", narrow_before(123456789), add_before(10, 3));
+  printf("%d\n", high_bit(0x8000fffe));
   printf("%ld\n", small_minus_large());
   printf("%ld\n", count_in_thread(1, 2, 3, 4, 5, 6));
   return 0;

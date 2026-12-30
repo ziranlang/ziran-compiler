@@ -62,7 +62,7 @@ static inline int is_number(const MachineFacts *f, uint32_t r, int64_t *value) {
   if (d == V_NONE || f->out[d].op != MO_CONST) {
     return 0;
   }
-  *value = f->out[d].type == MT_I32 ? (int32_t)f->out[d].value : f->out[d].value;
+  *value = machine_number(f->out + d);
   return 1;
 }
 
