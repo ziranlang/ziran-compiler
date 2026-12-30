@@ -35,7 +35,7 @@ TREES = ('semantics/types/types.c', 'semantics/types/type_operators.c',
          'codegen/regexp.c')
 
 
-def select(names):
+def select(names, *, portable=True):
     chosen = set()
     pending = list(names)
     while pending:
@@ -49,16 +49,34 @@ def select(names):
             raise SystemExit(f'expected frontend {name}, got {package.NAME}')
         TOOLS['check_contract'](package, COMPILER)
         chosen.add(name)
-        pending.extend(package.PORTABLE_REQUIRES)
+        pending.extend(package.PORTABLE_REQUIRES if portable else package.REQUIRES)
     return chosen
+
+
+def uses(languages, feature):
+    enabled = False
+    for name in languages:
+        package = TOOLS['load_package'](name)
+        value = getattr(package, feature, None)
+        if type(value) is not bool:
+            raise ValueError(f'{name} must declare {feature} as a boolean')
+        enabled |= value
+    return enabled
+
+
+def selection_flags(languages):
+    flags = ['-DZIRAN_WITHOUT_' + name.upper() for name in LANGUAGES if name not in languages]
+    if not uses(languages, 'USES_TREE'):
+        flags.append('-DZIRAN_WITHOUT_TREE')
+    return flags
 
 
 def language_sources(paths, languages):
     left_out = tuple(f'src/compiler/frontends/{name}/' for name in LANGUAGES
                      if name not in languages)
-    if not {'java', 'kotlin'}.intersection(languages):
+    if not uses(languages, 'USES_JVM'):
         left_out += ('src/compiler/shared/jvm/',)
-    if 'typescript' not in languages:
+    if not uses(languages, 'USES_TREE'):
         left_out += tuple(f'src/compiler/{name}' for name in TREES)
     paths = [path for path in paths if not path.startswith(left_out)]
     paths += [f'src/compiler/core/without_{name}.c' for name in ('typescript', 'c99')
@@ -106,7 +124,7 @@ def portable_options(languages=LANGUAGES):
             '-include', 'src/compiler/frontends/c99/include/zx/runtime.h',
             '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX',
             f'-DZIRAN_SDK_VERSION="{version}"', f'-DZIRAN_LANGUAGES="{names}"',
-            *(f'-DZIRAN_WITHOUT_{name.upper()}' for name in LANGUAGES if name not in languages)]
+            *selection_flags(languages)]
 
 
 def prepare_libraries(languages):

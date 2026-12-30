@@ -1,6 +1,45 @@
+from pathlib import Path
+import sys
 import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+import bootstrap
 
 from test_scope import affected
+
+
+class Selection(unittest.TestCase):
+    def test_pipeline(self):
+        inventory = ['src/compiler/' + path for path in
+                     (bootstrap.COMPILER / 'tools/sources.list').read_text().splitlines()]
+        for name in bootstrap.LANGUAGES:
+            for portable in (True, False):
+                chosen = bootstrap.select([name], portable=portable)
+                paths = bootstrap.language_sources(inventory, chosen)
+                flags = bootstrap.selection_flags(chosen)
+                tree = name not in ('c99', 'lua')
+                self.assertEqual('src/compiler/codegen/lower.c' in paths, tree)
+                self.assertEqual('-DZIRAN_WITHOUT_TREE' in flags, not tree)
+                self.assertEqual(any('/shared/jvm/' in path for path in paths),
+                                 name in ('java', 'kotlin'))
+                self.assertEqual('src/compiler/frontends/typescript/parser.c' in paths,
+                                 'typescript' in chosen)
+
+    def test_tree_without_parser(self):
+        package = bootstrap.TOOLS['load_package']('go')
+        package.REQUIRES = ()
+        load = bootstrap.TOOLS['load_package']
+        with patch.dict(bootstrap.TOOLS, load_package=lambda n: package if n == 'go' else load(n)):
+            self.assertEqual(bootstrap.select(['go']), {'go', 'typescript'})
+            native = bootstrap.select(['go'], portable=False)
+            self.assertEqual(native, {'go'})
+            flags = bootstrap.selection_flags(native)
+            self.assertIn('-DZIRAN_WITHOUT_TYPESCRIPT', flags)
+            self.assertNotIn('-DZIRAN_WITHOUT_TREE', flags)
+            package.USES_TREE = 1
+            with self.assertRaisesRegex(ValueError, 'USES_TREE'):
+                bootstrap.selection_flags(native)
 
 
 class Affected(unittest.TestCase):

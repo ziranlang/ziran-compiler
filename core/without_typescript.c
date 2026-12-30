@@ -1,7 +1,5 @@
-/* Stands in for the TypeScript frontend, the checker and the lowering of trees in a
- * compiler made without TypeScript (tools/bootstrap.py). C and Lua have trees only for
- * a program that prints one text and for the libraries that a file asks for, so most of
- * these have nothing to do. The others stop and name what is missing. */
+/* The parser and tree pipeline are separate build choices. C and Lua can
+ * omit both and still emit literal calls and load library records. */
 #include "../../zx/opcodes.h"
 #include "../../zx/ops01.h"
 #include "../codegen/emit.h"
@@ -11,10 +9,6 @@
 
 static _Noreturn void refuse(const char *path) {
   zx_error("%s: this compiler has no TypeScript support", path);
-}
-
-static _Noreturn void refuse_program(const Frontend *f) {
-  refuse(f->entry ? f->entry->path : f->modules ? f->modules->path : "program");
 }
 
 /* Text of TypeScript. */
@@ -54,6 +48,16 @@ Node *parse_class_factory(Node *value) {
 int typescript_predefined_type(const char *name) {
   (void)name;
   return 0;
+}
+
+Symbol *frontend_jsx_runtime(Frontend *f) {
+  (void)f;
+  return NULL;
+}
+
+#ifdef ZIRAN_WITHOUT_TREE
+static _Noreturn void refuse_program(const Frontend *f) {
+  refuse(f->entry ? f->entry->path : f->modules ? f->modules->path : "program");
 }
 
 /* Types that were written as text. */
@@ -104,11 +108,6 @@ void frontend_declare_type_parameters(Frontend *f, Scope *scope, Node *n) {
 /* Declarations and checks of trees. */
 void frontend_web_globals(Frontend *f, Scope *scope) {
   (void)f, (void)scope;
-}
-
-Symbol *frontend_jsx_runtime(Frontend *f) {
-  (void)f;
-  return NULL;
 }
 
 void frontend_declare_javascript(Frontend *f, SourceModule *m) {
@@ -208,3 +207,4 @@ void frontend_lower(Frontend *f, SourceModule *m) {
   uint32_t value = emit(&code, fn, ZX_OP_UNDEFINED, NULL, 0);
   append_instruction(&code, fn, ZX_OP_RETURN, &value, 1, 0, 0);
 }
+#endif

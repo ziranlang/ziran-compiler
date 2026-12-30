@@ -10,14 +10,13 @@ def main():
     requested = os.environ.get('LANGUAGES', '')
     if not requested:
         raise SystemExit('use make compiler-languages LANGUAGES=c99 or LANGUAGES=go,lua')
-    languages = bootstrap.select(requested.split(','))
+    languages = bootstrap.select(requested.split(','), portable=False)
     packages = {name: bootstrap.TOOLS['load_package'](name) for name in languages}
     order = bootstrap.TOOLS['link_order'](packages)
     inventory = bootstrap.COMPILER / 'tools/sources.list'
     units = bootstrap.language_sources(['src/compiler/' + path for path in
                                         inventory.read_text().splitlines()], languages)
-    flags = ['-DZIRAN_WITHOUT_' + name.upper() for name in bootstrap.LANGUAGES
-             if name not in languages]
+    flags = bootstrap.selection_flags(languages)
     build = Path(os.environ.get('BUILD_DIR', 'build'))
     suffix = '-' + '-'.join(sorted(languages))
     target = build / ('ziran-compile' + suffix)
