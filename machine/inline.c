@@ -1,0 +1,536 @@
+/* Builds functions into their callers, see inline.h.
+ *
+ * A function is finished before its callers copy it, so a chain of small functions
+ * becomes one. The copy gets new registers, objects, labels, calls and switches. Its
+ * parameters become copies of the arguments, and each return a copy of the result and a
+ * jump behind the call. */
+#include "inline.h"
+#include <stdlib.h>
+#include <string.h>
+
+_Noreturn void zx_error(const char *format, ...);
+
+/* Sizes in operations. A call costs about as much as the first of them. */
+enum {
+  SMALL = 14,           /* in any place */
+  MARKED = 40,          /* with `inline` */
+  ONCE = 300,           /* with one call in the whole unit */
+  LARGE_CALLER = 12000, /* gets nothing more, except what is small */
+  LARGE_FRAME = 256     /* bytes of stack objects that a caller does not want */
+};
+
+typedef struct {
+  uint32_t calls;      /* places that call it by name */
+  uint32_t other_uses; /* and those that take its address */
+  uint32_t size;
+  uint64_t frame;
+  unsigned char
+      state;          /* 0: untouched, 1: its callees are being finished, 2: finished */
+  unsigned char fits; /* Nothing in it has to stay in a function of its own. */
+  unsigned char reads_only;
+} Facts;
+
+typedef struct {
+  MachineUnit *u;
+  Facts *facts;
+  int level;
+} Inliner;
+
+static void *zeroed(size_t count, size_t size) {
+  void *memory = calloc(count ? count : 1, size);
+  if (!memory) {
+    zx_error("out of memory");
+  }
+  return memory;
+}
+
+/* The function that OP calls by name, if this unit defines it. */
+static const MachineSymbol *called(const MachineUnit *u, const MachineOp *op) {
+  const MachineSymbol *s = u->symbols + op->a;
+  return op->op == MO_CALL && s->place == MD_CODE ? s : NULL;
+}
+
+/* ---------- what a function is like ---------- */
+
+static void measure(const MachineFunction *f, Facts *facts) {
+  facts->size = 0;
+  facts->frame = 0;
+  facts->fits = !f->variadic;
+  facts->reads_only = 1;
+  for (size_t i = 0; i < f->object_count; i++) {
+    facts->frame += f->objects[i].size;
+  }
+  for (size_t i = 0; i < f->count; i++) {
+    const MachineOp *op = f->code + i;
+    facts->size += op->op != MO_NOTHING;
+    switch (op->op) {
+    case MO_VA_START:
+    case MO_FRAME_ADDRESS:
+    case MO_SWITCH_STACK:
+      facts->fits = 0;
+      break;
+    case MO_CALL:
+    case MO_CALL_VALUE:
+      facts->fits = facts->fits && !f->calls[op->b].twice;
+      facts->size += f->calls[op->b].count;
+      facts->reads_only = 0;
+      break;
+    case MO_STORE:
+    case MO_MOVE:
+    case MO_FILL:
+    case MO_ATOMIC:
+    case MO_FENCE:
+      facts->reads_only = 0;
+      break;
+    default:
+      break;
+    }
+  }
+}
+
+static int same_value(const MachineValue *a, const MachineValue *b) {
+  return a->type == b->type && (a->type || a->size == b->size);
+}
+
+/* C allows a call with other types than those of the function, if it is never made. */
+static int same_types(const MachineFunction *f, const MachineFunction *caller,
+                      const MachineCall *call) {
+  if (call->variadic || call->twice || call->count != f->parameter_count ||
+      !same_value(&call->result, &f->result)) {
+    return 0;
+  }
+  for (uint32_t k = 0; k < call->count; k++) {
+    if (!same_value(caller->arguments + call->arguments + k, f->parameters + k)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int wanted(const Inliner *in, const MachineFunction *caller, size_t caller_size,
+                  const MachineOp *op) {
+  const MachineSymbol *s = called(in->u, op);
+  if (!s || s->binding == MB_WEAK) {
+    return 0;
+  }
+  const MachineFunction *f = in->u->functions[s->function];
+  const Facts *facts = in->facts + s->function;
+  const MachineCall *call = caller->calls + op->b;
+  if (f == caller || facts->state != 2 || !facts->fits || f->never_inline ||
+      !same_types(f, caller, call)) {
+    return 0;
+  }
+  if (f->always_inline) {
+    return 1;
+  }
+  if (in->level > 3) {
+    return caller_size <= LARGE_CALLER;
+  }
+  if (!in->level || facts->frame > LARGE_FRAME) {
+    return 0;
+  }
+  if (facts->size <= SMALL) {
+    return 1;
+  }
+  if (f->cold || call->never || caller->cold || caller_size > LARGE_CALLER) {
+    return 0;
+  }
+  if (s->binding == MB_LOCAL && facts->calls == 1 && !facts->other_uses) {
+    return facts->size <= ONCE;
+  }
+  return f->is_inline && facts->size <= MARKED;
+}
+
+/* ---------- the copy ---------- */
+
+static MachineOp *copy_register(MachineFunction *f, unsigned type, uint32_t to,
+                                uint32_t from) {
+  return machine_op(f, MO_COPY, type, to, from, MACHINE_NONE);
+}
+
+static void move_struct(MachineFunction *f, uint32_t to, uint32_t from,
+                        const MachineValue *v) {
+  MachineOp *op = machine_op(f, MO_MOVE, 0, MACHINE_NONE, to, from);
+  op->value = v->size;
+  while (op->kind < 4 && (2u << op->kind) <= v->alignment) {
+    op->kind++;
+  }
+}
+
+/* Whether F uses the address in parameter P only to read and write there. */
+static int stays_inside(const MachineFunction *f, uint32_t p) {
+  for (size_t i = 0; i < f->count; i++) {
+    const MachineOp *op = f->code + i;
+    int at_a = op->op == MO_LOAD || op->op == MO_STORE || op->op == MO_MOVE ||
+               op->op == MO_FILL || op->op == MO_ATOMIC;
+    int no_register_a = op->op == MO_SYMBOL || op->op == MO_STACK ||
+                        op->op == MO_JUMP || op->op == MO_CALL;
+    int no_register_b = op->op == MO_BRANCH || op->op == MO_SWITCH ||
+                        op->op == MO_CALL || op->op == MO_CALL_VALUE;
+    if (op->to == p || (op->a == p && !at_a && !no_register_a) ||
+        (op->b == p && op->op != MO_MOVE && !no_register_b) ||
+        (op->c == p && op->op != MO_BRANCH)) {
+      return 0;
+    }
+  }
+  for (size_t i = 0; i < f->argument_count; i++) {
+    if (f->arguments[i].reg == p) {
+      return 0;
+    }
+  }
+  for (size_t i = 0; i < f->call_count; i++) {
+    if (!f->calls[i].result.type && f->calls[i].result.size &&
+        f->calls[i].result.reg == p) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* The register of the copy that holds the address of a struct argument. The function
+ * may write to its struct, and others to the original, unless nothing here writes. */
+static void copy_argument(MachineFunction *f, uint32_t parameter,
+                          const MachineValue *argument, int reads_only, int stays) {
+  if (argument->type || reads_only) {
+    copy_register(f, argument->type ? argument->type : MT_I64, parameter,
+                  argument->reg);
+    return;
+  }
+  uint32_t object = machine_object(f, argument->size,
+                                   argument->alignment > 8 ? argument->alignment : 8);
+  f->objects[object].kept = (unsigned char)stays;
+  machine_op(f, MO_STACK, MT_I64, parameter, object, MACHINE_NONE);
+  move_struct(f, parameter, argument->reg, argument);
+}
+
+static uint32_t moved(uint32_t number, uint32_t by) {
+  return number == MACHINE_NONE ? number : number + by;
+}
+
+/* Where the numbers of a copied function begin in its caller. */
+typedef struct {
+  uint32_t registers, objects, labels, calls, switches;
+} Places;
+
+static void copy_operation(MachineFunction *f, const MachineOp *from,
+                           const Places *at) {
+  MachineOp *op = machine_op(f, from->op, from->type, from->to, from->a, from->b);
+  *op = *from;
+  op->to = moved(op->to, at->registers);
+  switch (op->op) {
+  case MO_SYMBOL:
+    break;
+  case MO_STACK:
+    op->a += at->objects;
+    break;
+  case MO_JUMP:
+    op->a += at->labels;
+    break;
+  case MO_BRANCH:
+    op->a += at->registers;
+    op->b += at->labels;
+    op->c += at->labels;
+    break;
+  case MO_SWITCH:
+    op->a += at->registers;
+    op->b += at->switches;
+    break;
+  case MO_CALL:
+    op->b += at->calls;
+    break;
+  case MO_CALL_VALUE:
+    op->a += at->registers;
+    op->b += at->calls;
+    break;
+  default:
+    op->a = moved(op->a, at->registers);
+    op->b = moved(op->b, at->registers);
+    op->c = moved(op->c, at->registers);
+  }
+}
+
+/* The labels of the copy follow its operations. */
+static void copy_lists(MachineFunction *f, const MachineFunction *from, Places *at) {
+  *at = (Places){f->register_count, (uint32_t)f->object_count, (uint32_t)f->label_count,
+                 (uint32_t)f->call_count, (uint32_t)f->switch_count};
+  for (uint32_t k = 0; k < from->register_count; k++) {
+    machine_register(f, from->types[k]);
+  }
+  for (size_t k = 0; k < from->object_count; k++) {
+    machine_object(f, from->objects[k].size, from->objects[k].alignment);
+    f->objects[f->object_count - 1].kept = from->objects[k].kept;
+  }
+  for (size_t k = 0; k < from->label_count; k++) {
+    machine_label(f);
+  }
+  for (size_t k = 0; k < from->call_count; k++) {
+    MachineCall call = from->calls[k];
+    uint32_t added = machine_call(f, call, from->arguments + call.arguments);
+    MachineCall *made = f->calls + added;
+    if (!made->result.type && made->result.size) {
+      made->result.reg += at->registers;
+    }
+    for (uint32_t i = 0; i < made->count; i++) {
+      f->arguments[made->arguments + i].reg += at->registers;
+    }
+  }
+  for (size_t k = 0; k < from->switch_count; k++) {
+    const MachineSwitch *s = from->switches + k;
+    uint32_t added =
+        machine_switch(f, s->other + at->labels, from->cases + s->first, s->count);
+    for (uint32_t i = 0; i < s->count; i++) {
+      f->cases[f->switches[added].first + i].label += at->labels;
+    }
+  }
+}
+
+/* Puts FROM in the place of the call OP at the end of F. */
+static void build_in(MachineFunction *f, const MachineFunction *from,
+                     const Facts *facts, const MachineOp *call_op) {
+  Places at;
+  const MachineOp op = *call_op;
+  const MachineCall call = f->calls[op.b];
+  uint32_t end = machine_label(f);
+  f->line = op.line;
+  copy_lists(f, from, &at);
+  for (uint32_t k = 0; k < call.count; k++) {
+    MachineValue argument = f->arguments[call.arguments + k];
+    copy_argument(f, at.registers + k, &argument, facts->reads_only,
+                  !argument.type && stays_inside(from, k));
+  }
+  uint32_t *new_place = zeroed(from->count + 1, sizeof *new_place);
+  for (size_t i = 0; i < from->count; i++) {
+    const MachineOp *old = from->code + i;
+    new_place[i] = (uint32_t)f->count;
+    if (old->op != MO_RETURN) {
+      copy_operation(f, old, &at);
+      continue;
+    }
+    f->line = old->line;
+    if (call.never) {
+      machine_op(f, MO_UNREACHABLE, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE);
+      continue;
+    }
+    if (old->a != MACHINE_NONE && call.result.type && op.to != MACHINE_NONE) {
+      copy_register(f, call.result.type, op.to, old->a + at.registers);
+    } else if (old->a != MACHINE_NONE && !call.result.type && call.result.size) {
+      move_struct(f, call.result.reg, old->a + at.registers, &call.result);
+    }
+    machine_op(f, MO_JUMP, 0, MACHINE_NONE, end, MACHINE_NONE);
+  }
+  for (size_t k = 0; k < from->label_count; k++) {
+    uint32_t old = from->labels[k];
+    f->labels[at.labels + k] = old == MACHINE_NONE ? old : new_place[old];
+  }
+  free(new_place);
+  machine_place(f, end);
+}
+
+/* Goes through the operations of F again and builds in what it calls. */
+static void build_in_all(Inliner *in, MachineFunction *f) {
+  size_t count = f->count, label_count = f->label_count, inlined = 0;
+  size_t size = in->facts[in->u->symbols[f->symbol].function].size;
+  for (size_t i = 0; i < count && !inlined; i++) {
+    inlined = (size_t)wanted(in, f, size, f->code + i);
+  }
+  if (!inlined) {
+    return;
+  }
+  MachineOp *old = f->code;
+  uint32_t *new_place = zeroed(count + 1, sizeof *new_place);
+  f->code = NULL;
+  f->count = f->capacity = 0;
+  for (size_t i = 0; i < count; i++) {
+    const MachineOp *op = old + i;
+    new_place[i] = (uint32_t)f->count;
+    if (wanted(in, f, size, op)) {
+      uint32_t callee = in->u->symbols[op->a].function;
+      build_in(f, in->u->functions[callee], in->facts + callee, op);
+      size += in->facts[callee].size;
+    } else {
+      *machine_op(f, op->op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = *op;
+    }
+  }
+  for (size_t k = 0; k < label_count; k++) {
+    if (f->labels[k] != MACHINE_NONE) {
+      f->labels[k] = new_place[f->labels[k]];
+    }
+  }
+  free(new_place);
+  free(old);
+}
+
+/* ---------- the order ---------- */
+
+typedef struct {
+  uint32_t function;
+  size_t next; /* the operation to look at */
+} Visit;
+
+/* Finishes ROOT after everything that it calls. Functions that call each other in a
+ * circle are not built into the one that comes last. */
+static void finish(Inliner *in, uint32_t root, Visit *stack) {
+  size_t depth = 1;
+  if (in->facts[root].state) {
+    return;
+  }
+  stack[0] = (Visit){root, 0};
+  in->facts[root].state = 1;
+  while (depth) {
+    Visit *top = stack + depth - 1;
+    MachineFunction *f = in->u->functions[top->function];
+    uint32_t callee = MACHINE_NONE;
+    while (top->next < f->count && callee == MACHINE_NONE) {
+      const MachineSymbol *s = called(in->u, f->code + top->next++);
+      if (s && !in->facts[s->function].state) {
+        callee = s->function;
+      }
+    }
+    if (callee != MACHINE_NONE) {
+      in->facts[callee].state = 1;
+      stack[depth++] = (Visit){callee, 0};
+      continue;
+    }
+    build_in_all(in, f);
+    measure(f, in->facts + top->function);
+    in->facts[top->function].state = 2;
+    depth--;
+  }
+}
+
+static void count_uses(Inliner *in) {
+  const MachineUnit *u = in->u;
+  for (size_t i = 0; i < u->function_count; i++) {
+    const MachineFunction *f = u->functions[i];
+    measure(f, in->facts + i);
+    for (size_t k = 0; k < f->count; k++) {
+      const MachineOp *op = f->code + k;
+      const MachineSymbol *s = called(u, op);
+      if (s) {
+        in->facts[s->function].calls++;
+      } else if (op->op == MO_SYMBOL && u->symbols[op->a].place == MD_CODE) {
+        in->facts[u->symbols[op->a].function].other_uses++;
+      }
+    }
+  }
+  for (size_t i = 0; i < u->address_count; i++) {
+    const MachineSymbol *s = u->symbols + u->addresses[i].symbol;
+    if (s->place == MD_CODE) {
+      in->facts[s->function].other_uses++;
+    }
+  }
+}
+
+/* ---------- what is left over ---------- */
+
+typedef struct {
+  const MachineUnit *u;
+  uint32_t *waiting;
+  size_t count;
+  unsigned char *used;
+} Users;
+
+static void use(Users *users, uint32_t symbol) {
+  if (!users->used[symbol]) {
+    users->used[symbol] = 1;
+    users->waiting[users->count++] = symbol;
+  }
+}
+
+/* Marks every symbol that another file or a marked symbol can reach. */
+static void find_used(Users *users) {
+  const MachineUnit *u = users->u;
+  for (uint32_t i = 0; i < u->symbol_count; i++) {
+    if (u->symbols[i].binding != MB_LOCAL && u->symbols[i].place != MD_UNDEFINED) {
+      use(users, i);
+    }
+  }
+  while (users->count) {
+    const MachineSymbol *s = u->symbols + users->waiting[--users->count];
+    if (s->place == MD_CODE) {
+      const MachineFunction *f = u->functions[s->function];
+      for (size_t k = 0; k < f->count; k++) {
+        if (f->code[k].op == MO_SYMBOL || f->code[k].op == MO_CALL) {
+          use(users, f->code[k].a);
+        }
+      }
+    }
+    for (uint32_t k = 0; k < s->address_count; k++) {
+      use(users, u->addresses[s->first_address + k].symbol);
+    }
+  }
+}
+
+static void remove_functions(MachineUnit *u, const unsigned char *used) {
+  /* machine_free knows what belongs to a function. */
+  MachineUnit *removed = zeroed(1, sizeof *removed);
+  size_t kept = 0;
+  removed->functions = zeroed(u->function_count, sizeof *removed->functions);
+  for (size_t i = 0; i < u->function_count; i++) {
+    MachineFunction *f = u->functions[i];
+    if (used[f->symbol]) {
+      u->symbols[f->symbol].function = (uint32_t)kept;
+      u->functions[kept++] = f;
+    } else {
+      removed->functions[removed->function_count++] = f;
+    }
+  }
+  u->function_count = kept;
+  machine_free(removed);
+}
+
+static void remove_unused(MachineUnit *u) {
+  Users users = {u, zeroed(u->symbol_count, sizeof(uint32_t)), 0,
+                 zeroed(u->symbol_count, 1)};
+  uint32_t *numbers = zeroed(u->symbol_count, sizeof *numbers);
+  size_t symbols = 0, addresses = 0;
+  MachineAddress *old = u->addresses;
+  find_used(&users);
+  remove_functions(u, users.used);
+  u->addresses = zeroed(u->address_count, sizeof *u->addresses);
+  for (size_t i = 0; i < u->symbol_count; i++) {
+    MachineSymbol s = u->symbols[i];
+    if (!users.used[i]) {
+      continue;
+    }
+    if (s.address_count) {
+      memcpy(u->addresses + addresses, old + s.first_address,
+             s.address_count * sizeof *old);
+    }
+    s.first_address = (uint32_t)addresses;
+    addresses += s.address_count;
+    numbers[i] = (uint32_t)symbols;
+    u->symbols[symbols++] = s;
+  }
+  u->address_capacity = u->address_count;
+  u->symbol_count = symbols;
+  u->address_count = addresses;
+  for (size_t i = 0; i < addresses; i++) {
+    u->addresses[i].symbol = numbers[u->addresses[i].symbol];
+  }
+  for (size_t i = 0; i < u->function_count; i++) {
+    MachineFunction *f = u->functions[i];
+    f->symbol = numbers[f->symbol];
+    for (size_t k = 0; k < f->count; k++) {
+      if (f->code[k].op == MO_SYMBOL || f->code[k].op == MO_CALL) {
+        f->code[k].a = numbers[f->code[k].a];
+      }
+    }
+  }
+  free(old);
+  free(numbers);
+  free(users.used);
+  free(users.waiting);
+}
+
+void machine_inline(MachineUnit *u, int level) {
+  Inliner in = {u, zeroed(u->function_count, sizeof *in.facts), level};
+  Visit *stack = zeroed(u->function_count, sizeof *stack);
+  count_uses(&in);
+  for (uint32_t i = 0; i < u->function_count; i++) {
+    finish(&in, i, stack);
+  }
+  free(stack);
+  free(in.facts);
+  remove_unused(u);
+}

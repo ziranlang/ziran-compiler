@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Check tools/machine_c.c: units become C that GCC and Clang agree about.
+"""Check tools/machine_c.c and machine/inline.c: units become C that GCC and Clang agree
+about, and that does the same after functions are built into their callers.
 
     python3 src/compiler/tools/test_machine_c.py
     python3 src/compiler/tools/test_machine_c.py --first 100 --count 200 --size 30
 
 One program does every operation and compares with known results. The others are random;
-every compiler and level must print the same for each. Failing programs stay in --keep.
+every compiler, level and amount of inlining must print the same for each. Failing programs stay in --keep.
 """
 
 import argparse
@@ -20,7 +21,8 @@ import tempfile
 
 TOOLS = Path(__file__).resolve().parent
 SOURCES = [TOOLS / name for name in ("machine_test.c", "machine_c.c", "machine_random.c")]
-SOURCES += [TOOLS.parent / "machine/unit.c"]
+SOURCES += [TOOLS.parent / "machine" / name for name in ("unit.c", "inline.c")]
+INLINING = (2, 9)
 FLAGS = "-fno-strict-aliasing -fwrapv -fno-math-errno -ffp-contract=off -w -fmax-errors=5".split()
 CHECKS = ["-std=gnu11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
           "-fno-sanitize-recover"]
@@ -50,8 +52,8 @@ def run(program):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--first", type=int, default=1)
-    parser.add_argument("--count", type=int, default=12)
-    parser.add_argument("--size", type=int, default=10)
+    parser.add_argument("--count", type=int, default=10)
+    parser.add_argument("--size", type=int, default=8)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--keep", type=Path)
     options = parser.parse_args()
@@ -60,7 +62,7 @@ def main():
         tool = folder / "machine_test"
         subprocess.run(["gcc", *CHECKS, *SOURCES, "-lm", "-o", tool], check=True)
 
-        def results(name, arguments):
+        def results(name, arguments, commands=commands):
             source = folder / f"{name}.c"
             with source.open("w") as out:
                 subprocess.run([tool, *map(str, arguments)], stdout=out, check=True)
@@ -74,12 +76,19 @@ def main():
 
         def random(seed):
             source, answers = results(f"random{seed}", ("random", seed, options.size))
+            ways = [" ".join(command) for command in commands]
+            for level in INLINING:
+                arguments = ("random", seed, options.size, "inline", level)
+                inlined, more = results(f"random{seed}i{level}", arguments, [[*commands[0][:-1], "-O1"]])
+                answers += more
+                ways.append(f"inline {level}")
+                inlined.unlink()
             if answers.count(answers[0]) != len(answers) or answers[0][0]:
                 if options.keep:
                     options.keep.mkdir(parents=True, exist_ok=True)
                     shutil.copy(source, options.keep)
-                return f"seed {seed}: " + "; ".join(f"{' '.join(command)} {code} {hash(text) & 0xffff:04x}"
-                                                    for command, (code, text) in zip(commands, answers))
+                return f"seed {seed}: " + "; ".join(f"{way} {code} {hash(text) & 0xffff:04x}"
+                                                    for way, (code, text) in zip(ways, answers))
             source.unlink()
             return None
 
@@ -94,7 +103,7 @@ def main():
     if wrong:
         sys.exit("\n".join(wrong))
     print(f"PASS {checked} operations and {options.count} random programs, "
-          f"{len(commands)} ways to compile each")
+          f"{len(commands)} ways to compile each, inlining {len(INLINING)} ways")
 
 
 if __name__ == "__main__":

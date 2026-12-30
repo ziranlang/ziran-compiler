@@ -77,3 +77,4 @@ frontends/c99/lower.c
 core/arena.c
 core/languages.c
 machine/unit.c
+machine/inline.c

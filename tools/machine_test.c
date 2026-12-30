@@ -1,6 +1,7 @@
 /* Writes test programs as C, for tools/test_machine_c.py.
  *
- *   machine_test operations | random SEED SIZE  [text] */
+ *   machine_test operations | random SEED SIZE  [inline LEVEL] [text] */
+#include "../machine/inline.h"
 #include "machine_c.h"
 #include "machine_random.h"
 #include <stdarg.h>
@@ -24,7 +25,13 @@ int main(int argc, char **argv) {
     u = machine_random(strtoull(argv[2], NULL, 10),
                        (unsigned)strtoul(argv[3], NULL, 10));
   } else {
-    zx_error("usage: machine_test operations | random SEED SIZE  [text]");
+    zx_error(
+        "usage: machine_test operations | random SEED SIZE  [inline LEVEL] [text]");
+  }
+  for (int i = 2; i + 1 < argc; i++) {
+    if (!strcmp(argv[i], "inline")) {
+      machine_inline(u, atoi(argv[i + 1]));
+    }
   }
   const char *wrong = machine_check(u);
   if (wrong) {
