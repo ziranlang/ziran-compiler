@@ -651,6 +651,10 @@ int main(int argc, char **argv) {
               host_same_file(input, output) > 0)) {
     zx_error("AOT requires a linked ZX01 image and a distinct .so output");
   }
+  if (gpu && (aot || !strcmp(command, "package")) &&
+      driver_environment(&d, "ZIRAN_ZX01_PROFILE")) {
+    zx_error("--gpu does not support ZIRAN_ZX01_PROFILE for AOT builds");
+  }
   /* Saved images contain the complete graph, even without an SDK tree. */
   int image_emission =
       !strcmp(command, "emit-native") && (!strcmp(input, "-") || ends(input, ".zx"));

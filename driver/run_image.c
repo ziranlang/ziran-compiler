@@ -1340,9 +1340,6 @@ void driver_aot(Driver *d, const char *output, CompilerImage image) {
   const char *input;
 #ifdef ZIRAN_GPU
   if (d->gpu) {
-    if (getenv("ZIRAN_ZX01_PROFILE")) {
-      zx_error("--gpu does not support ZIRAN_ZX01_PROFILE for AOT builds");
-    }
     input = driver_path(d, scratch, "program.o");
     x86_native(d->gpu, program, image, NULL, input);
   } else

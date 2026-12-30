@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise both GPU AOT entry points with the Linux package runner."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -38,13 +39,19 @@ def main():
                 library.unlink()
                 compile_gpu(*build)
             assert image.read_bytes() == original
+            profile = package / f"{mode}.profile"
             run = subprocess.run(['./ziran-run', '--config', 'launch.json', image.name],
-                                 cwd=package, check=True, text=True, capture_output=True)
+                                 cwd=package, check=True, text=True, capture_output=True,
+                                 env=dict(os.environ, ZIRAN_ZX01_TRAIN=str(profile)))
+            assert profile.read_text().splitlines()[1] == hashlib.sha256(original).hexdigest()
             assert run.stdout == '1083855598\n', run.stdout
             print(mode, 'passed')
         library.unlink()
         compile_gpu(*build, ZIRAN_ZX01_PROFILE='unsupported')
         assert not library.exists()
+        refused = Path(work) / 'refused'
+        compile_gpu('package', source, '-o', refused, ZIRAN_ZX01_PROFILE='unsupported')
+        assert not refused.exists()
 
 
 if __name__ == '__main__':
