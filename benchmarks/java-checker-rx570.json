@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-30",
+  "device": "AMD Radeon RX 570 Series (RADV POLARIS10)",
+  "baseline": "java-parallel-rx570.json, pair 1 after flow indexing",
+  "scope": "Shared host. RSS is per process. Timings vary with contention. Revisions identify changes under study in a concurrently edited checkout.",
+  "reference_java_bytes": 28783231,
+  "columns": ["change", "mode", "wall_s", "peak_rss_kib", "check_ms", "parse_ms", "lower_ms"],
+  "original_dependencies": {
+    "image_sha256": "e90a55e58013df917dc43c941150b4542f519551bb49e99789ef1486be374992",
+    "runs": [
+      ["baseline", "CPU", 39.477, 4287220, 13969, 10870, 2432],
+      ["baseline", "GPU", 40.451, 4359320, 13928, 9576, 3148],
+      ["ef54618d", "CPU", 42.356, 3583248, 11431, 15957, 2127],
+      ["ef54618d", "GPU", 41.848, 3646856, 9204, 10798, 2341]
+    ]
+  },
+  "changed_gdx_dependencies": {
+    "c_input_bytes": 1633319,
+    "image_sha256": "7692b0fe0ac8d4f1cedae90146e11c8f9ebc5b580da07705f70318ac6940a528",
+    "runs": [["f99f3570", "GPU", 35.854, 3650340, 11550, 10231, 2335]],
+    "operator_analysis_ms": 4387,
+    "java_shader_ms": 0.55,
+    "write_marking_control": "One temporary executable, identical image hash with duplicate traversal (44.035 s) and single traversal (75.689 s). One pair cannot establish a speedup."
+  },
+  "java_memory_py_peak_rss_kib": {"baseline": 415852, "ef54618d": 214864, "f99f3570": 218392},
+  "instrumented_reference_before_after_numeric_reuse_and_member_checks": {
+    "main_arena_bytes_after_parse": [2140254018, 2140254018],
+    "main_arena_bytes_after_check": [3862724221, 3135874873],
+    "number_type_calls_including_scratch": [207113953, 4385933]
+  }
+}
