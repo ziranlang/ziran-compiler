@@ -9,6 +9,7 @@
 #include "../../core/methods.h"
 #include "../../codegen/encode.h"
 #include "../../codegen/parents.h"
+#include "../../codegen/regexp_install.h"
 #include "../../driver/web/resource_mime.h"
 #include "../../core/language.h"
 #include "../../frontends/typescript/namespace.h"
@@ -3959,6 +3960,28 @@ static void link_value_parents(Frontend *f) {
   f->only_asked_parents = !needed;
   f->parents_path = source_alloc(&f->arena, strlen(root) + 64);
   sprintf(f->parents_path, "%s%sparents.c", root, library);
+}
+
+/* A direct module calls a separate initializer before executing its body. */
+uint32_t frontend_regexp_installer(Frontend *f, SourceModule *m) {
+  if (!m->javascript_regexp) {
+    return UINT32_MAX;
+  }
+  f->regexp = m->javascript_regexp;
+  if (!installs_regexp(f, m)) {
+    return UINT32_MAX;
+  }
+  ZxProgram *p = &f->runtime->program;
+  uint32_t index = p->function_count++;
+  p->functions = grow(p->functions, p->function_count, sizeof *p->functions);
+  ZxFunction *fn = &p->functions[index];
+  *fn = (ZxFunction){.name = frontend_name(f, "installRegExp"), .module = m->index};
+  CodeBuffer code = {0};
+  emit_regexp_installers(f, m, &code, index, &fn->registers);
+  uint32_t value = fn->registers++;
+  append_instruction(&code, fn, ZX_OP_UNDEFINED, NULL, 0, 1, value);
+  append_instruction(&code, fn, ZX_OP_RETURN, &value, 1, 0, 0);
+  return index;
 }
 
 static void prepare_c_module(Frontend *f, SourceModule *m, int early) {

@@ -27,6 +27,21 @@ def check(work):
     run('spec/zx-spec/build/zx01-check', consumer)
     assert run('build/ziran-run', consumer) == b'42\n'
 
+    for name, body in {
+        'json': 'zxv_json_stringify(zxv_string("value"))',
+        'regexp': 'zxv_import("ziran/javascript/regexp.c", "installRegExp")',
+    }.items():
+        source = work / (name + '.c')
+        source.write_text('#include <ziran_value.h>\n'
+                          'static void zx_module_init(void) { '
+                          'zxv_export("value", ' + body + '); }\n')
+        full = work / (name + '.zx')
+        direct = work / (name + '-direct.zx')
+        run('build/ziran-compile', 'source', source, '-o', full)
+        run('build/ziran-compile-c99', 'source', source, '-o', direct)
+        assert full.read_bytes() == direct.read_bytes(), name
+        run('spec/zx-spec/build/zx01-check', direct)
+
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='direct-declarations-') as directory:

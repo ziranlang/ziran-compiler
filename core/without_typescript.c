@@ -196,14 +196,6 @@ int frontend_console_json(SourceModule *m) {
 }
 
 /* Code of trees. */
-uint32_t frontend_regexp_installer(Frontend *f, SourceModule *m) {
-  (void)f;
-  if (m->javascript_regexp) {
-    refuse(m->path);
-  }
-  return UINT32_MAX;
-}
-
 static uint32_t emit(CodeBuffer *code, ZxFunction *fn, uint32_t op,
                      const uint32_t *args, size_t count) {
   append_instruction(code, fn, op, args, count, 1, fn->registers);

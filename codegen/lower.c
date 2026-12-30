@@ -2,6 +2,7 @@
 #include "../../elements.h"
 #include "emit.h"
 #include "regexp.h"
+#include "regexp_install.h"
 #include "parents.h"
 #include "../../zx/heap.h"
 #include "../../zx/opcodes.h"
@@ -7228,58 +7229,6 @@ static unsigned mark_writes(Node *node) {
   return tests;
 }
 
-/* Whether MODULE starts before every other one with patterns, or by itself. */
-static int installs_regexp(Frontend *frontend, SourceModule *module) {
-  if (module->linked_target || module->script_entry || module->dynamic_target) {
-    return 1;
-  }
-  for (SourceModule *other = frontend->modules; other; other = other->next) {
-    if (other->javascript_regexp && other->index < module->index) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
-/* Start code of F that stays when the program asks for one of PARTS. */
-static void regexp_range(Function *f, uint32_t first, unsigned parts) {
-  demand_range(f, (SourceMethodRange){.first = first, .end = output(f)->length},
-               UINT32_MAX);
-  f->module->initializers->function = f->index;
-  f->module->initializers->regexp_parts = parts;
-}
-
-/* The RegExp class, with a range of start code for each part. */
-static void install_regexp(Function *f, SourceModule *library, int realm) {
-  f->frontend->regexp = library;
-  if (realm || installs_regexp(f->frontend, f->module)) {
-    uint32_t base = output(f)->length;
-    install_library(f, library, "installRegExp");
-    regexp_range(f, base, REGEXP_BASE);
-    for (size_t i = 0; i < REGEXP_INSTALLERS; i++) {
-      uint32_t first = output(f)->length;
-      install_library(f, library, regexp_installers[i].name);
-      regexp_range(f, first, regexp_installers[i].parts);
-    }
-  }
-}
-
-/* The function that installs the RegExp class for a C module, or none. */
-uint32_t frontend_regexp_installer(Frontend *frontend, SourceModule *module) {
-  if (!module->javascript_regexp) {
-    return UINT32_MAX;
-  }
-  frontend->regexp = module->javascript_regexp;
-  if (!installs_regexp(frontend, module)) {
-    return UINT32_MAX;
-  }
-  Function f;
-  start(&f, frontend, module, NULL, "installRegExp", 0);
-  install_regexp(&f, module->javascript_regexp, 0);
-  finish(&f);
-  return f.index;
-}
-
 /* The library may be linked after the module that starts it. Its initializer is
  * guarded, so running it here and again at its own place is safe. */
 static void start_library(Function *f, SourceModule *library) {
@@ -7373,7 +7322,10 @@ static void install_libraries(Function *f, int realm) {
     install_library(f, module->javascript_intl, "installIntl");
   }
   if (module->javascript_regexp) {
-    install_regexp(f, module->javascript_regexp, realm);
+    frontend->regexp = module->javascript_regexp;
+    if (realm || installs_regexp(frontend, module)) {
+      emit_regexp_installers(frontend, module, &f->code, f->index, &f->registers);
+    }
     if (!realm) {
       install_pattern_methods(f, module->javascript_regexp);
     }
