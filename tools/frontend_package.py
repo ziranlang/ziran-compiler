@@ -32,8 +32,13 @@ def load_package(name, frontends=FRONTENDS):
     return load_module(f"{name}_frontend", Path(frontends) / name / "package.py")
 
 
-def load_checks(package):
-    return load_module(f"{package.NAME}_frontend_checks", package.ROOT / "tests/check.py")
+def verify_package(package, compiler, runner, validator, output, env):
+    # Packages with SDK-only tests/check.py declare standalone fixtures directly.
+    if hasattr(package, "FIXTURES"):
+        return verify_fixtures(package.ROOT, package.FIXTURES, compiler, runner, validator,
+                               output, env)
+    checks = load_module(f"{package.NAME}_frontend_checks", package.ROOT / "tests/check.py")
+    return checks.verify(compiler, runner, validator, package.ROOT, output, env)
 
 
 def depfile_paths(text):

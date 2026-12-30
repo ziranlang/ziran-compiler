@@ -23,7 +23,7 @@ platform/posix/files platform/posix/process""".split()
 ELF = "ziran_elf ziran_elf_link ziran_elf_read".split()
 HTML = "attributes reflection document storage tokenizer references".split()
 # Independently packaged frontends, linked as archives built from these sources.
-FRONTENDS = ("c99", "java", "lua", "python", "typescript")
+FRONTENDS = ("c99", "go", "java", "kotlin", "lua", "pascalscript", "python", "typescript")
 
 
 def run(*args, **kwargs):
@@ -225,8 +225,7 @@ def main():
             run([str(validator), str(image)])
             # Each frontend package checks its fixtures against its language oracle.
             result["frontend_interoperability"] = {
-                name: tools.load_checks(package).verify(
-                    executable, runner, validator, package.ROOT, output, env)
+                name: tools.verify_package(package, executable, runner, validator, output, env)
                 for name, package in packages.items()}
             run(["python3", str(compiler / "tools/entry-constants.py"),
                  str(executable), str(runner)], cwd=stage, env=env)
