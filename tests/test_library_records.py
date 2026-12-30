@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from library_records import ensure, generate, LUA, PROBES
+from library_records import check_owners, ensure, generate, LUA, PROBES
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -43,6 +43,12 @@ def execute(path):
 
 
 def check_cache(folder):
+    try:
+        check_owners({'lua': ({}, ('state',)), 'other': ({}, {'lua-state': Path('state.c')})})
+    except ValueError as error:
+        assert 'lua-state.c.zlib in lua and other' in str(error)
+    else:
+        raise AssertionError('overlapping library groups can overwrite each other')
     ensure({'c99'}, folder)
     assert not list(folder.iterdir())
     with ThreadPoolExecutor(max_workers=3) as pool:

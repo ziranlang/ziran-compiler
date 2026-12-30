@@ -109,9 +109,23 @@ def inputs(group, probes, units, extra=()):
                 probes=probes, sources=dependencies(paths))
 
 
-def update(output, group, probes, units, extra=()):
+def record_names(group, units):
     prefix = 'lua-' if group == 'lua' else ''
-    names = [prefix + name + '.c.zlib' for name in units]
+    return [prefix + name + '.c.zlib' for name in units]
+
+
+def check_owners(groups):
+    # Groups lock independently. Two manifests must never publish the same file.
+    owners = {}
+    for group, spec in groups.items():
+        for name in record_names(group, spec[1]):
+            if name in owners:
+                raise ValueError(f'duplicate library record {name} in {owners[name]} and {group}')
+            owners[name] = group
+
+
+def update(output, group, probes, units, extra=()):
+    names = record_names(group, units)
     manifest = output / (group + '.json')
     with (output / (group + '.lock')).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -164,6 +178,7 @@ def ensure(languages, output=DEFAULT):
             groups[group] = spec
     if not groups:
         return
+    check_owners(groups)
     output.mkdir(parents=True, exist_ok=True)
     snapshots = {group: update(output, group, *spec) for group, spec in groups.items()}
     # A host rebuild or header edit between groups must not mix SDK revisions.
