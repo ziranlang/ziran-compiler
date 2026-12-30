@@ -4462,7 +4462,10 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   free(resolved);
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "types", input);
+  CompilerProfile analysis;
+  compiler_profile_enter(&analysis, "types.accessors", input);
   frontend_find_accessors(&f);
+  compiler_profile_leave(&analysis);
   for (ModuleEntry *e = f.import_cache->first_source; e; e = e->next_source) {
     SourceModule *m = &e->module;
     if (m->tree) {
@@ -4474,14 +4477,20 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   }
   source_finish_diagnostics(&f.arena);
   f.late_modules = (int)runtime->program.module_count;
+  compiler_profile_enter(&analysis, "types.held", input);
   frontend_held_types(&f);
+  compiler_profile_leave(&analysis);
+  compiler_profile_enter(&analysis, "types.operators", input);
   link_operator_rules(&f);
+  compiler_profile_leave(&analysis);
   SourceModule *early = f.modules;
   if (early &&
       (early->next || early->tree || !early->c99 || !c99_reach_local(early->c99))) {
     early = NULL;
   }
+  compiler_profile_enter(&analysis, "types.parents", input);
   link_value_parents(&f);
+  compiler_profile_leave(&analysis);
   compiler_profile_leave(&phase);
   /* Reserve C function IDs before lowering any translation unit. Then publish
    * each module's exports in dependency order, including C importing TS/Lua. */

@@ -639,8 +639,9 @@ struct SourceModule {
   unsigned console_members;
   int needs_javascript_console, console_requires_object, console_text_only;
   int needs_javascript_math; /* Resolved value references only. */
-  int inlines_math;          /* Calls that are operations, unless Math changes. */
-  int changes_math;          /* Math itself is a value here. */
+  int writes_marked; /* Operand analysis already marked assignments in this tree. */
+  int inlines_math;  /* Calls that are operations, unless Math changes. */
+  int changes_math;  /* Math itself is a value here. */
   int needs_javascript_reflect;
   int needs_javascript_proxy; /* PROXY_ parts of the library. */
   int needs_javascript_promise, awaits;

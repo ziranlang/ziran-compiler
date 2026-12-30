@@ -107,6 +107,7 @@ def main():
             assert not result["incomplete"] and result["abandoned_scopes"] == 0
             assert plain.read_bytes() == measured.read_bytes(), case
             phases = {r["phase"] for r in result["records"]}
+            assert {"types.accessors", "types.held", "types.operators", "types.parents"} <= phases
             assert {"source", "setup", "discovery", "types", "link", "encode", "publish"} <= phases
             if case.startswith("react/"):
                 assert {"c99.lex", "c99.preprocess", "c99.parse", "c99.prepare", "c99.lower"} <= phases

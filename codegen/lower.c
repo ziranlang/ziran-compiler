@@ -376,6 +376,15 @@ static uint32_t declared_read(Function *f, Node *member, uint32_t value) {
 }
 
 static void mark_writes(Node *);
+
+/* Modules loaded after operand analysis first reach this step in lowering. */
+static void mark_module_writes(SourceModule *m) {
+  if (!m->writes_marked && m->tree) {
+    mark_writes(m->tree);
+    m->writes_marked = 1;
+  }
+}
+
 #include "operand_kinds.h"
 
 /* The function of the ECMAScript modules with the rule's operation. */
@@ -7606,7 +7615,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
         (ZxExport){frontend_name(frontend, "[[object]]"), module->object_maker - 1,
                    ZX_FUNCTION, UINT32_MAX};
   }
-  mark_writes(module->tree);
+  mark_module_writes(module);
   start(&f, frontend, module, NULL, "<init>", 0);
   frontend->runtime->program.modules[module->index].init = f.index;
   /* A sibling may read properties during startup before the first Lua

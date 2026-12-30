@@ -1850,7 +1850,7 @@ unsigned frontend_operand_rules(Frontend *f) {
   KindScan scan = {.frontend = f};
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (ecmascript_operators(m)) {
-      mark_writes(m->tree);
+      mark_module_writes(m);
     }
   }
   for (SourceModule *m = f->modules; m; m = m->next) {
