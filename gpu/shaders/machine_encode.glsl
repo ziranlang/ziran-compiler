@@ -55,7 +55,7 @@
 #define FORM_MEMORY 2u   /* or the memory at BASE + INDEX * SCALE + the offset */
 #define FORM_SYMBOL 3u   /* or the memory at a symbol */
 #define FORM_ITEM 4u     /* or the memory at an item */
-#define FORM_THREAD 5u   /* or at BASE + the offset of a thread's symbol */
+#define FORM_THREAD 5u   /* or the register BASE and a thread's symbol as a number */
 #define FORM_CALL 6u     /* a call of a symbol */
 #define FORM_GOTO 7u     /* a jump or call to an item, */
 #define FORM_NEAR 8u     /* which is within 127 bytes, */
@@ -257,16 +257,16 @@ RULE void machine_encode(bool write) {
         } else if (size == 0x80u) {
           gather(second, 4u);
         }
-            } else if (form == FORM_ABSOLUTE) {
+      } else if (form == FORM_ABSOLUTE) {
         gather(field | 4u, 1u);
         gather(0x25u, 1u);
         gather(second, 4u);
       } else if (form == FORM_SYMBOL || form == FORM_THREAD || form == FORM_CALL) {
         /* The linker fills in four bytes. */
-                if (form == FORM_SYMBOL) {
+        if (form == FORM_SYMBOL) {
           gather(field | 5u, 1u);
         } else if (form == FORM_THREAD) {
-          gather(0x80u | field | (base & 7u), 1u);
+          gather(0xc0u | field | (base & 7u), 1u);
         }
         if (write && turn == 1u) {
           relocations[RELOCATION_WORDS * second] = place + filled;

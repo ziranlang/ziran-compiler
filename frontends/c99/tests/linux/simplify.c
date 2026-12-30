@@ -81,6 +81,25 @@ ALONE int turns_left(int stop, int *all) {
   return left;
 }
 
+/* Without folding, one operand is a short number and the other is not. */
+ALONE long small_minus_large(void) {
+  long small = 8, large = 84635006482445704;
+  return small - large;
+}
+
+/* So many values that the address of the thread's data can get any register. */
+static __thread long counts[4] = {1, 2, 3, 4};
+
+ALONE long count_in_thread(long a, long b, long c, long d, long e, long f) {
+  long g = a * b, h = c * d, i = e * f, all = 0;
+  for (int k = 0; k < 6; k++) {
+    counts[k & 3] += a + g;
+    all += counts[k & 3] * (b + h) - (c + i);
+    a ^= d, b += e, c -= f, d += g, e ^= h, f += i;
+  }
+  return all + a + b + c + d + e + f + g + h + i;
+}
+
 int main(void) {
   unsigned char bytes[] = {0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8, 0x19, 0x2a};
   uint32_t words[3];
@@ -101,5 +120,7 @@ int main(void) {
   printf("%d %d\n", left, all);
   left = turns_left(1, &all);
   printf("%d %d\n", left, all);
+  printf("%ld\n", small_minus_large());
+  printf("%ld\n", count_in_thread(1, 2, 3, 4, 5, 6));
   return 0;
 }

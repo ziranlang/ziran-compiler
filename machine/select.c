@@ -1117,7 +1117,8 @@ static void select_operation(Select *s, const MachineOp *op) {
     }
     made = step(s, K_ALU, op->type, op->to);
     made->detail = (unsigned char)alu_of(op->op);
-    if (op->op == MO_SUB && is_short(s, a, &value) && !is_short(s, b, &value)) {
+    int64_t other;
+    if (op->op == MO_SUB && is_short(s, a, &value) && !is_short(s, b, &other)) {
       made->x = V_NUMBER;
       made->value = value;
       made->y = b;

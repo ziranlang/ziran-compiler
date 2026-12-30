@@ -139,7 +139,7 @@ RULE void set(uint to, uint reg, uint type) {
 RULE void item_move() {
   uint to = ITEM(MI_TO), x = ITEM(MI_X), type = item_type;
   if (is_float(type)) {
-        /* xmm0 may hold an argument already. */
+    /* xmm0 may hold an argument already. */
     set(to, use_float(x, is_register(to) ? to : 0u, type), type);
   } else if (x == AT_NUMBER && !is_register(to)) {
     put_stack(PLAIN, wide_of(type), 0xc7u, 0u, to & ~AT_FRAME);
@@ -184,9 +184,10 @@ RULE void item_address() {
 
 RULE void item_thread() {
   uint to = ITEM(MI_TO), reg = work_for(to);
-    /* The thread's own address is at the start of its data. */
+  /* The thread's own address is at the start of its data. The symbol's distance from it
+   * is added. */
   put_listed(0x8bu | (1u << 12) | (1u << 14) | (reg << 16), FORM_ABSOLUTE, 0u);
-  put_listed(0x8du | (1u << 12) | (reg << 16) | (reg << 20), FORM_THREAD, ITEM(MI_INDEX));
+  put_listed(0x81u | (1u << 12) | (reg << 20), FORM_THREAD, ITEM(MI_INDEX));
   set(to, reg, T_I64);
 }
 
