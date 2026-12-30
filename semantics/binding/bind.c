@@ -1263,6 +1263,23 @@ static void duplicate_values(Node *first, Node *second) {
                     "TS2300: Duplicate identifier '%s'.", second->text);
 }
 
+/* Whether SCOPE is of a function with its own arguments object. */
+static int names_arguments(const Scope *scope) {
+  return scope->owner && scope->owner->kind == N_FUNCTION &&
+         !(scope->owner->flags & F_ARROW);
+}
+
+static Symbol *declare_arguments(Frontend *f, SourceModule *m, Scope *scope) {
+  Symbol *s = frontend_declare(f, scope, "arguments", scope->owner, 0);
+  scope->arguments = s;
+  s->type = frontend_arguments(f);
+  m->needs_javascript_arguments = 1;
+  if (sloppy_scope(m, scope)) {
+    link_arguments(f, m, scope, s);
+  }
+  return s;
+}
+
 static void pattern(Frontend *f, SourceModule *m, Scope *scope, Node *p, Node *decl,
                     int global) {
   if (!p) {
@@ -1321,8 +1338,9 @@ static void pattern(Frontend *f, SourceModule *m, Scope *scope, Node *p, Node *d
           return;
         }
       }
-      if ((decl->flags & F_VAR) && ((existing->declaration->flags & F_VAR) ||
-                                    existing->declaration->kind == N_PARAM)) {
+      if ((decl->flags & F_VAR) &&
+          ((existing->declaration->flags & F_VAR) ||
+           existing->declaration->kind == N_PARAM || existing == scope->arguments)) {
         existing->declaration->flags |= decl->flags & F_EXPORT;
         p->symbol = existing;
         return;
@@ -1359,6 +1377,12 @@ static void pattern(Frontend *f, SourceModule *m, Scope *scope, Node *p, Node *d
         p->symbol = existing;
         return;
       }
+    }
+    if ((decl->flags & F_VAR) && !strcmp(p->text, "arguments") &&
+        names_arguments(scope) && frontend_javascript(m)) {
+      /* The variable starts with the arguments object. */
+      p->symbol = declare_arguments(f, m, scope);
+      return;
     }
     Symbol *s = frontend_declare(f, scope, p->text, decl, 0);
     p->symbol = s;
@@ -2389,6 +2413,11 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       }
     }
     f->defaults = NULL;
+    if (child->arguments && n->a->kind == N_BLOCK &&
+        annex_lexical(n->a->items, "arguments", 0)) {
+      /* The body has another binding with this name than the parameters. */
+      child->arguments->name = "[[arguments]]";
+    }
     if (n->a->kind == N_BLOCK) {
       block(f, m, child, n->a, 0);
     } else {
@@ -2700,14 +2729,8 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
         if (n->symbol && owner == n->symbol->scope) {
           break;
         }
-        if (owner->owner && owner->owner->kind == N_FUNCTION &&
-            !(owner->owner->flags & F_ARROW)) {
-          n->symbol = frontend_declare(f, owner, "arguments", owner->owner, 0);
-          n->symbol->type = frontend_arguments(f);
-          m->needs_javascript_arguments = 1;
-          if (sloppy_scope(m, owner)) {
-            link_arguments(f, m, owner, n->symbol);
-          }
+        if (names_arguments(owner)) {
+          n->symbol = declare_arguments(f, m, owner);
           break;
         }
       }

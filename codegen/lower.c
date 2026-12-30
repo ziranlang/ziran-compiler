@@ -3185,8 +3185,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     uint32_t slot = local(f, child.generator);
     EMIT(f, LOCAL_NEW, slot, undefined(f));
   }
-  Symbol *own =
-      type->takes_arguments ? frontend_find(node->scope, "arguments", 0) : NULL;
+  Symbol *own = type->takes_arguments ? node->scope->arguments : NULL;
   Symbol *callee = NULL;
   if (own && own->links &&
       (own->links->items || needs_arguments_object(f->module, node, own))) {
@@ -4996,6 +4995,25 @@ static uint32_t computed_namespace(Function *f, Node *n) {
   return result;
 }
 
+/* A function without a name that `using name = ...` registers gets that name. */
+static uint32_t named_resource(Function *f, Node *call) {
+  Symbol resource = {.name = "[[resource]]",
+                     .builtin = -1,
+                     .type = frontend_primitive(f->frontend, TYPE_ANY)};
+  Node name = {.kind = N_NAME,
+               .text = resource.name,
+               .symbol = &resource,
+               .source = call->source,
+               .scope = call->scope,
+               .start = call->start};
+  Node use = *call;
+  use.text = NULL;
+  use.items = &name;
+  uint32_t slot = local(f, &resource);
+  EMIT(f, LOCAL_NEW, slot, named_value(f, call->items, call->text));
+  return expression_value(f, &use);
+}
+
 static uint32_t expression_value(Function *f, Node *n) {
   if (!n) {
     return undefined(f);
@@ -5478,6 +5496,10 @@ static uint32_t expression_value(Function *f, Node *n) {
     return await_value(f, n->a, expression(f, n->a));
   }
   case N_CALL: {
+    if ((n->flags & F_USING_INITIALIZER) && n->text &&
+        (n->items->kind == N_FUNCTION || class_function(n->items))) {
+      return named_resource(f, n);
+    }
     if ((n->flags & F_IMPORT_DEFER) && n->a->kind == N_NAME &&
         !strcmp(n->a->text, "import")) {
       return computed_namespace(f, n);

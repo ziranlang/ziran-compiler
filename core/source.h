@@ -376,6 +376,7 @@ struct Scope {
   Scope *field_outer; /* Lexical environment outside the lowered constructor. */
   Scope *queries;     /* Value declarations visible only through typeof. */
   Symbol *symbols, **buckets;
+  Symbol *arguments; /* The arguments object of OWNER, if its code names it. */
   size_t symbol_count, bucket_count;
   Node *owner;
   int external_module;

@@ -5657,9 +5657,8 @@ static Type *function_type(Frontend *f, Node *n) {
       }
     }
   }
-  Symbol *arguments = frontend_find(n->scope, "arguments", 0);
-  t->takes_arguments =
-      arguments && arguments->declaration == n && arguments->scope == n->scope;
+  Symbol *arguments = n->scope ? n->scope->arguments : NULL;
+  t->takes_arguments = arguments && arguments->declaration == n;
   Node *first = n->items;
   if (first && first->a->kind == N_NAME &&
       (!strcmp(first->a->text, "this") ||

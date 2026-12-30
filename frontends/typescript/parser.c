@@ -2614,7 +2614,8 @@ static Node *primary(Parser *p) {
     test->start = rhs_start;
     return test;
   }
-  if (token_is(l, "this") && p->computed_name) {
+  if (token_is(l, "this") && p->computed_name &&
+      !frontend_javascript_source(l->source)) {
     source_diagnostic(
         l->source, n->start,
         "TS2465: 'this' cannot be referenced in a computed property name.");
@@ -3876,9 +3877,10 @@ static int using_declaration(Parser *p, int loop) {
   }
   int js = frontend_javascript_source(look.source);
   int async = token_take(&look, "await");
-  if (async && (look.token.line_break_before ||
-                (js && (p->static_block ||
-                        !(p->async_body || (p->module && !p->function_depth)))))) {
+  if (async &&
+      (look.token.line_break_before ||
+       (js && (p->static_block ||
+               !(p->async_body || (!p->script_literal && !p->function_depth)))))) {
     return 0;
   }
   if (!token_take(&look, "using") || look.token.line_break_before) {
@@ -3938,6 +3940,7 @@ static Node *using_scope(Node *block) {
       }
       b->b = class_call(b, stack, "use", b->b);
       b->b->flags |= F_USING_INITIALIZER;
+      b->b->text = b->a->text; /* The name for a function without one. */
       if (async && !(step->flags & F_ASYNC)) {
         /* In a mixed block a plain using must still select Symbol.dispose.
          * Give each sync registration its own position in the LIFO order. */
@@ -3990,6 +3993,10 @@ Node *parse_script_literal(Parser *p) {
     if (item->kind == N_IMPORT || item->kind == N_EXPORT || (item->flags & F_EXPORT) ||
         item->kind == N_RETURN) {
       source_error(s, item->start, "TS1128: Invalid statement in script.");
+    }
+    if (item->kind == N_VARIABLES && item->text && !strcmp(item->text, "using")) {
+      source_syntax_error(s, item->start,
+                          "TS1128: 'using' needs a block, function or module.");
     }
     parse_append(&fn->a->items, &tail, item);
   }
@@ -5225,11 +5232,15 @@ static Node *parse_statement_body(Parser *p) {
                                "TS1109: Expression expected.");
       p->syntax_error = 1;
     }
+    /* A label is no reference, so in a class field it can be "arguments". */
+    int field = p->class_field;
+    p->class_field = field && !token_is(l, "arguments");
     parse_reserved(p, l->token.text, l->token.start);
     if (p->strict && token_is(l, "yield")) {
       parse_binding_name(p);
     }
     const char *label = parse_name(p);
+    p->class_field = field;
     token_expect(l, ":");
     n->text = label;
     n->number = p->jump_depth;
