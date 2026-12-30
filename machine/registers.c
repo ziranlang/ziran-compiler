@@ -439,16 +439,31 @@ static int try_register(Registers *r, int class, uint32_t reg, const Value *v) {
   return is_free(r, r->used[class][reg], v);
 }
 
+/* The registers that keep VALUE for as long as it is alive. */
+static uint32_t allowed_for(const Registers *r, uint32_t value) {
+  int class = class_of(r, value);
+  uint32_t allowed = class ? 0xfff8u : r->w->allocates ? 0xffc8u : 0xffe8u;
+  if (!is_free(r, r->calls, r->values + value)) {
+    allowed &= class ? 0 : KEPT_REGISTERS;
+  }
+  return allowed;
+}
+
+static void give_register(Registers *r, uint32_t value, uint32_t reg) {
+  int class = class_of(r, value);
+  take(r, r->used[class][reg], r->values + value);
+  r->next_in[value] = r->first_in[class][reg];
+  r->first_in[class][reg] = value + 1;
+  r->w->places[value] = reg;
+}
+
 static int find_register(Registers *r, uint32_t value) {
   Value *v = r->values + value;
   int class = class_of(r, value);
   const unsigned char *order = class ? float_order : integer_order;
   uint32_t count = class ? sizeof float_order : sizeof integer_order,
            found = NO_REGISTER;
-  uint32_t allowed = class ? 0xfff8u : r->w->allocates ? 0xffc8u : 0xffe8u;
-  if (!is_free(r, r->calls, v)) {
-    allowed &= class ? 0 : KEPT_REGISTERS;
-  }
+  uint32_t allowed = allowed_for(r, value);
   /* Saving one more register costs two accesses to memory, and so does a value there
    * that is used twice. */
   uint32_t new_ones = class ? 0 : KEPT_REGISTERS & ~r->w->saved;
@@ -482,17 +497,71 @@ static int find_register(Registers *r, uint32_t value) {
   if (found == NO_REGISTER) {
     return 0;
   }
-  take(r, r->used[class][found], v);
   if (!class) {
     r->w->saved |= (1u << found) & KEPT_REGISTERS;
   }
-  r->w->places[value] = found;
+  give_register(r, value, found);
   return 1;
 }
 
-static void give_place(Registers *r, uint32_t value) {
+/* Values that lost their register and choose again. LOOKS is how many values may still be
+ * looked at, so that a very long function does not take long. */
+typedef struct {
+  uint32_t *values;
+  uint32_t count;
+  size_t looks;
+} Losers;
+
+/* Gives VALUE a register of others that are worth less, all of them together. What the
+ * registers are worth only grows this way, so this comes to an end. */
+static int push_out(Registers *r, uint32_t value, Losers *losers) {
+  const Value *v = r->values + value;
+  int class = class_of(r, value);
+  uint32_t allowed =
+      allowed_for(r, value) & (class ? ~0u : ~KEPT_REGISTERS | r->w->saved);
+  uint64_t least = v->weight - v->weight / 8;
+  uint32_t found = NO_REGISTER;
+  for (uint32_t reg = 0; reg < LARGEST; reg++) {
+    uint64_t sum = 0;
+    if (!(allowed >> reg & 1)) {
+      continue;
+    }
+    for (uint32_t n = r->first_in[class][reg]; n && sum < least;
+         n = r->next_in[n - 1]) {
+      if (!losers->looks) {
+        return 0;
+      }
+      losers->looks--;
+      const Value *other = r->values + n - 1;
+      sum += overlap(r, other, v) ? other->weight : 0;
+    }
+    if (sum < least) {
+      least = sum;
+      found = reg;
+    }
+  }
+  if (found == NO_REGISTER) {
+    return 0;
+  }
+  uint32_t *link = &r->first_in[class][found];
+  while (*link) {
+    uint32_t other = *link - 1;
+    if (overlap(r, r->values + other, v)) {
+      *link = r->next_in[other];
+      give_back(r, r->used[class][found], r->values + other);
+      losers->values[losers->count++] = other;
+    } else {
+      link = r->next_in + other;
+    }
+  }
+  give_register(r, value, found);
+  return 1;
+}
+
+static void give_place(Registers *r, uint32_t value, Losers *losers) {
   int is_home = r->w->pieces[value].is_home;
-  if (!is_home && !r->values[value].pinned && find_register(r, value)) {
+  if (!is_home && !r->values[value].pinned &&
+      (find_register(r, value) || push_out(r, value, losers))) {
     return;
   }
   if (r->w->pieces[value].home != V_NONE) {
@@ -630,6 +699,7 @@ static int give_places(MachineWork *w, int first, int last) {
   find_wishes(&r);
   r.words = (uint32_t)(2 * w->step_count + 63) / 64 + 1;
   r.calls = NEW(r.m, uint64_t, r.words);
+  r.next_in = NEW(r.m, uint32_t, r.count + (size_t)1);
   for (int class = 0; class < CLASSES; class ++) {
     for (uint32_t reg = 0; reg < LARGEST; reg++) {
       r.used[class][reg] = NEW(r.m, uint64_t, r.words);
@@ -663,8 +733,14 @@ static int give_places(MachineWork *w, int first, int last) {
     }
   }
   qsort(turns, count, sizeof *turns, by_rank);
+  enum { LOOKS = 32 }; /* for each value; most functions need 2 at most */
+  Losers losers = {.values = RAW(r.m, uint32_t, r.count + (size_t)1),
+                   .looks = quick ? 0 : LOOKS * count};
   for (size_t k = 0; k < count; k++) {
-    give_place(&r, turns[k].value);
+    give_place(&r, turns[k].value, &losers);
+    while (losers.count) {
+      give_place(&r, losers.values[--losers.count], &losers);
+    }
   }
   if (!quick) {
     use_spare_registers(&r, turns, count);

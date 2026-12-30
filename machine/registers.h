@@ -56,7 +56,9 @@ typedef struct {
   uint32_t *edges;
   uint32_t words; /* of a map of positions */
   uint64_t *used[CLASSES][LARGEST];
-  uint64_t *calls; /* where calls overwrite registers */
+  uint64_t *calls;                     /* where calls overwrite registers */
+  uint32_t first_in[CLASSES][LARGEST]; /* the values that have each register, plus one */
+  uint32_t *next_in;
   Slot *slots;
   uint32_t slot_count, slot_capacity;
   /* While going through the steps */
