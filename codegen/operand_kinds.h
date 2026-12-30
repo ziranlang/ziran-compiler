@@ -59,17 +59,12 @@ static unsigned type_kinds(Type *type) {
   }
 }
 
-static int path_ends(const SourceModule *m, const char *extension) {
-  size_t length = strlen(m->path), size = strlen(extension);
-  return length > size && !strcmp(m->path + length - size, extension);
-}
-
 /* The values of an expression with a declared type. A Java primitive is never
  * missing. */
 static unsigned declared_kinds(SourceModule *m, Type *type) {
   unsigned kinds = type_kinds(frontend_javascript(m) ? NULL : type);
   return !(kinds & (K_STRING | K_OTHER | K_BIGINT)) && kinds != K_NOTHING &&
-                 path_ends(m, ".java")
+                 m->language && m->language->nonnull_primitives
              ? kinds & ~(unsigned)K_NOTHING
              : kinds;
 }

@@ -57,6 +57,8 @@ struct Source {
   int evaluates; /* 2 when the text can call eval, 1 when not, 0 when unknown. */
   int literal;   /* 1 for the text of a direct eval inside a member, 2 when invalid. */
   int evaluated; /* Text of eval or a Function constructor, which can be sloppy. */
+  const char *const
+      *excluded_globals; /* Builtins hidden from this source, null-ended. */
 };
 
 /* A recoverable type error still rejects the module before lowering. */
@@ -576,6 +578,7 @@ enum {
 };
 
 struct SourceModule {
+  const struct Language *language;
   SourceInitializer *initializers;
   /* The start code that installs the language's libraries for this module's code. */
   uint32_t libraries_first, libraries_end;
@@ -695,7 +698,7 @@ struct SourceModule {
   SourceModule *javascript_reflect;
   SourceModule *javascript_proxy;
   SourceModule *javascript_promise; /* Also gives awaitables their members. */
-  SourceModule *python_awaiting;    /* What Python's `await` takes. */
+  SourceModule *await_library;      /* Converts an operand before suspension. */
   SourceModule *javascript_object_statics;
   SourceModule *javascript_array_async;
   SourceModule *javascript_disposable, *javascript_async_disposable;

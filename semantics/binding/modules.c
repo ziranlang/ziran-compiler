@@ -893,14 +893,15 @@ static void append_module(Frontend *f, SourceModule *m) {
   p->modules[m->index].id = id;
   /* Only the root has a different source spelling. Pure output entries
    * have no source frames observable by a compatibility library. */
-  int traced = m->lua || m->c99 ||
-               (m->tree && (ends(file, ".java") || ends(file, ".py")) &&
-                !m->tree->neutral_output);
+  int traced =
+      m->lua || m->c99 ||
+      (m->tree && !m->tree->neutral_output && m->language && m->language->trace_source);
   p->modules[m->index].source = traced ? frontend_name(f, file) : id;
   p->modules[m->index].slots = m->pending_slots;
   /* A compiled image can include a class or package file now supplied by source.
    * Keep the original module until its global references can be relocated. */
-  if (ends(m->path, ".java") || !strncmp(file, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
+  if ((m->language && m->language->replace_binary_classes) ||
+      !strncmp(file, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
     for (int i = 0; i < m->index; i++) {
       if (p->modules[i].id == id) {
         frontend_bind_package(f, i, m);
@@ -2097,24 +2098,19 @@ static Type *exported_constructor_type(Frontend *f, C99 *c, const char *op,
 static void require_javascript_library(Frontend *f, SourceModule *m, Scope *builtins,
                                        SourceModule **dependency, const char *entry) {
   const char *path = m->path;
-  /* Python templates also reference ECMAScript Object and Reflect. */
-  int template_object =
-      ends(path, ".py") &&
-      (dependency == &m->javascript_object || dependency == &m->javascript_reflect ||
-       dependency == &m->javascript_regexp || dependency == &m->python_awaiting ||
-       dependency == &m->javascript_object_statics);
-  int explicit_json =
-      dependency == &m->javascript_json && (ends(path, ".py") || ends(path, ".c") ||
-                                            ends(path, ".kt") || ends(path, ".kts"));
-  int explicit_regexp =
-      dependency == &m->javascript_regexp && (ends(path, ".c") || ends(path, ".java") ||
-                                              ends(path, ".kt") || ends(path, ".kts"));
-  /* Kotlin uses promises for activity results and Intl for regional zone rules. */
-  int kotlin_library =
-      (dependency == &m->javascript_promise || dependency == &m->javascript_intl) &&
-      (ends(path, ".kt") || ends(path, ".kts"));
-  if (*dependency || !(template_object || explicit_json || explicit_regexp ||
-                       kotlin_library || ends(path, ".ts") || ends(path, ".tsx") ||
+  int allowed = dependency == &m->await_library;
+  static const char *const c_libraries[] = {"javascript/regexp", "javascript/json",
+                                            NULL};
+  const char *const *libraries = m->language        ? m->language->libraries
+                                 : ends(path, ".c") ? c_libraries
+                                                    : NULL;
+  for (; libraries && *libraries; libraries++) {
+    if (!strcmp(*libraries, entry)) {
+      allowed = 1;
+      break;
+    }
+  }
+  if (*dependency || !(allowed || ends(path, ".ts") || ends(path, ".tsx") ||
                        ends(path, ".js") || ends(path, ".mjs") || ends(path, ".jsx") ||
                        ends(path, ".html") || ends(path, ".htm"))) {
     return;
@@ -2686,6 +2682,7 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     goto imports;
   }
   const Language *language = language_of(path);
+  m->language = language;
   if (language && language->read) {
     if (inline_source) {
       m->source.length = strlen(inline_source);
@@ -3336,16 +3333,14 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_promise,
                                  "javascript/promise");
     }
-    if (m->awaits && ends(m->path, ".py")) {
-      require_javascript_library(f, m, builtins, &m->python_awaiting,
-                                 "python/awaiting");
+    if (m->awaits && m->language && m->language->await_library) {
+      require_javascript_library(f, m, builtins, &m->await_library,
+                                 m->language->await_library);
     }
-    /* Kotlin class tests call Object.prototype.isPrototypeOf through
-     * Function.prototype.call. Bound coroutine closures also use bind.
-     * Lowering retains only the prototypes reached by the image. */
     int prototypes =
-        ecmascript_source(m) || ends(m->path, ".kt") || ends(m->path, ".kts");
-    if (m->needs_javascript_primitive && !ends(m->path, ".java")) {
+        ecmascript_source(m) || (m->language && m->language->prototype_methods);
+    if (m->needs_javascript_primitive &&
+        !(m->language && m->language->nonnull_primitives)) {
       m->prototypes |=
           1u << PROTOTYPE_WRAPPER | 1u << PROTOTYPE_SYMBOL | 1u << PROTOTYPE_BIG;
     }
@@ -3371,8 +3366,7 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_iterator,
                                  "javascript/iterator");
     }
-    if (m->needs_javascript_collections && !ends(m->source.path, ".py") &&
-        !ends(m->source.path, ".java")) {
+    if (m->needs_javascript_collections) {
       require_javascript_library(f, m, builtins, &m->javascript_collections,
                                  "javascript/collections");
     }
@@ -3380,14 +3374,12 @@ imports:
       require_javascript_library(f, m, builtins, &m->javascript_arguments,
                                  "javascript/arguments");
     }
-    if (m->needs_javascript_tables && !ends(m->source.path, ".py") &&
-        !ends(m->source.path, ".java")) {
+    if (m->needs_javascript_tables) {
       require_javascript_library(f, m, builtins, &m->javascript_tables,
                                  "javascript/collection-source");
     }
     for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
-      if ((m->needs_javascript_methods >> kind & 1) && !ends(m->source.path, ".py") &&
-          !ends(m->source.path, ".java")) {
+      if (m->needs_javascript_methods >> kind & 1) {
         require_javascript_library(f, m, builtins, &m->javascript_methods[kind],
                                    source_method_libraries[kind]);
       }
@@ -4304,9 +4296,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   f.builtins = builtins;
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "discovery", input);
-  if (count && ((ends(input, ".c") && !ends(resolved, ".c")) ||
-                (ends(input, ".go") && !ends(resolved, ".go")) ||
-                (ends(input, ".kt") && !ends(resolved, ".kt")))) {
+  if (count && !language_package_pair(input, resolved)) {
     zx_error("entry source language changed after resolving %s", input);
   }
   f.entry = load_sources(&f, resolved, builtins, 1, NULL, files, count, input);
@@ -4358,7 +4348,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
       compiler_profile_leave(&phase);
     } else if (m->lua) {
       compiler_profile_enter(&phase, "lua.lower", m->path);
-      language_of(m->path)->lower(&f, m);
+      m->language->lower(&f, m);
       compiler_profile_leave(&phase);
     }
   }

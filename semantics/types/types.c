@@ -2567,20 +2567,14 @@ static Node *class_member_named(Node *shape, const char *name) {
 
 /* A bare value identifier cannot implicitly read a class property. Distinguish
  * a missing receiver from an undeclared variable in TypeScript diagnostics. */
-/* Kotlin has no browser globals. An unsupported Android member with the same
- * name must fail to compile instead of reading the page's object. */
-static int browser_global_in_kotlin(const Symbol *s, const Node *n) {
-  static const char *const names[] = {"window", "document", "history",    "location",
-                                      "close",  "self",     "top",        "parent",
-                                      "frames", "origin",   "navigation", "navigator"};
-  const char *extension = strrchr(n->source->path, '.');
-  /* The checker declares browser globals in its own "ziran" source. */
-  if ((s->declaration && strcmp(s->declaration->source->path, "ziran")) || !extension ||
-      (strcmp(extension, ".kt") && strcmp(extension, ".kts"))) {
+/* A source can hide an ambient builtin without hiding a user declaration. */
+static int excluded_global(const Symbol *s, const Node *n) {
+  const char *const *names = n->source->excluded_globals;
+  if (!names || (s->declaration && strcmp(s->declaration->source->path, "ziran"))) {
     return 0;
   }
-  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
-    if (!strcmp(n->text, names[i])) {
+  for (; *names; names++) {
+    if (!strcmp(n->text, *names)) {
       return 1;
     }
   }
@@ -8456,7 +8450,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     }
     Symbol *s =
         frontend_resolve(n->symbol ? n->symbol : frontend_find(scope, n->text, 0));
-    if (s && browser_global_in_kotlin(s, n)) {
+    if (s && excluded_global(s, n)) {
       s = NULL;
     }
     n->symbol = s;

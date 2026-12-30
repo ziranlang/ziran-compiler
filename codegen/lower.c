@@ -1,3 +1,4 @@
+#include "../core/language.h"
 #include "../../elements.h"
 #include "emit.h"
 #include "regexp.h"
@@ -433,7 +434,8 @@ static uint32_t binary_value(Function *f, Node *n, int id, uint32_t a, uint32_t 
                            : TEMP(f, ARITH, 0, converted, b);
     }
   }
-  if (id == 5 && rule.rules && !path_ends(f->module, ".py")) {
+  if (id == 5 && rule.rules &&
+      !(f->module->language && f->module->language->ieee_power)) {
     /* The runner's own power is IEEE 754's, as in Python. ECMAScript's differs for
        a base of 1. */
     return TEMP(f, CALL, TEMP(f, CLOSURE, rule_function(f, rule)), a, b);
@@ -1656,9 +1658,9 @@ static int async_call(Node *n) {
  * have a "then" of its own, which only ECMAScript's rules look for. Python's
  * rules decide what else can be waited for. */
 static uint32_t await_value(Function *f, Node *source, uint32_t value) {
-  if (f->module->python_awaiting) {
-    value = TEMP(f, CALL, library_export(f, f->module->python_awaiting, "awaitable"),
-                 value);
+  if (f->module->await_library) {
+    value =
+        TEMP(f, CALL, library_export(f, f->module->await_library, "awaitable"), value);
   }
   if (f->module->javascript_promise &&
       !(source && (primitive_result(source) || async_call(source)))) {
@@ -5686,8 +5688,9 @@ static uint32_t expression_value(Function *f, Node *n) {
                  ? TEMP(f, CALL, promise_export(f, "promised"), loading)
                  : loading;
     }
-    if (id == ZX_BUILTIN_POW && path_ends(f->module, ".java") && n->items &&
-        n->items->next && !n->items->next->next) {
+    if (id == ZX_BUILTIN_POW && f->module->language &&
+        f->module->language->nan_unit_power && n->items && n->items->next &&
+        !n->items->next->next) {
       /* In Java, one or minus one to the power of NaN or infinity is NaN. The
          runner's power is C's and gives one. */
       uint32_t base = expression(f, n->items), power = expression(f, n->items->next);

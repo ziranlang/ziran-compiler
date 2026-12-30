@@ -18,12 +18,25 @@ struct Language {
   /* Ends work that goes on beside the compiler: no more files, then wait for it. */
   void (*finish)(Arena *);
   void (*wait)(Arena *);
+  /* Compatibility modules that generated expressions may import on demand.
+   * A null list permits none. Lists end at a null entry. */
+  const char *const *libraries;
+  const char *await_library; /* Optional module exporting awaitable(value). */
+  unsigned ieee_power : 1;
+  unsigned trace_source : 1;
+  unsigned replace_binary_classes : 1;
+  unsigned prototype_methods : 1;
+  unsigned nonnull_primitives : 1;
+  unsigned nan_unit_power : 1; /* (+/-1) raised to a nonfinite exponent. */
 };
 typedef struct Language Language;
 
 /* The record for PATH, or NULL when TypeScript or C reads it. Stops with a message when
  * this build has no support for the language. */
 const Language *language_of(const char *path);
+/* File recognition also works when a parser is omitted from the build. */
+int language_extension(const char *suffix);
+int language_package_pair(const char *entry, const char *other);
 /* Calls every record's finish, or its wait. */
 void languages_finish(Arena *);
 void languages_wait(Arena *);
