@@ -1905,6 +1905,7 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
       /* Only javascript/console goes without JSON, when no console call of the
        * program can format %j. */
       EMIT(e, THROW, TEMP(e, STRING, name_index(e, "%j needs the JSON module")));
+      words_free(&args);
       return a;
     }
     if (!function) {
