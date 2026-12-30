@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -597,6 +598,29 @@ static int cache_scan_open(CacheScan *scan, int *fds, DIR **dirs) {
   return 1;
 }
 
+/* A killed runner can leave .<digest>.code.<pid> even below the size limit.
+ * Live writers share the directory lock. Also spare older, unlocked runners. */
+static void cache_clean_stage(int parent, const char *name) {
+  if (strspn(name + 1, "0123456789abcdef") != 64 || strncmp(name + 65, ".code.", 6)) {
+    return;
+  }
+  const char *digits = name + 71;
+  if (*digits < '1' || *digits > '9' || digits[strspn(digits, "0123456789")]) {
+    return;
+  }
+  long pid = strtol(digits, NULL, 10);
+  if (pid > INT32_MAX || flock(parent, LOCK_EX | LOCK_NB)) {
+    return;
+  }
+  struct stat st;
+  if (!fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) && cache_owned(&st) &&
+      S_ISREG(st.st_mode) && st.st_nlink == 1 && kill((pid_t)pid, 0) &&
+      errno == ESRCH) {
+    unlinkat(parent, name, 0);
+  }
+  flock(parent, LOCK_UN);
+}
+
 /* One entry or stack transition. 1 means complete, -1 means that a directory
  * could not be read; a partial count never advances the stamp. */
 static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs, CacheBatch *batch) {
@@ -651,7 +675,13 @@ static int cache_scan_step(CacheScan *scan, int *fds, DIR **dirs, CacheBatch *ba
     --scan->count;
     return 0;
   }
-  if (name[0] == '.' || (frame->kind <= 4 && !cache_entry_name(name, frame->kind))) {
+  if (name[0] == '.') {
+    if (frame->kind == 3 && !scan->deleting) {
+      cache_clean_stage(fds[index], name);
+    }
+    return 0;
+  }
+  if (frame->kind <= 4 && !cache_entry_name(name, frame->kind)) {
     return 0;
   }
   struct stat st;

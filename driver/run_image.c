@@ -405,10 +405,10 @@ static int ready(const char *path) {
     }
     zx_error("cannot inspect native cache entry %s", path);
   }
-  if (status.kind != HOST_FILE || !status.size) {
+  if (status.kind != HOST_FILE) {
     zx_error("invalid native cache entry %s", path);
   }
-  return 1;
+  return status.size != 0;
 }
 
 #ifndef _WIN32
