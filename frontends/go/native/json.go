@@ -66,11 +66,21 @@ func jsonRecord(t types.Type) []jsonField {
 // Specialize only direct calls with a statically known dynamic type. The
 // calling convention still boxes arguments once, in normal Go order.
 func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
-	if fn.Name() != "Marshal" {
+	decode := fn.Name() == "Unmarshal"
+	if decode {
+		ptr, ok := types.Unalias(t).(*types.Pointer)
+		if !ok {
+			return original
+		}
+		t = ptr.Elem()
+	} else if fn.Name() != "Marshal" {
 		return original
 	}
 	elem := t
 	list, array := types.Unalias(t).(*types.Slice)
+	if decode && !array {
+		return original
+	}
 	if array {
 		elem = list.Elem()
 	}
@@ -92,6 +102,10 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 	bytes := g.c(types.NewSlice(types.Typ[types.Byte]))
 	name := "typed_" + key
 	g.jsonCalls[key] = name
+	if decode {
+		g.jsonDecoder(name, original, bytes, g.c(t), g.c(elem), fields)
+		return name
+	}
 	result := g.result(fn.Signature())
 	head := fmt.Sprintf("static %s %s(GoAny input)", result, name)
 	fmt.Fprintf(&g.prototypes, "%s;\n", head)
@@ -178,4 +192,91 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 	emit("  return (%s){(%s){b.p,b.n,b.c}, (GoAny){0}};\n}", result, bytes)
 	g.code.WriteString(out.String())
 	return name
+}
+
+// The same scanner proves eligibility and fills a fresh slice. Only a nil
+// destination slice can be specialized: Go reuses existing slice elements,
+// including unexported fields and backing arrays. General JSON syntax and
+// errors remain the responsibility of the original Go Unmarshal function.
+func (g *gen) jsonDecoder(name, original, bytes, list, elem string, fields []jsonField) {
+	head := fmt.Sprintf("static GoAny %s(%s data, GoAny dest)", name, bytes)
+	fmt.Fprintf(&g.prototypes, "%s;\n", head)
+	var out strings.Builder
+	emit := func(format string, a ...any) { fmt.Fprintf(&out, format+"\n", a...) }
+	emit("static int64_t %s_scan(GoJSON s, %s *out) {", name, elem)
+	emit(`  if (!go_json_byte(&s, '[')) return -1;
+  int64_t count = 0;
+  if (!go_json_byte(&s, ']')) {
+  do {`)
+	for i, field := range fields {
+		start := ","
+		if i == 0 {
+			start = "{"
+		}
+		literal := start + field.key
+		emit("  if (!go_json_literal(&s, %s, %d)) return -1;", quote(literal), len(literal))
+		emit("  {")
+		typ := field.typ
+		dst := "out[count]." + field.member
+		seq, isList := under(typ).(*types.Slice)
+		if isList {
+			typ = seq.Elem()
+			emit("  if (!go_json_literal(&s, \"null\", 4)) {")
+			emit("  if (!go_json_byte(&s, '[')) return -1;")
+			emit("  %s *a = out ? &%s : NULL;", g.c(field.typ), dst)
+			emit(`  if (go_json_byte(&s, ']')) {
+    if (a) a->p = go_new(0);
+  } else {
+  do {
+    if (a && a->n == a->c) {
+      GoSlice more = go_grown((GoSlice){a->p,a->n,a->c}, 1, sizeof(*a->p), false);
+      a->p = more.p;
+      a->c = more.c;
+    }`)
+			dst = "a->p[a->n]"
+		}
+		info := basicInfo(typ)
+		switch {
+		case info&types.IsString != 0:
+			emit("  if (!go_json_string(&s, out ? &%s : NULL)) return -1;", dst)
+		case info&types.IsBoolean != 0:
+			emit(`  bool value = go_json_literal(&s, "true", 4);
+  if (!value && !go_json_literal(&s, "false", 5)) return -1;`)
+			emit("  if (out) %s = value;", dst)
+		default:
+			sign := info&types.IsUnsigned == 0
+			bits := sizes.Sizeof(typ) * 8
+			if sign {
+				bits--
+			}
+			emit("  uint64_t value;")
+			emit("  if (!go_json_integer(&s, %t, UINT64_C(%d), &value)) return -1;", sign, uint64(1)<<bits-1)
+			emit("  if (out) %s = (%s)value;", dst, g.c(typ))
+		}
+		if isList {
+			emit(`  if (a) a->n++;
+  } while (go_json_byte(&s, ','));
+  if (!go_json_byte(&s, ']')) return -1;
+  }
+  }`)
+		}
+		emit("  }")
+	}
+	emit(`  if (!go_json_byte(&s, '}')) return -1;
+  count++;
+  } while (go_json_byte(&s, ','));
+  if (!go_json_byte(&s, ']')) return -1;
+  }
+  return s.n ? -1 : count;
+}`)
+	emit("%s {", head)
+	emit("  %s *dst = dest.data;", list)
+	emit("  GoJSON s = {data.p, data.n};")
+	emit("  int64_t count = dst && !dst->p ? %s_scan(s, NULL) : -1;", name)
+	emit("  if (count < 0) return %s(data, dest);", original)
+	emit("  %s *items = go_new(count * (int64_t)sizeof(*items));", elem)
+	emit("  %s_scan(s, items);", name)
+	emit("  *dst = (%s){items, count, count};", list)
+	emit("  return (GoAny){0};\n}")
+	g.code.WriteString(out.String())
 }

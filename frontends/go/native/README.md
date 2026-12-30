@@ -17,6 +17,11 @@ go build -o gonative .
 - `types.go`, `gen.go`, `stmt.go`, `expr.go` and `call.go` lower functions on
   demand from `main`. A construct without a lowering is an error only when the
   program can reach it.
+- `json.go` emits typed `encoding/json` calls for plain records with string,
+  integer, boolean and simple slice fields. Encoding uses Go's quoting and
+  formatting. For a nil slice of records, `json.h` checks compact JSON with
+  the exact field order and unescaped ASCII strings before allocating. Go's
+  decoder handles other layouts, reused slices and error reporting.
 - `runtime.h` has maps, strings, interfaces, panics, goroutines, channels and
   timers. Goroutines share one thread: ZX fibers in an image, `ucontext` in a
   host build. `netpoll.h` schedules descriptor waits alongside timers, wakes
