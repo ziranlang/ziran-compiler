@@ -53,6 +53,7 @@ gpu/x86.c
 gpu/x86_object.c
 gpu/x86_gpu.c
 gpu/x86_build.c
+gpu/c99_tokens.c
 gpu/build.c
 frontends/java/parser.c
 frontends/go/parser.c
