@@ -111,22 +111,16 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
       break;
     }
   }
-  /* Python's standard library owns shared header state before its JavaScript
-   * helpers. Never publish those helpers over the independent JS records. */
-  SourceModule *entry = m;
-  while (entry->next) {
-    entry = entry->next;
+  if (!variant && !lua && !strncmp(id, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
+    SourceModule *entry = m;
+    while (entry->next) {
+      entry = entry->next;
+    }
+    if (entry->language && entry->language->record_prefix) {
+      variant = entry->language->record_prefix(id + sizeof(PACKAGE_ID) - 1);
+    }
   }
-  int python = ends(entry->path, ".py") &&
-               (!strncmp(id, PACKAGE_ID "ziran/python/",
-                         sizeof(PACKAGE_ID "ziran/python/") - 1) ||
-                !strcmp(id, PACKAGE_ID "ziran/python-pathlib/os_path.c") ||
-                !strcmp(id, PACKAGE_ID "ziran/python-codecs/codecs.c") ||
-                !strcmp(id, PACKAGE_ID "ziran/python-struct/struct.c") ||
-                !strcmp(id, PACKAGE_ID "ziran/json/reader.c") ||
-                !strncmp(id, PACKAGE_ID "ziran/javascript/",
-                         sizeof(PACKAGE_ID "ziran/javascript/") - 1));
-  if (!lua && !variant && !python &&
+  if (!lua && !variant &&
       strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/regexp.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/regexp-pattern.c") &&
@@ -141,7 +135,7 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   if (f->console_without_json && !strcmp(leaf, "console.c")) {
     leaf = "console-no-json.c";
   }
-  const char *prefix = variant ? variant : lua ? "lua-" : python ? "python-" : "";
+  const char *prefix = variant ? variant : lua ? "lua-" : "";
   char *path = source_alloc(&f->arena, strlen(dir) + strlen(prefix) + strlen(leaf) + 7);
   sprintf(path, "%s/%s%s.zlib", dir, prefix, leaf);
   return path;
@@ -696,23 +690,17 @@ static void library_body(LibraryRecord *r, SourceModule *m) {
   }
 }
 
-static void lower_library(Frontend *f, SourceModule *m) {
-#ifdef ZIRAN_COMPILER_ZX
-  (void)f;
-  c99_lower(m->c99);
-#else
-  const char *path = record_path(f, m, "ZIRAN_PRELINK_WRITE");
-  if (!path) {
-    c99_lower(m->c99);
-    return;
-  }
+#ifndef ZIRAN_COMPILER_ZX
+static void start_recording(Frontend *f, struct LibraryStrings *log) {
   uint32_t before = f->runtime->program.string_count;
-  struct LibraryStrings log = {
+  *log = (struct LibraryStrings){
       .before = before,
       .order = source_alloc(&f->arena, before * sizeof(uint32_t)),
       .position = source_alloc(&f->arena, before * sizeof(uint32_t))};
-  f->string_pool->recording = &log;
-  c99_lower(m->c99);
+  f->string_pool->recording = log;
+}
+
+static void save_recording(Frontend *f, SourceModule *m, const char *path) {
   LibraryRecord r = {.frontend = f,
                      .base = ((C99 *)m->c99)->function_base,
                      .count = ((ModuleEntry *)m)->reserved};
@@ -734,5 +722,5 @@ static void lower_library(Frontend *f, SourceModule *m) {
     host_unlink(temp);
     zx_error("cannot publish library record %s", path);
   }
-#endif
 }
+#endif

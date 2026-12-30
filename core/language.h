@@ -22,6 +22,8 @@ struct Language {
    * A null list permits none. Lists end at a null entry. */
   const char *const *libraries;
   const char *await_library; /* Optional module exporting awaitable(value). */
+  /* Optional prelink variant for a package path relative to package://. */
+  const char *(*record_prefix)(const char *path);
   unsigned ieee_power : 1;
   unsigned trace_source : 1;
   unsigned replace_binary_classes : 1;
