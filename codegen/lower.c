@@ -162,6 +162,8 @@ static int chain_optional(Node *n) {
 
 /* Whether VALUE is null or undefined, by identity: no language's rules for
  * equality take part. */
+static int function_mode(Function *);
+
 static uint32_t is_nothing(Function *f, uint32_t value) {
   uint32_t null = temporary(f, ZX_OP_NULL, NULL, 0),
            result = TEMP(f, ARITH, 6, value, null);
@@ -770,6 +772,14 @@ static uint32_t chain_expr(Function *f, Node *n, Chain *chain) {
     uint32_t box = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT);
     EMIT(f, MOVE, base, TEMP(f, CALL, box, base));
     output(f)->code[skip].args[1] = output(f)->length;
+    if (function_mode(f) == F_DYNAMIC_FUNCTION) { /* Sloppy code gets false. */
+      uint32_t there = EMIT(f, BRANCH, is_nothing(f, base), 0);
+      TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_DELETE), base, key);
+      output(f)->code[there].args[1] = output(f)->length;
+      uint32_t remove = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_DELETE);
+      uint32_t removed = TEMP(f, CALL, remove, base, member_key(f, n, key));
+      return TEMP(f, UNARY, 0, TEMP(f, UNARY, 0, removed));
+    }
     return TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_DELETE), base, key);
   }
   if (n->kind == N_GET) {
@@ -3493,6 +3503,17 @@ static int strict_context(Function *f) {
   return mode ? mode == F_STRICT_BODY : strict_javascript(f->module);
 }
 
+/* Sloppy code goes on when an object refuses a write. Only a write to undefined or
+ * null throws. */
+static void sloppy_write(Function *f, Reference r, uint32_t value) {
+  uint32_t there = EMIT(f, BRANCH, is_nothing(f, r.object), 0);
+  EMIT(f, SET, r.object, r.key, value);
+  output(f)->code[there].args[1] = output(f)->length;
+  uint32_t object = TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT), r.object);
+  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_SET), object,
+       member_key(f, r.node, r.key), value, r.object);
+}
+
 static void write_reference(Function *f, Reference r, uint32_t value) {
   private_reference(f, &r);
   if (r.node->kind == N_NAME && !r.symbol) {
@@ -3556,6 +3577,8 @@ static void write_reference(Function *f, Reference r, uint32_t value) {
                                                  : "Cannot set super property";
     EMIT(f, THROW, TEMP(f, CALL, error, string(f, message)));
     output(f)->code[skip].args[1] = output(f)->length;
+  } else if (function_mode(f) == F_DYNAMIC_FUNCTION) {
+    sloppy_write(f, r, value);
   } else {
     property_write(f, r.object, r.key, value);
   }
