@@ -1,0 +1,10 @@
+#version 460
+/* Finds out which results have to be kept, and how often each is read. */
+#extension GL_GOOGLE_include_directive : require
+#include "x86.glsl"
+
+void main() {
+  if (gl_GlobalInvocationID.x < push.count) {
+    x86_use(push.first + gl_GlobalInvocationID.x);
+  }
+}

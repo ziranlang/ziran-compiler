@@ -1,0 +1,10 @@
+#version 460
+/* Finds the jump targets, the loops and the writers of each register. */
+#extension GL_GOOGLE_include_directive : require
+#include "x86.glsl"
+
+void main() {
+  if (gl_GlobalInvocationID.x < push.count) {
+    x86_mark(push.first + gl_GlobalInvocationID.x);
+  }
+}

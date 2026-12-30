@@ -1,0 +1,10 @@
+#version 460
+/* Counts or writes the machine code of each item. */
+#extension GL_GOOGLE_include_directive : require
+#include "x86.glsl"
+
+void main() {
+  if (gl_GlobalInvocationID.x < push.count) {
+    x86_item(push.first + gl_GlobalInvocationID.x);
+  }
+}

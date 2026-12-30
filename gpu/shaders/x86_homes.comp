@@ -1,0 +1,10 @@
+#version 460
+/* Gives each function its host registers and its frame. */
+#extension GL_GOOGLE_include_directive : require
+#include "x86.glsl"
+
+void main() {
+  if (gl_GlobalInvocationID.x < push.count) {
+    x86_home(push.first + gl_GlobalInvocationID.x);
+  }
+}
