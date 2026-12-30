@@ -199,6 +199,68 @@ static int web_has_parts(const unsigned char *bytes, size_t length) {
   return parts;
 }
 
+enum { WEB_CACHE_LIMIT = 4 << 20 };
+
+static const char *web_cache_slot(Driver *d, const char *kind, const char *key) {
+  char *base = host_cache_home();
+  if (!base) {
+    zx_error("cannot determine web engine cache directory");
+  }
+  char slot[48];
+  char prefix[3] = {key[0], key[1], 0};
+  snprintf(slot, sizeof(slot), "ziran/%s/%lu", kind, strtoul(prefix, NULL, 16) % 32);
+  const char *cache = driver_path(d, base, slot);
+  free(base);
+
+  return cache;
+}
+
+static const char *web_cached(Driver *d, const char *cache, const char *key,
+                              size_t *length) {
+  char digest[65];
+
+  FILE *in = host_fopen(cache, "rb");
+  if (in) {
+    char header[128];
+    if (fread(header, 1, sizeof(header), in) == sizeof(header) &&
+        !memcmp(header, key, 64)) {
+      if (!fseek(in, 0, SEEK_END)) {
+        long size = ftell(in);
+        if (size > 128 && size <= WEB_CACHE_LIMIT && !fseek(in, 128, SEEK_SET)) {
+          size_t n = (size_t)size - 128;
+          char *body = source_alloc(&d->arena, n);
+          if (fread(body, 1, n, in) == n) {
+            zx_sha256_hex(body, n, digest);
+            if (!memcmp(digest, header + 64, 64)) {
+              fclose(in);
+              *length = n;
+              return body;
+            }
+          }
+        }
+      }
+    }
+    fclose(in);
+  } else if (errno != ENOENT) {
+    zx_error("cannot read web engine cache %s", cache);
+  }
+  return NULL;
+}
+
+static void web_save_cache(Driver *d, const char *cache, const char *key,
+                           const char *bytes, size_t size) {
+  char digest[65];
+  if (size <= WEB_CACHE_LIMIT - 128) {
+    driver_directory(cache);
+    char *record = source_alloc(&d->arena, size + 128);
+    memcpy(record, key, 64);
+    zx_sha256_hex(bytes, size, digest);
+    memcpy(record + 64, digest, 64);
+    memcpy(record + 128, bytes, size);
+    write_preview_record(d, cache, record, size + 128);
+  }
+}
+
 /* Keep the same bounded slot policy as the script packager. Version the
  * native transformation independently. Names affect bytes even on cache hits. */
 static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
@@ -251,48 +313,18 @@ static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
   const char *setting = driver_environment(d, "ZIRAN_WEB_NAMES");
   unsigned char names = setting && *setting;
   ZxSha256 hash = zx_sha256_begin();
-  char key[65], digest[65];
+  char key[65];
   zx_sha256_update(&hash, "web-fit-v1", sizeof("web-fit-v1"));
   zx_sha256_update(&hash, &names, 1);
   zx_sha256_update(&hash, facts, sizeof(facts));
   zx_sha256_update(&hash, bytes, length);
   zx_sha256_finish(hash, key);
-  char *base = host_cache_home();
-  if (!base) {
-    zx_error("cannot determine web engine cache directory");
-  }
-  char slot[48];
-  char prefix[3] = {key[0], key[1], 0};
-  snprintf(slot, sizeof(slot), "ziran/web-fitted/%lu", strtoul(prefix, NULL, 16) % 32);
-  const char *cache = driver_path(d, base, slot);
-  free(base);
-
-  enum { limit = 4 << 20 };
-
-  FILE *in = host_fopen(cache, "rb");
-  if (in) {
-    char header[128];
-    if (fread(header, 1, sizeof(header), in) == sizeof(header) &&
-        !memcmp(header, key, 64)) {
-      if (!fseek(in, 0, SEEK_END)) {
-        long size = ftell(in);
-        if (size > 128 && size <= limit && !fseek(in, 128, SEEK_SET)) {
-          size_t n = (size_t)size - 128;
-          char *body = source_alloc(&d->arena, n);
-          if (fread(body, 1, n, in) == n) {
-            zx_sha256_hex(body, n, digest);
-            if (!memcmp(digest, header + 64, 64)) {
-              fclose(in);
-              write_preview_record(d, file, body, n);
-              return;
-            }
-          }
-        }
-      }
-    }
-    fclose(in);
-  } else if (errno != ENOENT) {
-    zx_error("cannot read web engine cache %s", cache);
+  const char *cache = web_cache_slot(d, "web-fitted", key);
+  size_t size;
+  const char *hit = web_cached(d, cache, key, &size);
+  if (hit) {
+    write_preview_record(d, file, hit, size);
+    return;
   }
   WebEngine engine = {0};
   WasmBuffer out = {0};
@@ -302,15 +334,7 @@ static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
   web_write_engine(&engine, &out, names);
   web_free_engine(&engine);
   write_preview_record(d, file, (const char *)out.bytes, out.n);
-  if (out.n <= limit - 128) {
-    driver_directory(cache);
-    char *record = source_alloc(&d->arena, out.n + 128);
-    memcpy(record, key, 64);
-    zx_sha256_hex((const char *)out.bytes, out.n, digest);
-    memcpy(record + 64, digest, 64);
-    memcpy(record + 128, out.bytes, out.n);
-    write_preview_record(d, cache, record, out.n + 128);
-  }
+  web_save_cache(d, cache, key, (const char *)out.bytes, out.n);
   free(out.bytes);
 }
 #endif

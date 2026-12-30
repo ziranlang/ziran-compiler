@@ -185,6 +185,62 @@ static const char *web_stock_directory(Driver *d, const char *services,
 
 #include "zx/wasm/typed_module.h"
 
+/* A typed graph has no text references, addresses or external constants.
+   Include all operand words, type information and line mappings, including
+   those of transitive calls. IDs appear in traps and affect the output. */
+static int web_typed_key(const ZxProgram *p, const uint32_t *ids, uint32_t count,
+                         char key[65]) {
+  uint32_t *queue = calloc(p->function_count, sizeof *queue);
+  unsigned char *seen = calloc(p->function_count, 1);
+  if (!queue || !seen) {
+    free(queue);
+    free(seen);
+    zx_error("cannot allocate compiled ZX dependencies");
+  }
+  ZxSha256 hash = zx_sha256_begin();
+  static const char version[] = "zx.typed.v1/writer-1";
+  zx_sha256_update(&hash, version, sizeof version);
+  zx_sha256_update(&hash, &count, sizeof count);
+  zx_sha256_update(&hash, ids, (size_t)count * sizeof *ids);
+  for (uint32_t i = 0; i < count; i++) {
+    queue[i] = ids[i];
+    seen[ids[i]] = 1;
+  }
+  int good = 1;
+  for (uint32_t i = 0; good && i < count; i++) {
+    const ZxFunction *f = p->functions + queue[i];
+    if (!f->types || !f->code || !f->length || f->debug_scope || f->arity > 64) {
+      good = 0;
+      break;
+    }
+    uint32_t fields[] = {queue[i],        f->arity,        f->locals,
+                         f->registers,    f->length,       f->result,
+                         !!f->code_lines, !!f->parameters, ZX_CALL_DEPTH};
+    zx_sha256_update(&hash, fields, sizeof fields);
+    zx_sha256_update(&hash, f->types, (size_t)f->arity + 1 + f->length);
+    if (f->parameters) {
+      zx_sha256_update(&hash, f->parameters, f->arity);
+    }
+    if (f->code_lines) {
+      zx_sha256_update(&hash, f->code_lines, (size_t)f->length * sizeof *f->code_lines);
+    }
+    for (uint32_t pc = 0; pc < f->length; pc++) {
+      const ZxInstruction *op = f->code + pc;
+      uint32_t header[] = {op->op, op->count};
+      zx_sha256_update(&hash, header, sizeof header);
+      zx_sha256_update(&hash, op->args, (size_t)op->count * sizeof *op->args);
+      if (op->op == ZX_OP_DIRECT && !seen[op->args[1]]) {
+        queue[count++] = op->args[1];
+        seen[op->args[1]] = 1;
+      }
+    }
+  }
+  free(queue);
+  free(seen);
+  zx_sha256_finish(hash, key);
+  return good;
+}
+
 /* Only numbers and digests enter the script. Never interpolate source names. */
 static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
                       const char *name, const unsigned char *units,
@@ -209,9 +265,20 @@ static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
     zx_error("ambiguous compiled ZX function: %s", name);
   }
   size_t size;
-  unsigned char *bytes = zx_wasm_typed_group(image, ids, count, &size);
-  if (!bytes) {
+  char key[65];
+  if (!web_typed_key(p, ids, count, key)) {
     zx_error("unsupported compiled ZX function: %s", name);
+  }
+  const char *cache = web_cache_slot(d, "web-typed", key);
+  const char *bytes = web_cached(d, cache, key, &size);
+  unsigned char *generated = NULL;
+  if (!bytes) {
+    generated = zx_wasm_typed_group(image, ids, count, &size);
+    if (!generated) {
+      zx_error("unsupported compiled ZX function: %s", name);
+    }
+    bytes = (const char *)generated;
+    web_save_cache(d, cache, key, bytes, size);
   }
   char source[65], code[65], prefix[384];
   zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, source);
@@ -232,7 +299,7 @@ static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
   driver_publish(
       &(DriverOutput){driver_path(d, scratch, "typed.wasm"), (const char *)bytes, size},
       1);
-  free(bytes);
+  free(generated);
 }
 
 static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
