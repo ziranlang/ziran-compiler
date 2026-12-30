@@ -36,7 +36,7 @@ func (f *fn) stmt(s ast.Stmt) {
 		f.assign(s)
 	case *ast.IncDecStmt:
 		t := f.t(s.X)
-		if m := f.mapIndex(s.X); m != nil {
+		if m := f.mapIndex(s.X, false); m != nil {
 			place := f.putMap(m)
 			if basicInfo(t)&types.IsComplex != 0 {
 				f.line("%s.re%s;", place, s.Tok)
@@ -166,7 +166,7 @@ func (f *fn) store(e ast.Expr, value string, from types.Type, define bool) {
 		}
 	}
 	value = f.convert(value, from, f.t(e))
-	if m := f.mapIndex(e); m != nil {
+	if m := f.mapIndex(e, false); m != nil {
 		f.storeMap(m, value)
 		return
 	}
@@ -178,7 +178,20 @@ type mapTarget struct {
 	t      *types.Map
 }
 
-func (f *fn) mapIndex(e ast.Expr) *mapTarget {
+// find is a call for the place of the value, or zero.
+func (m *mapTarget) find() string {
+	if key, ok := under(m.t.Key()).(*types.Basic); ok {
+		switch key.Kind() {
+		case types.String:
+			return fmt.Sprintf("go_map_find_text(%s, %s)", m.m, m.key)
+		case types.Int, types.Int64, types.Uint, types.Uint64:
+			return fmt.Sprintf("go_map_find_int(%s, (uint64_t)%s)", m.m, m.key)
+		}
+	}
+	return fmt.Sprintf("go_map_find(%s, &%s)", m.m, m.key)
+}
+
+func (f *fn) mapIndex(e ast.Expr, readOnly bool) *mapTarget {
 	x, ok := ast.Unparen(e).(*ast.IndexExpr)
 	if !ok {
 		return nil
@@ -188,7 +201,8 @@ func (f *fn) mapIndex(e ast.Expr) *mapTarget {
 		return nil
 	}
 	m := f.tmp(f.t(x.X), f.expr(x.X))
-	return &mapTarget{m, f.tmp(t.Key(), f.convert(f.expr(x.Index), f.t(x.Index), t.Key())), t}
+	key := f.textOperand(x.Index, readOnly && isString(t.Key()))
+	return &mapTarget{m, f.tmp(t.Key(), f.convert(key, f.t(x.Index), t.Key())), t}
 }
 
 func (f *fn) storeMap(m *mapTarget, value string) {
@@ -211,7 +225,7 @@ func (f *fn) assign(s *ast.AssignStmt) {
 	if s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
 		op := assignOps[s.Tok]
 		t := f.t(s.Lhs[0])
-		if m := f.mapIndex(s.Lhs[0]); m != nil {
+		if m := f.mapIndex(s.Lhs[0], false); m != nil {
 			if !fails[op] {
 				right := f.expr(s.Rhs[0])
 				if f.info.Types[s.Rhs[0]].Value == nil {
@@ -221,7 +235,7 @@ func (f *fn) assign(s *ast.AssignStmt) {
 				f.line("%s = %s;", place, f.binary(s.Pos(), op, place, right, t, f.t(s.Rhs[0]), s.Rhs[0]))
 				return
 			}
-			old := f.tmp(t, fmt.Sprintf("*(%s *)go_map_get(%s, &%s, &(%s){0})", f.g.c(t), m.m, m.key, f.g.c(t)))
+			old := f.element(m, t)
 			f.storeMap(m, f.binary(s.Pos(), op, old, f.expr(s.Rhs[0]), t, f.t(s.Rhs[0]), s.Rhs[0]))
 			return
 		}
@@ -302,7 +316,7 @@ func (f *fn) target(e ast.Expr) func(string) {
 	if _, ok := ast.Unparen(e).(*ast.Ident); ok {
 		return nil
 	}
-	if m := f.mapIndex(e); m != nil {
+	if m := f.mapIndex(e, false); m != nil {
 		return func(v string) { f.storeMap(m, v) }
 	}
 	place := f.lazy(e)

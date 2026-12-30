@@ -70,7 +70,25 @@ func overwrite() int {
 	return n.copied() + alias(&n)
 }
 
+func keepEven(n *node, depth int) {
+	if depth == 0 {
+		kept = n
+		return
+	}
+	keepOdd(n, depth-1)
+}
+
+func keepOdd(n *node, depth int) { keepEven(n, depth-1) }
+
+func keepLocal(i int) {
+	n := node{value: i}
+	keepOdd(&n, 3)
+}
+
 func main() {
+	keepLocal(57)
+	overwrite()
+	fmt.Println(kept.value)
 	m := node{value: 21}
 	r := (*node).self(&m)
 	(*node).add(&m, 1)

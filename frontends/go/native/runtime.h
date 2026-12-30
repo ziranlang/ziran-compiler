@@ -185,9 +185,13 @@ static inline void *go_take(int64_t size, bool plain) {
   return (void *)(uintptr_t)at;
 }
 
-static void go_collect(void) {}
-static int64_t go_live, go_total, go_allocated, go_heap_limit, go_reserved, go_collections;
+static void go_collect(void) {
+}
+
+static int64_t go_live, go_total, go_allocated, go_heap_limit, go_reserved,
+    go_collections;
 static int go_heap_percent = 100;
+
 enum { GO_PAGE = 32768 };
 #endif
 
@@ -936,9 +940,42 @@ static void *go_map_find(GoMap *m, const void *key) {
               : 0;
 }
 
-static void *go_map_get(GoMap *m, const void *key, void *missing) {
-  void *found = go_map_find(m, key);
-  return found ? found : missing;
+/* The same for a map with texts or 64-bit integers as keys. The key comes by value, so
+ * that it need not be in memory. */
+static void *go_map_find_text(GoMap *m, GoString key) {
+  if (!m || !m->live) {
+    return 0;
+  }
+  uint32_t hash = (uint32_t)go_hash_text((const char *)key.p, key.n) | 0x80000000u;
+  const uint64_t *slots = m->slots;
+  uint32_t mask = m->mask, at = hash & mask;
+  for (uint64_t slot; (slot = slots[at]); at = (at + 1) & mask) {
+    if ((uint32_t)(slot >> 32) == hash) {
+      char *entry = m->entries + ((int64_t)(uint32_t)slot - 1) * m->stride;
+      if (go_same_text(*(const GoString *)entry, key)) {
+        return entry + m->value_at;
+      }
+    }
+  }
+  return 0;
+}
+
+static void *go_map_find_int(GoMap *m, uint64_t key) {
+  if (!m || !m->live) {
+    return 0;
+  }
+  uint32_t hash = (uint32_t)go_mix(key) | 0x80000000u;
+  const uint64_t *slots = m->slots;
+  uint32_t mask = m->mask, at = hash & mask;
+  for (uint64_t slot; (slot = slots[at]); at = (at + 1) & mask) {
+    if ((uint32_t)(slot >> 32) == hash) {
+      char *entry = m->entries + ((int64_t)(uint32_t)slot - 1) * m->stride;
+      if (*(const uint64_t *)entry == key) {
+        return entry + m->value_at;
+      }
+    }
+  }
+  return 0;
 }
 
 static void *go_map_put(GoMap *m, const void *key) {

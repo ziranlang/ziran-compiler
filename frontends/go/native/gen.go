@@ -42,6 +42,8 @@ type gen struct {
 	codes           int
 	trees           map[ast.Node]map[ast.Node]ast.Node
 	leaking         map[paramKey]level
+	guess           map[paramKey]level // While functions that call each other are followed.
+	followed        map[paramKey]bool
 	prototypes      strings.Builder
 	data            strings.Builder
 	code            strings.Builder

@@ -49,7 +49,8 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 		if c := direct[object.FullName()]; c != "" {
 			name = c
 		}
-		return name + "(" + strings.Join(f.args(e, sig, keep), ", ") + ")"
+		local := inner == f && sig.Variadic() && !e.Ellipsis.IsValid() && f.g.leaks(object, sig.Params().Len()-1) == stays
+		return name + "(" + strings.Join(f.args(e, sig, keep, local), ", ") + ")"
 	}
 	if s, ok := fun.(*ast.SelectorExpr); ok {
 		if chosen := f.info.Selections[s]; chosen != nil && chosen.Kind() == types.MethodVal {
@@ -66,7 +67,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 				receiver = keep(t, f.operand(s.X))
 			}
 			mark, held := len(f.out), receiver
-			args := f.args(e, sig, keep)
+			args := f.args(e, sig, keep, false)
 			if inner == f && len(f.out) > mark && (isInterface(t) || pointee(t) != nil) {
 				f.hold2(mark, &held, t)
 			}
@@ -75,11 +76,11 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	}
 	closure := keep(sig, f.tmp(sig, f.expr(fun)))
 	inner.line("GO_CHECK(%s);", closure)
-	args := f.args(e, sig, keep)
+	args := f.args(e, sig, keep, false)
 	return fmt.Sprintf("%s(%s->code, %s)", f.g.shapeOf(sig).name, closure, strings.Join(append([]string{closure}, args...), ", "))
 }
 
-func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper) []string {
+func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool) []string {
 	params := sig.Params()
 	if len(e.Args) == 1 && params.Len() > 0 {
 		if tuple, ok := f.t(e.Args[0]).(*types.Tuple); ok {
@@ -97,7 +98,7 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper) []string {
 				for i := last; i < len(values); i++ {
 					values[i] = f.convert(values[i], tuple.At(i).Type(), elem)
 				}
-				args = append(args, keep(rest, f.packed(rest, values[last:])))
+				args = append(args, keep(rest, f.packed(rest, values[last:], local)))
 			}
 			return args
 		}
@@ -120,17 +121,17 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper) []string {
 				elem := under(t).(*types.Slice).Elem()
 				for _, a := range e.Args[i:] {
 					mark := len(f.out)
-					v := f.convert(f.expr(a), f.t(a), elem)
+					v := f.argumentValue(a, elem)
 					if len(f.out) > mark {
 						f.hold(mark, values, func(int) types.Type { return elem })
 					}
 					values = append(values, v)
 				}
-				return f.packed(t, values)
+				return f.packed(t, values, local)
 			}, t)
 			break
 		}
-		add(func() string { return f.convert(f.expr(e.Args[i]), f.t(e.Args[i]), t) }, t)
+		add(func() string { return f.argumentValue(e.Args[i], t) }, t)
 	}
 	for i := range args {
 		args[i] = keep(kind(i), args[i])
@@ -138,12 +139,32 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper) []string {
 	return args
 }
 
-func (f *fn) packed(t types.Type, values []string) string {
+// The data word of an interface can point at immutable static storage for
+// a constant. No call, including a deferred call, needs a fresh heap box.
+func (f *fn) argumentValue(e ast.Expr, to types.Type) string {
+	from := f.t(e)
+	value := f.expr(e)
+	if isInterface(to) && f.info.Types[e].Value != nil && !isInterface(from) {
+		from = types.Default(from)
+		name := f.next("boxed")
+		fmt.Fprintf(&f.g.data, "static const %s %s = %s;\n", f.g.c(from), name, value)
+		return fmt.Sprintf("((GoAny){%s, (void *)&%s})", f.g.box(from), name)
+	}
+	return f.convert(value, from, to)
+}
+
+func (f *fn) packed(t types.Type, values []string, local bool) string {
 	if len(values) == 0 {
 		return f.g.zero(t)
 	}
 	name := f.next("t")
-	f.line("%s %s = {%s, %d, %d};", f.g.c(t), name, f.g.allocate(under(t).(*types.Slice).Elem(), fmt.Sprint(len(values))), len(values), len(values))
+	elem := under(t).(*types.Slice).Elem()
+	storage := f.g.allocate(elem, fmt.Sprint(len(values)))
+	if local && sizes.Sizeof(elem) <= stackLimit/int64(len(values)) {
+		storage = f.next("args")
+		f.line("%s %s[%d];", f.g.c(elem), storage, len(values))
+	}
+	f.line("%s %s = {%s, %d, %d};", f.g.c(t), name, storage, len(values), len(values))
 	for i, v := range values {
 		f.line("%s.p[%d] = %s;", name, i, v)
 	}
@@ -219,11 +240,11 @@ func (f *fn) many(e ast.Expr, n int) []string {
 		}
 		return list
 	case *ast.IndexExpr:
-		m := f.mapIndex(x)
+		m := f.mapIndex(x, true)
 		c := f.g.c(m.t.Elem())
 		found, value := f.next("found"), f.next("t")
 		f.line("%s %s = %s;", c, value, f.g.zero(m.t.Elem()))
-		f.line("%s *%s = go_map_find(%s, &%s);", c, found, m.m, m.key)
+		f.line("%s *%s = %s;", c, found, m.find())
 		f.line("if (%s) %s = *%s;", found, value, found)
 		return []string{value, "(" + found + " != 0)"}
 	case *ast.UnaryExpr:
@@ -266,13 +287,13 @@ func (f *fn) conversion(pos token.Pos, value string, from, to types.Type) string
 	case isString(to) && a&types.IsInteger != 0:
 		return f.tmp(to, "go_text_of_rune("+value+")")
 	case isString(to) && isBytes(from, types.Uint8):
-		return f.tmp(to, "go_text_of_bytes(*(GoBytes *)&"+f.tmp(from, value)+")")
+		return f.tmp(to, "go_text_of_bytes("+f.sliceAs("GoBytes", from, value)+")")
 	case isString(to) && isBytes(from, types.Int32):
-		return f.tmp(to, "go_text_of_runes(*(GoRunes *)&"+f.tmp(from, value)+")")
+		return f.tmp(to, "go_text_of_runes("+f.sliceAs("GoRunes", from, value)+")")
 	case isString(from) && isBytes(to, types.Uint8):
-		return fmt.Sprintf("(*(%s *)&%s)", f.g.c(to), f.held("GoBytes", "go_bytes_of_text("+value+")"))
+		return slice(f.g.c(to), f.held("GoBytes", "go_bytes_of_text("+value+")"))
 	case isString(from) && isBytes(to, types.Int32):
-		return fmt.Sprintf("(*(%s *)&%s)", f.g.c(to), f.held("GoRunes", "go_runes_of_text("+value+")"))
+		return slice(f.g.c(to), f.held("GoRunes", "go_runes_of_text("+value+")"))
 	case a&types.IsFloat != 0 && b&types.IsInteger != 0:
 		if b&types.IsUnsigned != 0 {
 			return fmt.Sprintf("((%s)go_unsigned(%s))", f.g.c(to), value)
@@ -500,6 +521,25 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 	return ""
 }
 
+// slice converts a saved slice header to another C type. Taking its address instead would
+// keep the variable in memory.
+func slice(c, held string) string {
+	return fmt.Sprintf("((%s){(void *)%s.p, %s.n, %s.c})", c, held, held, held)
+}
+
+func (f *fn) sliceAs(c string, from types.Type, value string) string {
+	return slice(c, f.tmp(from, value))
+}
+
+// grow ends a block that gives the slice S room for MORE elements.
+func (f *fn) grow(s, more string, elem types.Type) {
+	grown := f.next("t")
+	f.line("GoSlice %s = go_grown(%s, %s, sizeof(%s), %t);", grown, slice("GoSlice", s), more, f.g.c(elem), pointerless(elem))
+	f.line("%s.p = %s.p;", s, grown)
+	f.line("%s.c = %s.c;", s, grown)
+	f.line("}")
+}
+
 func (f *fn) append(e *ast.CallExpr) string {
 	t := f.t(e)
 	elem := under(t).(*types.Slice).Elem()
@@ -510,7 +550,8 @@ func (f *fn) append(e *ast.CallExpr) string {
 			return s
 		}
 		more := f.tmp(from, f.expr(e.Args[1]))
-		f.line("if (%s.n > %s.c - %s.n) *(GoSlice *)&%s = go_grown(*(GoSlice *)&%s, %s.n, sizeof(%s), %t);", more, s, s, s, s, more, f.g.c(elem), pointerless(elem))
+		f.line("if (%s.n > %s.c - %s.n) {", more, s, s)
+		f.grow(s, more+".n", elem)
 		f.line("go_move(%s.p + %s.n, %s.p, %s.n * (int64_t)sizeof(%s));", s, s, more, more, f.g.c(elem))
 		f.line("%s.n += %s.n;", s, more)
 		return s
@@ -518,7 +559,7 @@ func (f *fn) append(e *ast.CallExpr) string {
 	var values []string
 	for _, a := range e.Args[1:] {
 		mark := len(f.out)
-		v := f.convert(f.expr(a), f.t(a), elem)
+		v := f.argumentValue(a, elem)
 		if len(f.out) > mark {
 			f.hold(mark, values, func(int) types.Type { return elem })
 		}
@@ -527,7 +568,8 @@ func (f *fn) append(e *ast.CallExpr) string {
 	if len(values) == 0 {
 		return s
 	}
-	f.line("if (%s.n + %d > %s.c) *(GoSlice *)&%s = go_grown(*(GoSlice *)&%s, %d, sizeof(%s), %t);", s, len(values), s, s, s, len(values), f.g.c(elem), pointerless(elem))
+	f.line("if (%s.n + %d > %s.c) {", s, len(values), s)
+	f.grow(s, fmt.Sprint(len(values)), elem)
 	for i, v := range values {
 		f.line("%s.p[%s.n + %d] = %s;", s, s, i, v)
 	}

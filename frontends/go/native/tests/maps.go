@@ -16,7 +16,37 @@ func text(i int) string {
 	return s + fmt.Sprint(i)
 }
 
+type label string
+
+func overwrite(b []byte) string {
+	b[0] = 'z'
+	return "abc"
+}
+
+func readKeys() {
+	var empty []byte
+	b := []byte("abc")
+	m := map[label]int{"": 3}
+	m[label(b)] = 7
+	v, ok := m[label(b)]
+	fmt.Println(v, ok, m[label(empty)], label(b) == "abc", "ab" < string(b))
+	saved := string(b)
+	fmt.Println(string(b) == overwrite(b))
+	fmt.Println(saved, string(b))
+	v, ok = m[label(b)]
+	fmt.Println(v, ok, m["abc"], m[label(b)])
+	m[label(b)]++
+	b[0] = 'x'
+	fmt.Println(m["zbc"], m[label(b)])
+	var nilMap map[string]int
+	v, ok = nilMap[string(b)]
+	fmt.Println(v, ok, nilMap[string(empty)])
+	u := map[uint64]int{1<<64 - 1: 5}
+	fmt.Println(u[1<<64-1], u[0])
+}
+
 func main() {
+	readKeys()
 	m := map[int]int{}
 	for i := range 3000 {
 		m[i*7%1009] += i

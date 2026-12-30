@@ -541,6 +541,14 @@ func simple(value string) bool {
 	return true
 }
 
+// element reads what a map holds for a key, or zero.
+func (f *fn) element(m *mapTarget, t types.Type) string {
+	found, value := f.next("found"), f.tmp(t, f.g.zero(t))
+	f.line("%s *%s = %s;", f.g.c(t), found, m.find())
+	f.line("if (%s) %s = *%s;", found, value, found)
+	return value
+}
+
 func (f *fn) index(e *ast.IndexExpr) string {
 	if tv := f.info.Types[e.X]; tv.IsType() || !tv.IsValue() {
 		return f.function(e)
@@ -550,10 +558,8 @@ func (f *fn) index(e *ast.IndexExpr) string {
 		return f.function(e)
 	}
 	if u, ok := under(t).(*types.Map); ok {
-		m := f.mapIndex(e)
-		missing := f.next("t")
-		f.line("%s %s = %s;", f.g.c(u.Elem()), missing, f.g.zero(u.Elem()))
-		return f.tmp(u.Elem(), fmt.Sprintf("*(%s *)go_map_get(%s, &%s, &%s)", f.g.c(u.Elem()), m.m, m.key, missing))
+		m := f.mapIndex(e, true)
+		return f.element(m, u.Elem())
 	}
 	base := f.operand(e.X)
 	if _, isSlice := under(t).(*types.Slice); (isSlice || isString(t)) && !simple(base) {
@@ -679,6 +685,19 @@ func (f *fn) unary(e *ast.UnaryExpr) string {
 	return ""
 }
 
+// A lookup or comparison can read the bytes directly. A map insertion
+// or a string stored for later use must retain its own copy.
+func (f *fn) textOperand(e ast.Expr, borrow bool) string {
+	if borrow {
+		c, ok := ast.Unparen(e).(*ast.CallExpr)
+		if ok && len(c.Args) == 1 && f.info.Types[c.Fun].IsType() && isString(f.t(c)) && isBytes(f.t(c.Args[0]), types.Uint8) {
+			b := f.tmp(f.t(c.Args[0]), f.expr(c.Args[0]))
+			return fmt.Sprintf("GO_TEXT(%s.p, %s.n)", b, b)
+		}
+	}
+	return f.expr(e)
+}
+
 func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if e.Op == token.LAND || e.Op == token.LOR {
 		left := f.expr(e.X)
@@ -699,9 +718,12 @@ func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 		return value
 	}
 	x, y := f.t(e.X), f.t(e.Y)
-	left := f.expr(e.X)
+	compareText := e.Op != token.ADD && isString(x) && isString(y)
+	// Like Go, compare the contents after evaluating both operands, even
+	// when the second operand calls code that changes the backing array.
+	left := f.textOperand(e.X, compareText)
 	mark := len(f.out)
-	right := f.expr(e.Y)
+	right := f.textOperand(e.Y, compareText)
 	if len(f.out) > mark && f.info.Types[e.X].Value == nil {
 		f.hold2(mark, &left, x)
 	}
@@ -880,5 +902,8 @@ func (f *fn) recast(value string, from, to types.Type) string {
 		return "((" + b + ")" + paren(value) + ")"
 	}
 	held := f.tmp(from, value)
+	if _, ok := under(to).(*types.Slice); ok {
+		return slice(b, held)
+	}
 	return fmt.Sprintf("(*(%s *)&%s)", b, held)
 }

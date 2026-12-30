@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 )
 
 // A variable whose address is taken can stay on the stack when nothing keeps
@@ -60,14 +61,44 @@ func (g *gen) parents(root ast.Node) map[ast.Node]ast.Node {
 	return up
 }
 
-// leaks tells what a declared function does with the address in a parameter.
+// leaks tells what a declared function does with the address in a parameter. Functions
+// that call each other start as if they kept nothing, and all of them are followed again
+// until no answer changes.
 func (g *gen) leaks(fn *types.Func, index int) level {
-	fn = fn.Origin()
-	key := paramKey{fn, index}
+	key := paramKey{fn.Origin(), index}
 	if known, ok := g.leaking[key]; ok {
 		return known
 	}
-	g.leaking[key] = escapes // Until known, also for recursive calls.
+	if g.guess != nil {
+		return g.follow(key)
+	}
+	g.guess = map[paramKey]level{}
+	for again := true; again; {
+		before := maps.Clone(g.guess)
+		g.followed = map[paramKey]bool{}
+		g.follow(key)
+		// A newly discovered escape may cut off traversal of another
+		// branch. Finish every parameter before caching its result.
+		for other := range before {
+			g.follow(other)
+		}
+		again = !maps.Equal(before, g.guess)
+	}
+	maps.Copy(g.leaking, g.guess)
+	g.guess, g.followed = nil, nil
+	return g.leaking[key]
+}
+
+func (g *gen) follow(key paramKey) level {
+	if g.followed[key] {
+		return g.guess[key]
+	}
+	g.followed[key] = true
+	g.guess[key] = max(g.guess[key], g.parameter(key.fn, key.index))
+	return g.guess[key]
+}
+
+func (g *gen) parameter(fn *types.Func, index int) level {
 	decl := g.declared[fn]
 	if decl == nil || decl.Body == nil || fn.Pkg() == nil {
 		return escapes
@@ -77,8 +108,7 @@ func (g *gen) leaks(fn *types.Func, index int) level {
 		v = fn.Signature().Params().At(index)
 	}
 	a := &flow{g, g.home[fn.Pkg()].info, decl.Body, g.parents(decl.Body), token.NoPos, map[types.Object]bool{}}
-	g.leaking[key] = a.variable(v)
-	return g.leaking[key]
+	return a.variable(v)
 }
 
 func (a *flow) t(e ast.Expr) types.Type { return types.Unalias(a.info.TypeOf(e)) }
