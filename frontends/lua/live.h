@@ -100,8 +100,6 @@ static ZxValue attach_chunk(ZxRuntime *r, ZxProgram *q, ZxValue env, ZxValue lib
     *fn = q->functions[i];
     fn->name = map[fn->name];
     fn->module += base;
-    retain(loader, fn->debug_info);
-    retain(loader, fn->debug_scope);
     zx_link_debug_strings(fn, map, q->string_count, 1);
     for (uint32_t j = 0; j < fn->length; j++) {
       ZxInstruction op = fn->code[j];
