@@ -870,6 +870,8 @@ struct Frontend {
   int exclude_dom;    /* Explicit TypeScript library list without DOM. */
   int checking;       /* Only the semantic pass can recover before lowering. */
   struct GenericExpansion *expansions;
+  struct Application **applications; /* Finished uses of generic types. */
+  int resolving;                     /* Declarations whose type is being made. */
   struct ClassIndexResolution *class_indexes;
   struct ReturnInference *inferring_returns;
   SourceModule *modules, *tail, *entry;

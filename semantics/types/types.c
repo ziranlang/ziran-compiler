@@ -6166,6 +6166,7 @@ Type *frontend_symbol_type(Frontend *f, Symbol *s) {
     return frontend_primitive(f, TYPE_UNKNOWN);
   }
   s->checking = 1;
+  f->resolving++;
   Node *n = s->declaration;
   Type *t = NULL;
   if (s->is_type) {
@@ -6281,6 +6282,7 @@ Type *frontend_symbol_type(Frontend *f, Symbol *s) {
   }
   s->type = t;
   s->checking = 0;
+  f->resolving--;
   return t;
 }
 

@@ -481,12 +481,95 @@ static int consumes_tuple(Node *prior, Node *next) {
   return 0;
 }
 
+/* A generic type that was applied to ARGUMENTS without an error. A program can call one
+ * generic function thousands of times, and each use would copy the declaration. */
+typedef struct Application {
+  struct Application *next;
+  Symbol *symbol;
+  Type *result, **arguments;
+  size_t count;
+} Application;
+
+enum { APPLICATION_BUCKETS = 4096 };
+
+/* Every mention of string or number makes a type of its own that holds only a kind. */
+static int plain_argument(const Type *t) {
+  return (t->kind == ZX_STRING || t->kind == ZX_NUMBER || t->kind == ZX_BOOLEAN ||
+          t->kind == ZX_VOID || t->kind == ZX_NULL || t->kind == TYPE_ANY) &&
+         !t->numeric_view && !t->optional && !t->written_value && !t->nonnull_generic &&
+         !t->name && !t->library_name && !t->element && !t->result && !t->syntax &&
+         !t->conditional && !t->properties && !t->scope;
+}
+
+/* The place of this use among the finished ones, or NULL if it has to be made anew. A
+ * type can be shared only once all declarations are known and none is being made. */
+static Application **application_place(Frontend *f, Symbol *s, Node *args) {
+  if (!f->checking || f->resolving || f->expansions || f->inferring_returns) {
+    return NULL;
+  }
+  size_t hash = (size_t)s >> 4;
+  for (Node *arg = args; arg; arg = arg->next) {
+    if (!arg->type || arg->type->kind == TYPE_UNKNOWN ||
+        (arg->type->syntax && arg->type->syntax->kind == N_TYPE_PARAMETER)) {
+      return NULL;
+    }
+    hash = hash * 31 + (plain_argument(arg->type) ? (size_t)arg->type->kind
+                                                  : (size_t)arg->type >> 4);
+  }
+  if (!f->applications) {
+    f->applications =
+        source_alloc(&f->arena, APPLICATION_BUCKETS * sizeof *f->applications);
+  }
+  return &f->applications[(hash ^ hash >> 12) % APPLICATION_BUCKETS];
+}
+
+static Type *finished_application(Application *at, Symbol *s, Node *args) {
+  for (; at; at = at->next) {
+    size_t i = 0;
+    Node *arg = args;
+    for (; at->symbol == s && arg && i < at->count; arg = arg->next, i++) {
+      Type *a = at->arguments[i], *b = arg->type;
+      if (a != b && (a->kind != b->kind || !plain_argument(a) || !plain_argument(b))) {
+        break;
+      }
+    }
+    if (at->symbol == s && !arg && i == at->count) {
+      return at->result;
+    }
+  }
+  return NULL;
+}
+
+static Type *instantiate_alias(Frontend *, Scope *, Symbol *, Node *);
+
 Type *frontend_instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) {
   /* Nested uses such as Box<Box<T>> are finite. Resolve their arguments
    * before guarding expansion of the bounds, defaults and alias body. */
-  for (Node *arg = use->items; arg; arg = arg->next) {
+  size_t count = 0;
+  for (Node *arg = use->items; arg; arg = arg->next, count++) {
     frontend_type(f, scope, arg);
   }
+  Application **place = application_place(f, s, use->items);
+  Type *result = place ? finished_application(*place, s, use->items) : NULL;
+  if (result) {
+    return result;
+  }
+  size_t errors = f->arena.diagnostic_count;
+  result = instantiate_alias(f, scope, s, use);
+  if (place && errors == f->arena.diagnostic_count) {
+    Application *made = source_alloc(&f->arena, sizeof *made);
+    *made = (Application){*place, s, result,
+                          source_alloc(&f->arena, (count + 1) * sizeof(Type *)), count};
+    count = 0;
+    for (Node *arg = use->items; arg; arg = arg->next) {
+      made->arguments[count++] = arg->type;
+    }
+    *place = made;
+  }
+  return result;
+}
+
+static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) {
   Node *decl = s->declaration;
   if (!check_type_arity(decl, use, use->items)) {
     return frontend_primitive(f, TYPE_ANY);
