@@ -48,4 +48,13 @@ with tempfile.TemporaryDirectory() as work:
         assert build(src, False, True) == build(src, True, True)
     src.write_text(text.replace('return 0;', 'return "bad";'))
     assert build(src, False, False) == build(src, True, False)
+    # Translated bytes have different widths. Diagnostics must still point to
+    # the original source column, even after adjacent and repeated-u escapes.
+    bad = (prefix.ljust(1 << 20) + r'String s = "\u00e9\u4e00"; if (x > 0) \uu007b return x; } '
+           'return "bad"; } public static void main(String[] args) { System.out.println(f(42)); } }')
+    src.write_text(bad)
+    errors = build(src, False, False)
+    assert errors == build(src, True, False)
+    column = bad.index('"bad"') + 1
+    assert any(f'Probe.java:1:{column}:' in line for line in errors), errors
 print('PASS Java GPU declarations, byte identity and diagnostics')
