@@ -1895,48 +1895,47 @@ static uint32_t binary_value(Reader *r, CExpr *e) {
   return integer_operation(r, e->op, e->type, a, b, e);
 }
 
-/* The object that ++, += and the like change: what it holds, plus or OP B. */
-static uint32_t changed(Reader *r, CExpr *e, int op, uint32_t old, CType *type,
-                        CExpr *by) {
+/* e->a OP= BY, or ++ and -- without BY. C lets a compiler choose which side it reads
+ * first. This reads BY before the object, as GCC and Clang do: in x |= f(), f can
+ * change x. */
+static uint32_t change(Reader *r, CExpr *e, int op, CExpr *by, int keep_old) {
+  CType *type = e->type, *work = type;
+  uint32_t b;
   if (type->kind == C_POINTER) {
     int64_t size = (int64_t)size_of(r, type->base), count = 1;
-    uint32_t amount;
     if (!by || constant_index(r, by, &count)) {
-      amount = constant(r, MT_I64, count * size);
+      b = constant(r, MT_I64, count * size);
     } else {
-      amount = wide_value(r, by);
+      b = wide_value(r, by);
       if (size != 1) {
-        amount = binary(r, MO_MUL, MT_I64, amount, constant(r, MT_I64, size));
+        b = binary(r, MO_MUL, MT_I64, b, constant(r, MT_I64, size));
       }
     }
-    return binary(r, op == '-' ? MO_SUB : MO_ADD, MT_I64, old, amount);
-  }
-  int shift = op == C_TOK_SHIFT_LEFT || op == C_TOK_SHIFT_RIGHT;
-  CType *work = shift || !by ? c99_promote(r->c, type) : by->type;
-  if (!by && is_float(machine_type(type))) {
-    work = type;
-  }
-  uint32_t a = convert(r, old, type, work, e), b;
-  if (!by) {
-    unsigned kind = machine_type(work);
-    b = is_float(kind) ? float_constant(r, kind, 1) : constant(r, kind, 1);
-  } else {
+  } else if (by) {
     b = value(r, by);
-    if (shift) {
+    work = by->type;
+    if (op == C_TOK_SHIFT_LEFT || op == C_TOK_SHIFT_RIGHT) {
       b = shift_count(r, b, by->type);
+      work = c99_promote(r->c, type);
     }
+  } else if (is_float(machine_type(type))) {
+    b = float_constant(r, machine_type(type), 1);
+  } else {
+    work = c99_promote(r->c, type);
+    b = constant(r, machine_type(work), 1);
   }
-  return convert(r, integer_operation(r, op, work, a, b, e), work, type, e);
-}
-
-static uint32_t change(Reader *r, CExpr *e, int op, CExpr *by, int keep_old) {
   Place p = place_of(r, e->a);
   if (p.type->qualifiers & C_QUAL_ATOMIC) {
     refuse(r, e, "changing an atomic object with an operator");
   }
-  uint32_t old = load(r, &p);
-  uint32_t new = changed(r, e, op, old, e->type, by);
-  uint32_t kept = store(r, &p, new);
+  uint32_t old = load(r, &p), changed;
+  if (type->kind == C_POINTER) {
+    changed = binary(r, op == '-' ? MO_SUB : MO_ADD, MT_I64, old, b);
+  } else {
+    changed = integer_operation(r, op, work, convert(r, old, type, work, e), b, e);
+    changed = convert(r, changed, work, type, e);
+  }
+  uint32_t kept = store(r, &p, changed);
   return keep_old ? old : kept;
 }
 
@@ -2060,6 +2059,7 @@ static uint32_t builtin_value(Reader *r, CExpr *e) {
     emit(r, MO_VA_START, MT_VOID, NONE, value(r, a), NONE);
     return NONE;
   case CB_VA_END:
+    value(r, a); /* It can change something. */
     return NONE;
   case CB_VA_COPY: {
     uint32_t to = value(r, a);
@@ -2539,6 +2539,10 @@ static void write_function(Reader *r, CVar *var) {
   CFn *fn = var->function;
   CType *type = fn->type;
   uint32_t symbol = (uint32_t)var->slot;
+  if (var->attributes.align > 1) {
+    c99_error(r->c, fn->line, fn->file,
+              "the alignment of a function is not supported in C for Linux yet");
+  }
   MachineFunction *f = r->f = machine_function(r->u, symbol);
   f->line = (uint32_t)fn->line;
   f->variadic = (unsigned char)type->variadic;

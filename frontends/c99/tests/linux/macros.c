@@ -55,7 +55,30 @@ static inline int plain(const int x) {
 #error "words of C have no value here"
 #endif
 
-int main(void) {
+/* These keep a macro, or that there was none. */
+#define kept 1
+#pragma push_macro("kept")
+#undef kept
+#pragma push_macro("kept")
+#define kept(x) 2
+
+enum { inner = kept() };
+
+#pragma pop_macro("kept")
+#ifdef kept
+#error "kept was no macro here"
+#endif
+#pragma pop_macro("kept")
+#pragma pop_macro("kept")
+#pragma push_macro("never")
+#define never 1
+
+_Pragma("pop_macro(\"never\")")
+#ifdef never
+#error "never was no macro"
+#endif
+
+    int main(void) {
   SHOW(AFTER(, y) PAIR(, y) PAIR(x, ) PAIR(, ) + 1);
   SHOW(PAIR(+, +) PAIR(-, >) PAIR(<<, =) PAIR(|, |) PAIR(., 5) PAIR(5, .) PAIR(1, e5));
   SHOW(TRIPLE(x, , z) TRIPLE(, , z) TRIPLE(x, y, ) TRIPLE(1, 2, 3) TRIPLE(1, _, a));
@@ -74,5 +97,6 @@ int main(void) {
   x PAIR(<<, =) 2;
   x PAIR(+, +);
   printf("%d %d %.0f\n", x, plain(x), PAIR(2., 5e1));
+  printf("%d %d\n", kept, inner);
   return 0;
 }

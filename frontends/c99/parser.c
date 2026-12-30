@@ -28,6 +28,7 @@ static CExpr *primary_expression(C99 *c);
 static CStmt *compound_statement(C99 *c);
 static CType *decay(C99 *c, CExpr *e);
 static CExpr *cast_expr(C99 *c, CExpr *e, CType *target);
+static CExpr *assign(C99 *c, CExpr *left, CExpr *right);
 static void linux_attributes(C99 *c);
 static int linux_specifier(C99 *c, CType **type, unsigned *qualifiers);
 static int linux_type_start(const char *name);
@@ -661,6 +662,14 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
         count++;
         if (c->linux_c) {
           linux_attributes(c);
+        }
+        for (CType *t = member_type; c->linux_c && t->kind == C_ARRAY; t = t->base) {
+          if (t->length) {
+            c99_error(
+                c, member_line, c->file,
+                "member %s is an array of variable length, which is not supported",
+                member_name);
+          }
         }
         CMember *m = node_memory(c, sizeof *m);
         *m = (CMember){.name = member_name,
@@ -1953,7 +1962,13 @@ static CExpr *unary_expression(C99 *c) {
         e->integer = (unsigned long long)c99_sizeof(c, abstract);
       }
     } else if (alignment && c->linux_c) {
-      e->integer = c99_align(unary_expression(c)->type);
+      CExpr *of = unary_expression(c);
+      CMember *member = of->kind == CX_MEMBER ? (CMember *)of->b : NULL;
+      size_t given = member                ? member->align
+                     : of->kind == CX_NAME ? ((CVar *)of->cast)->attributes.align
+                                           : 0;
+      size_t natural = member && member->packed ? 1 : c99_align(of->type);
+      e->integer = given > natural ? given : natural;
     } else if (alignment) {
       c99_error(c, e->line, e->file, "_Alignof requires a parenthesized type name");
     } else {
@@ -2324,6 +2339,50 @@ static CExpr *conditional_expression(C99 *c) {
   return e;
 }
 
+static void need_place(C99 *c, const CExpr *e) {
+  if (e->kind != CX_NAME && e->kind != CX_INDEX && e->kind != CX_MEMBER &&
+      (e->kind != CX_UNARY || e->op != '*')) {
+    c99_error(c, e->line, e->file, "expression is not assignable");
+  }
+  if (e->type->kind == C_ARRAY) {
+    c99_error(c, e->line, e->file, "cannot assign to an array");
+  }
+}
+
+/* LEFT = RIGHT */
+static CExpr *assign(C99 *c, CExpr *left, CExpr *right) {
+  need_place(c, left);
+  CType *target = left->type, *source = decay(c, right);
+  if (c->linux_c) {
+    right = linux_convert(c, right, target);
+  } else if (target->kind == C_VALUE && source->kind == C_VALUE) {
+    /* Opaque ZX values preserve their runtime representation. */
+  } else if (target->kind == C_RECORD && source->kind == C_RECORD &&
+             target->record == source->record) {
+    /* Compatible aggregate assignment copies the record's stored value. */
+  } else if (c99_is_arithmetic(target) && c99_is_arithmetic(source)) {
+    right = cast_expr(c, right, target);
+  } else if (target->kind == C_POINTER && source->kind == C_POINTER) {
+    /* pointer assignment */
+  } else if (target->kind == C_POINTER && source->kind == C_ARRAY) {
+    /* decayed already */
+  } else if (target->kind == C_POINTER && right->kind == CX_INT &&
+             right->integer == 0) {
+    /* Null pointer constant assignment. */
+    right = cast_expr(c, right, target);
+  } else if (target->kind == C_BOOL && c99_is_scalar(source)) {
+    right = cast_expr(c, right, target);
+  } else {
+    c99_error(c, left->line, left->file, "incompatible assignment types");
+  }
+  CExpr *e = new_expr(c, CX_ASSIGN);
+  e->op = '=';
+  e->a = left;
+  e->b = right;
+  e->type = target;
+  return e;
+}
+
 static CExpr *assignment_expression(C99 *c) {
   CExpr *left = conditional_expression(c);
   int k = CURRENT_KIND(c);
@@ -2377,63 +2436,30 @@ static CExpr *assignment_expression(C99 *c) {
   }
   c->at++;
   CExpr *right = assignment_expression(c);
-  CType *target = left->type;
-  int is_lvalue = left->kind == CX_NAME || left->kind == CX_INDEX ||
-                  left->kind == CX_MEMBER ||
-                  (left->kind == CX_UNARY && left->op == '*');
-  if (!is_lvalue) {
-    c99_error(c, left->line, left->file, "expression is not assignable");
-  }
-  if (target->kind == C_ARRAY) {
-    c99_error(c, left->line, left->file, "cannot assign to an array");
-  }
   if (!compound) {
-    CType *source = decay(c, right);
-    if (c->linux_c) {
-      right = linux_convert(c, right, target);
-    } else if (target->kind == C_VALUE && source->kind == C_VALUE) {
-      /* Opaque ZX values preserve their runtime representation. */
-    } else if (target->kind == C_RECORD && source->kind == C_RECORD &&
-               target->record == source->record) {
-      /* Compatible aggregate assignment copies the record's stored value. */
-    } else if (c99_is_arithmetic(target) && c99_is_arithmetic(source)) {
-      right = cast_expr(c, right, target);
-    } else if (target->kind == C_POINTER && source->kind == C_POINTER) {
-      /* pointer assignment */
-    } else if (target->kind == C_POINTER && source->kind == C_ARRAY) {
-      /* decayed already */
-    } else if (target->kind == C_POINTER && right->kind == CX_INT &&
-               right->integer == 0) {
-      /* Null pointer constant assignment. */
-      right = cast_expr(c, right, target);
-    } else if (target->kind == C_BOOL && c99_is_scalar(source)) {
-      right = cast_expr(c, right, target);
-    } else {
-      c99_error(c, left->line, left->file, "incompatible assignment types");
+    return assign(c, left, right);
+  }
+  need_place(c, left);
+  CType *lt = left->type;
+  CType *rt = right->type;
+  if (op == C_TOK_SHIFT_LEFT || op == C_TOK_SHIFT_RIGHT) {
+    if (!c99_is_integer(lt) || !c99_is_integer(rt)) {
+      c99_error(c, left->line, left->file, "shift requires integers");
     }
+    right = cast_expr(c, right, c99_promote(c, rt));
+  } else if (c99_is_arithmetic(lt) && c99_is_arithmetic(rt)) {
+    CType *usual = c99_usual(c, lt, rt);
+    right = cast_expr(c, right, usual);
+  } else if ((op == '+' || op == '-') && lt->kind == C_POINTER && c99_is_integer(rt)) {
+    right = cast_expr(c, right, c99_promote(c, rt));
   } else {
-    CType *lt = target;
-    CType *rt = right->type;
-    if (op == C_TOK_SHIFT_LEFT || op == C_TOK_SHIFT_RIGHT) {
-      if (!c99_is_integer(lt) || !c99_is_integer(rt)) {
-        c99_error(c, left->line, left->file, "shift requires integers");
-      }
-      right = cast_expr(c, right, c99_promote(c, rt));
-    } else if (c99_is_arithmetic(lt) && c99_is_arithmetic(rt)) {
-      CType *usual = c99_usual(c, lt, rt);
-      right = cast_expr(c, right, usual);
-    } else if ((op == '+' || op == '-') && lt->kind == C_POINTER &&
-               c99_is_integer(rt)) {
-      right = cast_expr(c, right, c99_promote(c, rt));
-    } else {
-      c99_error(c, left->line, left->file, "invalid compound assignment operands");
-    }
+    c99_error(c, left->line, left->file, "invalid compound assignment operands");
   }
   CExpr *e = new_expr(c, CX_ASSIGN);
-  e->op = compound ? op : '=';
+  e->op = op;
   e->a = left;
   e->b = right;
-  e->type = target;
+  e->type = lt;
   return e;
 }
 

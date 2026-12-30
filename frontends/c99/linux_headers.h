@@ -269,27 +269,45 @@ static long long linux_question(C99 *c, CTok *tokens, size_t *at, size_t end) {
 }
 
 /* Most pragmas only give advice. These would change what the program means. */
-static void linux_pragma(C99 *c, CPreproc *p, const CTok *tokens, size_t count) {
+static void linux_pragma(C99 *c, CPreproc *p, const CTok *at, const CTok *tokens,
+                         size_t count) {
   static const char *const refused[] = {"pack", "weak", "redefine_extname"};
-  if (count < 3) {
+  if (!count || !parameter_token(tokens->kind)) {
     return;
   }
-  if (!strcmp(tokens[2].text, "once")) {
+  const char *word = tokens->text;
+  if (!strcmp(word, "once")) {
     /* A macro with the name of the file, which no other macro can have. */
     CMacro *m = source_alloc(p->scratch, sizeof *m);
-    m->name = tokens->file;
+    m->name = at->file;
     m->hash = macro_hash(m->name);
     if (!macro_find(p, m->name)) {
       macro_insert(p, m);
     }
     return;
   }
+  int push = !strcmp(word, "push_macro");
+  if (push || !strcmp(word, "pop_macro")) {
+    if (count != 4 || tokens[2].kind != C_TOK_STRING) {
+      c99_error(c, at->line, at->file, "#pragma %s needs the name of a macro", word);
+    }
+    save_macro(p, tokens + 2, push);
+    return;
+  }
   for (size_t k = 0; k < sizeof refused / sizeof *refused; k++) {
-    if (!strcmp(tokens[2].text, refused[k])) {
-      c99_error(c, tokens->line, tokens->file, "#pragma %s is not supported",
-                refused[k]);
+    if (!strcmp(word, refused[k])) {
+      c99_error(c, at->line, at->file, "#pragma %s is not supported", refused[k]);
     }
   }
+}
+
+/* _Pragma("TEXT") */
+static void linux_pragma_text(C99 *c, CPreproc *p, const CTok *text) {
+  C99 reader = {.frontend = c->frontend, .linux_c = 1};
+  c99_lex(&reader, text->file, source_text(p->scratch, text->text, text->length),
+          text->length);
+  linux_pragma(c, p, text, reader.tokens, reader.count);
+  free(reader.tokens);
 }
 
 #endif

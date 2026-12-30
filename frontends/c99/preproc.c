@@ -31,6 +31,15 @@ struct CMacro {
   CMacro *next;
 };
 
+typedef struct CSaved CSaved;
+
+struct CSaved {
+  const char *name;
+  int is_macro; /* or it was none */
+  CMacro macro;
+  CSaved *next;
+};
+
 typedef struct {
   uint64_t lookups, probes;
   CMacro **buckets;
@@ -42,6 +51,7 @@ typedef struct {
 
 typedef struct {
   Arena *scratch;
+  CSaved *saved; /* by #pragma push_macro */
   CMacros *macros;
   CTok *out;
   size_t out_count, out_capacity;
@@ -357,6 +367,32 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
     macro_insert(p, m);
   }
   *at = i;
+}
+
+/* #pragma push_macro("NAME") and pop_macro("NAME") */
+static void save_macro(CPreproc *p, const CTok *text, int push) {
+  const char *name = source_text(p->scratch, text->text, text->length);
+  CMacro *m = macro_find(p, name);
+  if (push) {
+    CSaved *saved = source_alloc(p->scratch, sizeof *saved);
+    *saved = (CSaved){.name = name, .is_macro = m != NULL, .next = p->saved};
+    if (m) {
+      saved->macro = *m;
+    }
+    p->saved = saved;
+    return;
+  }
+  for (CSaved **at = &p->saved; *at; at = &(*at)->next) {
+    CSaved *saved = *at;
+    if (!strcmp(saved->name, name)) {
+      *at = saved->next;
+      macro_remove(p, name);
+      if (saved->is_macro) {
+        macro_insert(p, &saved->macro);
+      }
+      return;
+    }
+  }
 }
 
 /* Give every translation unit its own command-line macro state. Lex each
@@ -965,8 +1001,11 @@ static CAnnotation *add_annotation(C99 *c, const CTok *t) {
   return *last = a;
 }
 
+static void linux_pragma_text(C99 *c, CPreproc *p, const CTok *text);
+
 /* Expands macro M, named by T, with the arguments from tokens[i] on. Returns the index
  * behind them. */
+
 static size_t call_macro(C99 *c, CPreproc *p, CMacro *m, const CTok *t, CTok *tokens,
                          size_t count, size_t i) {
   /* The input stays live through the recursive rescan. Borrow its
@@ -1056,7 +1095,9 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
       if (t->text[0] == '_' && !strcmp(t->text, "_Pragma") && i + 3 < count &&
           tokens[i + 1].kind == '(' && tokens[i + 2].kind == C_TOK_STRING &&
           tokens[i + 3].kind == ')') {
-        /* As with #pragma, this target has no implementation-defined pragmas. */
+        if (c->linux_c) {
+          linux_pragma_text(c, p, t + 2);
+        }
         emit_run(p, tokens + start, i - start);
         i += 4;
         start = i;
@@ -1736,7 +1777,7 @@ void c99_preprocess(C99 *c) {
         continue;
       }
       if (c->linux_c && word_is_word && !strcmp(word_text, "pragma")) {
-        linux_pragma(c, &p, tokens + i, end - i);
+        linux_pragma(c, &p, tokens + i, tokens + i + 2, end - i - 2);
       }
       if (!word || (word_is_word &&
                     (!strcmp(word_text, "warning") || !strcmp(word_text, "pragma")))) {

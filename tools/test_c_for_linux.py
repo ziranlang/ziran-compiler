@@ -45,6 +45,8 @@ IMAGES = ["examples/hello-world/main.c", "examples/python-libs/main.c", "example
 # Programs that must stop, and a part of the message.
 WRONG = {
     "int main(void) { __asm__(\"nop\"); return 0; }": "assembler is not supported",
+    "int main(void) { int a = 1, b = 2; __asm__(\"\" : \"=r\"(a), \"=r\"(b) : \"0\"(b), \"1\"(a)); }": "several",
+    "int f(int n) { struct { char a[n]; } s; return sizeof s; } int main(void) { return f(1); }": "member a is",
     "struct s { int a; } __attribute__((unheard_of)); int main(void) { return 0; }": "unheard_of",
     "int f(int); int main(void) { return f(1, 2); }": "too many arguments",
     "int f(int); int main(void) { return f(); }": "too few arguments",
@@ -55,6 +57,10 @@ WRONG = {
     "struct a { int x; } a; struct b { int x; } b; int main(void) { a = b; return 0; }": "another type",
     "#include \"absent.h\"\n": "cannot find included file absent.h",
     "#pragma pack(1)\nstruct s { char a; int b; };\n": "#pragma pack is not supported",
+    "#define PACK(n) _Pragma(#n)\nPACK(pack(1))\nstruct s { char a; int b; };\n": "#pragma pack is not supported",
+    "struct s { char a[1ul << 62]; };\n": "too large",
+    "__attribute__((aligned(64))) int f(void) { return 1; }\n": "alignment of a function",
+    "#pragma push_macro(a)\n": "needs the name of a macro",
     "struct __attribute__((packed)) s { int a : 3; }; int main(void) { return 0; }": "bit-field",
     "_Static_assert(sizeof(long) == 4, \"long\"); int main(void) { return 0; }": "long",
     "int main(void) { goto away; }": "label away",

@@ -517,6 +517,18 @@ static CExpr *generic_selection(C99 *c) {
   return found ? found : other;
 }
 
+/* FIRST, which can be NULL, and then SECOND */
+static CExpr *in_sequence(C99 *c, CExpr *first, CExpr *second) {
+  if (!first) {
+    return second;
+  }
+  CExpr *both = new_expr(c, CX_COMMA);
+  both->a = first;
+  both->b = second;
+  both->type = second->type;
+  return both;
+}
+
 /* A builtin or another word that only means something in C for Linux, or NULL. NAME was
  * read. */
 static CExpr *linux_primary(C99 *c, const char *name, const CTok *location) {
@@ -564,8 +576,9 @@ static CExpr *linux_primary(C99 *c, const char *name, const CTok *location) {
     /* The value is that of the first argument, as a long. */
     CType *types[] = {c99_int_type(C_LONG), NULL};
     CExpr *value = builtin_arguments(c, builtin(c, 0, NULL), 2, types)->args;
+    CExpr *expected = value->next;
     value->next = NULL;
-    return value;
+    return constant_condition(expected) ? value : in_sequence(c, expected, value);
   }
   if (!strcmp(op, "constant_p")) {
     CExpr *e = builtin_arguments(c, builtin(c, 0, NULL), 1, NULL);
@@ -703,6 +716,95 @@ static CExpr *statement_expression(C99 *c) {
   return e;
 }
 
+/* FIRST and then what finding the place of E changes, as in *next() */
+static CExpr *place_found(C99 *c, CExpr *first, CExpr *e) {
+  if (e->kind == CX_NAME || (e->kind == CX_MEMBER && ((CMember *)e->b)->bit_field)) {
+    return first;
+  }
+  CExpr *address = new_expr(c, CX_UNARY);
+  address->op = '&';
+  address->a = e;
+  address->type = pointer_to(c, e->type);
+  return in_sequence(c, first, address);
+}
+
+/* The results and arguments of assembler without instructions. An argument whose
+ * constraint names a result ("0" or "[name]") stands in the same place, so the result
+ * has its value afterwards. Of the others only what they change matters. Returns all
+ * that has to be calculated, or NULL. */
+static CExpr *assembler_operands(C99 *c) {
+  enum { MOST = 30 };
+
+  struct {
+    const char *name;
+    CExpr *place;
+    int assigned;
+  } results[MOST];
+
+  size_t count = 0;
+  int assigned = 0;
+  CExpr *all = NULL;
+  for (int part = 0; part < 2 && accept(c, ':'); part++) {
+    while (CURRENT_KIND(c) == '[' || CURRENT_KIND(c) == C_TOK_STRING) {
+      const char *name = NULL;
+      if (accept(c, '[')) {
+        name = c->at[0]->text;
+        consume(c);
+        expect(c, ']', "']'");
+      }
+      const char *constraint = joined_text(c, "a constraint");
+      expect(c, '(', "'('");
+      CExpr *e = expression(c);
+      expect(c, ')', "')'");
+      if (!part) {
+        if (count == MOST) {
+          c99_error(c, e->line, e->file, "assembler has too many results");
+        }
+        results[count].name = name;
+        results[count].assigned = 0;
+        results[count++].place = e;
+      } else {
+        size_t which = count;
+        if (*constraint == '[') {
+          size_t length = strcspn(constraint + 1, "]");
+          for (which = 0; which < count; which++) {
+            const char *other = results[which].name;
+            if (other && strlen(other) == length &&
+                !memcmp(other, constraint + 1, length)) {
+              break;
+            }
+          }
+        } else if (*constraint >= '0' && *constraint <= '9') {
+          which = (size_t)strtoul(constraint, NULL, 10);
+        }
+        if (which < count) {
+          results[which].assigned = 1;
+          if (assigned++) {
+            c99_error(c, e->line, e->file,
+                      "assembler with several arguments in places of results is not "
+                      "supported");
+          }
+          all = in_sequence(c, all, assign(c, results[which].place, e));
+        } else if (*constraint == 'm') {
+          all = place_found(c, all, e);
+        } else {
+          decay(c, e);
+          all = in_sequence(c, all, e);
+        }
+      }
+      if (!accept(c, ',')) {
+        break;
+      }
+    }
+  }
+  for (size_t k = 0; k < count; k++) {
+    if (!results[k].assigned) {
+      all = place_found(c, all, results[k].place);
+    }
+  }
+  return all;
+}
+
 /* An assembler statement. Only one without instructions has a meaning here. */
 static CStmt *assembler_statement(C99 *c) {
   const CTok *start = c->at[0];
@@ -715,11 +817,13 @@ static CStmt *assembler_statement(C99 *c) {
   if (*text) {
     c99_error(c, start->line, start->file, "assembler is not supported");
   }
+  CExpr *operands = assembler_operands(c);
   skip_brackets(c);
   expect(c, ';', "';'");
   CStmt *s = new_stmt(c, CS_EXPR);
-  s->expr = builtin(c, CB_FENCE, c99_int_type(C_VOID));
-  s->expr->integer = 1;
+  CExpr *fence = builtin(c, CB_FENCE, c99_int_type(C_VOID));
+  fence->integer = 1;
+  s->expr = in_sequence(c, operands, fence);
   return s;
 }
 

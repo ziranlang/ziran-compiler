@@ -132,6 +132,9 @@ static void linux_record(C99 *c, CRecord *record) {
       c99_error(c, m->line, c->file, "member %s has an incomplete type", m->name);
     }
     uint64_t bytes = flexible ? 0 : c99_sizeof(c, m->type);
+    if (bytes >= UINT64_MAX / 32 || size >= UINT64_MAX / 32) {
+      c99_error(c, m->line, c->file, "the size of a struct is too large");
+    }
     if (record->is_union) {
       bits = 0;
     }

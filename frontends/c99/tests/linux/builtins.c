@@ -1,5 +1,6 @@
 /* GNU's builtins and the preprocessor. */
 #include <math.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -53,6 +54,66 @@ static int overflow(int a, int b) {
   printf("%d %d %d %d %ld %u\n", x, y, z, sum, product, difference);
   return x + y + z;
 }
+
+/* Assembler without instructions: an argument can stand in the place of a result. */
+static void assembler(int n) {
+  int *place, count = 0;
+  long wide = 1;
+  __asm__("" : "=r"(place) : "0"(&n));
+  __asm__ volatile(""
+                   : [other] "=r"(wide), "+r"(n)
+                   : [n] "r"(count++), "[other]"(n)
+                   : "memory");
+  *place += 2;
+  __asm__("" : : "m"(n), "r"(++count), "r"(place));
+  int some[4] = {1, 2, 3, 4}, *next = some;
+  __asm__("" : "+r"(*next++), "+m"(some) : "m"(*next++), "r"(0), "m"(some));
+  count += *next * 10;
+  SHOW("%d %ld %d", n, wide, count);
+}
+
+/* va_end evaluates its argument. */
+static __attribute__((noinline)) int list_end(int n, ...) {
+  va_list lists[2], *at = lists;
+  va_start(lists[0], n);
+  va_copy(lists[1], lists[0]);
+  int first = va_arg(*at, int);
+  va_end(*at++);
+  first += va_arg(*at, int) * 10;
+  va_end(*at++);
+  return first + (int)(at - lists) * 100;
+}
+
+/* C leaves the order open. GCC, Clang and Ziran read the object after the call. */
+static struct {
+  int x, place[8], *p;
+  double d;
+  unsigned bits : 5;
+} last = {2, {0}, last.place + 5, 1, 3};
+
+static __attribute__((noinline)) int change_all(int result) {
+  last.x |= 128;
+  last.p--;
+  last.d += 2;
+  last.bits = 7;
+  return result;
+}
+
+static int read_last(void) {
+  last.x |= change_all(1);
+  last.d *= change_all(4);
+  last.bits += change_all(2);
+  last.p += change_all(4);
+  SHOW("%d %g %d %d", last.x, last.d, last.bits, (int)(last.p - last.place));
+  int n = 1, more = __builtin_expect(n > 0 ? 0 : 1, n++);
+  return n + more;
+}
+
+struct aligned {
+  char a;
+  char b __attribute__((aligned(32)));
+  int c __attribute__((packed));
+};
 
 static __attribute__((noinline)) int below(uintptr_t above) {
   return (uintptr_t)__builtin_frame_address(0) <= above;
@@ -127,6 +188,12 @@ int main(void) {
   overflow(2147483647, 1);
   overflow(5, -6);
   overflow(1 << 24, 3);
+  assembler(40);
+  _Alignas(64) char wide = 1;
+  struct aligned s = {0};
+  printf("%d %zu %zu %zu %zu\n", read_last(), _Alignof(wide), _Alignof(s.a),
+         _Alignof(s.b), _Alignof(s.c));
+  printf("%d\n", list_end(2, 3, 4));
   printf("%d %d %d %d\n", isnan(nan), isinf(inf) != 0, isfinite(two),
          signbit(minus) != 0);
   printf("%.17g %g %g\n", sqrt(two), fabs(minus), copysign(two, minus));
