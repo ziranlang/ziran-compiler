@@ -1311,8 +1311,46 @@ static GoString *gort_os_argument(int64_t i) {
   return go_kept_text(i < go_argc ? go_argv[i] : 0);
 }
 
+/* C environment pointers can be invalidated by the next change. */
+static GoString *go_env_copy(const char *text) {
+  if (!text) {
+    return 0;
+  }
+  int64_t n = (int64_t)strlen(text);
+  uint8_t *data = go_new_plain(n);
+  go_copy(data, text, n);
+  GoString *result = go_new(sizeof *result);
+  *result = GO_TEXT(data, n);
+  return result;
+}
+
 static GoString *gort_syscall_environment(GoString name) {
-  return go_kept_text(getenv(go_c_path(name)));
+  return go_env_copy(getenv(go_c_path(name)));
+}
+
+#ifndef GO_ON_ZX
+extern char **environ;
+#endif
+static GoString *gort_syscall_entry(int64_t i) {
+  char **entries = environ;
+  return entries ? go_env_copy(entries[i]) : 0;
+}
+
+static int64_t gort_syscall_setenv(GoString key, GoString value) {
+  char *name = go_c_path(key);
+  return go_or_error(setenv(name, go_c_path(value), 1));
+}
+
+static int64_t gort_syscall_unsetenv(GoString key) {
+  return go_or_error(unsetenv(go_c_path(key)));
+}
+
+static void gort_syscall_Clearenv(void) {
+  clearenv();
+}
+
+static int64_t gort_syscall_Getpagesize(void) {
+  return getpagesize();
 }
 
 /* Time. */

@@ -73,6 +73,9 @@ func Seek(fd int, offset int64, whence int) (int64, error) {
 }
 
 func Getenv(name string) (string, bool) {
+	if containsByte(name, 0) {
+		return "", false
+	}
 	if s := environment(name); s != nil {
 		return *s, true
 	}

@@ -85,3 +85,32 @@ func LookupEnv(name string) (string, bool) { return syscall.Getenv(name) }
 func IsNotExist(err error) bool            { return errors.Is(err, ErrNotExist) }
 func IsExist(err error) bool               { return errors.Is(err, ErrExist) }
 func IsPermission(err error) bool          { return errors.Is(err, ErrPermission) }
+
+func Getpagesize() int  { return syscall.Getpagesize() }
+func Environ() []string { return syscall.Environ() }
+func Clearenv()         { syscall.Clearenv() }
+func Setenv(key, value string) error {
+	if err := syscall.Setenv(key, value); err != nil {
+		return &SyscallError{"setenv", err}
+	}
+	return nil
+}
+func Unsetenv(key string) error { return syscall.Unsetenv(key) }
+
+type SyscallError struct {
+	Syscall string
+	Err     error
+}
+
+func (e *SyscallError) Error() string { return e.Syscall + ": " + e.Err.Error() }
+func (e *SyscallError) Unwrap() error { return e.Err }
+func (e *SyscallError) Timeout() bool {
+	t, ok := e.Err.(interface{ Timeout() bool })
+	return ok && t.Timeout()
+}
+func NewSyscallError(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &SyscallError{name, err}
+}
