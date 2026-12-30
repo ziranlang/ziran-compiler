@@ -1,0 +1,33 @@
+"""A C-only producer must preserve declared types for a separate tree consumer."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def check(work):
+    env = dict(os.environ, ZIRAN_ROOT=str(ROOT))
+
+    def run(*command):
+        return subprocess.check_output(command, cwd=ROOT, env=env)
+
+    run('make', '-s', '-j1', 'build/ziran-compile', 'compiler-languages', 'LANGUAGES=c99')
+    run(sys.executable, 'tests/compiler/typed_imports.py', '--prepare', work)
+    image = work / 'api.zx'
+    reference = image.read_bytes()
+    image.unlink()
+    run('build/ziran-compile-c99', 'source', work / 'api.c', '-o', image)
+    assert image.read_bytes() == reference
+    run('spec/zx-spec/build/zx01-check', image)
+    consumer = work / 'direct.zx'
+    run('build/ziran-compile', 'source', work / 'consumer-zx.ts', '-o', consumer)
+    run('spec/zx-spec/build/zx01-check', consumer)
+    assert run('build/ziran-run', consumer) == b'42\n'
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='direct-declarations-') as directory:
+        check(Path(directory) / 'typed')

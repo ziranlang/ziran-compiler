@@ -1533,6 +1533,14 @@ static char *declared_types_text(Frontend *f, SourceModule *m, C99 *c) {
     free(roots);
     return NULL;
   }
+#ifdef ZIRAN_WITHOUT_TREE
+  /* Preserve descriptor and string interning order across selections. Direct
+   * emitters publish the signatures during image construction and have no
+   * source checker that needs a synthetic declaration scope. */
+  free(public.exports);
+  free(roots);
+  return NULL;
+#else
   /* Project this module's descriptors before its exports join the live root. */
   ZxRuntime view = {.program = runtime->program};
   view.program.modules = &public;
@@ -1570,6 +1578,7 @@ static char *declared_types_text(Frontend *f, SourceModule *m, C99 *c) {
   free(public.exports);
   free(roots);
   return text;
+#endif
 }
 
 /* A binary import binds its types from the image's descriptor table: the
