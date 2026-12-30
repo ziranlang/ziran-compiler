@@ -53,6 +53,19 @@ def select(names):
     return chosen
 
 
+def language_sources(paths, languages):
+    left_out = tuple(f'src/compiler/frontends/{name}/' for name in LANGUAGES
+                     if name not in languages)
+    if not {'java', 'kotlin'}.intersection(languages):
+        left_out += ('src/compiler/shared/jvm/',)
+    if 'typescript' not in languages:
+        left_out += tuple(f'src/compiler/{name}' for name in TREES)
+    paths = [path for path in paths if not path.startswith(left_out)]
+    paths += [f'src/compiler/core/without_{name}.c' for name in ('typescript', 'c99')
+              if name not in languages]
+    return paths
+
+
 def sources(languages=LANGUAGES):
     # Preserve lexical SDK paths, including symlinks, for quoted includes.
     # Use the makefile's actual source selection without invoking a build rule.
@@ -71,17 +84,9 @@ def sources(languages=LANGUAGES):
          '--eval=' + rule, 'bootstrap-inputs'], cwd=ROOT, text=True).splitlines()
     if not paths or paths[0] != 'src/compiler/driver/portable.c':
         raise SystemExit('missing portable compiler entry in SDK build inputs')
-    left_out = tuple(f'src/compiler/frontends/{name}/' for name in LANGUAGES
-                     if name not in languages)
-    if not {'java', 'kotlin'}.intersection(languages):
-        left_out += ('src/compiler/shared/jvm/',)
-    if 'typescript' not in languages:
-        left_out += tuple(f'src/compiler/{name}' for name in TREES)
-    paths = [path for path in paths if not path.startswith(left_out)]
+    paths = language_sources(paths, languages)
     if 'c99' in languages:
         paths += ['modules/asm/ziran_asm.c', 'modules/elf/ziran_elf.c']
-    paths += [f'src/compiler/core/without_{name}.c' for name in ('typescript', 'c99')
-              if name not in languages]
     seen = set()
     for path in paths:
         source = ROOT / path

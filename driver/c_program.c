@@ -4,7 +4,7 @@
  * either. Nothing else runs: no assembler, no linker and no other compiler. */
 #include "c_program.h"
 
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && defined(__x86_64__) && !defined(ZIRAN_WITHOUT_C99)
 #include "../../../modules/elf/ziran_elf_link.h"
 #include "../../../modules/elf/ziran_elf_read.h"
 #include "../../platform/environment.h"
@@ -519,6 +519,10 @@ int driver_c_program(int argc, char **argv, const char *root) {
   (void)argc;
   (void)argv;
   (void)root;
+#ifdef ZIRAN_WITHOUT_C99
+  zx_error("this compiler has no C support");
+#else
   zx_error("ziran cc writes programs for x86-64 Linux, and runs there");
+#endif
 }
 #endif
