@@ -324,6 +324,7 @@ static void write_web_image(Driver *d, const char *path) {
 
 #include "web_publish.h"
 #include "web_inputs.h"
+#include "web/fit.h"
 
 /* Builds with the same output replace the same files, one after the other. */
 static HostLock *lock_web_output(Driver *d, const char *output) {
@@ -347,7 +348,7 @@ static HostLock *lock_web_output(Driver *d, const char *output) {
 /* A web build whose engine is compiled for the app links the listed functions
  * into it. Their slots and constants must be the finished image's, so they come
  * from that image. A preview changes its image too often and interprets all. */
-static int write_compiled_functions(Driver *d, const char *scratch) {
+static int write_compiled_functions(Driver *d, const char *scratch, WebParts *parts) {
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
   if (preview && *preview) {
     return 0;
@@ -355,7 +356,7 @@ static int write_compiled_functions(Driver *d, const char *scratch) {
   ZxRuntime image = {0};
   zx_load(&image, d->web_image.data, d->web_image.length);
   zx_raise_runtime(d->runtime);
-  int inputs = write_web_inputs(d, &image, scratch);
+  int inputs = write_web_inputs(d, &image, scratch, parts);
   int own;
   unsigned char *selected = driver_compiled_functions(d, &image.program, &own);
   if (selected) {
@@ -420,6 +421,7 @@ int driver_web(Driver *d, const char *output) {
   HostLock *published = lock_web_output(d, output);
   const char *scratch = driver_build_scratch(d);
   write_web_image(d, driver_path(d, scratch, "app.zx"));
+  WebParts parts;
   int inputs = 0;
   if (site) {
     Arena arena = {0};
@@ -429,11 +431,11 @@ int driver_web(Driver *d, const char *output) {
     }
     source_free(&arena);
   } else {
-    inputs = write_compiled_functions(d, scratch);
+    inputs = write_compiled_functions(d, scratch, &parts);
   }
   driver_argument(d, "node");
   driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
-  driver_argument(d, inputs ? "--stage-engine" : "--stage");
+  driver_argument(d, inputs ? "--stage-fit" : "--stage");
   driver_argument(d, scratch);
   driver_argument(d, output);
   driver_argument(d, services);
@@ -444,6 +446,9 @@ int driver_web(Driver *d, const char *output) {
     driver_argument(d, pack_key);
   }
   int status = driver_run_status(d);
+  if (!status && inputs) {
+    web_fit(d, scratch, &parts);
+  }
   if (!status && !site && !prepare) {
     if (shared && preview_current(shared)) {
       editor.rows = driver_read(d, shared, &editor.length);

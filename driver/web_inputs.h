@@ -77,7 +77,8 @@ static void web_indices(FILE *out, const char *key, const unsigned char *set,
   fputc(']', out);
 }
 
-static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch) {
+static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
+                            WebParts *selected) {
   const ZxProgram *p = &image->program;
   WebParts parts = {0};
   unsigned char *names = calloc(p->string_count, 2);
@@ -175,6 +176,7 @@ static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch) {
   if (fclose(out) || failed) {
     zx_error("cannot write %s", file);
   }
+  *selected = parts;
   return 1;
 }
 #endif
