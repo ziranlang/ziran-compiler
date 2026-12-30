@@ -19,4 +19,11 @@ void __c_sha256_blocks(void *state, const void *blocks, unsigned count);
  * -1 on a host that cannot tell. Some may be numbers that only look like an address. */
 int __c_live_words(const unsigned bounds[2], unsigned *to, unsigned capacity);
 
+/* Fibers by number, which cost less than those of ziran_value.h. __c_fiber returns a
+ * number for the running fiber, or 0 where a host has none. __c_fiber_resume runs a
+ * waiting one and returns 0 once it has ended. */
+unsigned __c_fiber(void);
+int __c_fiber_resume(unsigned fiber);
+void __c_fiber_yield(void);
+
 #endif

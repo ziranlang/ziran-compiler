@@ -742,6 +742,10 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
 }
 #endif
 
+/* The checks of a ZX function mostly go away once it is part of its caller. LLVM counts
+   them before that and would keep small functions apart. */
+#define LLVM_INLINE_LIMIT "-inline-threshold=1000"
+
 #ifndef _WIN32
 static void native_llvm_compile(Driver *d, const char *scratch, const char *object,
                                 CompilerImage image) {
@@ -749,10 +753,13 @@ static void native_llvm_compile(Driver *d, const char *scratch, const char *obje
                       d->app_root ? d->app_root : "", NULL);
   const char *clang = driver_environment(d, "ZIRAN_CLANG");
   ZxValue flags[] = {zx_utf8(d->runtime, clang && *clang ? clang : "clang"),
-                     zx_utf8(d->runtime, "-O2"), zx_utf8(d->runtime, "-fPIC"),
-                     zx_utf8(d->runtime, "-Wno-override-module")};
-  ZxValue fields[] = {zx_array(d->runtime, flags, 4), zx_utf8(d->runtime, scratch),
-                      zx_utf8(d->runtime, object)};
+                     zx_utf8(d->runtime, "-O2"),
+                     zx_utf8(d->runtime, "-fPIC"),
+                     zx_utf8(d->runtime, "-Wno-override-module"),
+                     zx_utf8(d->runtime, "-mllvm"),
+                     zx_utf8(d->runtime, LLVM_INLINE_LIMIT)};
+  ZxValue fields[] = {zx_array(d->runtime, flags, sizeof flags / sizeof *flags),
+                      zx_utf8(d->runtime, scratch), zx_utf8(d->runtime, object)};
   size_t length;
   char *json =
       zx_to_utf8_bytes(d->runtime,
@@ -849,6 +856,8 @@ void driver_native(Driver *d, const char *target, const char *output,
     }
     driver_argument(d, "-Wno-override-module");
     driver_argument(d, "-O2");
+    driver_argument(d, "-mllvm");
+    driver_argument(d, LLVM_INLINE_LIMIT);
     driver_argument(d, "-c");
     driver_argument(d, source);
     driver_argument(d, "-o");

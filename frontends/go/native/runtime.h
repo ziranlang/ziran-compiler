@@ -1350,7 +1350,8 @@ typedef struct GoRoutine {
   const void *key; /* What a parked goroutine waits for. */
   bool done;
 #ifdef GO_ON_ZX
-  int64_t slot;
+  int32_t slot;
+  uint32_t fiber; /* Its number, once it runs on a host with numbers. */
 #else
   ucontext_t context;
   void *stack;
@@ -1379,35 +1380,66 @@ static void go_body(GoRoutine *g) {
 
 #ifdef GO_ON_ZX
 static zx_value go_fibers;
-static int64_t go_slots;
+static int32_t *go_spare_slots;
+static int32_t go_slots, go_spare_count, go_spare_room;
 
 static zx_value go_entry(zx_value input) {
   (void)input;
+  go_current->fiber = __c_fiber();
   go_body(go_current);
   return zxv_undefined();
 }
 
-static void go_yield(void) {
+static void go_yield_value(void) {
   zxv_fiber_yield(zxv_undefined());
+}
+
+static void go_yield(void) {
+  if (go_current->fiber) {
+    __c_fiber_yield();
+  } else {
+    go_yield_value();
+  }
 }
 
 static void go_begin(GoRoutine *g) {
   if (!go_slots) {
     go_fibers = zxv_array();
   }
-  g->slot = go_slots++;
+  g->slot = go_spare_count ? go_spare_slots[--go_spare_count] : go_slots++;
   zxv_set(go_fibers, zxv_number((double)g->slot),
           zxv_fiber_new(zxv_callback(go_entry)));
 }
 
-static void go_resume(GoRoutine *g) {
+/* Lets go of the fiber of a goroutine that has ended. */
+static void go_end(GoRoutine *g) {
+  if (go_spare_count == go_spare_room) {
+    int32_t room = go_spare_room ? go_spare_room * 2 : 16;
+    int32_t *slots = go_new_plain(room * (int64_t)sizeof *slots);
+    go_copy(slots, go_spare_slots, go_spare_count * (int64_t)sizeof *slots);
+    go_spare_slots = slots;
+    go_spare_room = room;
+  }
+  go_spare_slots[go_spare_count++] = g->slot;
+  zxv_set(go_fibers, zxv_number((double)g->slot), zxv_undefined());
+}
+
+static void go_resume_value(GoRoutine *g) {
   zx_value key = zxv_number((double)g->slot);
   zx_value pair = zxv_fiber_resume(zxv_get(go_fibers, key), zxv_undefined());
   if ((int)zxv_as_number(zxv_get(pair, zxv_number(0))) == 2) {
     zxv_throw(zxv_get(pair, zxv_number(1)));
   }
   if (g->done) {
-    zxv_set(go_fibers, key, zxv_undefined());
+    go_end(g);
+  }
+}
+
+static void go_resume(GoRoutine *g) {
+  if (!g->fiber) {
+    go_resume_value(g);
+  } else if (!__c_fiber_resume(g->fiber)) {
+    go_end(g);
   }
 }
 #else

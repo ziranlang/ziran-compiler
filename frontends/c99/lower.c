@@ -1034,6 +1034,9 @@ enum {
   SPECIAL_TRIM,
   SPECIAL_SHA256,
   SPECIAL_LIVE_WORDS,
+  SPECIAL_FIBER,
+  SPECIAL_FIBER_RESUME,
+  SPECIAL_FIBER_YIELD,
   SPECIAL_ALLOCATION_SIZE,
   SPECIAL_CALLOC,
   SPECIAL_REALLOC,
@@ -1064,6 +1067,9 @@ static int builtin_special(const char *name) {
                {"__c_trim", SPECIAL_TRIM},
                {"__c_sha256_blocks", SPECIAL_SHA256},
                {"__c_live_words", SPECIAL_LIVE_WORDS},
+               {"__c_fiber", SPECIAL_FIBER},
+               {"__c_fiber_resume", SPECIAL_FIBER_RESUME},
+               {"__c_fiber_yield", SPECIAL_FIBER_YIELD},
                {"__c_allocation_size", SPECIAL_ALLOCATION_SIZE},
                {"__c_calloc", SPECIAL_CALLOC},
                {"__c_realloc", SPECIAL_REALLOC},
@@ -3652,6 +3658,22 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
     uint32_t to = linear_argument(e, args, 1, word);
     uint32_t capacity = linear_argument(e, args, 2, word);
     *out = linear_memory(e, ZX_MEMORY_ROOTS, bounds, to, capacity);
+    return 1;
+  }
+  case SPECIAL_FIBER:
+  case SPECIAL_FIBER_YIELD: {
+    uint32_t zero = linear_word_const(e, 0);
+    int yields = special == SPECIAL_FIBER_YIELD;
+    *out =
+        linear_memory(e, yields ? ZX_MEMORY_YIELD : ZX_MEMORY_FIBER, zero, zero, zero);
+    if (yields) {
+      *out = undefined_value(e);
+    }
+    return 1;
+  }
+  case SPECIAL_FIBER_RESUME: {
+    uint32_t number = linear_argument(e, args, 0, word);
+    *out = linear_memory(e, ZX_MEMORY_RESUME, number, number, number);
     return 1;
   }
   case SPECIAL_ALLOCATION_SIZE: {
