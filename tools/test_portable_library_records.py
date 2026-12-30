@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 import bootstrap
-from library_records import HOST, LUA, PROBES, ROOT
+from library_records import ensure, HOST, LUA, PROBES, ROOT
 
 
 OTHER = {
@@ -18,6 +18,7 @@ OTHER = {
 
 
 def selected(languages, probes):
+    ensure(languages)
     inputs = bootstrap.sources(languages)
     assert 'src/compiler/core/without_c99.c' in inputs
     assert not any('/frontends/c99/' in name for name in inputs)
@@ -36,9 +37,12 @@ def check(image, probes):
     with tempfile.TemporaryDirectory(prefix='portable-records-') as directory:
         work = Path(directory)
         for name, text in probes.items():
-            source = work / name
-            source.write_text(text + '\n')
-            native, guest = source.with_suffix('.native.zx'), source.with_suffix('.guest.zx')
+            if isinstance(text, Path):
+                source = text
+            else:
+                source = work / name
+                source.write_text(text + '\n')
+            native, guest = work / (name + '.native.zx'), work / (name + '.guest.zx')
             args = ['build', source, '--target', 'zx', '-o']
             subprocess.run([HOST, *args, native], check=True, env=env, stdout=subprocess.DEVNULL)
             subprocess.run([HOST, 'run', image, '--', *args, guest], check=True, env=env)
@@ -54,7 +58,11 @@ if __name__ == '__main__':
     if args.image:
         check(args.image.resolve(), PROBES)
     elif args.group == 'jvm':
-        selected({'java', 'kotlin', 'typescript'}, {key: OTHER[key] for key in ('Main.java', 'main.kt')})
+        selected({'java', 'kotlin', 'typescript'}, {
+            'SharedJvm.kt': ROOT / 'src/compiler/frontends/kotlin/tests/SharedJvm.kt',
+            'Main.java': ROOT / 'src/compiler/frontends/java/tests/Main.java',
+            'simple.java': OTHER['Main.java'], 'main.kt': OTHER['main.kt'],
+        })
     elif args.group == 'lua':
         selected({'lua'}, LUA)
     elif args.group == 'pascal':

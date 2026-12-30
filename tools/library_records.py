@@ -44,6 +44,22 @@ SHARED = ('parents', 'string-number')
 JS = ('operands', 'operators', 'json', 'console', 'console-no-json')
 LUA_UNITS = ('lua', 'state', 'number_format', 'location', 'number_parse', 'base', 'text',
              'bit', 'coroutine', 'debug', 'ffi', 'io', 'jit', 'os', 'package', 'string', 'table')
+COMPILER = ROOT / 'src/compiler'
+CALENDAR = COMPILER / 'shared/jvm/calendar.c'
+NUMERIC = COMPILER / 'frontends/java/numeric.c'
+EXTRA = {
+    'calendar': ({'calendar.ts': (
+        f'import {{ java_epoch }} from "{CALENDAR}"; java_epoch(2024,2,29);'
+        'new RegExp("a").test("abc");'
+        'function sum(a:number[]) {let n=0;for(const x of a)n+=x;return n} '
+        'function plus(a:any,b:any){return a+b} console.log(plus("3",4)&7); console.log(sum([1,2]));')},
+        {'jvm-calendar': CALENDAR, **{'jvm-' + name: ROOT / 'modules/javascript' / (name + '.c')
+                                      for name in ('operands', 'operators', 'string-number')}}),
+    'numeric': ({'numeric.ts': f'import {{ java_i32 }} from "{NUMERIC}"; java_i32(1.2);'},
+                {'jvm-numeric': NUMERIC}),
+    'regexp': ({'regexp.ts': 'new RegExp("a").test("abc");'},
+               {name: ROOT / 'modules/javascript' / (name + '.c') for name in ('regexp', 'regexp-pattern')}),
+}
 INCLUDE = re.compile(rb'^\s*#\s*include\s*([<"])([^">]+)[">]', re.MULTILINE)
 
 
@@ -77,6 +93,10 @@ def dependencies(paths):
 def inputs(group):
     modules = ROOT / 'modules'
     paths = [modules / 'javascript' / (name + '.c') for name in SHARED]
+    if group in EXTRA:
+        paths.extend(EXTRA[group][1].values())
+    if group == 'calendar':
+        paths.extend(EXTRA['regexp'][1].values())
     if group == 'javascript':
         paths.extend(modules / 'javascript' / (name + '.c') for name in JS if name != 'console-no-json')
     if group == 'lua':
@@ -122,6 +142,10 @@ def ensure(languages, output=DEFAULT):
         snapshots['javascript'] = update(output, 'javascript', PROBES, JS)
     if 'lua' in languages:
         snapshots['lua'] = update(output, 'lua', LUA, LUA_UNITS)
+    for group, users in [('calendar', {'java', 'kotlin'}), ('numeric', {'java'}),
+                         ('regexp', {'java', 'kotlin', 'python'})]:
+        if languages.intersection(users):
+            snapshots[group] = update(output, group, *EXTRA[group])
     # A host rebuild or header edit between groups must not mix SDK revisions.
     for group, snapshot in snapshots.items():
         if snapshot != inputs(group):
@@ -129,7 +153,7 @@ def ensure(languages, output=DEFAULT):
 
 
 def generate(output):
-    ensure({'typescript', 'lua'}, output)
+    ensure({'typescript', 'lua', 'java'}, output)
 
 
 if __name__ == '__main__':

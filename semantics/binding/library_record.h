@@ -65,6 +65,20 @@ static char *record_name(LibraryRecord *r, const char *name) {
   return text;
 }
 
+/* These SDK helpers live outside packages. Their public module IDs are
+ * entry-relative, but the prelink identity must survive a different entry. */
+static const char *library_id(Frontend *f, const char *path) {
+  if (f->compiler_root && *f->compiler_root) {
+    size_t n = strlen(f->compiler_root);
+    if (!strncmp(path, f->compiler_root, n) && path[n] == '/' &&
+        (!strcmp(path + n, "/src/compiler/shared/jvm/calendar.c") ||
+         !strcmp(path + n, "/src/compiler/frontends/java/numeric.c"))) {
+      return path + n;
+    }
+  }
+  return module_id(f, path);
+}
+
 static const char *record_path(Frontend *f, SourceModule *m, const char *option) {
   const char *dir = getenv(option);
 #ifdef ZIRAN_WITHOUT_C99
@@ -76,9 +90,13 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
       (f->c_defines && *f->c_defines)) {
     return NULL;
   }
-  const char *id = module_id(f, m->path);
+  const char *id = library_id(f, m->path);
   int lua = !strncmp(id, PACKAGE_ID "ziran/lua/", sizeof(PACKAGE_ID "ziran/lua/") - 1);
-  if (!lua && strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
+  int jvm = !strcmp(id, "/src/compiler/shared/jvm/calendar.c") ||
+            !strcmp(id, "/src/compiler/frontends/java/numeric.c");
+  if (!lua && !jvm && strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
+      strcmp(id, PACKAGE_ID "ziran/javascript/regexp.c") &&
+      strcmp(id, PACKAGE_ID "ziran/javascript/regexp-pattern.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/operands.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/console.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/json.c") &&
@@ -90,8 +108,20 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   if (f->console_without_json && !strcmp(leaf, "console.c")) {
     leaf = "console-no-json.c";
   }
-  char *path = source_alloc(&f->arena, strlen(dir) + strlen(leaf) + 12);
-  sprintf(path, "%s/%s%s.zlib", dir, lua ? "lua-" : "", leaf);
+  const char *prefix = lua ? "lua-" : jvm ? "jvm-" : "";
+  /* Calendar includes math.h before the operator libraries and owns their
+   * tentative globals. Keep that layout separate from standalone helpers. */
+  if (!strcmp(leaf, "operands.c") || !strcmp(leaf, "operators.c") ||
+      !strcmp(leaf, "string-number.c")) {
+    for (SourceModule *prior = m->next; prior; prior = prior->next) {
+      if (!strcmp(library_id(f, prior->path), "/src/compiler/shared/jvm/calendar.c")) {
+        prefix = "jvm-";
+        break;
+      }
+    }
+  }
+  char *path = source_alloc(&f->arena, strlen(dir) + strlen(prefix) + strlen(leaf) + 7);
+  sprintf(path, "%s/%s%s.zlib", dir, prefix, leaf);
   return path;
 }
 
@@ -131,7 +161,7 @@ static void library_imports(LibraryRecord *r, SourceModule *m) {
 
 /* Core exports are primitive values, arrays, and dynamic callbacks. */
 static Type *library_type(LibraryRecord *r, Type *type, unsigned depth) {
-  if (depth > 16 || (type && (type->properties || type->arity || type->syntax))) {
+  if (depth > 16 || (type && (type->properties || type->syntax))) {
     zx_error("unsupported library type");
   }
   uint32_t kind = record_word(r, type ? type->kind : 0);
@@ -139,6 +169,15 @@ static Type *library_type(LibraryRecord *r, Type *type, unsigned depth) {
     type = frontend_primitive(r->frontend, kind);
   }
   type->takes_arguments = record_word(r, type->takes_arguments);
+  type->arity = record_word(r, type->arity);
+  type->required = record_word(r, type->required);
+  if (r->reading && type->arity) {
+    type->parameters =
+        source_alloc(&r->frontend->arena, type->arity * sizeof *type->parameters);
+  }
+  for (size_t i = 0; i < type->arity; i++) {
+    type->parameters[i] = library_type(r, type->parameters[i], depth + 1);
+  }
   if (record_word(r, type->element != NULL)) {
     type->element = library_type(r, type->element, depth + 1);
   }
@@ -153,10 +192,10 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   C99 *c = m->c99;
   char source_digest[65];
   zx_sha256_hex(m->source.text, m->source.length, source_digest);
-  if (record_word(r, 0x5a4c5203) != 0x5a4c5203 ||
+  if (record_word(r, 0x5a4c5204) != 0x5a4c5204 ||
       strcmp(record_name(r, source_digest), source_digest) ||
       strcmp(record_name(r, strrchr(m->path, '/') + 1), strrchr(m->path, '/') + 1) ||
-      strcmp(record_name(r, module_id(f, m->path)), module_id(f, m->path))) {
+      strcmp(record_name(r, library_id(f, m->path)), library_id(f, m->path))) {
     zx_error("different library identity");
   }
   library_imports(r, m);
@@ -327,6 +366,8 @@ static void prepare_library(Frontend *f, SourceModule *m, int early) {
   unit->function_base = r->base;
   unit->function_count = r->initializer;
   p->modules[m->index].init = r->base + r->initializer;
+  /* Flow checking can query the empty local table before reservation. */
+  unit->local_functions = NULL;
   CFn **tail = &unit->functions;
   for (LibraryName *name = r->names; name; name = name->next) {
     CFn *fn = *tail = source_alloc(&f->arena, sizeof *fn);
@@ -371,12 +412,12 @@ static void library_call(LibraryRecord *r, uint32_t *target) {
     }
     uint32_t accessor = f->runtime->program.modules[owner->index].init + 1;
     if (r->reading) {
-      if (!strcmp(id, module_id(f, owner->path))) {
+      if (!strcmp(id, library_id(f, owner->path))) {
         *target = accessor;
         return;
       }
     } else if (*target == accessor) {
-      record_name(r, module_id(f, owner->path));
+      record_name(r, library_id(f, owner->path));
       return;
     }
   }
