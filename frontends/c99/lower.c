@@ -3475,6 +3475,14 @@ static uint32_t linear_intrinsic(Emit *e, CExpr *x, const char *name) {
   if (!strcmp(op, "c_longjmp")) {
     return linear_longjmp(e, x);
   }
+  /* Preserve boxed constants for link-time operations such as kind_parent. */
+  double literal;
+  CExpr *arg = x->args;
+  if (!strcmp(op, "number") && arg && !arg->next &&
+      constant_word(arg->kind == CX_CAST && arg->cast->kind == C_DOUBLE ? arg->a : arg,
+                    &literal)) {
+    return number(e, literal);
+  }
   uint32_t v = value_intrinsic(e, x, name);
   if (x->type->kind != C_VALUE) {
     return linear_unbox(e, v, x->type);
