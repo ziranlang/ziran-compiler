@@ -64,6 +64,7 @@ typedef struct {
   const unsigned char *selected, *typed;
   unsigned char *scalar, *number_result;
   struct StorageTargets *storage;
+  const struct UnlikelyWays *unlikely;
   FILE *unit_bindings;
   int leaf;
   int narrow; /* Every register and constant number fits 16 bits. */
@@ -4042,6 +4043,7 @@ static int typed_known(const TypedEmitter *t, uint32_t reg, uint32_t type,
   return 1;
 }
 
+#include "unlikely.h"
 #include "wide_math.h"
 
 /* The size of the stack frame at a register, or 0. */
@@ -4939,6 +4941,14 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       label[pc] = 1;
     }
   }
+  unsigned char *returns = NULL;
+  if (calls && calls->unlikely && calls->unlikely->signal_count) {
+    returns = malloc((size_t)f->length + 1);
+    if (!returns) {
+      zx_error("out of memory");
+    }
+    quiet_returns(calls->unlikely, f, returns);
+  }
   /* Emit the body to memory first: the entry block declares every slot. */
   TypedText body = {.text = NULL, .used = 0, .size = 0};
   TypedEmitter t = {
@@ -5235,7 +5245,10 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       break;
     case ZX_OP_BRANCH: {
       uint32_t c = typed_load(&t, a[0], ZX01_BOOL);
-      typed_printf(&body, "  br i1 %%t%u, label %%L%u, label %%L%u\n", c, pc + 1, a[1]);
+      const char *weight =
+          returns ? branch_weight(calls->unlikely, f, pc, returns) : "";
+      typed_printf(&body, "  br i1 %%t%u, label %%L%u, label %%L%u%s\n", c, pc + 1,
+                   a[1], weight);
       terminated = 1;
       break;
     }
@@ -5260,6 +5273,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   free(t.values);
   free(t.wide);
   free(t.only);
+  free(returns);
   if (regions) {
     typed_region_end(&body, f, region_start, f->length, terminated);
     boundaries[f->length] = body.used;
@@ -6756,7 +6770,8 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "!9 = !{!\"zx header\", !0, i64 0}\n!10 = !{!9, !9, i64 0}\n"
         "!11 = !{!\"zx element\", !0, i64 0}\n!12 = !{!11, !11, i64 0}\n"
         "!13 = !{!\"zx item\", !0, i64 0}\n!14 = !{!13, !13, i64 0}\n"
-        "!15 = !{!\"zx stack\", !0, i64 0}\n!16 = !{!15, !15, i64 0}\n!17 = !{}\n",
+        "!15 = !{!\"zx stack\", !0, i64 0}\n!16 = !{!15, !15, i64 0}\n!17 = !{}\n"
+        "!18 = !{!\"branch_weights\", i32 1, i32 2000}\n",
         out);
 #define ZX_COMPILED_OPS
 #define ZX_INSTRUCTION(name, id, count, ...)                                           \
@@ -6866,6 +6881,8 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
   native_feature_comments(out, p);
   unsigned char *typed = typed_functions(p, selected);
   NativeCalls calls = native_calls(p, selected, typed);
+  UnlikelyWays unlikely = unlikely_ways(p, typed);
+  calls.unlikely = &unlikely;
   declarations(out, &calls);
   StorageTargets storage = {0};
   calls.storage = &storage;
@@ -6921,6 +6938,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
   }
   free(calls.bindings);
   storage_dispose(&storage);
+  free(unlikely.fails);
   free(calls.scalar);
   free(calls.number_result);
   free(typed);
@@ -7086,6 +7104,8 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
   }
   unsigned char *typed = typed_functions(p, selected);
   NativeCalls calls = native_calls(p, selected, typed);
+  UnlikelyWays unlikely = unlikely_ways(p, typed);
+  calls.unlikely = &unlikely;
   StorageTargets storage = {0};
   calls.storage = &storage;
   NativeUnitNames names = native_unit_names(p);
@@ -7207,6 +7227,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
   }
   free(calls.bindings);
   storage_dispose(&storage);
+  free(unlikely.fails);
   free(calls.scalar);
   free(calls.number_result);
   free(typed);
