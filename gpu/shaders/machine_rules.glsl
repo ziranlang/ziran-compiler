@@ -243,8 +243,8 @@ RULE void item_alu() {
   uint reg = work_for(to);
   if (y == AT_MEMORY) {
     find_address();
-    /* The address must stay whole until it is read. */
-    if (is_register(reg) && reg != x && (reg == base || reg == index_at)) {
+    /* The address must stay whole until it is read. That of a symbol has no registers. */
+    if (base != AT_SYMBOL && reg != x && (reg == base || reg == index_at)) {
       reg = RAX;
     }
   }
