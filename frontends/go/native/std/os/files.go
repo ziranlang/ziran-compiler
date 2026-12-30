@@ -3,6 +3,7 @@ package os
 import (
 	"io"
 	"io/fs"
+	"slices"
 	"syscall"
 )
 
@@ -21,7 +22,7 @@ func Open(name string) (*File, error) { return OpenFile(name, O_RDONLY, 0) }
 
 func Create(name string) (*File, error) { return OpenFile(name, O_RDWR|O_CREATE|O_TRUNC, 0666) }
 
-func OpenFile(name string, flags int, perm FileMode) (*File, error) {
+func syscallMode(perm FileMode) uint32 {
 	mode := uint32(perm.Perm())
 	if perm&fs.ModeSetuid != 0 {
 		mode |= syscall.S_ISUID
@@ -32,15 +33,21 @@ func OpenFile(name string, flags int, perm FileMode) (*File, error) {
 	if perm&fs.ModeSticky != 0 {
 		mode |= syscall.S_ISVTX
 	}
+	return mode
+}
+
+func OpenFile(name string, flags int, perm FileMode) (*File, error) {
 	for {
-		fd, err := syscall.Open(name, flags, mode)
+		fd, err := syscall.Open(name, flags, syscallMode(perm))
 		if err == syscall.EINTR {
 			continue
 		}
 		if err != nil {
 			return nil, &PathError{Op: "open", Path: name, Err: err}
 		}
-		return &File{fd, name}, nil
+		f := newFile(fd, name, kindOpenFile, flags&syscall.O_NONBLOCK != 0)
+		f.appendMode = flags&O_APPEND != 0
+		return f, nil
 	}
 }
 
@@ -92,9 +99,35 @@ func ReadFile(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(f)
-	f.Close()
-	return data, err
+	defer f.Close()
+	return readFileContents(statOrZero(f), f.Read)
+}
+
+func statOrZero(f *File) int64 {
+	if info, err := f.Stat(); err == nil {
+		return info.Size()
+	}
+	return 0
+}
+
+// Reserve one extra byte for the final EOF check. A size of zero is common
+// for streams, which can still return several buffers of data.
+func readFileContents(size int64, read func([]byte) (int, error)) ([]byte, error) {
+	const block = 512
+	data := make([]byte, 0, max(block, int(size)+1))
+	for {
+		n, err := read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if err == io.EOF {
+			return data, nil
+		}
+		if err != nil {
+			return data, err
+		}
+		if len(data) == cap(data) || size == 0 {
+			data = slices.Grow(data, block)
+		}
+	}
 }
 
 func WriteFile(name string, data []byte, perm FileMode) error {

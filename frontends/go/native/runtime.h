@@ -1242,6 +1242,7 @@ static void go_trace_value(GoAny v) {
 /* Functions that the replaced packages declare without a body. */
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1302,6 +1303,49 @@ static int64_t gort_syscall_syncFile(int64_t fd) {
 
 #define gort_syscall_seek(fd, offset, whence)                                          \
   go_or_error(lseek((int)(fd), offset, (int)(whence)))
+
+static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
+                              int64_t *v) {
+  struct stat st;
+  int result = by_fd ? fstat(fd, &st) : fstatat(fd, go_c_path(path), &st, flags);
+  if (result < 0) {
+    return -errno;
+  }
+  v[0] = st.st_dev;
+  v[1] = st.st_ino;
+  v[2] = st.st_nlink;
+  v[3] = st.st_mode;
+  v[4] = st.st_uid;
+  v[5] = st.st_gid;
+  v[6] = st.st_size;
+  v[7] = st.st_atim.tv_sec;
+  v[8] = st.st_atim.tv_nsec;
+  v[9] = st.st_mtim.tv_sec;
+  v[10] = st.st_mtim.tv_nsec;
+  v[11] = st.st_ctim.tv_sec;
+  v[12] = st.st_ctim.tv_nsec;
+  return 0;
+}
+
+#define gort_syscall_statFields(fd, path, flags, by_fd, out)                           \
+  go_stat_fields((int)(fd), path, (int)(flags), by_fd, (out).p)
+#define gort_internal_syscall_unix_openAt(fd, path, flags, mode)                       \
+  go_or_error(openat((int)(fd), go_c_path(path), (int)(flags), (mode_t)(mode)))
+#define gort_internal_syscall_unix_readlinkAt(fd, path, b)                             \
+  go_or_error(readlinkat((int)(fd), go_c_path(path), (char *)(b).p, (size_t)(b).n))
+#define gort_internal_syscall_unix_mkdirAt(fd, path, mode)                             \
+  go_or_error(mkdirat((int)(fd), go_c_path(path), (mode_t)(mode)))
+#define gort_internal_syscall_unix_chmodAt(fd, path, mode, flags)                      \
+  go_or_error(fchmodat((int)(fd), go_c_path(path), (mode_t)(mode), (int)(flags)))
+#define gort_internal_syscall_unix_unlinkAt(fd, path, flags)                           \
+  go_or_error(unlinkat((int)(fd), go_c_path(path), (int)(flags)))
+#define gort_internal_syscall_unix_renameAt(from, old, to, path)                       \
+  go_or_error(renameat((int)(from), go_c_path(old), (int)(to), go_c_path(path)))
+#define gort_internal_syscall_unix_linkAt(from, old, to, path, flags)                  \
+  go_or_error(                                                                         \
+      linkat((int)(from), go_c_path(old), (int)(to), go_c_path(path), (int)(flags)))
+#define gort_internal_syscall_unix_symlinkAt(target, fd, path)                         \
+  go_or_error(symlinkat(go_c_path(target), (int)(fd), go_c_path(path)))
 
 #define gort_os_hostname(b) go_or_error(gethostname((char *)(b).p, (size_t)(b).n))
 
@@ -2095,6 +2139,7 @@ static uint64_t go_random(void) {
   return z ^ z >> 31;
 }
 
+#define gort_os_runtime_rand go_random
 #define gort_math_rand_runtime_rand go_random
 #define gort_math_rand_v2_runtime_rand go_random
 #define gort_hash_maphash_runtime_rand go_random

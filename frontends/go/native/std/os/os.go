@@ -19,20 +19,26 @@ var (
 
 type (
 	PathError = fs.PathError
-	FileInfo  = fs.FileInfo
-	FileMode  = fs.FileMode
 	DirEntry  = fs.DirEntry
 )
 
-type File struct {
-	fd   int
-	name string
+type file struct {
+	fd                              int
+	name                            string
+	appendMode, inRoot, nonBlocking bool
+}
+
+const kindOpenFile = 0
+const supportsCloseOnExec = true
+
+func newFile(fd int, name string, kind int, nonBlocking bool) *File {
+	return &File{&file{fd: fd, name: name, nonBlocking: nonBlocking}}
 }
 
 var (
-	Stdin  = &File{0, "/dev/stdin"}
-	Stdout = &File{1, "/dev/stdout"}
-	Stderr = &File{2, "/dev/stderr"}
+	Stdin  = newFile(0, "/dev/stdin", kindOpenFile, false)
+	Stdout = newFile(1, "/dev/stdout", kindOpenFile, false)
+	Stderr = newFile(2, "/dev/stderr", kindOpenFile, false)
 	Args   = arguments()
 )
 
@@ -99,7 +105,6 @@ func IsNotExist(err error) bool            { return errors.Is(err, ErrNotExist) 
 func IsExist(err error) bool               { return errors.Is(err, ErrExist) }
 func IsPermission(err error) bool          { return errors.Is(err, ErrPermission) }
 
-func Getpagesize() int  { return syscall.Getpagesize() }
 func Environ() []string { return syscall.Environ() }
 func Clearenv()         { syscall.Clearenv() }
 func Setenv(key, value string) error {

@@ -170,8 +170,23 @@ func (p *program) check(path string) (*types.Package, error) {
 		return item.types, nil
 	}
 	files := p.replaced(path)
-	if files == nil {
+	if files == nil || item.Standard && (path == "os" || path == "internal/syscall/unix") {
 		for _, name := range item.GoFiles {
+			// Keep the installed toolchain's directory traversal, symlink
+			// resolution and inode comparisons. Only the descriptor operations
+			// underneath them depend on the C99 file space.
+			if item.Standard && path == "os" {
+				switch name {
+				case "types.go", "types_unix.go", "stat.go", "stat_linux.go",
+					"path.go", "path_unix.go", "root.go", "root_unix.go", "root_openat.go",
+					"root_nonwindows.go", "eloop_other.go", "tempfile.go":
+				default:
+					continue
+				}
+			}
+			if item.Standard && path == "internal/syscall/unix" && (name == "at.go" || name == "fchmodat_linux.go") {
+				continue
+			}
 			if !filepath.IsAbs(name) {
 				name = filepath.Join(item.Dir, name)
 			}
