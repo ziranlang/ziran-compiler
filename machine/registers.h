@@ -32,6 +32,12 @@ typedef struct {
   unsigned char pinned;
 } Value;
 
+/* What a value would like to share its register with. */
+typedef struct {
+  uint32_t with; /* another value, or V_FIXED plus a processor register */
+  uint32_t weight, next;
+} Wish;
+
 typedef struct {
   uint32_t first, end;       /* steps */
   uint32_t next, next_count; /* in EDGES */
@@ -59,6 +65,9 @@ typedef struct {
   uint64_t *calls;                     /* where calls overwrite registers */
   uint32_t first_in[CLASSES][LARGEST]; /* the values that have each register, plus one */
   uint32_t *next_in;
+  Wish *wishes;
+  uint32_t *wishes_of; /* each value: the first of its wishes plus one */
+  size_t wish_count, wish_capacity;
   Slot *slots;
   uint32_t slot_count, slot_capacity;
   /* While going through the steps */

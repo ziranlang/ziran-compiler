@@ -281,6 +281,13 @@ static void join_values(Registers *r) {
 
 /* ---------- wishes ---------- */
 
+static void add_wish(Registers *r, uint32_t value, uint32_t with, uint32_t weight) {
+  r->wishes = machine_longer(r->m, r->wishes, r->wish_count, &r->wish_capacity,
+                             sizeof *r->wishes);
+  r->wishes[r->wish_count++] = (Wish){with, weight, r->wishes_of[value]};
+  r->wishes_of[value] = (uint32_t)r->wish_count;
+}
+
 static void want_same(Registers *r, uint32_t a, uint32_t b, uint32_t weight) {
   if (!IS_VALUE(a) || !IS_VALUE(b) || class_of(r, a) != class_of(r, b) ||
       r->w->pieces[a].is_home || r->w->pieces[b].is_home) {
@@ -288,6 +295,11 @@ static void want_same(Registers *r, uint32_t a, uint32_t b, uint32_t weight) {
   }
   a = value_for(r, a);
   b = value_for(r, b);
+  if (a == b) {
+    return;
+  }
+  add_wish(r, a, b, weight);
+  add_wish(r, b, a, weight);
   Value *x = r->values + a, *y = r->values + b;
   if (weight > x->partner_weight) {
     x->partner = b;
@@ -302,6 +314,7 @@ static void want_same(Registers *r, uint32_t a, uint32_t b, uint32_t weight) {
 static void want(Registers *r, uint32_t value, uint32_t reg, uint32_t weight) {
   if (IS_VALUE(value) && reg < LARGEST) {
     Value *v = r->values + value_for(r, value);
+    add_wish(r, value_for(r, value), V_FIXED + reg, weight);
     if (weight > v->wish_weight) {
       v->wish = (unsigned char)reg;
       v->wish_weight = weight;
@@ -311,6 +324,7 @@ static void want(Registers *r, uint32_t value, uint32_t reg, uint32_t weight) {
 
 static void find_wishes(Registers *r) {
   const MachineWork *w = r->w;
+  r->wishes_of = NEW(r->m, uint32_t, r->count + (size_t)1);
   for (uint32_t k = 0; k < r->block_count; k++) {
     const Block *b = r->blocks + k;
     for (uint32_t i = b->first; i < b->end; i++) {
@@ -581,6 +595,57 @@ static void give_place(Registers *r, uint32_t value, Losers *losers) {
   }
 }
 
+/* The register that a wish names, or something from LARGEST on. */
+static uint32_t wished(const Registers *r, const Wish *wish) {
+  return IS_VALUE(wish->with) ? r->w->places[value_for(r, wish->with)]
+                              : wish->with - V_FIXED;
+}
+
+/* What the wishes of VALUE are worth that register REG fulfills. */
+static uint64_t wishes_in(const Registers *r, uint32_t value, uint32_t reg) {
+  uint64_t sum = 0;
+  for (uint32_t n = r->wishes_of[value]; n; n = r->wishes[n - 1].next) {
+    const Wish *wish = r->wishes + n - 1;
+    sum += wished(r, wish) == reg ? wish->weight : 0;
+  }
+  return sum;
+}
+
+/* Moves VALUE to the register that fulfills most of its wishes. Those who chose after
+ * it may be where it would like to be, or it may have a place there now. */
+static void settle(Registers *r, uint32_t value) {
+  enum { MOST = 8 }; /* wishes to look at */
+
+  const Value *v = r->values + value;
+  int class = class_of(r, value);
+  uint32_t now = r->w->places[value], best = now, looks = 0;
+  uint32_t allowed =
+      allowed_for(r, value) & (class ? ~0u : ~KEPT_REGISTERS | r->w->saved);
+  uint64_t most = wishes_in(r, value, now);
+  for (uint32_t n = r->wishes_of[value]; n && looks < MOST;
+       n = r->wishes[n - 1].next, looks++) {
+    uint32_t reg = wished(r, r->wishes + n - 1);
+    if (reg >= LARGEST || reg == best || !(allowed >> reg & 1)) {
+      continue;
+    }
+    uint64_t sum = wishes_in(r, value, reg);
+    if (sum > most && try_register(r, class, reg, v)) {
+      most = sum;
+      best = reg;
+    }
+  }
+  if (best == now) {
+    return;
+  }
+  uint32_t *link = &r->first_in[class][now];
+  while (*link != value + 1) {
+    link = r->next_in + *link - 1;
+  }
+  *link = r->next_in[value];
+  give_back(r, r->used[class][now], v);
+  give_register(r, value, best);
+}
+
 /* Lets values have rax, rcx and rdx, and then those in the frame what that set free. */
 static void use_spare_registers(Registers *r, const Turn *turns, size_t count) {
   MachineWork *w = r->w;
@@ -755,6 +820,14 @@ static int give_places(MachineWork *w, int first, int last) {
     }
   }
   if (!quick) {
+    /* From the last value of a calculation to the first */
+    for (size_t k = 2 * count; k-- > 0;) {
+      uint32_t v = turns[k % count].value;
+      /* One that lives in its home has no register, whatever it had before. */
+      if (r.values[v].same == v && w->places[v] < LARGEST) {
+        settle(&r, v);
+      }
+    }
     use_spare_registers(&r, turns, count);
   }
   if (!quick && !last && machine_split(&r)) {
