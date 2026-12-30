@@ -176,6 +176,11 @@ static uint32_t emit(CodeBuffer *code, ZxFunction *fn, uint32_t op,
   return fn->registers++;
 }
 
+void frontend_lower_eval(Frontend *f, SourceModule *m) {
+  (void)f;
+  refuse(m->path);
+}
+
 /* The tree of source_print_line, as the lowering of trees writes it. */
 void frontend_lower(Frontend *f, SourceModule *m) {
   if (!m->tree->literal_print) {

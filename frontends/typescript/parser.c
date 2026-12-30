@@ -1468,6 +1468,7 @@ static Node *literal_accessors(Node *object, Node *prototype) {
       Node *set = class_node(prop, N_OBJECT, NULL);
       set->a = result;
       set->b = prop->a;
+      set->b->member_name = NULL; /* It names no function. */
       result = set;
       explicit_shape = 0;
       continue;
@@ -3503,6 +3504,15 @@ Node *parse_expression(Parser *p, int minimum) {
       if (token_take(l, "(")) {
         Node *call = source_node(l->source, N_CALL, left->start);
         call->flags |= F_OPTIONAL;
+        if (left->kind == N_NAME && !strcmp(left->text, "eval") &&
+            frontend_javascript_source(l->source)) {
+          /* Only eval(...) itself is a direct eval. */
+          Node *value = source_node(l->source, N_BINARY, left->start);
+          value->text = ",";
+          value->a = source_node(l->source, N_NUMBER, left->start);
+          value->b = left;
+          left = value;
+        }
         call->a = left;
         call_arguments(p, call);
         left = call;
@@ -3775,6 +3785,9 @@ Node *parse_expression(Parser *p, int minimum) {
     }
     Node *binary = source_node(l->source, N_BINARY, start);
     binary->text = op;
+    if (level == 2 && left->start != expression_start) {
+      binary->flags |= F_GROUPED_TARGET;
+    }
     if (!strcmp(op, "=")) {
       /* An assignment can later become a destructuring default. */
       left->end = start;

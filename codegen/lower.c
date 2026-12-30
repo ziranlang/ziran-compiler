@@ -65,6 +65,7 @@ struct Function {
   Loop *loop;
   Symbol *generator;
   Symbol *realm; /* The global object of the realm that this function makes. */
+  int isolated;  /* Runs in a realm of its own, as the functions in it do. */
   int tries;
   SourceModule *lua_library;
   Node *pending;  /* First parameter whose default has not been evaluated. */
@@ -4199,53 +4200,126 @@ static uint32_t realm_factory(Function *, Node *);
 /* A standalone image has no host evaluator. An indirect eval value calls
  * the compiled script for its source argument, in the global environment.
  * Evaluating the callee normally preserves ordinary property replacement. */
-static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
-  Function child;
-  start(&child, f->frontend, f->module, f, "eval", n->start);
-  child.locals = isolated ? 2 : 1;
-  ZxFunction *fn = output(&child);
-  fn->arity = child.locals;
+static void eval_parameters_of(Function *child, int isolated) {
+  child->locals = isolated ? 2 : 1;
+  ZxFunction *fn = output(child);
+  fn->arity = child->locals;
   fn->parameters = resize(NULL, fn->arity, 1);
   memset(fn->parameters, TYPE_UNKNOWN, fn->arity);
+}
+
+/* Runs the script of BODY and returns if SOURCE is its text. */
+static void eval_script_of(Function *child, Node *body, uint32_t source, int isolated) {
+  uint32_t literal = TEMP(
+      child, STRING, frontend_string(child->frontend, body->text, body->text_length));
+  uint32_t match = TEMP(child, ARITH, binary_id("==="), source, literal);
+  uint32_t next = EMIT(child, BRANCH, match, 0);
+  for (Symbol *s = body->a->scope->symbols; s; s = s->next) {
+    if (s->lexical_ready) {
+      EMIT(child, GLOBAL_SET, s->module->index, s->lexical_ready,
+           TEMP(child, BOOLEAN, 1));
+    }
+  }
+  declare_script(child, body->a->scope->symbols);
+  uint32_t result;
+  if (isolated) {
+    uint32_t thunk = expression(child, body->a);
+    result = TEMP(child, CALL, thunk, TEMP(child, LOCAL_GET, 1));
+  } else {
+    result = expression(child, body);
+  }
+  EMIT(child, RETURN, result);
+  output(child)->code[next].args[1] = output(child)->length;
+}
+
+/* No script has the text SOURCE. Other values are their own result. */
+static void eval_rest(Function *child, uint32_t source) {
+  uint32_t kind = TEMP(child, CALL, TEMP(child, BUILTIN, ZX_BUILTIN_TYPE_NAME), source);
+  uint32_t is_text =
+      TEMP(child, ARITH, binary_id("==="), kind, string(child, "string"));
+  uint32_t other = EMIT(child, BRANCH, is_text, 0);
+  uint32_t error = TEMP(child, BUILTIN, ZX_BUILTIN_EVAL_ERROR);
+  EMIT(child, THROW,
+       TEMP(child, CALL, error,
+            string(child, "Script source was not known at compile time")));
+  output(child)->code[other].args[1] = output(child)->length;
+  EMIT(child, RETURN, source);
+  finish(child);
+}
+
+static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
+  Function child;
+  start(&child, f->frontend, f->module, f, "<lambda>eval", n->start);
+  child.isolated = 1;
+  eval_parameters_of(&child, isolated);
   uint32_t source = TEMP(&child, LOCAL_GET, 0);
   for (Node *body = n->items; body; body = body->next) {
-    if (body->text == frontend_realm_names) {
-      continue;
+    if (body->text != frontend_realm_names) {
+      eval_script_of(&child, body, source, isolated);
     }
-    uint32_t literal = TEMP(
-        &child, STRING, frontend_string(f->frontend, body->text, body->text_length));
-    uint32_t match = TEMP(&child, ARITH, binary_id("==="), source, literal);
-    uint32_t next = EMIT(&child, BRANCH, match, 0);
-    for (Symbol *s = body->a->scope->symbols; s; s = s->next) {
-      if (s->lexical_ready) {
-        EMIT(&child, GLOBAL_SET, s->module->index, s->lexical_ready,
-             TEMP(&child, BOOLEAN, 1));
+  }
+  eval_rest(&child, source);
+  return close_child(f, &child, n);
+}
+
+/* The value of the name eval: one function for the whole module, which knows the
+ * scripts of every place that names it. A realm of its own has its own function. */
+static uint32_t eval_value(Function *f, Node *n) {
+  for (Function *outer = f; outer; outer = outer->parent) {
+    if (outer->isolated || outer->realm) {
+      return indirect_eval(f, n, 0);
+    }
+  }
+  SourceModule *m = f->module;
+  ZxModule *image = &f->frontend->runtime->program.modules[m->index];
+  if (!m->evals) {
+    m->eval_function = reserve_function(f->frontend);
+    m->eval_slot = image->slots++;
+  }
+  struct EvalUse *use = source_alloc(&f->frontend->arena, sizeof *use);
+  *use = (struct EvalUse){n, m->evals};
+  m->evals = use;
+  uint32_t value = TEMP(f, GLOBAL_GET, m->index, m->eval_slot);
+  uint32_t absent = TEMP(f, ARITH, binary_id("==="), value, undefined(f));
+  uint32_t made = EMIT(f, BRANCH, absent, 0);
+  EMIT(f, MOVE, value, TEMP(f, CLOSURE, m->eval_function));
+  EMIT(f, GLOBAL_SET, m->index, m->eval_slot, value);
+  output(f)->code[made].args[1] = output(f)->length;
+  return value;
+}
+
+/* Two places can name the same text. */
+static int repeated_script(const struct EvalUse *use, const Node *body) {
+  for (const struct EvalUse *earlier = use->next; earlier; earlier = earlier->next) {
+    for (const Node *b = earlier->name->items; b; b = b->next) {
+      if (b->text_length == body->text_length &&
+          !memcmp(b->text, body->text, body->text_length)) {
+        return 1;
       }
     }
-    declare_script(&child, body->a->scope->symbols);
-    uint32_t result;
-    if (isolated) {
-      uint32_t thunk = expression(&child, body->a);
-      result = TEMP(&child, CALL, thunk, TEMP(&child, LOCAL_GET, 1));
-    } else {
-      result = expression(&child, body);
-    }
-    EMIT(&child, RETURN, result);
-    output(&child)->code[next].args[1] = output(&child)->length;
   }
-  uint32_t kind =
-      TEMP(&child, CALL, TEMP(&child, BUILTIN, ZX_BUILTIN_TYPE_NAME), source);
-  uint32_t is_text =
-      TEMP(&child, ARITH, binary_id("==="), kind, string(&child, "string"));
-  uint32_t other = EMIT(&child, BRANCH, is_text, 0);
-  uint32_t error = TEMP(&child, BUILTIN, ZX_BUILTIN_EVAL_ERROR);
-  EMIT(&child, THROW,
-       TEMP(&child, CALL, error,
-            string(&child, "Script source was not known at compile time")));
-  output(&child)->code[other].args[1] = output(&child)->length;
-  EMIT(&child, RETURN, source);
-  finish(&child);
-  return close_child(f, &child, n);
+  return 0;
+}
+
+void frontend_lower_eval(Frontend *frontend, SourceModule *module) {
+  Function f;
+  start_reserved(&f, frontend, module, NULL, "<lambda>eval", module->evals->name->start,
+                 module->eval_function);
+  eval_parameters_of(&f, 0);
+  uint32_t source = TEMP(&f, LOCAL_GET, 0);
+  /* A script can name eval itself, which adds a use in front of the others. */
+  for (struct EvalUse *done = NULL; done != module->evals;) {
+    struct EvalUse *first = module->evals;
+    for (struct EvalUse *use = first; use != done; use = use->next) {
+      for (Node *body = use->name->items; body; body = body->next) {
+        if (body->text != frontend_realm_names && !repeated_script(use, body)) {
+          eval_script_of(&f, body, source, 0);
+        }
+      }
+    }
+    done = first;
+  }
+  eval_rest(&f, source);
 }
 
 /* Functions of C modules, which both languages read from their constructor. */
@@ -5248,7 +5322,7 @@ static uint32_t expression_value(Function *f, Node *n) {
     }
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "eval") &&
         frontend_javascript(f->module) && !f->module->script) {
-      return indirect_eval(f, n, 0);
+      return eval_value(f, n);
     }
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Temporal")) {
       return TEMP(f, CALL,
@@ -5939,7 +6013,7 @@ static uint32_t expression_value(Function *f, Node *n) {
         output(f)->code[done].args[0] = output(f)->length;
       }
       uint32_t skip = EMIT(f, BRANCH, test, 0);
-      uint32_t right = assignment && ref.symbol
+      uint32_t right = assignment && ref.symbol && !(n->flags & F_GROUPED_TARGET)
                            ? named_value(f, n->b, binding_name(ref.node))
                            : expression(f, n->b);
       if (assignment) {
@@ -5951,7 +6025,7 @@ static uint32_t expression_value(Function *f, Node *n) {
     }
     if (assignment) {
       Reference ref = reference(f, n->a);
-      const char *name = strcmp(op, "=")            ? NULL
+      const char *name = strcmp(op, "=") || (n->flags & F_GROUPED_TARGET) ? NULL
                          : ref.symbol               ? binding_name(ref.node)
                          : n->flags & F_FIELD_VALUE ? n->a->text
                                                     : NULL;
@@ -7313,6 +7387,7 @@ static int realm_library(Frontend *frontend, const SourceModule *library) {
 static uint32_t realm_start(Function *f, Node *n, Symbol *global) {
   Function child;
   start(&child, f->frontend, f->module, f, "startRealm", n->start);
+  child.isolated = 1;
   child.locals = 1;
   ZxFunction *fn = output(&child);
   fn->arity = 1;

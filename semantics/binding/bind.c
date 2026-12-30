@@ -563,7 +563,8 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
        strcmp(key, "Date") && strcmp(key, "Temporal") && strcmp(key, "Intl") &&
        strcmp(key, "RegExp") && strcmp(key, "structuredClone") &&
        strcmp(key, "TextEncoder") && strcmp(key, "TextDecoder") &&
-       strcmp(key, "escape") && strcmp(key, "unescape"))) {
+       strcmp(key, "escape") && strcmp(key, "unescape") &&
+       (strcmp(key, "eval") || !frontend_javascript(m) || m->script))) {
     return 0;
   }
   n->kind = N_NAME;

@@ -215,6 +215,8 @@ enum {
   F_PRIVATE = 1 << 27,
   F_PROTECTED = 1 << 28,
   F_NAMESPACE = 1 << 29,
+  /* N_BINARY whose target stands in parentheses, so that it names no function. */
+  F_GROUPED_TARGET = 1 << 27,
   /* N_BINARY saving a source return in a lowered generator. */
   F_GENERATOR_RETURN = 1 << 28,
   F_GENERATOR = 1 << 30,
@@ -618,6 +620,14 @@ struct SourceModule {
   int needs_javascript_temporal;
   int needs_javascript_intl;
   int needs_atomics_tag;
+  /* The one function that the name eval gives, its variable and what names it. */
+  uint32_t eval_function, eval_slot;
+
+  struct EvalUse {
+    Node *name;
+    struct EvalUse *next;
+  } *evals;
+
   int needs_javascript_clone;
   int asks_page; /* typeof with window, document or self */
 

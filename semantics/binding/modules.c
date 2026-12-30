@@ -4345,6 +4345,11 @@ static int compile_source(ZxRuntime *runtime, const char *input,
       compiler_profile_leave(&phase);
     }
   }
+  for (SourceModule *m = f.modules; m; m = m->next) {
+    if (m->evals) {
+      frontend_lower_eval(&f, m);
+    }
+  }
   ZxProgram *p = &runtime->program;
   compiler_profile_enter(&phase, "descriptors", input);
   p->root = f.entry->index;

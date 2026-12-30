@@ -151,6 +151,7 @@ void frontend_held_types(Frontend *);
 void frontend_find_accessors(Frontend *);
 unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
+void frontend_lower_eval(Frontend *, SourceModule *);
 extern const char frontend_realm_names[];
 
 /* The name of the variable for the object that has the variables of scripts. */
