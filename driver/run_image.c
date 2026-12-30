@@ -1054,6 +1054,13 @@ static int make_runner(Driver *d, const char *name, const char *flags) {
   driver_argument(d, flags);
   driver_argument(d, "-C");
   driver_argument(d, d->root);
+  /* A standalone make of either runner also prepares its optional HTML host.
+   * The driver checks that host separately when the image or a provider uses
+   * it. Keep the runner query, build and final package check on the same graph. */
+  if (!strcmp(name, "ziran-run") || !strcmp(name, "ziran-ui")) {
+    driver_argument(d, "-o");
+    driver_argument(d, driver_path(d, build_directory(d), "zx-html.so"));
+  }
   driver_argument(d, driver_path(d, build_directory(d), name));
   return driver_run_status(d);
 }
@@ -1457,12 +1464,6 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   write_launch(d, output, ".", name, libraries, 0);
 #endif
 #ifndef _WIN32
-  /* Both runners have an order-only dependency on zx-html.so. Make -q
-   * reports it even for packages that never copy it. Bring just that target
-   * current before verifying all packaged files against the full graph. */
-  if (!html && make_runner(d, "zx-html.so", "-srq") == 1) {
-    prepare_host_file(d, "zx-html.so", 0, &discover);
-  }
   check_host_file(d, runner, output);
   check_host_file(d, data, output);
   check_host_file(d, html, output);
