@@ -93,7 +93,7 @@ static void collect_module_names(Driver *d, ZxValue names, const ZxProgram *p,
     zx_load(&child, resource->bytes, resource->length);
     zx_raise_runtime(d->runtime);
     collect_module_names(d, names, &child.program, 1, depth + 1);
-    zx_dispose(&child);
+    compiler_dispose(&child);
     zx_raise_runtime(d->runtime);
   }
 }
@@ -180,9 +180,11 @@ static char *sdk_package_provider(Driver *d, ZxValue lock, const char *name) {
       /* SDK libraries can own a provider as well as import one. Verify the
          calling package and its declared descriptor before using that code. */
       ZxValue hosts = get(d, record, "hosts");
-      if (hosts.type == ZX_OBJECT && !strcmp(text(d, get(d, record, "name"), "name"), package)) {
+      if (hosts.type == ZX_OBJECT &&
+          !strcmp(text(d, get(d, record, "name"), "name"), package)) {
         ZxValue native = get(d, hosts, "native");
-        if (native.type == ZX_STRING && !strcmp(text(d, native, "native"), "native.json") &&
+        if (native.type == ZX_STRING &&
+            !strcmp(text(d, native, "native"), "native.json") &&
             !strcmp(package_provider_name(&d->arena, package, "native.json"), name)) {
           directory = driver_path(d, modules, package_slug(package));
         }

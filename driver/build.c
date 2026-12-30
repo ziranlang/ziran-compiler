@@ -452,7 +452,7 @@ static void write_compiled_functions(Driver *d, const char *scratch) {
     driver_directory(driver_path(d, directory, "units.list"));
     compiler_llvm_units(directory, &image.program, d->web_image, 1, NULL, selected);
   }
-  zx_dispose(&image);
+  compiler_dispose(&image);
   zx_raise_runtime(d->runtime);
 }
 

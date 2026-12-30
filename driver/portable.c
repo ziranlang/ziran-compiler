@@ -277,7 +277,7 @@ int main(void) {
     free(image.data);
   }
   compiler_profile_enter(&phase, "dispose", NULL);
-  zx_dispose(&runtime);
+  compiler_dispose(&runtime);
   compiler_profile_leave(&phase);
   return 0;
 }

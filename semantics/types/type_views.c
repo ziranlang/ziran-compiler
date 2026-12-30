@@ -149,10 +149,14 @@ int type_views_bracket(const char *text) {
   return kind;
 }
 
+/* The JSON text gets a heap of its own. The runtime can be a view of another one, which
+   nobody disposes. */
 static void quoted_text(Views *v, uint32_t index, FILE *out) {
-  char *text = zx_to_utf8(v->runtime,
-                          compiler_json_write(v->runtime, v->p->strings[index],
+  ZxRuntime scratch = {0};
+  char *text = zx_to_utf8(&scratch,
+                          compiler_json_write(&scratch, v->p->strings[index],
                                               "compiler semantics/types/type_views.c"));
+  zx_dispose(&scratch);
   spend(v, strlen(text));
   fputs(text, out);
   free(text);

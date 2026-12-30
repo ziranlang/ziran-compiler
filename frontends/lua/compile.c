@@ -200,11 +200,7 @@ static ZxValue compile(ZxRuntime *r, const ZxValue *args, size_t count, int live
   free(pool.slots);
   free(f.arena.script_error);
   source_free(&f.arena);
-  for (uint32_t i = 0; i < compiler.program.function_count; i++) {
-    free(compiler.program.functions[i].debug_info);
-    free(compiler.program.functions[i].debug_scope);
-  }
-  zx_dispose(&compiler);
+  compiler_dispose(&compiler);
   zx_raise_runtime(r);
   return zx_array(r, result, 2);
 }

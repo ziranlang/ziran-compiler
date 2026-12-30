@@ -7,6 +7,7 @@
 #include "../semantics/types/type_records.h"
 #include "../frontends/c99/c99.h"
 #include "../frontends/lua/lua.h"
+#include "encode.h"
 #include "parents.h"
 #include "../../zx/ops01.h"
 #include "../../zx/host_bindings.h"
@@ -967,7 +968,7 @@ static void external_module(Link *link, uint32_t index) {
   }
   module->export_count = n;
   ZxFunction *fn = &link->program->functions[module->init];
-  zx_dispose_function(fn);
+  compiler_dispose_function(fn);
   *fn = start_function(index, module->id, ZX_OP_STRING, 2, ZX_OP_THROW);
   link->live[module->init] = 1;
 }
@@ -1651,7 +1652,7 @@ static void compact(Link *link, int library) {
   for (uint32_t i = 0; i < p->function_count; i++) {
     ZxFunction *fn = &p->functions[i];
     if (!link->live[i]) {
-      zx_dispose_function(fn);
+      compiler_dispose_function(fn);
       continue;
     }
     if (link->omitted[i]) {
@@ -1659,7 +1660,7 @@ static void compact(Link *link, int library) {
     }
     if (shared[i] != i) {
       functions.items[i] = linked_index(functions, shared[i]);
-      zx_dispose_function(fn);
+      compiler_dispose_function(fn);
       continue;
     }
     functions.items[i] = nf;
@@ -1997,5 +1998,9 @@ int frontend_link(Frontend *f, int flags) {
   }
   write_parents(&link);
   compact(&link, library && !external);
+  /* Only the trace of the parents asks for these. */
+  free(f->own_reads);
+  f->own_reads = NULL;
+  f->own_read_count = f->own_read_capacity = 0;
   return 1;
 }

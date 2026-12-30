@@ -227,7 +227,7 @@ static unsigned ui_features(const ZxProgram *p, unsigned depth) {
       ZxRuntime child = {0};
       zx_load(&child, resource->bytes, resource->length);
       flags |= ui_features(&child.program, depth + 1);
-      zx_dispose(&child);
+      compiler_dispose(&child);
     }
   }
   return flags;

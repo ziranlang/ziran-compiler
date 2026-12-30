@@ -4219,7 +4219,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   }
   ZxRuntime verifier = {0};
   zx_load(&verifier, data, g->size * 4);
-  zx_dispose(&verifier);
+  compiler_dispose(&verifier);
   free_pruned_program(pruned);
   return (CompilerImage){data, g->size * 4, g->capacity * 4};
 }

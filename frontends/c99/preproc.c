@@ -926,6 +926,17 @@ static int annotation_name(const char *text) {
          !strcmp(text, "ZX_TRUE") || !strcmp(text, "ZX_FALSE");
 }
 
+/* The marker lives as long as the declarations that read it. */
+static CAnnotation *add_annotation(C99 *c, const CTok *t) {
+  CAnnotation *a = source_alloc(&c->frontend->arena, sizeof *a);
+  *a = (CAnnotation){.name = t->text, .line = t->line};
+  CAnnotation **last = &c->annotations;
+  while (*last) {
+    last = &(*last)->next;
+  }
+  return *last = a;
+}
+
 static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
   if (p->depth > 200) {
     c99_error(c, tokens[0].line, tokens[0].file, "macro expansion nested too deeply");
@@ -957,33 +968,14 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
            a plain string literal; its text is the name. */
         const char *raw = tokens[i + 2].text;
         size_t len = strlen(raw);
-        CAnnotation *a = malloc(sizeof *a);
-        if (!a) {
-          zx_error("out of memory");
-        }
         if (len >= 2 && raw[0] == '"' && raw[len - 1] == '"') {
           len -= 2;
           raw += 1;
         }
-        a->name = t->text;
-        /* A bounded heap copy: strndup is not declared for the Windows
-           toolchain's default feature macros. */
-        char *value = malloc(len + 1);
+        char *value = source_alloc(&c->frontend->arena, len + 1);
         memcpy(value, raw, len);
         value[len] = 0;
-        a->value = value;
-        a->line = t->line;
-        a->used = 0;
-        a->next = NULL;
-        if (c->annotations) {
-          CAnnotation *last = c->annotations;
-          while (last->next) {
-            last = last->next;
-          }
-          last->next = a;
-        } else {
-          c->annotations = a;
-        }
+        add_annotation(c, t)->value = value;
         emit_run(p, tokens + start, i - start);
         i += 4;
         start = i;
@@ -995,24 +987,7 @@ static void expand_stream(C99 *c, CPreproc *p, CTok *tokens, size_t count) {
           emit_run(p, tokens + start, i - start);
           start = i + 1;
           if (t->text[0] == 'Z' && annotation_name(t->text)) {
-            CAnnotation *a = malloc(sizeof *a);
-            if (!a) {
-              zx_error("out of memory");
-            }
-            a->name = t->text;
-            a->value = NULL;
-            a->line = t->line;
-            a->used = 0;
-            a->next = NULL;
-            if (c->annotations) {
-              CAnnotation *last = c->annotations;
-              while (last->next) {
-                last = last->next;
-              }
-              last->next = a;
-            } else {
-              c->annotations = a;
-            }
+            add_annotation(c, t);
             i++;
             continue;
           }

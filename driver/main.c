@@ -799,10 +799,11 @@ int main(int argc, char **argv) {
   /* Generated functions and their embedded graph must agree on every slot. */
   if (source_input && (native || !strcmp(command, "package"))) {
     image = driver_encode_zx01(&d);
-    zx_dispose(&runtime);
+    compiler_dispose(&runtime);
     runtime = (ZxRuntime){0};
     zx_load(&runtime, image.data, image.length);
   }
+  int status = 0;
   if (bindings) {
     if (fflush(stdout) || ferror(stdout)) {
       zx_error("cannot write bindings");
@@ -880,14 +881,11 @@ int main(int argc, char **argv) {
         image = driver_encode_zx01(&d);
       }
       d.web_image = image;
-      int status = driver_web(&d, output);
-      if (status) {
-        return status;
-      }
+      status = driver_web(&d, output);
       const char *inspect = driver_environment(&d, "ZIRAN_PREVIEW_INSPECT");
-      if (inspect && !strcmp(inspect, "1")) {
+      if (!status && inspect && !strcmp(inspect, "1")) {
         driver_inspect(&d, NULL, NULL, 0);
-      } else {
+      } else if (!status) {
         puts(output);
       }
     } else {
@@ -912,8 +910,8 @@ int main(int argc, char **argv) {
   }
   source_free(&d.arena);
   free(d.args);
-  zx_dispose(&runtime);
-  return 0;
+  compiler_dispose(&runtime);
+  return status;
 }
 
 #include "../../platform/windows/entry.h"
