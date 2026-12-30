@@ -67,7 +67,8 @@ struct Function {
   Symbol *realm; /* The global object of the realm that this function makes. */
   int tries;
   SourceModule *lua_library;
-  Node *pending; /* First parameter whose default has not been evaluated. */
+  Node *pending;  /* First parameter whose default has not been evaluated. */
+  uint32_t entry; /* Where a tail call to itself goes on, plus one: see tail_call.h. */
 };
 
 static ZxFunction *output(Function *f) {
@@ -3159,6 +3160,8 @@ static void hoisted_cells(Function *f, Node *fn, int first) {
   }
 }
 
+#include "tail_call.h"
+
 static uint32_t closure(Function *f, Node *node, const char *name) {
   Function child;
   const char *apart = name ? strchr(name, '\x1f') : NULL;
@@ -3254,6 +3257,9 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
                 list));
     }
   }
+  if (keeps_parameters(&child, type, own) && !allocation) {
+    child.entry = output(&child)->length + 1;
+  }
   hoisted_cells(&child, node, 1);
   size_t i = 0;
   for (Node *p = node->items; p; p = p->next, i++) {
@@ -3328,8 +3334,12 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     }
     block(&child, &body, 0);
   } else {
-    uint32_t value = expression(&child, node->a);
-    EMIT(&child, RETURN, value);
+    if (child.entry && has_tail_call(&child, node->a)) {
+      tail_value(&child, node->a);
+    } else {
+      uint32_t value = expression(&child, node->a);
+      EMIT(&child, RETURN, value);
+    }
   }
   finish(&child);
   uint32_t raw = close_child(f, &child, node);
@@ -6496,6 +6506,10 @@ static void statement(Function *f, Node *n, int global) {
     return;
   }
   case N_RETURN: {
+    if (f->entry && !f->tries && has_tail_call(f, n->a)) {
+      tail_value(f, n->a);
+      return;
+    }
     uint32_t value = expression(f, n->a);
     if (f->generator) {
       value = generator_instance(f, n, value);
