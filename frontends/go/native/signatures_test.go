@@ -13,6 +13,9 @@ import (
 func TestSystemCallReachability(t *testing.T) {
 	for _, test := range []struct{ call, failure string }{
 		{"", ""},
+		{"if false { pid() }", ""},
+		{"if true {} else { pid() }", ""},
+		{"if pid(); false {}", "syscall.Getpid has no source"},
 		{"pid()", "syscall.Getpid has no source"},
 	} {
 		dir := t.TempDir()

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"sort"
@@ -62,6 +63,17 @@ func (f *fn) stmt(s ast.Stmt) {
 		f.line("{")
 		if s.Init != nil {
 			f.stmt(s.Init)
+		}
+		// Do not lower platform-specific calls in a branch Go proves dead.
+		// The initializer still runs, and its declarations stay block-scoped.
+		if v := f.info.Types[s.Cond].Value; v != nil && v.Kind() == constant.Bool {
+			if constant.BoolVal(v) {
+				f.braces(s.Body.List)
+			} else if s.Else != nil {
+				f.stmt(s.Else)
+			}
+			f.line("}")
+			return
 		}
 		f.line("if (%s) {", f.expr(s.Cond))
 		f.block(s.Body.List)
