@@ -191,14 +191,21 @@ type mapTarget struct {
 }
 
 // find is a call for the place of the value, or zero.
-func (m *mapTarget) find() string {
+func (m *mapTarget) find() string { return m.access(false) }
+
+func (m *mapTarget) access(put bool) string {
 	if key, ok := under(m.t.Key()).(*types.Basic); ok {
 		switch key.Kind() {
 		case types.String:
-			return fmt.Sprintf("go_map_find_text(%s, %s)", m.m, m.key)
+			if !put {
+				return fmt.Sprintf("go_map_find_text(%s, %s)", m.m, m.key)
+			}
 		case types.Int, types.Int64, types.Uint, types.Uint64:
-			return fmt.Sprintf("go_map_find_int(%s, (uint64_t)%s)", m.m, m.key)
+			return fmt.Sprintf("go_map_int(%s, (uint64_t)%s, %t)", m.m, m.key, put)
 		}
+	}
+	if put {
+		return fmt.Sprintf("go_map_put(%s, &%s)", m.m, m.key)
 	}
 	return fmt.Sprintf("go_map_find(%s, &%s)", m.m, m.key)
 }
@@ -219,7 +226,7 @@ func (f *fn) mapIndex(e ast.Expr, readOnly bool) *mapTarget {
 
 func (f *fn) storeMap(m *mapTarget, value string) {
 	held := f.tmp(m.t.Elem(), value)
-	f.line("*(%s *)go_map_put(%s, &%s) = %s;", f.g.c(m.t.Elem()), m.m, m.key, held)
+	f.line("*(%s *)%s = %s;", f.g.c(m.t.Elem()), m.access(true), held)
 }
 
 // fails has the operators that can panic. They must not leave a new entry in a map.
@@ -229,7 +236,7 @@ var fails = map[token.Token]bool{token.QUO: true, token.REM: true, token.SHL: tr
 func (f *fn) putMap(m *mapTarget) string {
 	c := f.g.c(m.t.Elem())
 	at := f.next("t")
-	f.line("%s *%s = (%s *)go_map_put(%s, &%s);", c, at, c, m.m, m.key)
+	f.line("%s *%s = (%s *)%s;", c, at, c, m.access(true))
 	return "(*" + at + ")"
 }
 

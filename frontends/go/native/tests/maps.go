@@ -45,7 +45,33 @@ func readKeys() {
 	fmt.Println(u[1<<64-1], u[0])
 }
 
+func grow() {
+	type id int64
+	m := make(map[id]int, 13)
+	for i := range 13 {
+		m[id(i-8)] = i + 1
+	}
+	for i := range 8 {
+		delete(m, id(i-8))
+	}
+	for i := range 4096 {
+		m[id(-i-1)] += i
+	}
+	sum := 0
+	for i := -4096; i < 5; i++ {
+		sum += m[id(i)]
+	}
+	fmt.Println(len(m), sum, m[-1], m[0])
+	clear(m)
+	m[-1]++
+	fmt.Println(len(m), m[-1], m[0])
+	var missing map[int]int
+	defer func() { fmt.Println(recover() != nil) }()
+	missing[0]++
+}
+
 func main() {
+	grow()
 	readKeys()
 	m := map[int]int{}
 	for i := range 3000 {

@@ -869,24 +869,31 @@ static void go_map_rebuild(GoMap *m) {
   uint32_t *hashes = go_new_plain(room * 4);
   m->slots = go_new_plain((int64_t)slots * 8);
   m->mask = slots - 1;
-  int64_t n = 0;
-  for (int64_t i = 0; i < m->used; i++) {
-    if (!m->hashes[i]) {
-      continue;
+  /* Most growing maps have no deleted entries. Move both dense arrays in
+   * bulk, and compact only when deletion left gaps. */
+  if (m->live && m->live == m->used) {
+    memcpy(entries, m->entries, (size_t)(m->live * m->stride));
+    memcpy(hashes, m->hashes, (size_t)m->live * sizeof *hashes);
+  } else {
+    int64_t n = 0;
+    for (int64_t i = 0; i < m->used; i++) {
+      if (m->hashes[i]) {
+        memcpy(entries + n * m->stride, m->entries + i * m->stride, (size_t)m->stride);
+        hashes[n++] = m->hashes[i];
+      }
     }
-    memcpy(entries + n * m->stride, m->entries + i * m->stride, (size_t)m->stride);
-    hashes[n] = m->hashes[i];
-    uint32_t at = hashes[n] & m->mask;
+  }
+  for (int64_t i = 0; i < m->live; i++) {
+    uint32_t at = hashes[i] & m->mask;
     while (m->slots[at]) {
       at = (at + 1) & m->mask;
     }
-    uint64_t hash = hashes[n];
-    m->slots[at] = hash << 32 | (uint64_t)++n;
+    m->slots[at] = (uint64_t)hashes[i] << 32 | (uint64_t)(i + 1);
   }
   m->entries = entries;
   m->hashes = hashes;
   m->room = room;
-  m->used = n;
+  m->used = m->live;
 }
 
 static inline uint32_t go_map_hash(const GoMap *m, const void *key) {
@@ -961,22 +968,48 @@ static void *go_map_find_text(GoMap *m, GoString key) {
   return 0;
 }
 
-static void *go_map_find_int(GoMap *m, uint64_t key) {
-  if (!m || !m->live) {
+/* Reserve a fresh entry only after checking that the key is absent. */
+static char *go_map_insert(GoMap *m, uint32_t hash, uint32_t at) {
+  if (m->used >= m->room) {
+    go_map_rebuild(m);
+    at = hash & m->mask;
+    while (m->slots[at]) {
+      at = (at + 1) & m->mask;
+    }
+  }
+  int64_t i = m->used++;
+  m->live++;
+  m->hashes[i] = hash;
+  m->slots[at] = (uint64_t)hash << 32 | (uint64_t)(i + 1);
+  return m->entries + i * m->stride;
+}
+
+static inline void *go_map_int(GoMap *m, uint64_t key, bool put) {
+  if (!m) {
+    if (put) {
+      go_panic_text("assignment to entry in nil map");
+    }
     return 0;
   }
   uint32_t hash = (uint32_t)go_mix(key) | 0x80000000u;
   const uint64_t *slots = m->slots;
   uint32_t mask = m->mask, at = hash & mask;
-  for (uint64_t slot; (slot = slots[at]); at = (at + 1) & mask) {
-    if ((uint32_t)(slot >> 32) == hash) {
-      char *entry = m->entries + ((int64_t)(uint32_t)slot - 1) * m->stride;
-      if (*(const uint64_t *)entry == key) {
-        return entry + m->value_at;
+  if (slots) {
+    for (uint64_t slot; (slot = slots[at]); at = (at + 1) & mask) {
+      if ((uint32_t)(slot >> 32) == hash) {
+        char *entry = m->entries + ((int64_t)(uint32_t)slot - 1) * m->stride;
+        if (*(const uint64_t *)entry == key) {
+          return entry + m->value_at;
+        }
       }
     }
   }
-  return 0;
+  if (!put) {
+    return 0;
+  }
+  char *entry = go_map_insert(m, hash, at);
+  *(uint64_t *)entry = key;
+  return entry + m->value_at;
 }
 
 static void *go_map_put(GoMap *m, const void *key) {
@@ -985,27 +1018,13 @@ static void *go_map_put(GoMap *m, const void *key) {
   }
   uint32_t hash = go_map_hash(m, key);
   uint32_t at = m->slots ? go_map_at(m, key, hash) : 0;
-  int64_t i = m->slots ? (int64_t)(uint32_t)m->slots[at] - 1 : -1;
-  if (i < 0) {
-    if (m->used >= m->room) {
-      go_map_rebuild(m);
-      at = hash & m->mask;
-      while (m->slots[at]) {
-        at = (at + 1) & m->mask;
-      }
-    }
-    i = m->used++;
-    m->live++;
-    char *entry = m->entries + i * m->stride;
-    if (m->plain == GO_INT) {
-      *(int64_t *)entry = *(const int64_t *)key;
-    } else {
-      memcpy(entry, key, (size_t)m->key->size);
-    }
-    m->hashes[i] = hash;
-    m->slots[at] = (uint64_t)hash << 32 | (uint64_t)(i + 1);
+  if (m->slots && m->slots[at]) {
+    int64_t i = (int64_t)(uint32_t)m->slots[at] - 1;
+    return m->entries + i * m->stride + m->value_at;
   }
-  return m->entries + i * m->stride + m->value_at;
+  char *entry = go_map_insert(m, hash, at);
+  memcpy(entry, key, (size_t)m->key->size);
+  return entry + m->value_at;
 }
 
 static void go_map_delete(GoMap *m, const void *key) {
