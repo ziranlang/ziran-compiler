@@ -409,6 +409,7 @@ struct Symbol {
   Type *held;             /* What it can hold beside its type. See held_types.h. */
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
   uint32_t script_initializer; /* Separate from assignment for script let/const. */
+  Node *holder; /* The object that has this variable of a script as a property. */
 };
 
 enum {

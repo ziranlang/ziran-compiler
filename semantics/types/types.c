@@ -8227,6 +8227,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     t = frontend_undefined(f);
     break;
   case N_NAME: {
+    if (n->a && n->a->symbol && n->a->symbol->name == frontend_script_holder) {
+      return n->type = frontend_primitive(f, TYPE_ANY);
+    }
     Symbol *s =
         frontend_resolve(n->symbol ? n->symbol : frontend_find(scope, n->text, 0));
     if (s && browser_global_in_kotlin(s, n)) {

@@ -3408,7 +3408,8 @@ static uint32_t unresolved_name(Function *f, Node *n, int tested) {
   if (!n->a) {
     return tested ? undefined(f) : missing_name(f, n);
   }
-  int page = strcmp(n->a->text, "globalThis");
+  /* A name of a page's script has a choice of owners instead of one name. */
+  int page = !n->a->text || strcmp(n->a->text, "globalThis");
   uint32_t key = string(f, n->text), result = undefined(f), none = 0;
   if (!page) {
     /* A native program can be without the document that holds the global object. */
@@ -3524,8 +3525,13 @@ static void write_reference(Function *f, Reference r, uint32_t value) {
       unresolved_name(f, r.node, 0);
     }
     if (r.node->a) {
-      uint32_t name = string(f, r.node->text);
-      property_write(f, expression(f, r.node->a), name, value);
+      r.object = expression(f, r.node->a);
+      r.key = string(f, r.node->text);
+      if (function_mode(f) == F_DYNAMIC_FUNCTION) {
+        sloppy_write(f, r, value);
+      } else {
+        property_write(f, r.object, r.key, value);
+      }
     }
     return;
   }
@@ -3944,6 +3950,103 @@ static uint32_t compiled_constructor(Function *f, Node *ctor) {
   return TEMP(f, ARRAY, original, constructor);
 }
 
+/* The global object, or an ordinary object in a native program without a document. */
+static uint32_t script_holder(Function *f, Node *global) {
+  uint32_t result = temporary(f, ZX_OP_OBJECT, NULL, 0);
+  uint32_t html = TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
+  uint32_t document = TEMP(f, CALL, html, TEMP(f, BOOLEAN, 0));
+  uint32_t none =
+      EMIT(f, BRANCH, TEMP(f, ARITH, binary_id("!=="), document, undefined(f)), 0);
+  EMIT(f, MOVE, result, expression(f, global));
+  output(f)->code[none].args[1] = output(f)->length;
+  return result;
+}
+
+static void refuse_variable(Function *f, const char *name) {
+  uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
+  EMIT(f, THROW,
+       TEMP(f, CALL, error, string(f, "The global object refuses a variable"),
+            string(f, name)));
+}
+
+/* The descriptor of a variable that a script adds to the global object. */
+static uint32_t variable_descriptor(Function *f, uint32_t value) {
+  uint32_t yes = TEMP(f, BOOLEAN, 1);
+  return TEMP(f, OBJECT, frontend_name(f->frontend, "value"), value,
+              frontend_name(f->frontend, "writable"), yes,
+              frontend_name(f->frontend, "enumerable"), yes,
+              frontend_name(f->frontend, "configurable"), yes);
+}
+
+static uint32_t own_descriptor(Function *f, uint32_t object, const char *name) {
+  return TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DESCRIPTOR), object,
+              string(f, name));
+}
+
+/* Before a script runs, the global object gets its variables. If it refuses one of
+ * them, it gets none. */
+static void declare_script(Function *f, Symbol *symbols) {
+  for (int create = 0; create < 2; create++) {
+    for (Symbol *s = symbols; s; s = s->next) {
+      if (!s->holder || (create && s->declaration->kind == N_FUNCTION)) {
+        continue; /* A function comes with its value. */
+      }
+      uint32_t object = expression(f, s->holder);
+      uint32_t own = own_descriptor(f, object, s->name);
+      uint32_t missing = TEMP(f, ARITH, binary_id("==="), own, undefined(f));
+      uint32_t there = EMIT(f, BRANCH, missing, 0);
+      if (create) {
+        uint32_t define = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_DEFINE);
+        TEMP(f, CALL, define, object, string(f, s->name),
+             variable_descriptor(f, undefined(f)));
+        output(f)->code[there].args[1] = output(f)->length;
+        continue;
+      }
+      uint32_t open =
+          TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_EXTENSIBLE), object);
+      uint32_t closed = EMIT(f, BRANCH, open, 0);
+      uint32_t done = EMIT(f, JUMP, 0);
+      output(f)->code[closed].args[1] = output(f)->length;
+      refuse_variable(f, s->name);
+      output(f)->code[there].args[1] = output(f)->length;
+      if (s->declaration->kind == N_FUNCTION) {
+        /* A function replaces what can change or what a variable could be. */
+        uint32_t fixed =
+            TEMP(f, UNARY, 0, TEMP(f, GET, own, string(f, "configurable")));
+        uint32_t skip = EMIT(f, BRANCH, fixed, 0);
+        uint32_t writable =
+            EMIT(f, BRANCH, TEMP(f, GET, own, string(f, "writable")), 0);
+        uint32_t listed =
+            EMIT(f, BRANCH, TEMP(f, GET, own, string(f, "enumerable")), 0);
+        uint32_t fine = EMIT(f, JUMP, 0);
+        output(f)->code[writable].args[1] = output(f)->code[listed].args[1] =
+            output(f)->length;
+        refuse_variable(f, s->name);
+        output(f)->code[skip].args[1] = output(f)->code[fine].args[0] =
+            output(f)->length;
+      }
+      output(f)->code[done].args[0] = output(f)->length;
+    }
+  }
+}
+
+/* Gives the global object the function S of a script. */
+static void declare_script_function(Function *f, Symbol *s, uint32_t value) {
+  uint32_t object = expression(f, s->holder), name = string(f, s->name);
+  uint32_t own = own_descriptor(f, object, s->name);
+  uint32_t desc = TEMP(f, OBJECT, frontend_name(f->frontend, "value"), value);
+  uint32_t there =
+      EMIT(f, BRANCH, TEMP(f, ARITH, binary_id("!=="), own, undefined(f)), 0);
+  uint32_t fixed = TEMP(f, UNARY, 0, TEMP(f, GET, own, string(f, "configurable")));
+  uint32_t open = EMIT(f, BRANCH, fixed, 0);
+  uint32_t done = EMIT(f, JUMP, 0);
+  output(f)->code[there].args[1] = output(f)->code[open].args[1] = output(f)->length;
+  EMIT(f, MOVE, desc, variable_descriptor(f, value));
+  output(f)->code[done].args[0] = output(f)->length;
+  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_DEFINE), object, name, desc);
+  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_SET), object, name, value, object);
+}
+
 static uint32_t realm_start(Function *, Node *, Symbol *);
 static uint32_t realm_factory(Function *, Node *);
 
@@ -3973,6 +4076,7 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
              TEMP(&child, BOOLEAN, 1));
       }
     }
+    declare_script(&child, body->a->scope->symbols);
     uint32_t result;
     if (isolated) {
       uint32_t thunk = expression(&child, body->a);
@@ -4815,7 +4919,11 @@ static uint32_t expression_value(Function *f, Node *n) {
         find_global(f, deletion);
       }
       if (deletion->symbol || !deletion->a) {
-        return TEMP(f, BOOLEAN, !deletion->symbol);
+        /* The receiver is a value, not a variable, under any name it has by now. */
+        int receiver =
+            !strncmp(deletion->source->text + deletion->start, "this", 4) &&
+            (!strcmp(deletion->text, "this") || !strcmp(deletion->text, "globalThis"));
+        return TEMP(f, BOOLEAN, !deletion->symbol || receiver);
       }
       Node *member = source_node(n->source, N_GET, n->start);
       member->text = deletion->text;
@@ -5872,6 +5980,10 @@ static void block_declarations(Function *f, Node *node, int global) {
     if (n->kind == N_FUNCTION && n->symbol->declaration == n) {
       uint32_t first = output(f)->length;
       uint32_t value = closure(f, n, n->text ? n->text : "default");
+      if (n->symbol->holder) {
+        declare_script_function(f, n->symbol, value);
+        continue;
+      }
       write_symbol(f, n->symbol, value, n);
       if (global && !f->module->script) {
         unread_range(f, n->symbol, first);
@@ -7154,7 +7266,10 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     for (Symbol *s = globals->symbols; s; s = s->next) {
       Node *decl = s->declaration;
       if (decl->kind == N_BIND && decl->b && decl->b->scope == frontend->builtins) {
-        write_symbol(&f, s, expression(&f, decl->b), decl);
+        write_symbol(&f, s,
+                     s->name == frontend_script_holder ? script_holder(&f, decl->b)
+                                                       : expression(&f, decl->b),
+                     decl);
       } else if (decl->kind == N_GET &&
                  (decl->flags & (F_GENERATOR | F_ASYNC | F_CONSTRUCT))) {
         write_symbol(&f, s, compiled_constructor(&f, decl), decl);

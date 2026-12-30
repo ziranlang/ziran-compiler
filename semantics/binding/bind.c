@@ -7,6 +7,7 @@
 
 static void bind_node(Frontend *, SourceModule *, Scope *, Node *);
 static Symbol *find_name(Scope *, Node *);
+static int eval_variable(Symbol *);
 
 #include "bind_literal.h"
 
@@ -603,6 +604,11 @@ static void resolve_globals(Node *n, Scope *globals) {
       n->symbol = cell;
     }
   }
+  if (n->kind == N_NAME && n->symbol && n->symbol->holder) {
+    n->a = n->symbol->holder; /* A name without a symbol is a property of this. */
+    n->symbol = NULL;
+    return;
+  }
   resolve_globals(n->a, globals);
   resolve_globals(n->b, globals);
   resolve_globals(n->c, globals);
@@ -657,6 +663,8 @@ static Node *eval_reference(Node *target) {
 #include "source_text.h"
 
 static Node *literal_target(Node *, Node **);
+
+const char frontend_script_holder[] = "[[global]]";
 
 /* A realm's global object starts with what the runner has. This script adds the rest.
  */
@@ -725,6 +733,28 @@ static Symbol *realm_binding(Frontend *f, SourceModule *m, Node *at) {
   return cell;
 }
 
+/* The object that has the variables of scripts. The module makes it first. */
+static Node *script_holder(Frontend *f, SourceModule *m, Node *at) {
+  Scope *globals = script_globals(f, m);
+  Symbol *cell = frontend_find(globals, frontend_script_holder, 0);
+  if (!cell) {
+    Node *decl = source_node(at->source, N_BIND, at->start);
+    decl->scope = globals;
+    decl->b = source_node(at->source, N_NAME, at->start);
+    decl->b->text = "globalThis";
+    decl->b->scope = f->builtins;
+    decl->b->symbol = frontend_find(f->builtins, "globalThis", 0);
+    cell = frontend_declare(f, globals, frontend_script_holder, decl, 0);
+    declare_global(f, m, cell);
+    cell->type = frontend_primitive(f, TYPE_ANY);
+  }
+  Node *name = source_node(at->source, N_NAME, at->start);
+  name->text = cell->name;
+  name->scope = globals;
+  name->symbol = cell;
+  return name;
+}
+
 static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *known) {
   Node *target = eval_reference(call->a);
   int isolated = 0;
@@ -763,12 +793,15 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *k
     }
     return;
   }
+  if (body->a->flags & F_STRICT_BODY) {
+    return; /* Its variables are its own. */
+  }
   Scope *globals = body->scope;
   /* Reuse the literal binder's duplicate declaration and hoisting rules,
    * but publish var/function declarations in the script environment. Each
    * script retains its own lexical bindings and declaration order. */
   for (Symbol *s = body->a->scope->symbols; s; s = s->next) {
-    if (s->is_type ||
+    if (s->is_type || eval_variable(s) || !strncmp(s->name, "[[", 2) ||
         (s->declaration->kind != N_FUNCTION && !(s->declaration->flags & F_VAR))) {
       continue;
     }
@@ -781,8 +814,14 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *k
       cell = frontend_declare(f, globals, s->name, s->declaration, 0);
       declare_global(f, m, cell);
       cell->type = frontend_primitive(f, TYPE_ANY);
-      cell->lexical_ready = module_slot(f, m);
+      if (frontend_find(f->builtins, s->name, 0)) {
+        /* A window has a member of this name, often one that nothing can replace. */
+        cell->lexical_ready = module_slot(f, m);
+      } else {
+        cell->holder = script_holder(f, m, call);
+      }
     }
+    s->holder = cell->holder;
     s->module = m;
     s->slot = cell->slot;
     s->lexical_ready = cell->lexical_ready;
@@ -1477,6 +1516,13 @@ static void block(Frontend *f, SourceModule *m, Scope *scope, Node *node, int gl
   }
   predeclare(f, m, scope, node->items, global);
   if (function && !evaluated && source_evaluates(node->source)) {
+    Symbol *eval = frontend_find(scope, "eval", 0);
+    if (scope->parent && scope->parent == m->scope->parent && eval &&
+        eval->builtin == FRONTEND_WINDOW_MEMBER) {
+      for (Node *statement = node->items; statement; statement = statement->next) {
+        eval_globally(statement);
+      }
+    }
     eval_declarations(f, m, scope, node, node->items, 0);
   }
   /* Type-only namespaces have no earlier factory to reopen. Bring the

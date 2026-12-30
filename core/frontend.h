@@ -132,6 +132,9 @@ void frontend_find_accessors(Frontend *);
 unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
 extern const char frontend_realm_names[];
+
+/* The name of the variable for the object that has the variables of scripts. */
+extern const char frontend_script_holder[];
 uint32_t frontend_regexp_installer(Frontend *, SourceModule *);
 /* FUNCTION, or any code when it is UINT32_MAX, may reach a part PROTOTYPE_ of a parent.
  */

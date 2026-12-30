@@ -477,6 +477,37 @@ static void eval_declarations(Frontend *f, SourceModule *m, Scope *scope, Node *
   }
 }
 
+/* Makes a direct eval in an expression at the top of a script an indirect one: both
+ * have the names and the variables of the script. */
+static void eval_globally(Node *n) {
+  if (!n) {
+    return;
+  }
+  switch (n->kind) {
+  case N_CALL:
+    if (n->a->kind == N_NAME && !strcmp(n->a->text, "eval") &&
+        !(n->flags & (F_STRICT_EVAL | F_CONSTRUCT | F_OPTIONAL))) {
+      n->a = annex_binary(n, ",", annex_node(n, N_NUMBER, "0"), n->a);
+    }
+    break;
+  case N_VARIABLES:
+  case N_BIND:
+  case N_EXPR:
+  case N_BINARY:
+  case N_UNARY:
+  case N_GET:
+  case N_INDEX:
+    break;
+  default:
+    return;
+  }
+  eval_globally(n->a);
+  eval_globally(n->b);
+  for (Node *item = n->items; item; item = item->next) {
+    eval_globally(item);
+  }
+}
+
 static int source_evaluates(Source *s) {
   if (!s->evaluates) {
     s->evaluates = s->text && strstr(s->text, "eval") ? 2 : 1;
