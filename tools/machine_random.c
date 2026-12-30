@@ -24,7 +24,7 @@ typedef struct {
   MachineFunction *f;
   uint64_t state;
   uint32_t print, format, fuel, bytes, zeroes, constants, thread, table, sum, jump;
-  uint32_t set_jump, long_jump, environment;
+  uint32_t known, set_jump, long_jump, environment;
   Shape shapes[FUNCTIONS];
   unsigned level; /* the index of the function being made; it calls only later ones */
   unsigned calls, depth;
@@ -966,6 +966,50 @@ static void jump_function(Maker *m) {
   machine_op(f, MO_RETURN, MT_I32, MACHINE_NONE, sum, MACHINE_NONE);
 }
 
+/* The bits of an i32 as the number of an operation: both forms are allowed. */
+static uint64_t written(Maker *m, uint32_t value) {
+  return pick(m, 2) ? (uint64_t)(int32_t)value : value;
+}
+
+/* i64 known(): calculates with numbers that are all known, and compares them with what
+ * they are and with others. */
+static void known_function(Maker *m) {
+  enum { NUMBERS = 4, TIMES = 24 };
+
+  static const unsigned char operations[] = {MO_ADD, MO_SUB, MO_AND, MO_OR, MO_XOR};
+  uint64_t state = m->state;
+  MachineFunction *f = start(m, "known", MB_LOCAL, &m->known);
+  f->result = (MachineValue){.type = MT_I64};
+  uint32_t now[NUMBERS], registers[NUMBERS], total = constant(m, MT_I64, 0);
+  for (unsigned k = 0; k < NUMBERS; k++) {
+    now[k] = (uint32_t)bits(m);
+    registers[k] = constant(m, MT_I32, written(m, now[k]));
+  }
+  for (unsigned k = 0; k < TIMES; k++) {
+    unsigned to = pick(m, NUMBERS), a = pick(m, NUMBERS), b = pick(m, NUMBERS),
+             op = operations[pick(m, sizeof operations)];
+    uint32_t x = now[a], y = now[b];
+    machine_op(f, op, MT_I32, registers[to], registers[a], registers[b]);
+    now[to] = op == MO_ADD   ? x + y
+              : op == MO_SUB ? x - y
+              : op == MO_AND ? x & y
+              : op == MO_OR  ? x | y
+                             : x ^ y;
+    uint32_t other = pick(m, 3) ? now[to] : (uint32_t)bits(m), yes = machine_label(f),
+             end = machine_label(f);
+    branch(m,
+           compare(m, pick(m, MC_UGE + 1), MT_I32, registers[to],
+                   constant(m, MT_I32, written(m, other))),
+           yes, end);
+    machine_place(f, yes);
+    machine_op(f, MO_ADD, MT_I64, total, total, constant(m, MT_I64, 1u << k));
+    jump(m, end);
+    machine_place(f, end);
+  }
+  machine_op(f, MO_RETURN, MT_I64, MACHINE_NONE, total, MACHINE_NONE);
+  m->state = state; /* The other functions of a seed stay as they were. */
+}
+
 static void print(Maker *m, uint32_t value) {
   MachineValue arguments[2] = {argument(address(m, MO_SYMBOL, m->format, 0), MT_I64),
                                argument(value, MT_I64)};
@@ -1040,6 +1084,7 @@ MachineUnit *machine_random(uint64_t seed, unsigned size) {
   uint32_t main_symbol;
   sum_function(m);
   jump_function(m);
+  known_function(m);
   for (uint32_t i = 0; i < FUNCTIONS; i++) {
     shape_function(m, i);
   }
@@ -1093,6 +1138,10 @@ MachineUnit *machine_random(uint64_t seed, unsigned size) {
   uint32_t jumped = new_register(m, MT_I32);
   machine_op(f, MO_CALL, 0, jumped, m->jump, machine_call(f, jumps, arguments));
   print(m, convert(m, MV_ZERO, MT_I32, MT_I64, jumped));
+  MachineCall simple = {.result = {.type = MT_I64}};
+  uint32_t known = new_register(m, MT_I64);
+  machine_op(f, MO_CALL, 0, known, m->known, machine_call(f, simple, NULL));
+  print(m, known);
   return finish(m, constant(m, MT_I32, 0));
 }
 
