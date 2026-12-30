@@ -77,8 +77,9 @@ type field struct {
 }
 
 type method struct {
-	name, signature string
-	code            unsafe.Pointer
+	name, signature           string
+	code, bound, expression   int32
+	boundType, expressionType *rtype
 }
 
 func describe(v any) unsafe.Pointer
@@ -366,22 +367,49 @@ func (t *rtype) NumMethod() int {
 	return n
 }
 
+func (t *rtype) methodInfo(i int) *method {
+	if t.Kind() == Interface {
+		if uint(i) >= uint(t.methodCount) {
+			return nil
+		}
+		return at(t.methods, i)
+	}
+	return t.exportedMethod(i)
+}
+
+func (m *method) names() (string, string) {
+	for i := len(m.name) - 1; i >= 0; i-- {
+		if m.name[i] == '.' {
+			return m.name[i+1:], m.name[:i]
+		}
+	}
+	return m.name, ""
+}
+
 func (t *rtype) Method(i int) Method {
-	m := t.exportedMethod(i)
+	m := t.methodInfo(i)
 	if m == nil {
 		panic("reflect: Method index out of range")
 	}
-	return Method{Name: m.name, Index: i}
+	name, home := m.names()
+	result := Method{Name: name, PkgPath: home, Index: i}
+	if t.Kind() == Interface {
+		result.Type = m.boundType
+	} else {
+		result.Type = m.expressionType
+		result.Func = methodFunc(m.expressionType, m.expression, nil)
+	}
+	return result
 }
 
 func (t *rtype) MethodByName(name string) (Method, bool) {
 	for i := 0; ; i++ {
-		m := t.exportedMethod(i)
+		m := t.methodInfo(i)
 		if m == nil {
 			return Method{}, false
 		}
-		if m.name == name {
-			return Method{Name: name, Index: i}, true
+		if n, _ := m.names(); n == name {
+			return t.Method(i), true
 		}
 	}
 }

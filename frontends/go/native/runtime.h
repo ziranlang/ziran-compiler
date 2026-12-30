@@ -61,8 +61,14 @@ typedef struct {
 
 typedef struct {
   GoString name, signature;
-  GoCode code;
+  GoCode code, bound, expression;
+  const GoType *bound_type, *expression_type;
 } GoMethod;
+
+typedef struct {
+  GoCode code;
+  void *receiver;
+} GoBoundMethod;
 
 /* internal/reflectlite in std mirrors these layouts. */
 struct GoType {

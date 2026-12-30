@@ -29,6 +29,8 @@ type gen struct {
 	descriptors     map[string][]*ctype
 	descriptorOrder []*ctype
 	wrappers        map[wrapperKey]string
+	reflected       map[wrapperKey]string
+	reflectCalls    bool
 	jsonCalls       map[string]string
 	called          map[string]bool // Method names called through interfaces.
 	declared        map[*types.Func]*ast.FuncDecl
@@ -206,6 +208,9 @@ func compile(p *program, main *pkg, header string) []byte {
 	}
 
 	var out, types_, described strings.Builder
+	if g.reflectCalls {
+		g.reflectDispatch()
+	}
 	g.describe(&described)
 	fmt.Fprintf(&out, "/* Generated from Go by gonative. */\n%s\n", header)
 	for _, r := range g.recordOrder {
@@ -271,6 +276,17 @@ func (g *gen) methods() bool {
 			g.related(d)
 			added = added || len(g.descriptorOrder) > known
 		}
+		if d.boxed && g.reflected != nil && isInterface(d.go_) {
+			iface := under(d.go_).(*types.Interface)
+			for j := range iface.NumMethods() {
+				m := iface.Method(j)
+				key := wrapperKey{d, methodName(m)}
+				if g.reflected[key] == "" {
+					g.reflected[key] = ", 0, 0, " + g.box(methodSignature(nil, m.Signature())) + ", 0"
+					added = true
+				}
+			}
+		}
 		if !d.boxed || isInterface(d.go_) {
 			continue
 		}
@@ -279,11 +295,15 @@ func (g *gen) methods() bool {
 			chosen := set.At(j)
 			name := methodName(chosen.Obj())
 			key := wrapperKey{d, name}
-			if !g.called[name] || g.wrappers[key] != "" {
-				continue
+			reflect := g.reflected != nil && chosen.Obj().Exported()
+			if (g.called[name] || reflect) && g.wrappers[key] == "" {
+				g.wrappers[key] = g.wrapper(d.go_, chosen)
+				added = true
 			}
-			added = true
-			g.wrappers[key] = g.wrapper(d.go_, chosen)
+			if reflect && g.reflected[key] == "" {
+				g.reflected[key] = g.reflectMethod(d.go_, chosen.Type().(*types.Signature), g.wrappers[key])
+				added = true
+			}
 		}
 	}
 	return added
@@ -364,6 +384,16 @@ func (g *gen) functionAt(object *types.Func, with map[*types.TypeParam]types.Typ
 		path = mangle(object.Pkg().Path()) + "_"
 	}
 	name := fmt.Sprintf("%s%s_%d", path, mangle(object.Name()), g.serial)
+	if object.Pkg() != nil && object.Pkg().Path() == "internal/reflectlite" {
+		switch object.Name() {
+		case "methodInfo":
+			if g.reflected == nil {
+				g.reflected = map[wrapperKey]string{}
+			}
+		case "invoke":
+			g.reflectCalls = true
+		}
+	}
 	decl := g.declared[object]
 	if decl == nil {
 		unsupported(pos, "%s has no source", object.FullName())

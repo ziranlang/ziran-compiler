@@ -432,7 +432,7 @@ func (g *gen) describe(out *strings.Builder) {
 				methods = "M" + n
 				fmt.Fprintf(&bodies, "static const GoMethod %s[] = {\n", methods)
 				for j := range listed {
-					fmt.Fprintf(&bodies, "  {%s, %s, 0},\n", text(methodName(u.Method(j))), text(signature(u.Method(j))))
+					fmt.Fprintf(&bodies, "  {%s, %s, 0%s},\n", text(methodName(u.Method(j))), text(signature(u.Method(j))), g.reflected[wrapperKey{d, methodName(u.Method(j))}])
 				}
 				bodies.WriteString("};\n")
 			}
@@ -449,7 +449,7 @@ func (g *gen) describe(out *strings.Builder) {
 					} else {
 						body = "K_" + body
 					}
-					fmt.Fprintf(&bodies, "  {%s, %s, %s},\n", text(methodName(chosen)), text(signature(chosen)), body)
+					fmt.Fprintf(&bodies, "  {%s, %s, %s%s},\n", text(methodName(chosen)), text(signature(chosen)), body, g.reflected[wrapperKey{d, methodName(chosen)}])
 				}
 				bodies.WriteString("};\n")
 			}

@@ -52,8 +52,9 @@ uses `posix_spawn` with arguments, environment, working directory and descriptor
 actions. `Process.Wait` returns the exit status and resource usage from `wait4`.
 `os/signal` relays notifications through the goroutine scheduler. ZX observes
 signals raised within the image. The embedding host owns external signals.
-Non-nil `SysProcAttr` values are rejected with `ENOTSUP`. Internet sockets,
-calls through reflection, finalizers and call stack information are missing.
+Non-nil `SysProcAttr` values are rejected with `ENOTSUP`. Reflection supports method expressions, bound methods, `Value.Call` and
+`Value.CallSlice` using the same typed dispatch as ordinary Go closures.
+Internet sockets, finalizers and call stack information are missing.
 
 ```sh
 ../../../../../ziran run tests/poll_runtime.c  # descriptor and semaphore checks
