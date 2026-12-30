@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,8 +46,6 @@ JS = ('operands', 'operators', 'json', 'console', 'console-no-json')
 LUA_UNITS = ('lua', 'state', 'number_format', 'location', 'number_parse', 'base', 'text',
              'bit', 'coroutine', 'debug', 'ffi', 'io', 'jit', 'os', 'package', 'string', 'table')
 COMPILER = ROOT / 'src/compiler'
-CALENDAR = COMPILER / 'shared/jvm/calendar.c'
-NUMERIC = COMPILER / 'frontends/java/numeric.c'
 PYTHON = {
     'python': ('printable', 'floats', 'os', 'builtin_io', 'exceptions', 'exception_registry',
                'awaiting', 'buffers', 'format', 'dictionary', 'edge', 'special_math',
@@ -65,17 +64,6 @@ EXTRA = {
                                'print(__import__("json").dumps([1]))')},
                {'python-' + name: ROOT / 'modules' / package / (name + '.c')
                 for package, names in PYTHON.items() for name in names}),
-    'calendar': ({'calendar.ts': (
-        f'import {{ java_epoch }} from "{CALENDAR}"; java_epoch(2024,2,29);'
-        'new RegExp("a").test("abc");'
-        'function sum(a:number[]) {let n=0;for(const x of a)n+=x;return n} '
-        'function plus(a:any,b:any){return a+b} console.log(plus("3",4)&7); console.log(sum([1,2]));')},
-        {'jvm-calendar': CALENDAR, **{'jvm-' + name: ROOT / 'modules/javascript' / (name + '.c')
-                                      for name in ('operands', 'operators', 'string-number')}}),
-    'numeric': ({'numeric.ts': f'import {{ java_i32 }} from "{NUMERIC}"; java_i32(1.2);'},
-                {'jvm-numeric': NUMERIC}),
-    'regexp': ({'regexp.ts': 'new RegExp("a").test("abc");'},
-               {name: ROOT / 'modules/javascript' / (name + '.c') for name in ('regexp', 'regexp-pattern')}),
 }
 INCLUDE = re.compile(rb'^\s*#\s*include\s*([<"])([^">]+)[">]', re.MULTILINE)
 
@@ -107,27 +95,27 @@ def dependencies(paths):
     return inputs
 
 
-def inputs(group):
+def inputs(group, probes, units, extra=()):
     modules = ROOT / 'modules'
     paths = [modules / 'javascript' / (name + '.c') for name in SHARED]
-    if group in EXTRA:
-        paths.extend(EXTRA[group][1].values())
-    if group == 'calendar':
-        paths.extend(EXTRA['regexp'][1].values())
+    if isinstance(units, dict):
+        paths.extend(units.values())
+    paths.extend(extra)
     if group == 'javascript':
         paths.extend(modules / 'javascript' / (name + '.c') for name in JS if name != 'console-no-json')
     if group == 'lua':
         paths.extend(modules / 'lua' / (name + '.c') for name in LUA_UNITS)
-    return dict(host=digest(HOST), generator=digest(Path(__file__)), sources=dependencies(paths))
+    return dict(host=digest(HOST), generator=digest(Path(__file__)),
+                probes=probes, sources=dependencies(paths))
 
 
-def update(output, group, probes, units):
+def update(output, group, probes, units, extra=()):
     prefix = 'lua-' if group == 'lua' else ''
     names = [prefix + name + '.c.zlib' for name in units]
     manifest = output / (group + '.json')
     with (output / (group + '.lock')).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        initial = inputs(group)
+        initial = inputs(group, probes, units, extra)
         try:
             saved = json.loads(manifest.read_bytes())
             if saved == dict(inputs=initial, records={name: digest(output / name) for name in names}):
@@ -138,7 +126,7 @@ def update(output, group, probes, units):
             staging = Path(directory)
             generate_group(staging, probes)
             records = {name: digest(staging / name) for name in names}
-            if initial != inputs(group):
+            if initial != inputs(group, probes, units, extra):
                 raise RuntimeError(f'{group} library inputs changed during generation')
             stamp = staging / manifest.name
             stamp.write_text(json.dumps(dict(inputs=initial, records=records), sort_keys=True))
@@ -149,28 +137,43 @@ def update(output, group, probes, units):
 
 
 def ensure(languages, output=DEFAULT):
-    languages = set(languages)
-    javascript = languages.intersection({'typescript', 'java', 'kotlin', 'go', 'pascalscript', 'python'})
-    if not javascript and 'lua' not in languages:
+    selected = set()
+    providers = set()
+    pending = list(languages)
+    while pending:
+        name = pending.pop()
+        if name in selected:
+            continue
+        manifest = runpy.run_path(str(COMPILER / 'frontends' / name / 'package.py'))
+        selected.add(name)
+        pending.extend(manifest['REQUIRES'])
+        providers.update(manifest.get('RECORD_PROVIDERS', ()))
+    groups = {}
+    if 'typescript' in selected or 'lua' in selected:
+        groups['shared'] = BASE, SHARED
+    if 'typescript' in selected:
+        groups['javascript'] = PROBES, JS
+    if 'lua' in selected:
+        groups['lua'] = LUA, LUA_UNITS
+    if 'python' in selected:
+        groups['python'] = EXTRA['python']
+    for provider in sorted(providers):
+        for group, spec in runpy.run_path(str(provider))['GROUPS'].items():
+            if group in groups:
+                raise ValueError(f'duplicate library group {group} in {provider}')
+            groups[group] = spec
+    if not groups:
         return
     output.mkdir(parents=True, exist_ok=True)
-    snapshots = {'shared': update(output, 'shared', BASE, SHARED)}
-    if javascript:
-        snapshots['javascript'] = update(output, 'javascript', PROBES, JS)
-    if 'lua' in languages:
-        snapshots['lua'] = update(output, 'lua', LUA, LUA_UNITS)
-    for group, users in [('calendar', {'java', 'kotlin'}), ('numeric', {'java'}),
-                         ('regexp', {'java', 'kotlin'}), ('python', {'python'})]:
-        if languages.intersection(users):
-            snapshots[group] = update(output, group, *EXTRA[group])
+    snapshots = {group: update(output, group, *spec) for group, spec in groups.items()}
     # A host rebuild or header edit between groups must not mix SDK revisions.
     for group, snapshot in snapshots.items():
-        if snapshot != inputs(group):
+        if snapshot != inputs(group, *groups[group]):
             raise RuntimeError(f'{group} library inputs changed while preparing the SDK')
 
 
 def generate(output):
-    ensure({'typescript', 'lua', 'java', 'python'}, output)
+    ensure((path.parent.name for path in (COMPILER / 'frontends').glob('*/package.py')), output)
 
 
 if __name__ == '__main__':

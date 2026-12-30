@@ -48,6 +48,14 @@ def check_cache(folder):
     assert 'modules/lua/state.c' in lua and 'modules/lua/library.h' in lua
     assert 'modules/javascript/console.c' not in lua
     before = {p: p.stat().st_mtime_ns for p in folder.glob('*.zlib')}
+    ensure({'kotlin'}, folder)
+    calendar = json.loads((folder / 'calendar.json').read_text())['inputs']['sources']
+    assert 'src/compiler/shared/jvm/calendar.c' in calendar
+    assert 'modules/javascript/regexp-pattern.c' in calendar
+    assert (folder / 'jvm-operators.c.zlib').is_file()
+    assert not (folder / 'jvm-numeric.c.zlib').exists()
+    ensure({'java'}, folder)
+    assert (folder / 'jvm-numeric.c.zlib').is_file()
     generate(folder)
     assert all(p.stat().st_mtime_ns == stamp for p, stamp in before.items())
     manifest = folder / 'javascript.json'

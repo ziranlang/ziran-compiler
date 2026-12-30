@@ -3,6 +3,7 @@
  * Discovery restores declarations, prepare reserves numbers, and lower interns
  * strings in program order. No package or ZX reader goes through this path. */
 #include "../../../zx/sha256.h"
+#include "../../core/library_records.h"
 
 typedef struct LibraryName {
   struct LibraryName *next;
@@ -71,10 +72,12 @@ static char *record_name(LibraryRecord *r, const char *name) {
 static const char *library_id(Frontend *f, const char *path) {
   if (f->compiler_root && *f->compiler_root) {
     size_t n = strlen(f->compiler_root);
-    if (!strncmp(path, f->compiler_root, n) && path[n] == '/' &&
-        (!strcmp(path + n, "/src/compiler/shared/jvm/calendar.c") ||
-         !strcmp(path + n, "/src/compiler/frontends/java/numeric.c"))) {
-      return path + n;
+    if (!strncmp(path, f->compiler_root, n) && path[n] == '/') {
+      for (size_t i = 0; library_variants[i].id; i++) {
+        if (!strcmp(path + n, library_variants[i].id)) {
+          return path + n;
+        }
+      }
     }
   }
   return module_id(f, path);
@@ -93,24 +96,37 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   }
   const char *id = library_id(f, m->path);
   int lua = !strncmp(id, PACKAGE_ID "ziran/lua/", sizeof(PACKAGE_ID "ziran/lua/") - 1);
-  int jvm = !strcmp(id, "/src/compiler/shared/jvm/calendar.c") ||
-            !strcmp(id, "/src/compiler/frontends/java/numeric.c");
+  const char *variant = NULL;
+  for (size_t i = 0; library_variants[i].id; i++) {
+    if (strcmp(id, library_variants[i].id)) {
+      continue;
+    }
+    const char *required = library_variants[i].prior;
+    SourceModule *prior = m->next;
+    while (required && prior && strcmp(library_id(f, prior->path), required)) {
+      prior = prior->next;
+    }
+    if (!required || prior) {
+      variant = library_variants[i].prefix;
+      break;
+    }
+  }
   /* Python's standard library owns shared header state before its JavaScript
    * helpers. Never publish those helpers over the independent JS records. */
   SourceModule *entry = m;
   while (entry->next) {
     entry = entry->next;
   }
-  int python =
-      ends(entry->path, ".py") &&
-      (!strncmp(id, PACKAGE_ID "ziran/python/", sizeof(PACKAGE_ID "ziran/python/") - 1) ||
-       !strcmp(id, PACKAGE_ID "ziran/python-pathlib/os_path.c") ||
-       !strcmp(id, PACKAGE_ID "ziran/python-codecs/codecs.c") ||
-       !strcmp(id, PACKAGE_ID "ziran/python-struct/struct.c") ||
-       !strcmp(id, PACKAGE_ID "ziran/json/reader.c") ||
-       !strncmp(id, PACKAGE_ID "ziran/javascript/",
-                sizeof(PACKAGE_ID "ziran/javascript/") - 1));
-  if (!lua && !jvm && !python &&
+  int python = ends(entry->path, ".py") &&
+               (!strncmp(id, PACKAGE_ID "ziran/python/",
+                         sizeof(PACKAGE_ID "ziran/python/") - 1) ||
+                !strcmp(id, PACKAGE_ID "ziran/python-pathlib/os_path.c") ||
+                !strcmp(id, PACKAGE_ID "ziran/python-codecs/codecs.c") ||
+                !strcmp(id, PACKAGE_ID "ziran/python-struct/struct.c") ||
+                !strcmp(id, PACKAGE_ID "ziran/json/reader.c") ||
+                !strncmp(id, PACKAGE_ID "ziran/javascript/",
+                         sizeof(PACKAGE_ID "ziran/javascript/") - 1));
+  if (!lua && !variant && !python &&
       strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/regexp.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/regexp-pattern.c") &&
@@ -125,18 +141,7 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   if (f->console_without_json && !strcmp(leaf, "console.c")) {
     leaf = "console-no-json.c";
   }
-  const char *prefix = lua ? "lua-" : jvm ? "jvm-" : python ? "python-" : "";
-  /* Calendar includes math.h before the operator libraries and owns their
-   * tentative globals. Keep that layout separate from standalone helpers. */
-  if (!strcmp(leaf, "operands.c") || !strcmp(leaf, "operators.c") ||
-      !strcmp(leaf, "string-number.c")) {
-    for (SourceModule *prior = m->next; prior; prior = prior->next) {
-      if (!strcmp(library_id(f, prior->path), "/src/compiler/shared/jvm/calendar.c")) {
-        prefix = "jvm-";
-        break;
-      }
-    }
-  }
+  const char *prefix = variant ? variant : lua ? "lua-" : python ? "python-" : "";
   char *path = source_alloc(&f->arena, strlen(dir) + strlen(prefix) + strlen(leaf) + 7);
   sprintf(path, "%s/%s%s.zlib", dir, prefix, leaf);
   return path;
@@ -262,7 +267,8 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
     char *path = source_alloc(&f->arena, strlen(m->path) + sizeof "#types");
     sprintf(path, "%s#types", m->path);
     if (c) {
-      for (types = f->modules; types && strcmp(types->path, path); types = types->next) {
+      for (types = f->modules; types && strcmp(types->path, path);
+           types = types->next) {
       }
       if (!types) {
         zx_error("missing library declarations for %s", m->path);
