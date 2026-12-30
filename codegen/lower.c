@@ -3115,6 +3115,24 @@ static uint32_t sloppy_mark(Function *f, Node *node, const char *name, uint32_t 
   return value;
 }
 
+/* Allocate each hoisted cell before creating any nested closures. A redeclared
+ * parameter already owns a cell in the parameter list. The hidden ones of an eval's
+ * variables come FIRST, as the eval can be in a parameter. */
+static void hoisted_cells(Function *f, Node *fn, int first) {
+  if (fn->a->kind != N_BLOCK) {
+    return;
+  }
+  for (Symbol *s = fn->scope->symbols; s; s = s->next) {
+    int hidden = !strncmp(s->name, "[[ready ", 8) || !strncmp(s->name, "[[value ", 8) ||
+                 !strncmp(s->name, "[[given ", 8);
+    if (!s->is_type && !s->module && !s->alias && (s->declaration->flags & F_VAR) &&
+        hidden == first) {
+      uint32_t slot = local(f, s), value = undefined(f);
+      EMIT(f, LOCAL_NEW, slot, value);
+    }
+  }
+}
+
 static uint32_t closure(Function *f, Node *node, const char *name) {
   Function child;
   const char *apart = name ? strchr(name, '\x1f') : NULL;
@@ -3210,6 +3228,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
                 list));
     }
   }
+  hoisted_cells(&child, node, 1);
   size_t i = 0;
   for (Node *p = node->items; p; p = p->next, i++) {
     Type *parameter =
@@ -3276,14 +3295,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     output(&child)->parameters[arity - 1] = ZX_ARRAY;
   }
   if (node->a->kind == N_BLOCK) {
-    /* Allocate each hoisted cell before creating any nested closures. A
-     * redeclared parameter already owns a cell in the parameter list. */
-    for (Symbol *s = node->scope->symbols; s; s = s->next) {
-      if (!s->is_type && !s->module && !s->alias && (s->declaration->flags & F_VAR)) {
-        uint32_t slot = local(&child, s), value = undefined(&child);
-        EMIT(&child, LOCAL_NEW, slot, value);
-      }
-    }
+    hoisted_cells(&child, node, 0);
     Node body = *node->a;
     if (allocation) {
       body.items = allocation->next;

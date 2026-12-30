@@ -260,6 +260,35 @@ static Symbol *eval_target(Scope *scope, Node *target) {
   return eval_variable(s) ? s : NULL;
 }
 
+static Node *eval_entry(Node *at, const char *name, int index) {
+  Node *entry = annex_node(at, N_INDEX, NULL);
+  entry->a = eval_part(at, EVAL_GIVEN, name);
+  entry->b = annex_node(at, N_NUMBER, index ? "1" : "0");
+  entry->b->number = index;
+  return entry;
+}
+
+static Node *eval_given(Node *at, const char *name, int entry) {
+  return entry ? eval_entry(at, name, 1) : eval_part(at, EVAL_GIVEN, name);
+}
+
+static int contains_eval(Node *n, int depth) {
+  for (; n && depth < 512; n = n->next) {
+    if (n->kind == N_CALL && n->a->kind == N_NAME && !strcmp(n->a->text, "eval")) {
+      return 1;
+    }
+    if (n->kind != N_FUNCTION &&
+        (contains_eval(n->a, depth + 1) || contains_eval(n->b, depth + 1) ||
+         contains_eval(n->c, depth + 1) || contains_eval(n->items, depth + 1))) {
+      return 1;
+    }
+    if (!depth) {
+      break;
+    }
+  }
+  return 0;
+}
+
 /* Rewrites a read, an assignment, typeof or delete of a variable of an eval. Returns
  * whether N changed. */
 static int bind_eval_variable(Scope *scope, Node *n) {
@@ -292,13 +321,25 @@ static int bind_eval_variable(Scope *scope, Node *n) {
   if (n->kind == N_BINARY && parse_assignment_operator(n->text) &&
       (s = eval_target(scope, n->a))) {
     const char *operator= n->text;
-    Node *given = annex_binary(n, "=", eval_part(n, EVAL_GIVEN, s->name), n->b);
+    /* The value can itself run an eval that declares the variable. The variable that
+     * was there before it still gets the value. */
+    int evaluates = contains_eval(n->b, 0);
+    Node *value = n->b;
+    if (evaluates) {
+      value = annex_node(n, N_ARRAY, NULL);
+      value->items = eval_part(n, EVAL_READY, s->name);
+      value->items->next = n->b;
+    }
+    Node *given = annex_binary(n, "=", eval_part(n, EVAL_GIVEN, s->name), value);
     Node *inner = annex_binary(n, operator, eval_part(n, EVAL_VALUE, s->name),
-                               eval_part(n, EVAL_GIVEN, s->name));
+                               eval_given(n, s->name, evaluates));
     Node *outer =
-        annex_binary(n, operator, eval_outer(n, s), eval_part(n, EVAL_GIVEN, s->name));
+        annex_binary(n, operator, eval_outer(n, s), eval_given(n, s->name, evaluates));
     Node *choice = source_node(n->source, N_CONDITIONAL, n->start);
     eval_choice(choice, s->name, inner, outer);
+    if (evaluates) {
+      choice->a = eval_entry(n, s->name, 0);
+    }
     Node *next = n->next;
     *n = *annex_binary(n, ",", given, choice);
     n->next = next;
@@ -474,6 +515,15 @@ static void eval_declarations(Frontend *f, SourceModule *m, Scope *scope, Node *
     eval_declarations(f, m, scope, body, n->c, depth + 1);
     eval_declarations(f, m, scope, body, n->d, depth + 1);
     eval_declarations(f, m, scope, body, n->items, depth + 1);
+  }
+}
+
+/* The same for an eval in the default value or the pattern of parameter P. */
+static void eval_parameters(Frontend *f, SourceModule *m, Scope *scope, Node *body,
+                            Node *p) {
+  eval_declarations(f, m, scope, body, p->b, 1);
+  if (p->a->kind != N_NAME) {
+    eval_declarations(f, m, scope, body, p->a, 1);
   }
 }
 

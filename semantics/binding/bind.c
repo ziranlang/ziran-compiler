@@ -2339,6 +2339,12 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       p->scope = child;
       pattern(f, m, child, p->a, p, 0);
     }
+    if (frontend_javascript(m) && n->items && n->a->kind == N_BLOCK &&
+        !(n->flags & F_CLASS) && !eval_script(n) && source_evaluates(n->source)) {
+      for (Node *p = n->items; p; p = p->next) {
+        eval_parameters(f, m, child, n->a, p);
+      }
+    }
     Scope *outer_defaults = f->defaults;
     f->defaults = child;
     for (Node *p = n->items; p; p = p->next) {

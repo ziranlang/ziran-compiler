@@ -78,42 +78,81 @@ static Node *keep_completion(Node *at, Node *value) {
   return statement;
 }
 
+static int with_block(Node *);
+
+static int completes_anew(Node *n) {
+  switch (n->kind) {
+  case N_IF:
+  case N_SWITCH:
+  case N_WHILE:
+  case N_DO:
+  case N_FOR:
+  case N_FOR_OF:
+  case N_FOR_IN:
+  case N_TRY:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
 /* Lets the expression statements below N keep their values. A statement that can end
  * without one, as an if without else, starts from undefined. Returns whether there is
  * a value, and leaves the script as it is without CHANGE. */
+enum { COMPLETE_KEEP = 1, COMPLETE_REPEAT }; /* What runs again starts anew. */
+
 static int keep_completions(Node *n, int change) {
   int found = 0;
   for (Node *previous = NULL; n; previous = n, n = n->next) {
+    int with = n->kind == N_BLOCK && with_block(n), part = change;
     switch (n->kind) {
     case N_EXPR:
+      if (n->a->kind == N_BINARY && (n->a->flags & (F_FOR_IN_WRITE | F_FOR_OF_WRITE))) {
+        break; /* The head of a loop. */
+      }
       if (change) {
         n->a = keep_completion(n, n->a)->a;
       }
       found = 1;
       break;
-    case N_IF:
-    case N_SWITCH:
     case N_WHILE:
     case N_DO:
     case N_FOR:
     case N_FOR_OF:
     case N_FOR_IN:
+      part = change ? COMPLETE_REPEAT : 0;
+      /* fall through */
+    case N_IF:
+    case N_SWITCH:
     case N_TRY:
       /* What runs in finally does not count. */
-      found |= keep_completions(n->b, change) | keep_completions(n->c, change);
-      found |= n->kind == N_TRY ? keep_completions(n->a, change)
-                                : keep_completions(n->d, change);
-      if (previous && change) {
-        Node *reset = keep_completion(n, NULL);
-        reset->next = n;
-        previous->next = reset;
-      }
+      found |= keep_completions(n->b, part) | keep_completions(n->c, part);
+      found |= keep_completions(n->kind == N_TRY ? n->a : n->d, part);
       break;
     case N_BLOCK:
-      found |= keep_completions(n->a, change) | keep_completions(n->items, change);
+      found |= with ? 0 : keep_completions(n->a, change);
+      found |= keep_completions(n->items, change);
       break;
     default:
       break;
+    }
+    if (!change || (n->kind == N_BLOCK ? !with : !completes_anew(n))) {
+      continue;
+    }
+    if (previous) {
+      Node *reset = keep_completion(n, NULL);
+      reset->next = n;
+      previous->next = reset;
+    } else if (change == COMPLETE_REPEAT) {
+      Node *inner = source_alloc(n->source->arena, sizeof *inner);
+      *inner = *n;
+      inner->next = NULL;
+      *n = (Node){.kind = N_BLOCK,
+                  .source = n->source,
+                  .start = n->start,
+                  .next = n->next,
+                  .items = keep_completion(n, NULL)};
+      n->items->next = inner;
     }
   }
   return found;
