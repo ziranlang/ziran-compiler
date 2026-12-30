@@ -89,7 +89,7 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 				continue
 			}
 			key := x.Names[0].Name
-			if strings.HasPrefix(key, "SYS_") || strings.HasPrefix(key, "MSG_") || strings.HasPrefix(key, "AF_") || strings.HasPrefix(key, "DT_") {
+			if strings.HasPrefix(key, "SYS_") || strings.HasPrefix(key, "MSG_") || strings.HasPrefix(key, "AF_") || strings.HasPrefix(key, "DT_") || strings.HasPrefix(key, "IPPROTO_") {
 				specs = append(specs, x)
 			}
 		}

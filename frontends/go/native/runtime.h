@@ -1381,6 +1381,35 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <sys/socket.h>
+
+#define gort_syscall_socket(domain, type, proto)                                       \
+  go_or_error(socket((int)(domain), (int)(type), (int)(proto)))
+#define gort_syscall_shutdown(fd, how) go_or_error(shutdown((int)(fd), (int)(how)))
+#define gort_syscall_listen(fd, backlog) go_or_error(listen((int)(fd), (int)(backlog)))
+
+static int64_t gort_syscall_socketpair(int64_t domain, int64_t type, int64_t proto,
+                                       int32_t *first, int32_t *second) {
+  int pair[2];
+  if (socketpair((int)domain, (int)type, (int)proto, pair) < 0) {
+    return -errno;
+  }
+  *first = pair[0];
+  *second = pair[1];
+  return 0;
+}
+
+static int64_t gort_syscall_setOption(int64_t fd, int64_t level, int64_t option,
+                                      int32_t value) {
+  return go_or_error(
+      setsockopt((int)fd, (int)level, (int)option, &value, sizeof value));
+}
+
+static int64_t gort_syscall_getOption(int64_t fd, int64_t level, int64_t option,
+                                      int32_t *value) {
+  socklen_t size = sizeof *value;
+  return go_or_error(getsockopt((int)fd, (int)level, (int)option, value, &size));
+}
 
 static int64_t go_interface_addresses(unsigned index, uint8_t *out, int64_t room) {
   struct ifaddrs *list = NULL;
