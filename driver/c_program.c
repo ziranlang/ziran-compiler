@@ -184,6 +184,10 @@ static void read_options(Build *b, int argc, char **argv) {
   if (b->objects_only && b->output && b->inputs.count > 1) {
     zx_error("-c with -o takes one C file");
   }
+  if (!b->level) {
+    add(b, &b->options, "-U");
+    add(b, &b->options, "__OPTIMIZE__");
+  }
   add_folders(b, "CPATH", &b->options, "-I");
   add_folders(b, "C_INCLUDE_PATH", &b->options, "-I");
 }

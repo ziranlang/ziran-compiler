@@ -90,6 +90,19 @@ int main(void) {
                 self.assertEqual(subprocess.check_output([self.folder / "standard"], text=True),
                                  f"{words}{version}")
 
+    def test_knows_whether_it_optimizes(self):
+        (self.folder / "level.c").write_text("""
+#ifdef __OPTIMIZE__
+int main(void) { return 1; }
+#else
+int main(void) { return 0; }
+#endif
+""")
+        for levels, expected in (([], 0), (["-O0"], 0), (["-O2", "-O0"], 0), (["-O1"], 1), (["-Os"], 1)):
+            done = self.cc(*levels, "level.c", "-o", "level")
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            self.assertEqual(subprocess.run([self.folder / "level"]).returncode, expected, levels)
+
     def test_compares_strings(self):
         """The first bytes get compared without a call, and strcmp counts them as unsigned."""
         (self.folder / "strings.c").write_text("""

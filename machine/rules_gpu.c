@@ -186,11 +186,10 @@ static void take_out(const Whole *whole, const MachineItems *items, uint32_t fir
 
 void machine_rules_gpu(MachineGpu *g, const MachineItems *items, size_t count,
                        MachineCode *codes) {
-  uint64_t item_count = 0, relocation_count = 0;
+  uint64_t item_count = 0;
   check(g);
   for (size_t i = 0; i < count; i++) {
     item_count += items[i].count;
-    relocation_count += items[i].relocation_count;
   }
   if (item_count * MI_WORDS * 4 > gpu_info(g->gpu)->buffer_bytes ||
       item_count > UINT32_MAX / 64) {
