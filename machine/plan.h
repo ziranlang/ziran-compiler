@@ -144,7 +144,7 @@ enum { R_64 = 1, R_PC32 = 2, R_PLT32 = 4, R_TPOFF32 = 23, R_REX_GOTPCRELX = 42 }
 
 /* The address of a symbol comes from the table that the linker makes. */
 #define STEP_FAR 2
-/* K_CONVERT from i32 to i64: the upper half is clear already. */
+/* K_CONVERT from i32 to i64 and K_TABLE: the upper half is clear already. */
 #define STEP_CLEAN 1
 /* What K_CALL_SYMBOL and K_CALL_VALUE have as flags. */
 #define STEP_TWICE 1

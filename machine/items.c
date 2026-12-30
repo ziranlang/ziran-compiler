@@ -10,6 +10,7 @@ typedef struct {
   unsigned char *used;  /* the labels that something goes to */
   uint32_t *label_step; /* where each label stands */
   uint32_t *label_item; /* and the item there */
+  uint32_t *table_item; /* the first word of each table */
   uint32_t entry;       /* from the frame to the first argument on the stack */
   uint32_t frame;       /* the register with its address */
 } Items;
@@ -284,6 +285,17 @@ static void put_jump(Items *g, uint32_t label, uint32_t i) {
   }
 }
 
+static void put_test(Items *g, const MachineStep *p, uint32_t to, unsigned detail,
+                     unsigned flags) {
+  uint32_t *made = item(g, K_BRANCH, p->type, 0, detail);
+  made[MI_KIND] |= flags << MI_FLAG_SHIFT;
+  made[MI_TO] = to;
+  made[MI_X] = place_of(g, p->x);
+  made[MI_Y] = place_of(g, p->y);
+  made[MI_VALUE] = (uint32_t)p->value;
+  set_address(g, made, p);
+}
+
 /* The branch P in the place of step I. */
 static void put_branch(Items *g, const MachineStep *p, uint32_t i) {
   static const unsigned char opposite[MC_KINDS] = {
@@ -304,25 +316,27 @@ static void put_branch(Items *g, const MachineStep *p, uint32_t i) {
       flags |= FLAG_NOT;
     }
   }
-  uint32_t *made = item(g, K_BRANCH, p->type, 0, detail);
-  made[MI_KIND] |= flags << MI_FLAG_SHIFT;
-  made[MI_TO] = yes;
-  made[MI_X] = place_of(g, p->x);
-  made[MI_Y] = place_of(g, p->y);
-  made[MI_VALUE] = (uint32_t)p->value;
-  set_address(g, made, p);
+  put_test(g, p, yes, detail, flags);
   put_jump(g, no, i);
 }
 
 static void put_table(Items *g, const MachineStep *p) {
-  MachineMoves table = g->w->tables[p->other];
-  uint32_t *made = item(g, K_TABLE, p->type, 0, 0), first = (uint32_t)g->out->count;
+  uint32_t *made = item(g, K_TABLE, p->type, 0, 0);
+  made[MI_KIND] |= (p->flags & STEP_CLEAN ? FLAG_NARROW : 0) << MI_FLAG_SHIFT;
   made[MI_X] = place_of(g, p->x);
-  made[MI_TO] = first;
-  for (uint32_t k = 0; k < table.count; k++) {
-    made = item(g, K_WORD, 0, 0, 0);
-    made[MI_TO] = end_of(g, g->w->table_labels[table.first + k]);
-    made[MI_X] = first;
+  made[MI_TO] = p->other; /* until the table has its place */
+}
+
+/* The words of all tables, behind the code. */
+static void put_words(Items *g) {
+  for (uint32_t n = 0; n < g->w->tables_count; n++) {
+    MachineMoves table = g->w->tables[n];
+    uint32_t first = g->table_item[n] = (uint32_t)g->out->count;
+    for (uint32_t k = 0; k < table.count; k++) {
+      uint32_t *made = item(g, K_WORD, 0, 0, 0);
+      made[MI_TO] = end_of(g, g->w->table_labels[table.first + k]);
+      made[MI_X] = first;
+    }
   }
 }
 
@@ -358,6 +372,69 @@ static int put_loop_test(Items *g, uint32_t label, uint32_t i) {
   return 1;
 }
 
+static int is_empty(const Items *g, const MachineStep *p) {
+  return p->kind == S_LABEL || p->kind == K_NOTHING ||
+         (p->kind == K_MOVE && p->to != V_OUT &&
+          place_of(g, p->to) == place_of(g, p->x));
+}
+
+/* A jump back to a switch that is a few steps further on: these steps and the switch
+ * instead of the jump. The processor then predicts what follows each case by itself. */
+static int put_loop_table(Items *g, uint32_t label, uint32_t i) {
+  enum { MOST = 8 };
+
+  const MachineWork *w = g->w;
+  const MachineStep *way[MOST];
+  uint32_t count = 0, jumps = 0, at = step_at(g, label);
+  if (w->level < 2) {
+    return 0;
+  }
+  for (;; at++) {
+    if (at >= w->step_count || count == MOST) {
+      return 0;
+    }
+    const MachineStep *p = w->steps + at;
+    if (is_empty(g, p)) {
+      continue;
+    }
+    if (p->kind == K_TABLE && at < i) {
+      break;
+    }
+    if (p->kind == K_JUMP) {
+      uint32_t next = step_at(g, end_of(g, p->target));
+      if (next >= at || jumps++) {
+        return 0;
+      }
+      at = next - 1;
+      continue;
+    }
+    if (p->kind == K_BRANCH) {
+      /* The test whether the table has the number */
+      uint32_t table = step_at(g, p->other);
+      if (table <= at || table >= w->step_count || w->steps[table].kind != K_TABLE) {
+        return 0;
+      }
+      way[count++] = p;
+      at = table - 1;
+      continue;
+    }
+    if (!goes_on(p) || p->kind >= K_JUMP) {
+      return 0;
+    }
+    way[count++] = p;
+  }
+  for (uint32_t k = 0; k < count; k++) {
+    const MachineStep *p = way[k];
+    if (p->kind == K_BRANCH) {
+      put_test(g, p, end_of(g, p->target), p->detail, p->flags);
+    } else {
+      put_step(g, p, i);
+    }
+  }
+  put_table(g, w->steps + at);
+  return 1;
+}
+
 /* Step P in the place of step I. */
 static void put_step(Items *g, const MachineStep *p, uint32_t i) {
   const MachineWork *w = g->w;
@@ -373,7 +450,8 @@ static void put_step(Items *g, const MachineStep *p, uint32_t i) {
     return;
   case K_JUMP: {
     uint32_t label = end_of(g, p->target);
-    if (!is_next(g, label, i) && !put_loop_test(g, label, i)) {
+    if (!is_next(g, label, i) && !put_loop_test(g, label, i) &&
+        !put_loop_table(g, label, i)) {
       put_jump(g, label, i);
     }
     return;
@@ -485,6 +563,7 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   Items g = {.w = w, .out = out, .first = out->count};
   g.label_step = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
   g.label_item = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
+  g.table_item = NEW(w->memory, uint32_t, w->tables_count + (size_t)1);
   g.entry = w->frame + 8;
   g.frame = w->allocates ? RBP : RSP;
   for (uint32_t reg = 0; reg < 16; reg++) {
@@ -522,10 +601,13 @@ void machine_items(const MachineWork *w, MachineItems *out) {
       reached = reached && goes_on(p);
     }
   }
+  put_words(&g);
   for (size_t k = g.first; k < out->count; k++) {
     uint32_t *words = out->words + MI_WORDS * k, kind = words[MI_KIND] & 255;
     if (kind == K_JUMP || kind == K_BRANCH || kind == K_WORD) {
       words[MI_TO] = g.label_item[words[MI_TO]];
+    } else if (kind == K_TABLE) {
+      words[MI_TO] = g.table_item[words[MI_TO]];
     }
   }
 }

@@ -891,6 +891,7 @@ static void choose(Select *s, unsigned type, uint32_t x, const Case *cases,
     place(s, table);
     MachineStep *made = step(s, K_TABLE, type, V_NONE);
     made->x = from;
+    made->flags = from != x || !s->dirty[x] ? STEP_CLEAN : 0;
     made->other = (uint32_t)w->tables_count;
     w->tables = machine_longer(w->memory, w->tables, w->tables_count,
                                &w->tables_capacity, sizeof *w->tables);

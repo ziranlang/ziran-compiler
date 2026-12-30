@@ -137,7 +137,7 @@ class RandomSteps:
         return [by + line for _ in range(count) for line in self.statement(depth, loop)]
 
     def statement(self, depth, loop):
-        r = self.random.randrange(20 if depth else 12)
+        r = self.random.randrange(21 if depth else 12)
         if self.reals and r < 4:
             target = "real" if self.random.randrange(6) == 0 else self.random.choice(self.reals)
             return [f"{target} {self.random.choice(['=', '=', '=', '+=', '*='])} {self.real_step()};"]
@@ -162,6 +162,19 @@ class RandomSteps:
                      for line in [f"case {number}:", *self.statements(1, 0, False, "  "),
                                   *(["  break;"] if self.random.randrange(3) else [])]]
             return [f"switch ({self.random.choice(self.names)} & 3) {{", *cases, "}"]
+        if r == 20:
+            # Enough cases for a table, in a loop like that of an interpreter.
+            by, first = self.random.choice([(7, 0), (7, 3), (15, 0), (15, -2)]), self.random.choice(self.names)
+            cases = [line for number in self.random.sample(range(by[0] + 1), self.random.randrange(5, by[0] + 1))
+                     for line in [f"case {number + by[1]}:",
+                                  *self.statements(self.random.randrange(1, 3), 0, True, "  "),
+                                  *([f"  {self.random.choice(['break', 'break', 'continue'])};"]
+                                    if self.random.randrange(5) else [])]]
+            other = ["default:", *self.statements(1, 0, True, "  ")] if self.random.randrange(2) else []
+            value = self.random.choice([f"((unsigned char *)m)[({i} + {first}) & 63]", f"codes[{i} & 15]",
+                                        f"m[{i} & 7]", first])
+            return [f"for (int {i} = 0; {i} < {3 * turns}; {i}++) {{", *(inner if self.random.randrange(2) else []),
+                    f"switch (({value} & {by[0]}) + {by[1]}) {{", *cases, *other, "}", "}"]
         if r == 17:
             return [f"for (int {i} = {turns}; {i}-- > 0;) {{", *inner, f"  {self.random.choice(self.names)} += {i};", "}"]
         if r == 18:
@@ -213,6 +226,7 @@ static const long in[] = {0, 1, -1, 2, 5, 7, 10, 100, -7, 127, 128, 255, 256, -1
 #define INPUTS (sizeof in / sizeof *in)
 struct place { int a[4]; unsigned char b; short c; long d; };
 static long m[8];
+static const unsigned char codes[16] = {3, 0, 7, 2, 2, 5, 1, 9, 4, 15, 6, 0, 11, 8, 3, 12};
 long shared, *p = m + 2;
 static double real, halves;
 static struct place small;

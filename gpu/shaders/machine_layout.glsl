@@ -77,7 +77,8 @@
 #define FLAG_TEST 1u
 #define FLAG_NOT 2u /* K_BRANCH: goes there if the comparison is false */
 #define FLAG_RBP 4u /* AT_FRAME counts from rbp, because the function moves rsp */
-#define FLAG_NARROW 8u /* The index is an i32 whose upper half is clear in a register. */
+/* The index, or X of K_TABLE, is an i32 whose upper half is clear in a register. */
+#define FLAG_NARROW 8u
 
 /* The operations of K_ALU are the numbers of their opcodes. */
 #define A_ADD 0u

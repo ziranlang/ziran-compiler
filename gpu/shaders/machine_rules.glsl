@@ -952,11 +952,15 @@ RULE void item_return() {
 
 RULE void item_table() {
   uint x = ITEM(MI_X);
-  put_at(PLAIN, 0u, 0x8bu, RAX, x);
-  put_listed(0x8du | (1u << 12) | (RCX << 16), FORM_ITEM, ITEM(MI_TO));
-  put_rm(PLAIN, 1u, 0x63u, RAX, RCX, RAX, 2u, 0u);
-  put_rr(PLAIN, 1u, 0x03u, RAX, RCX);
-  put_rr(PLAIN, 0u, 0xffu, 4u, RAX);
+  if (!is_register(x) || (ITEM(MI_KIND) >> MI_FLAG_SHIFT & FLAG_NARROW) == 0u) {
+    put_at(PLAIN, 0u, 0x8bu, RAX, x);
+    x = RAX;
+  }
+  uint table = x == RCX ? RAX : RCX, to = RAX + RCX - table;
+  put_listed(0x8du | (1u << 12) | (table << 16), FORM_ITEM, ITEM(MI_TO));
+  put_rm(PLAIN, 1u, 0x63u, to, table, x, 2u, 0u);
+  put_rr(PLAIN, 1u, 0x03u, to, table);
+  put_rr(PLAIN, 0u, 0xffu, 4u, to);
 }
 
 /* Saves the registers of this stack at [rdi] and goes on with the stack rsi. */
