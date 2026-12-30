@@ -759,7 +759,11 @@ struct Frontend {
   const char *package_entry;
   const char *package_root;
   Scope *builtins, *library;
-  Scope *defaults; /* The function whose parameter defaults are being bound. */
+  /* The program can add names to the global object, which bare names then find. */
+  int global_names;
+  int withs;             /* A `with` statement was bound. */
+  size_t with_variables; /* How many with_names.h declared. */
+  Scope *defaults;       /* The function whose parameter defaults are being bound. */
   Type *bigint;
   Symbol *jsx_renderer;
   int jsx_components; /* 0 unresolved, 1 elements, -1 direct calls */

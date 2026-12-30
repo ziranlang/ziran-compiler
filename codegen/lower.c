@@ -2667,9 +2667,15 @@ static void bind_array(Function *f, Node *p, uint32_t value, BindMode mode) {
 
 static void bind_pattern(Function *f, Node *p, uint32_t value, BindMode mode) {
   if (p->kind == N_CONDITIONAL) {
-    /* The variable of an eval or, until that has run, the outer one. */
+    /* A name that an eval declares or a `with` can hold. A read of the latter tests
+     * once more that the object has it. */
+    Node *found = p->b->kind == N_CONDITIONAL ? p->b->b : p->b;
     uint32_t other = EMIT(f, BRANCH, expression(f, p->a), 0);
-    bind_pattern(f, p->b, value, mode);
+    if (found->kind == N_GET) {
+      write_reference(f, reference(f, found), value);
+    } else {
+      bind_pattern(f, found, value, mode);
+    }
     uint32_t end = EMIT(f, JUMP, 0);
     output(f)->code[other].args[1] = output(f)->length;
     bind_pattern(f, p->c, value, mode);
@@ -3372,20 +3378,53 @@ static uint32_t missing_name(Function *f, Node *n) {
   return undefined(f);
 }
 
-/* A name that the program does not declare. In a page's script the window can have it:
- * then this gives its value, or without an error undefined when TESTED. */
+/* Gives the undeclared name N the global object, if code can add names to that. */
+static void find_global(Function *f, Node *n) {
+  if (n->a || !f->frontend->global_names || !frontend_javascript(f->module) ||
+      f->module->script || (f->module->tree->flags & F_WEB_SCRIPT) ||
+      !strcmp(n->text, "super")) {
+    return;
+  }
+  n->a = source_node(n->source, N_NAME, n->start);
+  n->a->text = "globalThis";
+  n->a->scope = f->frontend->builtins;
+  n->a->symbol = frontend_find(n->a->scope, n->a->text, 0);
+}
+
+/* A name that the program does not declare. The global object can have it: then this
+ * gives its value, or without an error undefined when TESTED. */
 static uint32_t unresolved_name(Function *f, Node *n, int tested) {
+  find_global(f, n);
   if (!n->a) {
     return tested ? undefined(f) : missing_name(f, n);
   }
-  uint32_t global = expression(f, n->a), key = string(f, n->text);
-  if (!tested) {
-    uint32_t absent = TEMP(f, UNARY, 0, property_read(f, global, key, 1));
-    uint32_t known = EMIT(f, BRANCH, absent, 0);
-    missing_name(f, n);
-    output(f)->code[known].args[1] = output(f)->length;
+  int page = strcmp(n->a->text, "globalThis");
+  uint32_t key = string(f, n->text), result = undefined(f), none = 0;
+  if (!page) {
+    /* A native program can be without the document that holds the global object. */
+    uint32_t html = TEMP(f, NATIVE, frontend_string(f->frontend, "html.document", 13));
+    uint32_t document = TEMP(f, CALL, html, TEMP(f, BOOLEAN, 0));
+    none = EMIT(f, BRANCH, TEMP(f, ARITH, binary_id("!=="), document, undefined(f)), 0);
   }
-  return property_read(f, global, key, 0);
+  uint32_t global = expression(f, n->a);
+  if (tested) {
+    EMIT(f, MOVE, result, property_read(f, global, key, 0));
+  } else {
+    uint32_t absent = EMIT(f, BRANCH, property_read(f, global, key, 1), 0);
+    EMIT(f, MOVE, result, property_read(f, global, key, 0));
+    uint32_t found = EMIT(f, JUMP, 0);
+    output(f)->code[absent].args[1] = output(f)->length;
+    if (!page) {
+      output(f)->code[none].args[1] = output(f)->length;
+    }
+    missing_name(f, n);
+    output(f)->code[found].args[0] = output(f)->length;
+    return result;
+  }
+  if (!page) {
+    output(f)->code[none].args[1] = output(f)->length;
+  }
+  return result;
 }
 
 /* Evaluate the receiver once. A simple private write checks the brand after
@@ -3457,6 +3496,7 @@ static int strict_context(Function *f) {
 static void write_reference(Function *f, Reference r, uint32_t value) {
   private_reference(f, &r);
   if (r.node->kind == N_NAME && !r.symbol) {
+    find_global(f, r.node);
     if (!r.node->a) {
       missing_name(f, r.node);
     } else if (strict_context(f)) {
@@ -4748,7 +4788,19 @@ static uint32_t expression_value(Function *f, Node *n) {
   deletion = frontend_reference(deletion);
   if (deletion && deletion->kind != N_GET && deletion->kind != N_INDEX) {
     if (deletion->kind == N_NAME) {
-      return TEMP(f, BOOLEAN, !deletion->symbol);
+      if (!deletion->symbol) {
+        find_global(f, deletion);
+      }
+      if (deletion->symbol || !deletion->a) {
+        return TEMP(f, BOOLEAN, !deletion->symbol);
+      }
+      Node *member = source_node(n->source, N_GET, n->start);
+      member->text = deletion->text;
+      member->a = deletion->a;
+      member->scope = deletion->scope;
+      Node removal = *n;
+      removal.a = member;
+      return expression(f, &removal);
     }
     /* Non-references still perform their evaluation, including any throw. */
     expression(f, deletion);
@@ -5616,6 +5668,7 @@ static uint32_t expression_value(Function *f, Node *n) {
          page_question(f, frontend_resolve(n->a->symbol)))) {
       Symbol *s = n->a->symbol;
       if (!s) {
+        find_global(f, n->a);
         return n->a->a ? TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_NAME),
                               unresolved_name(f, n->a, 1))
                        : string(f, "undefined");

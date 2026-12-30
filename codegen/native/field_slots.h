@@ -145,14 +145,14 @@ static void field_access(Emitter *e, const ZxInstruction *op, uint32_t pc, int r
   fprintf(e->out,
           "  call void @zx_field_%s(ptr %%ctx, ptr %%regs, ptr getelementptr "
           "(i32, ptr "
-          "@args%u, i32 %u), i32 %u, ptr @field%u.%u)\n",
+          "@args%u, i32 %u), i32 %u, ptr @field_slot_%u_%u)\n",
           read ? "get" : "set", e->id, operands(e, wire), op->count, e->id, pc);
 }
 
 /* One remembered position per site of the function just written. */
 static void field_caches(Emitter *e) {
   for (uint32_t i = 0; i < e->field_count; i++) {
-    fprintf(e->out, "@field%u.%u = internal global i32 0, align 4\n", e->id,
+    fprintf(e->out, "@field_slot_%u_%u = internal global i32 0, align 4\n", e->id,
             e->field_sites[i]);
   }
   free(e->field_sites);

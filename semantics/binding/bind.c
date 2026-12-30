@@ -6,6 +6,7 @@
 #include <string.h>
 
 static void bind_node(Frontend *, SourceModule *, Scope *, Node *);
+static Symbol *find_name(Scope *, Node *);
 
 #include "bind_literal.h"
 
@@ -468,6 +469,25 @@ static void document_clock(Scope *scope, Node *clock) {
     owner->text = "window";
     clock->kind = N_GET;
     clock->a = owner;
+  }
+}
+
+/* An assignment to an undeclared name in sloppy code adds it to the global object. */
+static void note_new_global(Frontend *f, SourceModule *m, Scope *scope, Node *target) {
+  if (target->kind == N_ARRAY || target->kind == N_OBJECT) {
+    for (Node *b = target->items; b; b = b->next) {
+      if (b->kind == N_BIND) {
+        note_new_global(f, m, scope, b->a);
+      }
+    }
+    return;
+  }
+  size_t length = strlen(m->source.path);
+  if (target->kind == N_NAME && frontend_javascript(m) && !m->script &&
+      (target->source != &m->source || length < 4 ||
+       strcmp(m->source.path + length - 4, ".mjs")) &&
+      !find_name(scope, target)) {
+    f->global_names = 1;
   }
 }
 
@@ -1433,6 +1453,7 @@ static void predeclare(Frontend *f, SourceModule *m, Scope *scope, Node *list,
 }
 
 #include "annex_b.h"
+#include "with_names.h"
 
 static void block(Frontend *f, SourceModule *m, Scope *scope, Node *node, int global) {
   node->scope = scope;
@@ -1930,6 +1951,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   if (frontend_javascript(m) && source_evaluates(&m->source)) {
     bind_eval_variable(scope, n);
   }
+  if (f->withs) {
+    bind_with_name(f, m, scope, n);
+  }
   n->scope = scope;
   /* A string can name the member too, as in "fromAsync" in Array. */
   if (literal_member(n, "fromAsync") ||
@@ -1967,6 +1991,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   m->needs_date_locale |= n->kind == N_CALL && locale_date_call(n);
   switch (n->kind) {
   case N_BLOCK:
+    f->withs |= with_block(n);
     block(f, m, frontend_scope(f, scope, n), n, 0);
     return;
   case N_TYPE:
@@ -2026,6 +2051,10 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     return;
   }
   case N_VARIABLES:
+    if (f->withs && with_initializers(scope, n)) {
+      bind_node(f, m, scope, n->a);
+      return;
+    }
     for (Node *b = n->items; b; b = b->next) {
       if (n->flags & F_VAR) {
         b->scope = scope;
@@ -2058,6 +2087,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       predeclare(f, m, child, n->a, 0);
     }
     bind_node(f, m, child, n->a);
+    if (n->a && n->a->kind == N_EXPR) {
+      n->a = n->a->a;
+    }
     bind_node(f, m, child, n->b);
     bind_node(f, m, child, n->c);
     bind_node(f, m, child, n->d);
@@ -2141,6 +2173,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     }
     if (parse_assignment_operator(n->text)) {
       writable_global(f, m, scope, n->a);
+      note_new_global(f, m, scope, n->a);
     }
     break;
   case N_POSTFIX:
@@ -2468,6 +2501,9 @@ void frontend_bind(Frontend *f, SourceModule *m) {
     if (s->module == m && s->slot < 0 && !s->is_type) {
       s->slot = module_slot(f, m);
     }
+  }
+  if (frontend_javascript(m) && !m->script && strstr(m->source.text, "globalThis")) {
+    f->global_names = 1;
   }
   if (frontend_javascript(m)) {
     for (Node *n = m->tree->items; n; n = n->next) {

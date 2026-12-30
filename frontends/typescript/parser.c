@@ -4385,6 +4385,32 @@ static Node *branch_statement(Node *n) {
   return block;
 }
 
+/* The object of a `with` in a block around the block with its body. The names of the
+ * body are bound to it in semantics/binding/with_names.h. */
+static Node *with_statement(Node *object, Node *body) {
+  Node *outer = class_node(object, N_BLOCK, NULL);
+  Node *inner = class_node(object, N_BLOCK, NULL);
+  outer->items = class_binding(class_node(object, N_NAME, "[[object]]"), object->a);
+  outer->items->next = inner;
+  /* A pattern rejects null and undefined. */
+  Node *check = inner->items = class_binding(class_node(object, N_OBJECT, NULL),
+                                             class_node(object, N_NAME, "[[object]]"));
+  Node *convert = class_node(object, N_CALL, NULL);
+  convert->a = class_object(object);
+  convert->items = class_node(object, N_NAME, "[[object]]");
+  Node *with = check->next =
+      class_binding(class_node(object, N_NAME, "[[with]]"), convert);
+  Node *hidden = with->next = class_node(object, N_VARIABLES, NULL);
+  hidden->items = class_node(object, N_BIND, NULL);
+  hidden->items->a = class_node(object, N_NAME, "[[unscopables]]");
+  Node *names[] = {outer->items->items, with->items, hidden->items};
+  for (int i = 0; i < 3; i++) {
+    names[i]->annotation = class_node(object, N_TYPE_NAME, "any");
+  }
+  hidden->next = body;
+  return outer;
+}
+
 static Node *parse_statement_body(Parser *p) {
   Lexer *l = &p->lex;
   check_escaped_keyword(l);
@@ -4510,16 +4536,17 @@ static Node *parse_statement_body(Parser *p) {
     /* The object expression is checked outside the dynamic scope. TypeScript
      * skips semantic checks on the unsupported statement body. */
     int saved = p->in_with;
-    p->in_with = 1;
-    parse_statement(p);
+    p->in_with = !javascript;
+    p->pending_single = javascript ? 5 : 0;
+    Node *body = parse_statement(p);
     p->in_with = saved;
     /* A strict-mode early error applies to a complete WithStatement. Report
      * invalid grammar in either child before checking that restriction. */
-    if (javascript) {
+    if (javascript && p->strict) {
       source_syntax_error(l->source, n->start,
                           "TS1101: with statements are not allowed in strict mode");
     }
-    return n;
+    return javascript ? with_statement(n, body) : n;
   }
   if (token_take(l, "export")) {
     if (!frontend_javascript_source(l->source) && using_declaration(p, 0)) {
