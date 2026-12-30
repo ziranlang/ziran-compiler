@@ -1,7 +1,7 @@
 #include "check.h"
+#include "../../core/tree.h"
 #include <stdio.h>
 #include <string.h>
-#include "../../frontends/typescript/parser.h"
 #include "held_types.h"
 
 void check_binding(Check *, Node *);

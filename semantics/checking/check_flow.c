@@ -1,6 +1,6 @@
 #include "check.h"
 #include "../../frontends/c99/c99.h"
-#include "../../frontends/typescript/parser.h"
+#include "../../core/tree.h"
 #include <stdio.h>
 #include <string.h>
 
