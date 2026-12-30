@@ -2424,6 +2424,20 @@ static void gort_os_signal_signalWaitUntilIdle(void) {
   }
 }
 
+/* Descriptor locks in internal/poll use counted semaphores. Goroutines
+ * share a thread, so checking the count and parking cannot race a release. */
+static void gort_internal_poll_runtime_Semacquire(uint32_t *sema) {
+  while (!*sema) {
+    go_park(sema);
+  }
+  --*sema;
+}
+
+static void gort_internal_poll_runtime_Semrelease(uint32_t *sema) {
+  ++*sema;
+  go_wake(sema, false);
+}
+
 #define gort_runtime_NumGoroutine() go_alive
 #define gort_sync_park(key) go_park(key)
 #define gort_sync_wake(key, all) go_wake(key, all)
