@@ -68,6 +68,28 @@ class Programs(unittest.TestCase):
             self.program("mixed", level, "main.c", "twice.o", "-lm", "-o", "mixed", PATH="")
             self.program("moves", level, "-pie", "main.c", "twice.c", "-lm", "-o", "moves", PATH="")
 
+    def test_knows_the_standard(self):
+        (self.folder / "standard.c").write_text("""
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(void) {
+#ifdef __STRICT_ANSI__
+  printf("strict ");
+#endif
+  printf("%ld", __STDC_VERSION__);
+  return 0;
+}
+""")
+        for standard, version in (("99", 199901), ("11", 201112), ("17", 201710)):
+            for kind, words in (("c", "strict "), ("gnu", "")):
+                done = self.cc(f"-std={kind}{standard}", "standard.c", "-o", "standard")
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                self.assertEqual(subprocess.check_output([self.folder / "standard"], text=True),
+                                 f"{words}{version}")
+
     def test_compares_strings(self):
         """The first bytes get compared without a call, and strcmp counts them as unsigned."""
         (self.folder / "strings.c").write_text("""

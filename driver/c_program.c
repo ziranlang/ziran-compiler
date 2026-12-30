@@ -114,6 +114,9 @@ static int needless(const char *option) {
 static void read_options(Build *b, int argc, char **argv) {
   static const char *const standards[] = {"c99",   "c11",   "c17",
                                           "gnu99", "gnu11", "gnu17"};
+  static const char *const versions[] = {"__STDC_VERSION__=199901L",
+                                         "__STDC_VERSION__=201112L",
+                                         "__STDC_VERSION__=201710L"};
   for (int i = 2; i < argc; i++) {
     const char *option = argv[i];
     if (option[0] != '-') {
@@ -140,6 +143,11 @@ static void read_options(Build *b, int argc, char **argv) {
       if (k == count) {
         zx_error("%s: Ziran compiles C99, C11 and C17", option);
       }
+      /* Each standard with "gnu" is three places after the one with "c". */
+      add(b, &b->options, "-U");
+      add(b, &b->options, "__STDC_VERSION__");
+      add(b, &b->options, "-D");
+      add(b, &b->options, versions[k % 3]);
       if (option[5] == 'c') {
         /* System headers then only declare what a file asks for. */
         add(b, &b->options, "-D");
