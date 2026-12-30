@@ -124,15 +124,7 @@ struct rusage {
   long ru_inblock, ru_oublock, ru_msgsnd, ru_msgrcv, ru_nsignals, ru_nvcsw, ru_nivcsw;
 };
 
-static inline int getrusage(int who, struct rusage *usage) {
-  zx_value data;
-  if (__c_resources(2, who, 0, &data) < 0) {
-    return -1;
-  }
-  if (!usage) {
-    errno = EFAULT;
-    return -1;
-  }
+static inline void __c_usage_fields(zx_value data, struct rusage *usage) {
   usage->ru_utime.tv_sec = (long)__c_info_field(data, 1);
   usage->ru_utime.tv_usec = (long)__c_info_field(data, 2);
   usage->ru_stime.tv_sec = (long)__c_info_field(data, 3);
@@ -151,6 +143,18 @@ static inline int getrusage(int who, struct rusage *usage) {
   usage->ru_nsignals = (long)__c_info_field(data, 16);
   usage->ru_nvcsw = (long)__c_info_field(data, 17);
   usage->ru_nivcsw = (long)__c_info_field(data, 18);
+}
+
+static inline int getrusage(int who, struct rusage *usage) {
+  zx_value data;
+  if (__c_resources(2, who, 0, &data) < 0) {
+    return -1;
+  }
+  if (!usage) {
+    errno = EFAULT;
+    return -1;
+  }
+  __c_usage_fields(data, usage);
   return 0;
 }
 #endif

@@ -50,7 +50,11 @@ int main(void) {
   CHECK(close(in[0]));
   CHECK(write(in[1], "k\n", 2) != 2);
   CHECK(close(in[1]));
-  CHECK(waitpid(pid, &status, 0) != pid || status != (37 << 8));
+  struct rusage usage = {0};
+  CHECK(wait4(pid, &status, 0, &usage) != pid || status != (37 << 8));
+  CHECK(usage.ru_minflt <= 0 || usage.ru_utime.tv_usec >= 1000000 ||
+        usage.ru_stime.tv_usec >= 1000000);
+  CHECK(wait4(pid, &status, WNOHANG, &usage) != -1 || errno != ECHILD);
   int alias = dup(out[0]);
   CHECK(alias < 0);
   int bytes = -1;
