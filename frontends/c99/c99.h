@@ -208,7 +208,9 @@ typedef struct {
 } CQuoted;
 
 typedef struct {
-  int kind, literal_kind;
+  int kind;
+  short literal_kind;
+  unsigned char blank; /* Whether a blank or a comment comes before it. */
   const char *text;
   size_t length;
 
@@ -223,6 +225,13 @@ typedef struct {
   const char *file;
   struct CHide *hideset;
 } CTok;
+
+/* Whether a blank or a comment ends before byte I. */
+static inline unsigned char c99_blank_before(const char *text, size_t i) {
+  char last = i ? text[i - 1] : 0;
+  return last == ' ' || (last >= '\t' && last <= '\r') ||
+         (last == '/' && i > 1 && text[i - 2] == '*');
+}
 
 static inline unsigned long long c99_token_integer(const CTok *t) {
   return t->kind == C_TOK_CHAR ? t->value.quoted->character : t->value.integer;

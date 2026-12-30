@@ -1547,9 +1547,28 @@ static int simple_call(Reader *r, CExpr *e, const char *name, uint32_t *result) 
     }
     return 1;
   }
-  if (a && !b && e->type->kind == C_DOUBLE &&
-      (!strcmp(name, "sqrt") || !strcmp(name, "fabs"))) {
-    *result = unary(r, name[0] == 's' ? MO_SQRT : MO_ABS, MT_F64, MT_F64, value(r, a));
+  if (a && !b && e->type->kind == C_DOUBLE && !strcmp(name, "fabs")) {
+    *result = unary(r, MO_ABS, MT_F64, MT_F64, value(r, a));
+    return 1;
+  }
+  if (a && !b && e->type->kind == C_DOUBLE && !strcmp(name, "sqrt")) {
+    /* The function sets errno for a negative number, which the processor does not. */
+    uint32_t x = value(r, a), to = fresh(r, MT_F64);
+    uint32_t negative = new_label(r), done = new_label(r);
+    emit(r, MO_COPY, MT_F64, to, unary(r, MO_SQRT, MT_F64, MT_F64, x), NONE);
+    branch(r, MT_I32, compare(r, MC_LT, MT_F64, x, float_constant(r, MT_F64, 0)),
+           negative, done);
+    place_label(r, negative);
+    if (r->live) {
+      MachineValue argument = {.type = MT_F64, .halves = {MP_FLOAT}, .reg = x};
+      MachineCall made = {.count = 1, .fixed = 1, .result = argument};
+      made.result.reg = 0;
+      emit(r, MO_CALL, MT_VOID, to, symbol_of(r, real_variable((CVar *)e->a->cast)),
+           machine_call(r->f, made, &argument));
+    }
+    jump(r, done);
+    place_label(r, done);
+    *result = to;
     return 1;
   }
   if (b && !third && e->type->kind == C_DOUBLE && !strcmp(name, "copysign")) {

@@ -134,6 +134,9 @@ static const char *difference(const CTok *a, const CTok *b) {
   if (a->column != b->column) {
     return "column";
   }
+  if (a->blank != b->blank) {
+    return "blank";
+  }
   return strcmp(a->file, b->file)   ? "file"
          : a->hideset != b->hideset ? "hide set"
                                     : NULL;

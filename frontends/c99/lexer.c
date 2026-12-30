@@ -514,6 +514,7 @@ static size_t read_tokens(C99 *c, const char *path, const char *text, size_t len
     CTok *t = &c->tokens[c->count++];
     t->line = c->line;
     t->column = i;
+    t->blank = c99_blank_before(text, i);
     t->file = path;
     int wide =
         ch == 'L' && i + 1 < length && (text[i + 1] == '"' || text[i + 1] == '\'');
@@ -691,7 +692,13 @@ static size_t read_tokens(C99 *c, const char *path, const char *text, size_t len
         unsigned value = wide && bytes_length
                              ? c99_scalar(c, bytes, bytes_length, &cursor)
                              : (unsigned char)bytes[0];
-        if (!bytes_length || (wide ? cursor : 1) != bytes_length) {
+        if (c->linux_c && !wide && bytes_length > 1) {
+          /* As GCC and Clang have it: an int of the last four characters. */
+          for (size_t k = 1; k < bytes_length; k++) {
+            value = value << 8 | (unsigned char)bytes[k];
+          }
+          wide = 1;
+        } else if (!bytes_length || (wide ? cursor : 1) != bytes_length) {
           source_error(&(Source){path, "", 0, NULL}, c->line,
                        "character constants hold one character");
         }

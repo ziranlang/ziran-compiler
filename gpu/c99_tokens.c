@@ -509,6 +509,7 @@ int c99_gpu_tokens(C99Gpu *g, C99 *c, size_t index, const char *path) {
     *out = g->known[place];
     out->line = line;
     out->column = column;
+    out->blank = c99_blank_before(text, column);
     out->file = path;
   }
   c->count += count;

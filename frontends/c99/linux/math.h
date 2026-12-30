@@ -21,4 +21,11 @@
 #define isinf(number) __builtin_isinf(number)
 #define isfinite(number) __builtin_isfinite(number)
 #define signbit(number) __builtin_signbit(number)
+
+/* The C library's own choose by size and name a function for long double. */
+#undef fpclassify
+#undef isnormal
+#define fpclassify(number)                                                             \
+  (sizeof(number) == sizeof(float) ? __fpclassifyf(number) : __fpclassify(number))
+#define isnormal(number) (fpclassify(number) == FP_NORMAL)
 #endif

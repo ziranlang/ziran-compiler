@@ -1,6 +1,9 @@
 /* Integers, floats, bit-fields and conversions. */
+#include <errno.h>
 #include <float.h>
+#include <iso646.h>
 #include <limits.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -119,7 +122,31 @@ static void floats(void) {
   printf("%.9g %u %.17g\n", f, u, d++ + --d);
 }
 
+static int root(double number) {
+  errno = 0;
+  double result = sqrt(number);
+  printf("sqrt %g errno %d nan %d\n", isnan(result) ? 0 : result, errno, isnan(result));
+  return errno;
+}
+
+static void mathematics(double zero) {
+  double numbers[] = {zero, -zero, 1, DBL_MIN / 2, 1 / zero, zero / zero};
+  float narrow[] = {0, FLT_MIN / 2, FLT_MAX};
+  for (int i = 0; i < 6; i++) {
+    int kind = fpclassify(numbers[i]);
+    printf("kind %d %d %d %d %d normal %d\n", kind == FP_ZERO, kind == FP_SUBNORMAL,
+           kind == FP_NORMAL, kind == FP_INFINITE, kind == FP_NAN,
+           isnormal(numbers[i]));
+  }
+  printf("kind %d %d %d\n", fpclassify(narrow[0]) == FP_ZERO,
+         fpclassify(narrow[1]) == FP_SUBNORMAL, isnormal(narrow[2]));
+  int fine = root(2) or root(zero) or root(-zero);
+  printf("%d %d\n", fine, root(-2) == EDOM);
+  printf("%d %d %d\n", LDBL_DIG, LDBL_MANT_DIG, LDBL_MIN_10_EXP);
+}
+
 int main(void) {
+  mathematics(0);
   bit_fields();
   integers();
   floats();

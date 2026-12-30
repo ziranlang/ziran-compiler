@@ -25,6 +25,8 @@ import subprocess
 import sys
 import tempfile
 
+from random_macros import RandomMacros
+
 COMPILER = Path(__file__).resolve().parents[1]
 ROOT = COMPILER.parents[1]
 PROGRAMS = COMPILER / "frontends/c99/tests/linux"
@@ -35,8 +37,9 @@ READER = [COMPILER / name for name in (
 READER += [ROOT / "src/platform/files.c", ROOT / "src/platform/posix/files.c"]
 SANITIZE = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover", "-fno-omit-frame-pointer"]
 # What tools/machine_c.h asks for.
-WRITTEN = "-std=gnu11 -w -fwrapv -fno-strict-aliasing -fno-math-errno -ffp-contract=off".split()
-DIRECT = WRITTEN
+DIRECT = "-std=gnu11 -w -fwrapv -fno-strict-aliasing -ffp-contract=off".split()
+# The machine code's square root is the processor's, which leaves errno alone.
+WRITTEN = [*DIRECT, "-fno-math-errno"]
 IMAGES = ["examples/hello-world/main.c", "examples/python-libs/main.c", "examples/react/main.tsx"]
 
 # Programs that must stop, and a part of the message.
@@ -234,6 +237,8 @@ class RandomProgram:
             return self.constant()
         if r < 4:
             place = self.place()
+            if place.endswith((".c", ">c")):
+                return f"((long){place})"  # GCC calculates in the 44 bits of the member.
             return f"whole({place})" if self.is_float(place) else place
         a = self.integer(depth - 1)
         if r == 4:
@@ -462,10 +467,11 @@ def main():
         os.environ["ASAN_OPTIONS"] = "detect_leaks=1"
         programs = sorted(PROGRAMS.glob("*.c"))
         seeds = range(options.first, options.first + options.count)
-        for seed in seeds:
-            path = Path(folder) / f"random{seed}.c"
-            path.write_text(RandomProgram(seed).text())
-            programs.append(path)
+        for kind, make in (("random", RandomProgram), ("macros", RandomMacros)):
+            for seed in seeds:
+                path = Path(folder) / f"{kind}{seed}.c"
+                path.write_text(make(seed).text())
+                programs.append(path)
         with ThreadPoolExecutor(options.jobs) as pool:
             results = list(pool.map(lambda path: same_output(reader, path, folder), programs))
             errors = list(pool.map(lambda item: wrong_program(reader, item, folder), enumerate(WRONG.items())))
