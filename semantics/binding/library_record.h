@@ -97,7 +97,16 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   const char *id = library_id(f, m->path);
   int lua = !strncmp(id, PACKAGE_ID "ziran/lua/", sizeof(PACKAGE_ID "ziran/lua/") - 1);
   const char *variant = NULL;
-  for (size_t i = 0; library_variants[i].id; i++) {
+  if (!lua && !strncmp(id, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
+    SourceModule *entry = m;
+    while (entry->next) {
+      entry = entry->next;
+    }
+    if (entry->language && entry->language->record_prefix) {
+      variant = entry->language->record_prefix(id + sizeof(PACKAGE_ID) - 1);
+    }
+  }
+  for (size_t i = 0; !variant && library_variants[i].id; i++) {
     if (strcmp(id, library_variants[i].id)) {
       continue;
     }
@@ -111,17 +120,7 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
       break;
     }
   }
-  if (!variant && !lua && !strncmp(id, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
-    SourceModule *entry = m;
-    while (entry->next) {
-      entry = entry->next;
-    }
-    if (entry->language && entry->language->record_prefix) {
-      variant = entry->language->record_prefix(id + sizeof(PACKAGE_ID) - 1);
-    }
-  }
-  if (!lua && !variant &&
-      strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
+  if (!lua && !variant && strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/regexp.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/regexp-pattern.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/operands.c") &&

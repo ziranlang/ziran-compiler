@@ -167,6 +167,14 @@ def ensure(languages, output=DEFAULT):
         groups['shared'] = BASE, SHARED
     if 'typescript' in selected:
         groups['javascript'] = PROBES, JS
+        # Keep this producer separate so it cannot replace the ordinary
+        # operator and parent records emitted by the other probes.
+        js = ROOT / 'modules/javascript'
+        groups['operands-first'] = (
+            {'mixed.ts': ('export function sum(x:number[]){return x[0]+x[1]} '
+                          'export function add(a:any,b:any){return a+b}')},
+            {'operands-string-number': js / 'string-number.c'},
+            (js / 'operands.c', js / 'operators.c'))
     if 'lua' in selected:
         groups['lua'] = LUA, LUA_UNITS
     if 'python' in selected:

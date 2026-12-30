@@ -72,6 +72,9 @@ if __name__ == '__main__':
     elif args.group == 'lua':
         selected({'lua'}, LUA)
     elif args.group == 'pascal':
-        selected({'pascalscript', 'typescript'}, {'branches.ps': OTHER['branches.ps']})
+        selected({'pascalscript', 'typescript'}, {
+            'branches.ps': OTHER['branches.ps'],
+            'pointers.ps': ROOT / 'src/compiler/frontends/pascalscript/tests/pointers.ps',
+        })
     else:
         selected({'go', 'typescript'}, {**PROBES, 'calc.go': OTHER['calc.go']})
