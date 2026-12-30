@@ -86,3 +86,49 @@ func (g *gen) reflectDispatch() {
 	b.WriteString("  go_panic_text(\"reflect: missing function signature\");\n}\n")
 	g.code.WriteString(b.String())
 }
+
+// MakeFunc turns a Go callback into a closure of the requested signature.
+// Its entry unpacks C parameters by address. runMade copies them into Go
+// storage so that a callback can retain its arguments after returning.
+func (g *gen) reflectMakers() {
+	const head = "static int32_t gort_internal_reflectlite_makerCode(void *type)"
+	fmt.Fprintf(&g.prototypes, "%s;\n", head)
+	var selectCode strings.Builder
+	fmt.Fprintf(&selectCode, "%s {\n", head)
+	for _, d := range g.descriptorOrder {
+		sig, ok := under(d.go_).(*types.Signature)
+		if !ok {
+			continue
+		}
+		name := "make_func_" + d.name
+		params, args := g.params(sig)
+		params = append([]string{"void *env"}, params...)
+		shape := g.shapeOf(sig)
+		g.add(shape, name)
+		fmt.Fprintf(&selectCode, "  if (type == &%s) return K_%s;\n", d.name, name)
+		fmt.Fprintf(&g.code, "static %s %s(%s) {\n", shape.result, name, strings.Join(params, ", "))
+		results := sig.Results().Len()
+		if results > 0 {
+			fmt.Fprintf(&g.code, "  %s result = {0};\n", shape.result)
+		}
+		g.code.WriteString("  void *in[] = {")
+		for _, arg := range args {
+			fmt.Fprintf(&g.code, "&%s, ", arg)
+		}
+		g.code.WriteString("NULL};\n  void *out[] = {")
+		for i := range results {
+			if results == 1 {
+				g.code.WriteString("&result, ")
+			} else {
+				fmt.Fprintf(&g.code, "&result.r%d, ", i)
+			}
+		}
+		fmt.Fprintf(&g.code, "NULL};\n  %s(env, in, out);\n", g.makeCallback)
+		if results > 0 {
+			g.code.WriteString("  return result;\n")
+		}
+		g.code.WriteString("}\n")
+	}
+	selectCode.WriteString("  go_panic_text(\"reflect: missing MakeFunc signature\");\n  return 0;\n}\n")
+	g.code.WriteString(selectCode.String())
+}

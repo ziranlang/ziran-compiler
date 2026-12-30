@@ -31,6 +31,7 @@ type gen struct {
 	wrappers        map[wrapperKey]string
 	reflected       map[wrapperKey]string
 	reflectCalls    bool
+	makeCallback    string
 	jsonCalls       map[string]string
 	called          map[string]bool // Method names called through interfaces.
 	declared        map[*types.Func]*ast.FuncDecl
@@ -208,6 +209,9 @@ func compile(p *program, main *pkg, header string) []byte {
 	}
 
 	var out, types_, described strings.Builder
+	if g.makeCallback != "" {
+		g.reflectMakers()
+	}
 	if g.reflectCalls {
 		g.reflectDispatch()
 	}
@@ -390,6 +394,8 @@ func (g *gen) functionAt(object *types.Func, with map[*types.TypeParam]types.Typ
 			if g.reflected == nil {
 				g.reflected = map[wrapperKey]string{}
 			}
+		case "makerCode":
+			g.makeCallback = g.function(object.Pkg().Scope().Lookup("runMade").(*types.Func), nil)
 		case "invoke":
 			g.reflectCalls = true
 		}

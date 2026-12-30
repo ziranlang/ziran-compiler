@@ -117,3 +117,49 @@ func (v Value) call(op string, in []Value, slice bool) []Value {
 	invoke(unsafe.Pointer(t), fn, &args[0], &slots[0])
 	return results
 }
+
+// The compiler generates the typed entry for each concrete function type.
+type madeFunc struct {
+	code     int32
+	typ      *rtype
+	callback func([]Value) []Value
+}
+
+func makerCode(t unsafe.Pointer) int32
+
+func MakeFunc(typ Type, fn func([]Value) []Value) Value {
+	if typ == nil || typ.Kind() != Func {
+		panic("reflect: call of MakeFunc with non-Func type")
+	}
+	t := typ.common()
+	cell := new(*madeFunc)
+	*cell = &madeFunc{makerCode(unsafe.Pointer(t)), t, fn}
+	return Value{t, unsafe.Pointer(cell), 0}
+}
+
+// runMade is entered from a typed closure in the generated program. Input
+// values passed to the callback are ordinary, non-addressable copies.
+func runMade(env unsafe.Pointer, in, out *unsafe.Pointer) {
+	f := (*madeFunc)(env)
+	t := f.typ
+	args := make([]Value, t.ins)
+	for i := range args {
+		arg := *at(t.params, i)
+		data := allocate(arg.size)
+		move(data, *at(in, i), arg.size)
+		args[i] = Value{arg, data, 0}
+	}
+	values := f.callback(args)
+	if len(values) != t.outs {
+		panic("reflect: wrong return count from function created by MakeFunc")
+	}
+	for i, x := range values {
+		if !x.IsValid() {
+			panic("reflect: function created by MakeFunc returned zero Value")
+		}
+		if !x.CanInterface() {
+			panic("reflect: function created by MakeFunc returned value obtained from unexported field")
+		}
+		x.assigned(*at(t.params, t.ins+i), "MakeFunc").store(*at(out, i))
+	}
+}

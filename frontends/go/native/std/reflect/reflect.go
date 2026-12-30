@@ -108,3 +108,5 @@ type SliceHeader struct {
 }
 
 func TypeAssert[T any](v Value) (T, bool) { x, ok := v.Interface().(T); return x, ok }
+
+func MakeFunc(typ Type, fn func([]Value) []Value) Value { return reflectlite.MakeFunc(typ, fn) }

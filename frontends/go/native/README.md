@@ -54,6 +54,8 @@ actions. `Process.Wait` returns the exit status and resource usage from `wait4`.
 signals raised within the image. The embedding host owns external signals.
 Non-nil `SysProcAttr` values are rejected with `ENOTSUP`. Reflection supports method expressions, bound methods, `Value.Call` and
 `Value.CallSlice` using the same typed dispatch as ordinary Go closures.
+`reflect.MakeFunc` creates callable closures for compiled signatures and
+copies arguments into storage the callback can retain.
 Internet sockets, finalizers and call stack information are missing.
 
 ```sh
