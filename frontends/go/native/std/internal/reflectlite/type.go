@@ -95,6 +95,7 @@ func mapLen(m unsafe.Pointer) int
 func mapFind(m, k unsafe.Pointer) unsafe.Pointer
 func mapPut(m, k unsafe.Pointer) unsafe.Pointer
 func mapDelete(m, k unsafe.Pointer)
+func mapClear(m unsafe.Pointer)
 func mapNext(m unsafe.Pointer, i int) int
 func mapKey(m unsafe.Pointer, i int) unsafe.Pointer
 func mapValue(m unsafe.Pointer, i int) unsafe.Pointer

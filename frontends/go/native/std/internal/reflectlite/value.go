@@ -639,10 +639,12 @@ func (v Value) SetMapIndex(key, elem Value) {
 
 func (v Value) Clear() {
 	if v.Kind() == Map {
-		for _, k := range v.MapKeys() {
-			mapDelete(v.word(), k.p)
-		}
+		// A NaN key cannot be found again by equality.
+		mapClear(v.word())
 		return
+	}
+	if v.Kind() != Slice {
+		v.wrong("Clear")
 	}
 	for i := range v.Len() {
 		v.Index(i).SetZero()

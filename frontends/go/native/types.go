@@ -141,13 +141,15 @@ func (g *gen) c(t types.Type) string {
 		}
 		unsupported(token.NoPos, "%s is not supported yet", t)
 	case *types.Pointer:
-		for at, depth := u.Elem(), 0; ; depth++ {
-			next := pointee(at)
-			if next == nil {
-				break
-			}
-			if at = next; depth > 100 {
-				return "void *" // type T *T
+		// Only the recursive edge needs an opaque pointer. Keep the
+		// indirection of *T even if the named type T points to itself.
+		if _, named := types.Unalias(t).(*types.Named); named {
+			seen := map[types.Type]bool{}
+			for at := u.Elem(); at != nil && !seen[at]; at = pointee(at) {
+				if types.Identical(at, t) {
+					return "void *"
+				}
+				seen[at] = true
 			}
 		}
 		return g.c(u.Elem()) + " *"
@@ -463,6 +465,9 @@ func (g *gen) describe(out *strings.Builder) {
 			}
 		case *types.Basic:
 			bare = spell(v, long)
+			if v.Kind() == types.UnsafePointer {
+				bare, home = "Pointer", "unsafe"
+			}
 		}
 		pointer := "0"
 		for _, p := range g.descriptors[spell(types.NewPointer(t), long)] {

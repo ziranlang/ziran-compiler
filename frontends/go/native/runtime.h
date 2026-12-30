@@ -1082,6 +1082,8 @@ static void go_map_clear(GoMap *m) {
     return;
   }
   m->slots = 0;
+  m->hashes = 0;
+  m->entries = 0;
   m->live = m->used = m->room = 0;
 }
 
@@ -1154,6 +1156,13 @@ static _Noreturn void go_assert_failed(GoAny value, const GoType *from,
                             from->bare.n ? source : "interface", want, ""));
   }
   const char *have = (const char *)value.t->name.p;
+  if (go_same_text(value.t->name, wanted->name) && value.t != wanted) {
+    const char *message =
+        go_same_text(value.t->package, wanted->package)
+            ? "interface conversion: %s is %s, not %s (types from different scopes)"
+            : "interface conversion: %s is %s, not %s (types from different packages)";
+    go_panic_text(go_format(message, source, have, want));
+  }
   if (wanted->kind == GO_INTERFACE) {
     for (int j = 0; j < wanted->method_count; j++) {
       GoType one = *wanted;
@@ -1178,13 +1187,17 @@ static void go_short_slice(int64_t have, int64_t want) {
   go_panic_text(text);
 }
 
-static void go_check_unsafe(const void *p, int64_t n, int64_t size) {
-  if (n < 0 || n > INT64_MAX / size) {
-    go_panic_text(size == 1 ? "runtime error: unsafe.String: len out of range"
-                            : "runtime error: unsafe.Slice: len out of range");
+static void go_check_unsafe(const void *p, int64_t n, int64_t size, bool text) {
+  /* The last byte may be exactly SIZE_MAX. Check the extent without
+   * wrapping the multiplication or the address addition. */
+  if (n < 0 || (size && (uint64_t)n > SIZE_MAX / (uint64_t)size) ||
+      (n && size && (uint64_t)n * (uint64_t)size - 1 > SIZE_MAX - (uintptr_t)p)) {
+    go_panic_text(text ? "runtime error: unsafe.String: len out of range"
+                       : "runtime error: unsafe.Slice: len out of range");
   }
   if (!p && n) {
-    go_panic_text("runtime error: unsafe.Slice: ptr is nil and len is not zero");
+    go_panic_text(text ? "runtime error: unsafe.String: ptr is nil and len is not zero"
+                       : "runtime error: unsafe.Slice: ptr is nil and len is not zero");
   }
 }
 
@@ -2004,6 +2017,7 @@ static GoAny gort_internal_reflectlite_join(void *t, void *p) {
 #define gort_internal_reflectlite_mapLen(m) go_map_len(m)
 #define gort_internal_reflectlite_mapFind(m, k) go_map_find(m, k)
 #define gort_internal_reflectlite_mapPut(m, k) go_map_put(m, k)
+#define gort_internal_reflectlite_mapClear(m) go_map_clear(m)
 #define gort_internal_reflectlite_mapDelete(m, k) go_map_delete(m, k)
 
 static int64_t gort_internal_reflectlite_mapNext(void *m, int64_t i) {

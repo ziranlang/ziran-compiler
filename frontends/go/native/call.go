@@ -366,7 +366,9 @@ func (f *fn) conversion(pos token.Pos, value string, from, to types.Type) string
 				return fmt.Sprintf("((%s)%s.p)", f.g.c(to), v)
 			}
 			result := f.tmp(to, f.g.zero(to))
-			f.line("go_copy(&%s, %s.p, sizeof %s);", result, v, result)
+			if array.Len() > 0 {
+				f.line("go_copy(&%s, %s.p, sizeof %s);", result, v, result)
+			}
 			return result
 		}
 	}
@@ -524,6 +526,7 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 	case "recover":
 		return f.tmp(f.t(e), fmt.Sprintf("go_recover(%s)", cmp.Or(f.called, "0")))
 	case "print", "println":
+		f.line("go_flush();")
 		empty := types.NewInterfaceType(nil, nil)
 		for i := range e.Args {
 			if i > 0 && name == "println" {
@@ -545,6 +548,10 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 			case *types.Pointer, *types.Map, *types.Chan, *types.Signature:
 				f.line("go_trace_address(%s);", arg(i))
 			default:
+				if under(t) == types.Typ[types.UnsafePointer] {
+					f.line("go_trace_address(%s);", arg(i))
+					continue
+				}
 				if info := basicInfo(t); info&(types.IsFloat|types.IsComplex) != 0 {
 					// Numbers print the way strconv formats them.
 					name, bits := "FormatFloat", sizes.Sizeof(types.Default(t))*8
@@ -571,7 +578,7 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 	case "unsafe.String":
 		p := f.held("const uint8_t *", arg(0))
 		n := f.tmp(types.Typ[types.Int], arg(1))
-		f.line("go_check_unsafe(%s, %s, 1);", p, n)
+		f.line("go_check_unsafe(%s, %s, 1, true);", p, n)
 		return fmt.Sprintf("((GoString){%s, %s})", p, n)
 	case "unsafe.StringData", "unsafe.SliceData":
 		s := f.tmp(f.t(e.Args[0]), arg(0))
@@ -579,7 +586,7 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 	case "unsafe.Slice":
 		p := arg(0)
 		n := f.tmp(types.Typ[types.Int], arg(1))
-		f.line("go_check_unsafe(%s, %s, sizeof(%s));", p, n, f.g.c(under(f.t(e)).(*types.Slice).Elem()))
+		f.line("go_check_unsafe(%s, %s, sizeof(%s), false);", p, n, f.g.c(under(f.t(e)).(*types.Slice).Elem()))
 		return f.tmp(f.t(e), fmt.Sprintf("(%s){%s, %s, %s}", f.g.c(f.t(e)), p, n, n))
 	case "unsafe.Add":
 		return fmt.Sprintf("((void *)((char *)%s + %s))", paren(arg(0)), arg(1))
@@ -654,7 +661,11 @@ func (f *fn) append(e *ast.CallExpr) string {
 	if len(values) == 0 {
 		return s
 	}
-	f.line("if (%s.n + %d > %s.c) {", s, len(values), s)
+	// Earlier stores may alias later operands in the same backing array.
+	if len(values) > 1 {
+		f.hold(len(f.out), values[1:], func(int) types.Type { return elem })
+	}
+	f.line("if (%d > %s.c - %s.n) {", len(values), s, s)
 	f.grow(s, fmt.Sprint(len(values)), elem)
 	for i, v := range values {
 		f.line("%s.p[%s.n + %d] = %s;", s, s, i, v)

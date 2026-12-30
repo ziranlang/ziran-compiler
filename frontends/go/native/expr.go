@@ -534,6 +534,13 @@ func (f *fn) operand(e ast.Expr) string {
 	return f.expr(e)
 }
 
+func (f *fn) deref(t types.Type, p string) string {
+	if f.g.c(t) == "void *" {
+		return "(*((" + f.g.c(pointee(t)) + " *)" + p + "))"
+	}
+	return "(*" + p + ")"
+}
+
 // place returns an assignable C expression for E.
 func (f *fn) place(e ast.Expr) string {
 	switch x := ast.Unparen(e).(type) {
@@ -543,7 +550,7 @@ func (f *fn) place(e ast.Expr) string {
 			p = f.tmp(f.t(x.X), p)
 		}
 		f.line("GO_CHECK(%s);", p)
-		return "(*" + p + ")"
+		return f.deref(f.t(x.X), p)
 	case *ast.CompositeLit:
 		return f.tmp(f.t(x), f.expr(x))
 	}

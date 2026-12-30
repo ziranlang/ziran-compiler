@@ -351,7 +351,12 @@ func (f *fn) lazy(e ast.Expr) func() string {
 	}
 	switch x := ast.Unparen(e).(type) {
 	case *ast.StarExpr:
-		return checked(f.tmp(f.t(x.X), f.expr(x.X)))
+		t := f.t(x.X)
+		p := f.tmp(t, f.expr(x.X))
+		return func() string {
+			f.line("GO_CHECK(%s);", p)
+			return f.deref(t, p)
+		}
 	case *ast.SelectorExpr:
 		if s := f.info.Selections[x]; s != nil {
 			base, t := func() string { return "" }, f.t(x.X)
@@ -718,6 +723,9 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 	case *types.Pointer:
 		of := under(u.Elem()).(*types.Array)
 		items := f.tmp(t, f.expr(s.X))
+		if id, ok := s.Value.(*ast.Ident); of.Len() != 0 && s.Value != nil && (!ok || id.Name != "_") {
+			f.line("GO_CHECK(%s);", items)
+		}
 		array(items+"->v", of.Elem(), fmt.Sprint(of.Len()))
 	case *types.Map:
 		m := f.tmp(t, f.expr(s.X))
