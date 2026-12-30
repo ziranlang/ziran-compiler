@@ -15,25 +15,8 @@ func Index(a, b []byte) int       { panic("unimplemented") }
 func IndexString(a, b string) int { panic("unimplemented") }
 func MakeNoZero(n int) []byte     { return make([]byte, n) }
 
-func Count(b []byte, c byte) int {
-	n := 0
-	for _, x := range b {
-		if x == c {
-			n++
-		}
-	}
-	return n
-}
-
-func CountString(s string, c byte) int {
-	n := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == c {
-			n++
-		}
-	}
-	return n
-}
+func Count(b []byte, c byte) int
+func CountString(s string, c byte) int
 
 func LastIndexByte(s []byte, c byte) int {
 	for i := len(s) - 1; i >= 0; i-- {

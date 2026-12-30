@@ -1301,9 +1301,52 @@ static int64_t go_compare_bytes(const void *a, int64_t n, const void *b, int64_t
 #define gort_internal_bytealg_Compare(a, b) go_compare_bytes((a).p, (a).n, (b).p, (b).n)
 #define gort_internal_bytealg_CompareString(a, b) ((int64_t)go_compare(a, b))
 
+/* One low bit per matching byte. The addition cannot carry across bytes:
+ * stripping the high bits first leaves at most 127 + 127 in each lane. */
+static inline uint64_t go_byte_matches(const uint8_t *p, uint64_t repeated) {
+  const uint64_t low = UINT64_C(0x7f7f7f7f7f7f7f7f);
+  uint64_t x;
+  memcpy(&x, p, 8);
+  x ^= repeated;
+  return ~(((x & low) + low) | x | low) >> 7;
+}
+
+static int64_t go_count_byte(const uint8_t *p, int64_t n, uint8_t c) {
+  const uint64_t ones = UINT64_C(0x0101010101010101);
+  int64_t count = 0, i = 0;
+  for (; i + 8 <= n; i += 8) {
+    count += (go_byte_matches(p + i, c * ones) * ones) >> 56;
+  }
+  for (; i < n; i++) {
+    count += p[i] == c;
+  }
+  return count;
+}
+
+#define gort_internal_bytealg_Count(b, c) go_count_byte((b).p, (b).n, c)
+#define gort_internal_bytealg_CountString(s, c) go_count_byte((s).p, (s).n, c)
+
 static int64_t go_find_byte(const uint8_t *p, int64_t n, uint8_t c) {
+#ifdef GO_ON_ZX
+  int64_t i = 0;
+  for (; i + 8 <= n; i += 8) {
+    uint64_t hits = go_byte_matches(p + i, c * UINT64_C(0x0101010101010101));
+    if (hits) {
+      /* ZX stores the first byte at the low end. Shift the matching
+       * position into the high byte using the first set bit. */
+      return i + (((hits & -hits) * UINT64_C(0x0001020304050607)) >> 56);
+    }
+  }
+  for (; i < n; i++) {
+    if (p[i] == c) {
+      return i;
+    }
+  }
+  return -1;
+#else
   const uint8_t *at = n ? memchr(p, c, (size_t)n) : 0;
   return at ? at - p : -1;
+#endif
 }
 
 #define gort_internal_bytealg_IndexByte(b, c) go_find_byte((b).p, (b).n, c)

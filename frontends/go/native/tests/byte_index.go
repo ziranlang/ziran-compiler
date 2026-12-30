@@ -1,8 +1,13 @@
 package main
 
-import "fmt"
+import (
+	"bytes"
+	"fmt"
+	"strings"
+)
 
 func main() {
+	checkBytes()
 	bytesOfString("abc")
 	s := "é!"
 	fmt.Println(len(s), s[0], s[2])
@@ -31,4 +36,31 @@ func bytesOfString(s string) {
 	b := save([]byte(s))
 	b[1] = 'c'
 	println(s, string(b))
+}
+
+// Include every offset in a word, adjacent equal bytes, embedded NULs,
+// high bytes and a match immediately beyond the end of the input.
+func checkBytes() {
+	buf := []byte{0, 1, 0, 0, 0xff, 0x80, 0x7f, 0x81, 1, 0, 0xff, 0xfe, 0x80, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0}
+	for start := 0; start < 8; start++ {
+		for end := start; end <= len(buf); end++ {
+			b := buf[start:end]
+			s := string(b)
+			for c := 0; c < 256; c++ {
+				first, count := -1, 0
+				for i, x := range b {
+					if x == byte(c) {
+						if first < 0 {
+							first = i
+						}
+						count++
+					}
+				}
+				sep := []byte{byte(c)}
+				if bytes.IndexByte(b, byte(c)) != first || strings.IndexByte(s, byte(c)) != first || bytes.Count(b, sep) != count || strings.Count(s, string(sep)) != count {
+					panic("byte search mismatch")
+				}
+			}
+		}
+	}
 }
