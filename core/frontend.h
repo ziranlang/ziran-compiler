@@ -256,6 +256,9 @@ void frontend_entries(Frontend *, Scope *, Node *argument, int map, EntryPart *,
 Type *frontend_promise_executor(Frontend *, Type *);
 Type *frontend_resolvers(Frontend *, Type *);
 Type *frontend_symbol_type(Frontend *, Symbol *);
+#ifndef ZIRAN_WITHOUT_TREE
+Type *frontend_infer_symbol(Frontend *, Symbol *);
+#endif
 Type *frontend_builtin_function(Frontend *, Node *);
 Type *frontend_proxy_handler(Frontend *, Type *);
 Type *frontend_object_member(Frontend *, Type *, const char *);

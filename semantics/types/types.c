@@ -6082,18 +6082,8 @@ static void check_merged_members(Type *type) {
   }
 }
 
-Type *frontend_symbol_type(Frontend *f, Symbol *s) {
-  s = frontend_resolve(s);
-  if (!s) {
-    return frontend_primitive(f, TYPE_UNKNOWN);
-  }
-  if (s->builtin == FRONTEND_GLOBAL_CONSTANT) {
-    return !strcmp(s->name, "undefined") ? frontend_undefined(f)
-                                         : frontend_primitive(f, ZX_NUMBER);
-  }
-  if (s->type) {
-    return s->type;
-  }
+/* Only unresolved tree declarations need inference. */
+Type *frontend_infer_symbol(Frontend *f, Symbol *s) {
   /* Class expressions with static initializers have a synthetic lexical
    * scope. Its constructor is known before the enclosing call returns. */
   Node *init =

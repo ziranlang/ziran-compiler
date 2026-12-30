@@ -27,6 +27,16 @@ def check(work):
     run('spec/zx-spec/build/zx01-check', consumer)
     assert run('build/ziran-run', consumer) == b'42\n'
 
+    manual = work / 'manual.c'
+    manual.write_text('#include <ziran_value.h>\n'
+                      'static void zx_module_init(void) { '
+                      'zxv_type_source("export type Item = number;"); }\n')
+    output = work / 'manual.zx'
+    reject = subprocess.run(['build/ziran-compile-c99', 'source', manual, '-o', output],
+                            cwd=ROOT, env=env, capture_output=True, text=True)
+    assert reject.returncode and not output.exists()
+    assert 'zxv_type_source requires TypeScript' in reject.stderr, reject.stderr
+
     for name, body in {
         'json': 'zxv_json_stringify(zxv_string("value"))',
         'regexp': 'zxv_import("ziran/javascript/regexp.c", "installRegExp")',

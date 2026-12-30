@@ -15,6 +15,28 @@ Type *frontend_undefined(Frontend *f) {
   return t;
 }
 
+/* Direct emitters and binary imports supply completed types. Resolve aliases
+ * here so exporting those values does not require the tree checker. */
+Type *frontend_symbol_type(Frontend *f, Symbol *s) {
+  s = frontend_resolve(s);
+  if (!s) {
+    return frontend_primitive(f, TYPE_UNKNOWN);
+  }
+  if (s->builtin == FRONTEND_GLOBAL_CONSTANT) {
+    return !strcmp(s->name, "undefined") ? frontend_undefined(f)
+                                         : frontend_primitive(f, ZX_NUMBER);
+  }
+  if (s->type) {
+    return s->type;
+  }
+#ifdef ZIRAN_WITHOUT_TREE
+  zx_error("%s: this compiler has no TypeScript support",
+           s->module ? s->module->path : s->name);
+#else
+  return frontend_infer_symbol(f, s);
+#endif
+}
+
 int frontend_kind(Type *t) {
   if (!t) {
     return TYPE_UNKNOWN;

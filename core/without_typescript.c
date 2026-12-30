@@ -109,14 +109,6 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   return frontend_primitive(f, TYPE_UNKNOWN);
 }
 
-Type *frontend_symbol_type(Frontend *f, Symbol *s) {
-  s = frontend_resolve(s);
-  if (s && !s->type) {
-    refuse(s->module ? s->module->path : s->name);
-  }
-  return s ? s->type : frontend_primitive(f, TYPE_UNKNOWN);
-}
-
 Type *frontend_infer(Frontend *f, Scope *scope, Node *n) {
   (void)f, (void)scope;
   refuse(n->source->path);

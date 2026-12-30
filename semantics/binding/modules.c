@@ -2933,6 +2933,13 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     }
     SourceModule *types = NULL;
     const char *types_text = c->type_source;
+#ifdef ZIRAN_WITHOUT_TYPESCRIPT
+    if (types_text) {
+      source_error(&m->source, 0,
+                   "zxv_type_source requires TypeScript declarations; "
+                   "this compiler has no TypeScript support");
+    }
+#endif
     char *generated = NULL;
     if (c->declared_public) {
       /* A converting module's own declarations win: the synthetic module
