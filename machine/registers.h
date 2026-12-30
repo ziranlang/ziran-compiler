@@ -97,6 +97,9 @@ static inline uint32_t lowest_bit(uint64_t bits) {
 /* A new value of the same type, and a piece of the same home, as LIKE. */
 uint32_t machine_piece(MachineWork *, uint32_t like);
 
+/* Reads the copies of values that end in the same block. */
+void machine_use_copies(Registers *);
+
 /* Gives the independent parts of each value their own names. Returns whether there are
  * more values now. */
 int machine_webs(Registers *);

@@ -17,6 +17,7 @@ typedef struct {
   char *reached;        /* each operation */
   uint32_t *reads;      /* how many operations read each register */
   uint32_t *references; /* and go to each label */
+  uint32_t *label_at;   /* one of these at each operation, plus one */
   uint32_t *known_in;   /* the stretch in which the number of a register is known */
   uint32_t *boolean_in; /* or in which it is known to be 0 or 1 */
   int64_t *numbers;
@@ -117,6 +118,12 @@ static uint32_t passes(const Jumps *j, uint32_t at) {
   int64_t x = 0, y = 0;
   for (;; at++) {
     const MachineOp *op = f->code + at;
+    if (at > first && j->label_at[at]) {
+      /* Another way in: a loop could need again what came before. */
+      to = j->label_at[at] - 1;
+      at--;
+      break;
+    }
     if (op->op == MO_JUMP) {
       to = op->a;
       break;
@@ -249,7 +256,7 @@ static MachineOp jump_to(uint32_t line, uint32_t label) {
 static void send_jumps(Jumps *j) {
   MachineFunction *f = j->f;
   uint32_t *place = NEW(j->m, uint32_t, f->count + 1);
-  uint32_t *label_at = NEW(j->m, uint32_t, f->count + 1); /* one of them plus one */
+  j->label_at = NEW(j->m, uint32_t, f->count + 1);
   j->known_in = NEW(j->m, uint32_t, f->register_count + (size_t)1);
   j->boolean_in = NEW(j->m, uint32_t, f->register_count + (size_t)1);
   j->numbers = NEW(j->m, int64_t, f->register_count + (size_t)1);
@@ -257,7 +264,7 @@ static void send_jumps(Jumps *j) {
   j->stretch = 1;
   for (uint32_t k = 0; k < f->label_count; k++) {
     if (j->references[k]) {
-      label_at[f->labels[k]] = k + 1;
+      j->label_at[f->labels[k]] = k + 1;
     }
   }
   for (uint32_t i = 0; i < f->count; i++) {
@@ -265,7 +272,7 @@ static void send_jumps(Jumps *j) {
     if (!j->reached[i]) {
       continue;
     }
-    if (label_at[i]) {
+    if (j->label_at[i]) {
       j->stretch++;
     }
     MachineOp op = f->code[i];
@@ -287,8 +294,8 @@ static void send_jumps(Jumps *j) {
       note(j, &op);
     }
     j->out[j->count++] = op;
-    if (!machine_ends(f, &op) && label_at[i + 1]) {
-      uint32_t label = label_at[i + 1] - 1, to = destination(j, label);
+    if (!machine_ends(f, &op) && j->label_at[i + 1]) {
+      uint32_t label = j->label_at[i + 1] - 1, to = destination(j, label);
       if (to != label) {
         j->out[j->count++] = jump_to(op.line, to);
       }

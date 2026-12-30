@@ -677,10 +677,13 @@ static void lay_out_frame(Registers *r) {
 }
 
 /* Gives every value a place. Returns whether they have to choose again. */
-static int give_places(MachineWork *w, int last) {
+static int give_places(MachineWork *w, int first, int last) {
   Registers r = {.w = w, .m = w->memory, .count = w->f->register_count};
   find_blocks(&r);
   find_alive(&r);
+  if (first && !w->twice) {
+    machine_use_copies(&r);
+  }
   if (!w->twice && machine_webs(&r)) {
     r.count = w->f->register_count;
     find_alive(&r);
@@ -767,7 +770,7 @@ void machine_registers(MachineWork *w) {
     w->pieces[v].home = V_NONE;
   }
   int round = 1;
-  while (give_places(w, round == MOST_ROUNDS)) {
+  while (give_places(w, round == 1, round == MOST_ROUNDS)) {
     round++;
   }
 }

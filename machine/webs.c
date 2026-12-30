@@ -1,4 +1,6 @@
-/* Gives each independent part of a value its own name, so that it can have its own
+/* Prepares the values for giving out registers.
+ *
+ * Gives each independent part of a value its own name, so that it can have its own
  * register. A variable that a function uses for one thing after the other becomes as
  * many values as it has uses that nothing connects. */
 #include "registers.h"
@@ -111,6 +113,84 @@ static void go_through(Webs *w) {
     }
   }
 }
+
+/* ---------- copies ---------- */
+
+typedef struct {
+  uint32_t *copy;  /* the value that got each value last, plus one */
+  uint32_t *of;    /* and the value that each one is a copy of, plus one */
+  uint32_t *block; /* where that happened, plus one */
+  uint32_t now;
+} Copies;
+
+static void read_copy(Copies *c, uint32_t *value) {
+  if (IS_VALUE(*value) && c->block[*value] == c->now && c->copy[*value]) {
+    *value = c->copy[*value] - 1;
+  }
+}
+
+static void write_copy(void *data, uint32_t value) {
+  Copies *c = data;
+  if (!IS_VALUE(value) || c->block[value] != c->now) {
+    return;
+  }
+  if (c->of[value]) {
+    c->copy[c->of[value] - 1] = 0;
+    c->of[value] = 0;
+  }
+  if (c->copy[value]) {
+    c->of[c->copy[value] - 1] = 0;
+    c->copy[value] = 0;
+  }
+}
+
+static int is_alive_after(const Registers *r, uint32_t block, uint32_t value) {
+  uint32_t n = r->dense[value];
+  return n && has_bit(r->after + (size_t)block * r->words_alive, n - 1);
+}
+
+/* After `i = t` the rest of the block reads i, if t ends there. Then both can have the
+ * same register, which turns `t = i + 1; i = t; if (t < n)` into one addition. */
+void machine_use_copies(Registers *r) {
+  MachineWork *w = r->w;
+  const unsigned char *types = w->f->types;
+  Copies c = {.copy = NEW(r->m, uint32_t, r->count + (size_t)1),
+              .of = NEW(r->m, uint32_t, r->count + (size_t)1),
+              .block = NEW(r->m, uint32_t, r->count + (size_t)1)};
+  for (uint32_t k = 0; k < r->block_count; k++) {
+    c.now = k + 1;
+    for (uint32_t i = r->blocks[k].first; i < r->blocks[k].end; i++) {
+      MachineStep *p = w->steps + i;
+      if (p->kind == K_NOTHING) {
+        continue;
+      }
+      read_copy(&c, &p->x);
+      read_copy(&c, &p->y);
+      read_copy(&c, &p->base);
+      read_copy(&c, &p->index);
+      if (p->kind == K_CALL_SYMBOL || p->kind == K_CALL_VALUE || p->kind == K_RETURN) {
+        for (uint32_t n = 0; n < w->groups[p->other].count; n++) {
+          read_copy(&c, &w->moves[w->groups[p->other].first + n].value);
+        }
+      }
+      machine_step_writes(w, p, write_copy, &c);
+      if (p->kind == K_MOVE && IS_VALUE(p->to) && IS_VALUE(p->x) && p->to != p->x &&
+          types[p->to] == types[p->x] && !is_alive_after(r, k, p->x)) {
+        for (int n = 0; n < 2; n++) {
+          uint32_t v = n ? p->x : p->to;
+          if (c.block[v] != c.now) {
+            c.block[v] = c.now;
+            c.copy[v] = c.of[v] = 0;
+          }
+        }
+        c.copy[p->x] = p->to + 1;
+        c.of[p->to] = p->x + 1;
+      }
+    }
+  }
+}
+
+/* ---------- parts ---------- */
 
 int machine_webs(Registers *r) {
   Webs w = {.r = r};

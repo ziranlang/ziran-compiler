@@ -18,11 +18,12 @@ typedef struct {
   uint32_t next; /* of the same value, plus one */
 } Reads;
 
-/* Somebody needs the value after a call, and before the next one. */
+/* Somebody needs the value after a call, and before the next one. The reload is after
+ * the call, or behind the loop around it if nothing in there reads the value. */
 typedef struct {
   uint32_t value, block;
-  uint32_t next;    /* of the same value, plus one */
-  uint32_t of_call; /* the next one of the same call, plus one */
+  uint32_t next; /* of the same value, plus one */
+  uint32_t here; /* the next one at the same place, plus one */
 } Reload;
 
 typedef struct {
@@ -48,6 +49,8 @@ typedef struct {
   size_t reload_count, reload_capacity;
   uint32_t *first_reload; /* of each value plus one */
   uint32_t *call_reload;  /* of each step plus one */
+  uint32_t *exit_reload;  /* at the start of each block, plus one */
+  uint64_t *unread;       /* for each loop with calls: the values that it never reads */
   uint32_t *now;          /* the piece that stands for each value here, or V_NONE */
   /* The part of a block between two calls */
   uint32_t part;
@@ -297,6 +300,14 @@ static void need(void *data, uint32_t reg) {
   }
 }
 
+static void add_reload(Split *s, uint32_t v, uint32_t k, uint32_t *here) {
+  s->reloads = longer(s->m, s->reloads, s->reload_count, &s->reload_capacity,
+                      sizeof *s->reloads);
+  s->reloads[s->reload_count++] =
+      (Reload){.value = v, .block = k, .next = s->first_reload[v], .here = *here};
+  s->first_reload[v] = *here = (uint32_t)s->reload_count;
+}
+
 /* Goes back through block K. NEEDED is what needs a reload after it, then before it. */
 static void go_back(Split *s, uint32_t k, uint64_t *needed, uint32_t words, int note) {
   MachineWork *w = s->w;
@@ -312,13 +323,7 @@ static void go_back(Split *s, uint32_t k, uint64_t *needed, uint32_t words, int 
       for (uint32_t n = 0; n < words; n++) {
         for (uint64_t bits = note ? needed[n] : 0; bits; bits &= bits - 1) {
           uint32_t v = s->value_of[64 * n + lowest_bit(bits)];
-          s->reloads = longer(s->m, s->reloads, s->reload_count, &s->reload_capacity,
-                              sizeof *s->reloads);
-          s->reloads[s->reload_count++] = (Reload){.value = v,
-                                                   .block = k,
-                                                   .next = s->first_reload[v],
-                                                   .of_call = s->call_reload[i]};
-          s->first_reload[v] = s->call_reload[i] = (uint32_t)s->reload_count;
+          add_reload(s, v, k, s->call_reload + i);
         }
         needed[n] = 0;
       }
@@ -328,9 +333,64 @@ static void go_back(Split *s, uint32_t k, uint64_t *needed, uint32_t words, int 
   }
 }
 
-static void find_reloads(Split *s) {
+/* For each loop with calls the values that it does not read. */
+static void find_unread(Split *s, uint32_t words) {
+  const MachineWork *w = s->w;
+  s->unread = NEW(s->m, uint64_t, (size_t)w->loop_count *words + 1);
+  for (uint32_t k = 0; k < s->r->block_count; k++) {
+    int calls = 0;
+    for (uint32_t i = s->r->blocks[k].first; i < s->r->blocks[k].end && !calls; i++) {
+      calls = is_call(w->steps + i);
+    }
+    for (uint32_t loop = calls ? s->block_loop[k] : V_NONE; loop != V_NONE;
+         loop = w->loops[loop].outer) {
+      memset(s->unread + (size_t)loop * words, 0xff, words * sizeof *s->unread);
+    }
+  }
+  for (uint32_t n = 0; n < s->numbers; n++) {
+    for (uint32_t i = s->first_reads[s->value_of[n]]; i; i = s->reads[i - 1].next) {
+      for (uint32_t loop = s->reads[i - 1].reads ? s->block_loop[s->reads[i - 1].block]
+                                                 : V_NONE;
+           loop != V_NONE; loop = w->loops[loop].outer) {
+        s->unread[(size_t)loop * words + n / 64] &= ~(UINT64_C(1) << n % 64);
+      }
+    }
+  }
+}
+
+/* What needs a reload after block K, from what does BEFORE each block. */
+static void need_after(Split *s, uint32_t k, const uint64_t *before, uint32_t words,
+                       int note, uint64_t *now) {
   const Registers *r = s->r;
-  uint32_t blocks = r->block_count;
+  const Block *b = r->blocks + k;
+  memset(now, 0, words * sizeof *now);
+  for (uint32_t e = 0; e < b->next_count; e++) {
+    uint32_t to = r->edges[b->next + e];
+    const uint64_t *next = before + (size_t)to * words;
+    int leaves = r->blocks[to].weight < b->weight;
+    for (uint32_t n = 0; n < words; n++) {
+      uint64_t here = 0;
+      for (uint32_t loop = leaves ? s->block_loop[k] : V_NONE;
+           loop != V_NONE && !has_bit(s->w->loops[loop].blocks, to);
+           loop = s->w->loops[loop].outer) {
+        here |= next[n] & s->unread[(size_t)loop * words + n];
+      }
+      now[n] |= next[n] & ~here;
+      for (; note && here; here &= here - 1) {
+        uint32_t v = s->value_of[64 * n + lowest_bit(here)], at = s->exit_reload[to];
+        while (at && s->reloads[at - 1].value != v) {
+          at = s->reloads[at - 1].here;
+        }
+        if (!at) {
+          add_reload(s, v, to, s->exit_reload + to);
+        }
+      }
+    }
+  }
+}
+
+static void find_reloads(Split *s) {
+  uint32_t blocks = s->r->block_count;
   for (uint32_t v = 0; v < s->count; v++) {
     if (s->cut[v]) {
       s->value_of[s->numbers] = v;
@@ -340,17 +400,11 @@ static void find_reloads(Split *s) {
   uint32_t words = (s->numbers + 63) / 64;
   uint64_t *before = NEW(s->m, uint64_t, (size_t)blocks *words + 1);
   uint64_t *now = NEW(s->m, uint64_t, words + (size_t)1);
-  for (int changed = 1; changed == 1;) {
+  find_unread(s, words);
+  for (int changed = 1; changed;) {
     changed = 0;
     for (uint32_t k = blocks; k-- > 0;) {
-      memset(now, 0, words * sizeof *now);
-      const Block *b = r->blocks + k;
-      for (uint32_t e = 0; e < b->next_count; e++) {
-        const uint64_t *next = before + (size_t)r->edges[b->next + e] * words;
-        for (uint32_t n = 0; n < words; n++) {
-          now[n] |= next[n];
-        }
-      }
+      need_after(s, k, before, words, 0, now);
       go_back(s, k, now, words, 0);
       if (memcmp(now, before + (size_t)k * words, words * sizeof *now)) {
         memcpy(before + (size_t)k * words, now, words * sizeof *now);
@@ -359,14 +413,7 @@ static void find_reloads(Split *s) {
     }
   }
   for (uint32_t k = 0; k < blocks; k++) {
-    memset(now, 0, words * sizeof *now);
-    const Block *b = r->blocks + k;
-    for (uint32_t e = 0; e < b->next_count; e++) {
-      const uint64_t *next = before + (size_t)r->edges[b->next + e] * words;
-      for (uint32_t n = 0; n < words; n++) {
-        now[n] |= next[n];
-      }
-    }
+    need_after(s, k, before, words, 1, now);
     go_back(s, k, now, words, 1);
   }
 }
@@ -564,9 +611,9 @@ static void enter_loops(Split *s, uint32_t k, uint32_t line) {
   }
 }
 
-/* Step I is a call, which leaves nothing in the registers. */
-static void reload(Split *s, uint32_t i, uint32_t line) {
-  for (uint32_t n = s->call_reload[i]; n; n = s->reloads[n - 1].of_call) {
+/* Writes the reloads of one place, from N on. */
+static void reload(Split *s, uint32_t n, uint32_t line) {
+  for (; n; n = s->reloads[n - 1].here) {
     uint32_t v = s->reloads[n - 1].value;
     if (s->now[v] != V_NONE) {
       put_move(s, s->now[v], v, line);
@@ -633,14 +680,20 @@ static void rewrite_block(Split *s, uint32_t k) {
   for (uint32_t i = b.first; i < b.end; i++) {
     MachineStep p = w->steps[i];
     int last = i + 1 == b.end, ends = machine_ends_block(&p);
+    if (i == b.first && p.kind != S_LABEL) {
+      reload(s, s->exit_reload[k], p.line);
+    }
     if (last && ends) {
       enter_loops(s, k, p.line);
     }
     if (p.kind != K_NOTHING && !is_gone(s, &p)) {
       rewrite_step(s, k, p);
     }
+    if (i == b.first && p.kind == S_LABEL) {
+      reload(s, s->exit_reload[k], p.line);
+    }
     if (is_call(&p) && !(p.flags & STEP_NEVER)) {
-      reload(s, i, p.line);
+      reload(s, s->call_reload[i], p.line);
       begin_part(s, k, i + 1);
     }
     if (last && !ends) {
@@ -679,7 +732,7 @@ int machine_split(Registers *r) {
   s.value_of = NEW(m, uint32_t, values);
   s.first_reload = NEW(m, uint32_t, values);
   s.call_reload = NEW(m, uint32_t, w->step_count + 1);
-  find_reloads(&s);
+  s.exit_reload = NEW(m, uint32_t, r->block_count + (size_t)1);
   Use use = {.s = &s};
   s.first_reads = NEW(m, uint32_t, values);
   for (use.block = 0; use.block < r->block_count; use.block++) {
@@ -690,6 +743,7 @@ int machine_split(Registers *r) {
       }
     }
   }
+  find_reloads(&s);
   for (uint32_t v = 0; v < s.count; v++) {
     for (uint32_t n = s.first_reads[v]; n; n = s.reads[n - 1].next) {
       make_loop_piece(&s, v, s.reads[n - 1].block);

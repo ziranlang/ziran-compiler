@@ -412,7 +412,7 @@ static uint32_t made(Fold *f, uint32_t line, unsigned op, unsigned type, unsigne
                             .a = a,
                             .b = b,
                             .c = MACHINE_NONE});
-  return to;
+  return original(&f->facts, to);
 }
 
 /* ---------- calculating ---------- */
@@ -712,6 +712,102 @@ static unsigned inverted(unsigned kind) {
 /* ---------- each operation ---------- */
 
 /* Operations on two operands of one type. */
+/* ---------- a word from its bytes ---------- */
+
+typedef struct {
+  uint32_t base; /* and where the bits from 0 on would be behind it */
+  int64_t offset;
+  uint64_t bytes; /* a bit for each that is there */
+  unsigned loads;
+} Word;
+
+/* Adds what R holds, if that is made of loads. It starts at bit SHIFT of the word, and
+ * bits from LIMIT on get lost. */
+static int add_bytes(const Fold *f, Word *w, uint32_t r, unsigned shift, unsigned limit,
+                     int depth) {
+  const MachineOp *op = known(f, r);
+  int64_t count = 0;
+  if (!op || !depth || op->type > MT_I64) {
+    return 0;
+  }
+  uint32_t at = (uint32_t)(op - f->facts.out);
+  unsigned bits = op->type == MT_I64 ? 64 : 32;
+  if (op->op == MO_OR || op->op == MO_SHL) {
+    if (!unchanged(&f->facts, op->a, at) || !unchanged(&f->facts, op->b, at)) {
+      return 0;
+    }
+    if (op->op == MO_OR) {
+      return add_bytes(f, w, op->a, shift, limit, depth - 1) &&
+             add_bytes(f, w, op->b, shift, limit, depth - 1);
+    }
+    limit = limit < shift + bits ? limit : shift + bits;
+    return is_number(&f->facts, op->b, &count) &&
+           add_bytes(f, w, op->a, shift + ((unsigned)count & (bits - 1)), limit,
+                     depth - 1);
+  }
+  if (op->op == MO_CONVERT) {
+    return (op->kind == MV_ZERO ||
+            (op->kind == MV_SIGN && width_of(f, op->a, 4) < 32)) &&
+           unchanged(&f->facts, op->a, at) &&
+           add_bytes(f, w, op->a, shift, limit, depth - 1);
+  }
+  if (op->op != MO_LOAD || op->is_volatile ||
+      (op->kind != ML_U8 && op->kind != ML_U16 && op->kind != ML_I32) || shift % 8 ||
+      !unchanged(&f->facts, op->a, at) || !still_there(f, op, f->state_of[at])) {
+    return 0;
+  }
+  unsigned size = (unsigned)bytes_of(op), first = shift / 8;
+  if (shift + 8 * size > limit) {
+    return 0;
+  }
+  uint64_t bytes = ((UINT64_C(1) << size) - 1) << first;
+  if (!w->loads) {
+    w->base = op->a;
+    w->offset = op->value - (int64_t)first;
+  }
+  if (w->base != op->a || w->offset != op->value - (int64_t)first || w->bytes & bytes) {
+    return 0;
+  }
+  w->loads++;
+  w->bytes |= bytes;
+  return 1;
+}
+
+/* p[0] | p[1] << 8 and so on is one load. */
+static int load_word(Fold *f, const MachineOp *op) {
+  Word w = {.base = MACHINE_NONE};
+  unsigned bits = op->type == MT_I64 ? 64 : 32;
+  if (!add_bytes(f, &w, op->a, 0, bits, 8) || !add_bytes(f, &w, op->b, 0, bits, 8) ||
+      (w.bytes != 3 && w.bytes != 15 && w.bytes != 255)) {
+    return 0;
+  }
+  unsigned kind = w.bytes == 3 ? ML_U16 : w.bytes == 15 ? ML_I32 : ML_I64;
+  unsigned type = kind == ML_I64 ? MT_I64 : MT_I32;
+  MachineOp load = {.op = MO_LOAD,
+                    .type = (unsigned char)type,
+                    .kind = (unsigned char)kind,
+                    .aliases = 1,
+                    .line = op->line,
+                    .to = op->type == type ? op->to : fresh(f, type),
+                    .a = w.base,
+                    .b = MACHINE_NONE,
+                    .c = MACHINE_NONE,
+                    .value = w.offset};
+  write_once(f, load);
+  if (load.to != op->to) {
+    write_once(f, (MachineOp){.op = MO_CONVERT,
+                              .type = MT_I32,
+                              .result = MT_I64,
+                              .kind = MV_ZERO,
+                              .line = op->line,
+                              .to = op->to,
+                              .a = load.to,
+                              .b = MACHINE_NONE,
+                              .c = MACHINE_NONE});
+  }
+  return 1;
+}
+
 static void fold_pair(Fold *f, MachineOp op) {
   int64_t x = 0, y = 0, value;
   int floats = op.type >= MT_F32;
@@ -724,6 +820,9 @@ static void fold_pair(Fold *f, MachineOp op) {
   }
   if (floats) {
     write_once(f, op);
+    return;
+  }
+  if (op.op == MO_OR && load_word(f, &op)) {
     return;
   }
   int commutes = op.op == MO_ADD || op.op == MO_MUL || op.op == MO_AND ||
@@ -967,22 +1066,49 @@ static void fold_convert(Fold *f, MachineOp op) {
 }
 
 /* An address as a register and a number. */
-static void shorten_address(Fold *f, MachineOp *op) {
-  for (int n = 0; n < 8; n++) {
-    uint32_t d = definition(&f->facts, op->a);
-    int64_t more;
-    if (d == V_NONE || f->facts.out[d].op != MO_ADD ||
-        !is_number(&f->facts, f->facts.out[d].b, &more) ||
-        !unchanged(&f->facts, f->facts.out[d].a, d)) {
-      return;
-    }
-    int64_t sum = (int64_t)((uint64_t)op->value + (uint64_t)more);
-    if (sum != (int32_t)sum) {
-      return;
-    }
-    op->a = f->facts.out[d].a;
-    op->value = sum;
+static uint32_t made_like(Fold *f, const MachineOp *op, uint32_t a, uint32_t b) {
+  return made(f, op->line, op->op, op->type, op->kind, op->type, a, b);
+}
+
+/* The number that is added somewhere within the address R moves to SUM. Returns R
+ * without it. Then p[i + 1] and p[i] share their calculation. */
+static uint32_t without_number(Fold *f, uint32_t r, int64_t *sum, int depth) {
+  uint32_t d = definition(&f->facts, r);
+  if (d == V_NONE || !depth) {
+    return r;
   }
+  MachineOp op = f->facts.out[d];
+  int64_t value, inner = 0;
+  if (op.type != MT_I64 || (op.op != MO_ADD && op.op != MO_SHL && op.op != MO_MUL) ||
+      !unchanged(&f->facts, op.a, d) || !unchanged(&f->facts, op.b, d)) {
+    return r;
+  }
+  int is_fixed_number = is_number(&f->facts, op.b, &value);
+  uint32_t a = without_number(f, op.a, &inner, depth - 1), b = op.b;
+  uint64_t more = (uint64_t)inner;
+  if (op.op == MO_ADD && is_fixed_number) {
+    more += (uint64_t)value;
+  } else if (op.op == MO_ADD) {
+    int64_t right = 0;
+    b = without_number(f, op.b, &right, depth - 1);
+    more += (uint64_t)right;
+  } else if (!is_fixed_number) {
+    return r;
+  } else {
+    more = op.op == MO_MUL ? more * (uint64_t)value : more << (value & 63);
+  }
+  uint64_t whole = (uint64_t)*sum + more;
+  if (!more || (int64_t)whole != (int32_t)whole) {
+    return r;
+  }
+  *sum = (int64_t)whole;
+  return op.op == MO_ADD && is_fixed_number ? a : made_like(f, &op, a, b);
+}
+
+static void shorten_address(Fold *f, MachineOp *op) {
+  enum { DEPTH = 4 };
+
+  op->a = without_number(f, op->a, &op->value, DEPTH);
 }
 
 static void chase(void *data, uint32_t *reg) {
