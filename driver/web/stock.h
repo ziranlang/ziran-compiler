@@ -2,6 +2,7 @@
  * covers the ABI/variant, dependency list and every length-prefixed payload. */
 #ifndef ZIRAN_DRIVER_WEB_STOCK_H
 #define ZIRAN_DRIVER_WEB_STOCK_H
+#include "assets.h"
 
 static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name) {
   const char *file = driver_path(d, dir, suffix(d, name, ".pack"));
@@ -149,7 +150,9 @@ static const char *web_stock_directory(Driver *d, const char *services,
                                        const WebStock *stock) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
   if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
-      strcmp(services, "{}") || driver_environment(d, "ZIRAN_WEB_ASSETS") ||
+      strcmp(services, "{}") ||
+      (driver_environment(d, "ZIRAN_WEB_ASSETS") &&
+       (stock->prepare || driver_environment(d, "ZIRAN_WEB_PREVIEW"))) ||
       driver_environment(d, "ZIRAN_WEB_WAITS") ||
       driver_environment(d, "ZIRAN_WEB_AOT") ||
       driver_environment(d, "ZIRAN_WEB_RUNNER") || driver_environment(d, "CPATH") ||
@@ -324,6 +327,11 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (editing || driver_patterns(d)) {
     name = suffix(d, name, "-patterns");
   }
+  const char *assets = driver_environment(d, "ZIRAN_WEB_ASSETS");
+  const char *preload = driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS");
+  if (assets || (stock->prepare && preload && !strcmp(preload, "1"))) {
+    name = suffix(d, "assets-", name);
+  }
   if (stock->natives) {
     /* Preserve registration and link order. The descriptor includes sources,
        include paths, features, files and ports. Zone data is pruned by use. */
@@ -360,6 +368,12 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   } else if (parts->builtins[ZX_BUILTIN_LOCALE]) {
     shell = suffix(d, shell, "-locale");
   }
+  if (assets) {
+    shell = suffix(d, "assets-", shell);
+    if (!package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
+      return 0;
+    }
+  }
   WasmReader engine = web_stock_pack(d, directory, name);
   WasmReader page = web_stock_pack(d, directory, shell);
   WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
@@ -371,6 +385,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     zx_error("invalid web SDK payload for %s", name);
   }
   WasmBuffer script = {0};
+  if (assets) {
+    web_assets(d, scratch, assets, &script);
+  }
   if (typed) {
     web_typed(d, scratch, image, typed, units, &script);
     parts->values[ZX_PART_LIVE] = 1;
