@@ -32,15 +32,20 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name) {
         (strlen(path) >= 3 && !strcmp(path + strlen(path) - 3, "/.."))) {
       zx_error("invalid web SDK input path in %s", file);
     }
-    memcpy(digest, wasm_take(&r, 64).at, 64);
-    digest[64] = 0;
+    WasmReader expected = wasm_take(&r, 64);
     /* SDK headers can be links into the runtime module. Verify the target. */
     char *resolved = host_realpath(driver_path(d, d->root, path));
-    if (!resolved) {
+    size_t size;
+    const char *bytes = resolved ? host_map_regular(resolved, &size) : NULL;
+    free(resolved);
+    if (!bytes) {
       zx_error("missing web SDK input: %s", path);
     }
-    package_verify(resolved, digest);
-    free(resolved);
+    zx_sha256_hex(bytes, size, digest);
+    host_unmap(bytes, size);
+    if (memcmp(expected.at, digest, 64)) {
+      zx_error("stale web SDK input: %s; rebuild %s", path, file);
+    }
     count++;
   }
   if (!count) {
