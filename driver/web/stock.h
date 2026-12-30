@@ -166,14 +166,20 @@ static const char *web_stock_directory(Driver *d, const char *services, int exte
 }
 
 static int web_stock(Driver *d, const char *directory, const char *scratch,
-                     const ZxProgram *p, WebParts *parts) {
+                     const ZxProgram *p, WebParts *parts, int units) {
   int view = p->view >= 0;
   if (parts->graph || parts->operations[ZX_OP_SERVICE] ||
       parts->operations[ZX_OP_VALUE_SERVICE] || (view && web_stock_mounted(p))) {
     return 0;
   }
+  /* Like buildWeb, a suspending stock engine interprets selected functions.
+   * A synchronous engine still needs the project and package LLVM units. */
+  int waits = web_stock_async(parts, p);
+  if (units && !waits) {
+    return 0;
+  }
   const char *kind = view ? "view" : "console";
-  const char *name = web_stock_async(parts, p) ? suffix(d, kind, "-async") : kind;
+  const char *name = waits ? suffix(d, kind, "-async") : kind;
   if (driver_patterns(d)) {
     name = suffix(d, name, "-patterns");
   }

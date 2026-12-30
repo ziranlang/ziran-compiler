@@ -81,10 +81,10 @@ static void web_indices(FILE *out, const char *key, const unsigned char *set,
 }
 
 static int web_stock(Driver *, const char *, const char *, const ZxProgram *,
-                     WebParts *);
+                     WebParts *, int);
 
 static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
-                             WebParts *selected, const char *stock) {
+                             WebParts *selected, const char *stock, int units) {
   const ZxProgram *p = &image->program;
   WebParts parts = {0};
   unsigned char *names = calloc(p->string_count, 2);
@@ -138,7 +138,7 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
     }
   }
   *selected = parts;
-  if (stock && web_stock(d, stock, scratch, p, selected)) {
+  if (stock && web_stock(d, stock, scratch, p, selected, units)) {
     free(names);
     return;
   }

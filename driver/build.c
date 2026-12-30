@@ -359,8 +359,10 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   zx_load(&image, d->web_image.data, d->web_image.length);
   zx_raise_runtime(d->runtime);
   unsigned char *selected = driver_compiled_functions(d, &image.program);
-  write_web_inputs(d, &image, scratch, parts, selected ? NULL : stock);
-  if (selected) {
+  write_web_inputs(d, &image, scratch, parts, stock, selected != NULL);
+  if (parts->stock_wasm) {
+    free(selected);
+  } else if (selected) {
     const char *directory = driver_path(d, scratch, "compiled");
     driver_directory(driver_path(d, directory, "units.list"));
     compiler_llvm_units(directory, &image.program, d->web_image, 1, NULL, selected);
