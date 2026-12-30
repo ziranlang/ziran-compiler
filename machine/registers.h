@@ -87,14 +87,7 @@ static inline void set_bit(uint64_t *bits, uint32_t n) {
 }
 
 static inline uint32_t lowest_bit(uint64_t bits) {
-  uint32_t n = 0;
-  for (uint32_t half = 32; half; half /= 2) {
-    if (!(bits & ((UINT64_C(1) << half) - 1))) {
-      bits >>= half;
-      n += half;
-    }
-  }
-  return n;
+  return (uint32_t)__builtin_ctzll(bits);
 }
 
 /* The bits of a map from START to END, one word at a time. */

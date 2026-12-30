@@ -6,7 +6,7 @@ struct MachinePage {
   size_t size;
 };
 
-void *machine_new(MachineMemory *m, size_t count, size_t size) {
+void *machine_raw(MachineMemory *m, size_t count, size_t size) {
   if (size && count > SIZE_MAX / 2 / size) {
     zx_error("out of memory");
   }
@@ -27,8 +27,28 @@ void *machine_new(MachineMemory *m, size_t count, size_t size) {
   char *start = (char *)m->pages + ((sizeof(MachinePage) + 15) & ~(size_t)15);
   void *made = start + m->used;
   m->used += bytes;
-  memset(made, 0, bytes);
   return made;
+}
+
+void *machine_new(MachineMemory *m, size_t count, size_t size) {
+  return memset(machine_raw(m, count, size), 0, count * size);
+}
+
+void *machine_longer(MachineMemory *m, void *list, size_t count, size_t *capacity,
+                     size_t size) {
+  if (count < *capacity) {
+    return list;
+  }
+  *capacity = *capacity ? 2 * *capacity : 64;
+  void *made = machine_raw(m, *capacity, size);
+  return count ? memcpy(made, list, count * size) : made;
+}
+
+void machine_back(MachineMemory *m, MachineMemory mark) {
+  /* A page that got full in between stays full. */
+  if (m->pages == mark.pages) {
+    m->used = mark.used;
+  }
 }
 
 void machine_reset(MachineMemory *m) {

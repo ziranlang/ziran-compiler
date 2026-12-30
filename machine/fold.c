@@ -118,8 +118,8 @@ static uint32_t fresh(Fold *f, unsigned type) {
 
 static MachineOp *write(Fold *f, MachineOp op) {
   if (f->count == f->capacity) {
-    MachineOp *made = NEW(f->m, MachineOp, 2 * (size_t)f->capacity);
-    uint32_t *states = NEW(f->m, uint32_t, 2 * (size_t)f->capacity);
+    MachineOp *made = RAW(f->m, MachineOp, 2 * (size_t)f->capacity);
+    uint32_t *states = RAW(f->m, uint32_t, 2 * (size_t)f->capacity);
     memcpy(made, f->facts.out, f->count * sizeof *made);
     memcpy(states, f->state_of, f->count * sizeof *states);
     f->facts.out = made;
@@ -1036,8 +1036,8 @@ static void fold_convert(Fold *f, MachineOp op) {
     write_number(f, &op, x);
     return;
   }
-  if (op.kind == MV_WRAP && inner && inner->op == MO_CONVERT && inner->kind <= MV_ZERO &&
-      unchanged(&f->facts, inner->a, d)) {
+  if (op.kind == MV_WRAP && inner && inner->op == MO_CONVERT &&
+      inner->kind <= MV_ZERO && unchanged(&f->facts, inner->a, d)) {
     write_copy(f, &op, inner->a);
     return;
   }
@@ -1393,11 +1393,12 @@ static void enter_block(Fold *f, uint32_t k, const Loops *loops) {
 }
 
 void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *function) {
+  MachineMemory mark = *m;
   Fold f = {.m = m, .u = u, .f = function, .facts = {.function = function}};
   machine_flow(m, function, &f.facts.flow);
   f.capacity = (uint32_t)function->count + 16;
-  f.facts.out = NEW(m, MachineOp, f.capacity);
-  f.state_of = NEW(m, uint32_t, f.capacity);
+  f.facts.out = RAW(m, MachineOp, f.capacity);
+  f.state_of = RAW(m, uint32_t, f.capacity);
   more_registers(&f, function->register_count);
   for (uint32_t k = 0; k < function->parameter_count; k++) {
     f.facts.writes[k] = 1;
@@ -1459,4 +1460,5 @@ void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *funct
     uint32_t block = f.facts.flow.label_block[k];
     function->labels[k] = block == V_NONE ? MACHINE_NONE : starts[block];
   }
+  machine_back(m, mark);
 }

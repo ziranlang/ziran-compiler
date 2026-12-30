@@ -242,7 +242,7 @@ static void find_uses(Spare *s) {
   for (uint32_t v = 0; v < s->r->count; v++) {
     s->first_use[v + 1] += s->first_use[v];
   }
-  s->uses = NEW(s->r->m, uint32_t, s->first_use[s->r->count] + (size_t)1);
+  s->uses = RAW(s->r->m, uint32_t, s->first_use[s->r->count] + (size_t)1);
   for (uint32_t i = 0; i < w->step_count; i++) {
     At at = {.s = s, .step = i};
     machine_step_reads(w, w->steps + i, note_use, &at);
@@ -290,14 +290,10 @@ static int is_allowed(const Spare *s, uint32_t i, uint32_t v, unsigned reg, int 
   return !operand.found;
 }
 
+/* Whether the steps let V be in REG where it is alive. */
 static int fits(const Spare *s, uint32_t v, unsigned reg) {
   const Registers *r = s->r;
-  const Value *value = r->values + v;
-  if (!is_free(r, r->used[CLASS_INTEGER][reg], value) ||
-      !is_free(r, s->reserved[reg], value)) {
-    return 0;
-  }
-  for (uint32_t n = value->first; n != V_NONE; n = r->ranges[n].next) {
+  for (uint32_t n = r->values[v].first; n != V_NONE; n = r->ranges[n].next) {
     uint32_t start = r->ranges[n].start, end = r->ranges[n].end;
     uint32_t first = start / 2, last = (end - 1) / 2;
     for (uint32_t word = first / 64; word <= last / 64; word++) {
@@ -316,8 +312,13 @@ static int fits(const Spare *s, uint32_t v, unsigned reg) {
 /* Moves V to REG if everything there and in the steps that use V allows it. */
 static int try_spare(Spare *s, uint32_t v, unsigned reg) {
   MachineWork *w = s->w;
+  const Registers *r = s->r;
+  if (!is_free(r, r->used[CLASS_INTEGER][reg], r->values + v) ||
+      !is_free(r, s->reserved[reg], r->values + v)) {
+    return 0;
+  }
   uint32_t old = w->places[v], first = s->first_use[v], end = s->first_use[v + 1];
-  Needs *before = NEW(s->r->m, Needs, end - first + (size_t)1);
+  Needs *before = RAW(s->r->m, Needs, end - first + (size_t)1);
   w->places[v] = reg;
   int works = 1;
   for (uint32_t n = first; n < end; n++) {
@@ -362,7 +363,7 @@ static void reserve_results(Spare *s) {
 
 void machine_spare(Registers *r, const uint32_t *values, size_t count) {
   MachineWork *w = r->w;
-  Spare s = {.r = r, .w = w, .needs = NEW(r->m, Needs, w->step_count + 1)};
+  Spare s = {.r = r, .w = w, .needs = RAW(r->m, Needs, w->step_count + 1)};
   for (unsigned reg = 0; reg < SPARE; reg++) {
     s.needed[reg] = NEW(r->m, uint64_t, w->step_count / 64 + 1);
     s.reserved[reg] = NEW(r->m, uint64_t, r->words);

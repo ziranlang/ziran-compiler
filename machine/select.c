@@ -24,24 +24,10 @@ static const unsigned char integer_registers[6] = {RDI, RSI, RDX, 1, 8, 9};
 
 /* ---------- lists ---------- */
 
-static void *longer(MachineMemory *m, void *list, size_t count, size_t *capacity,
-                    size_t size) {
-  if (count < *capacity) {
-    return list;
-  }
-  size_t next = *capacity ? 2 * *capacity : 64;
-  void *made = machine_new(m, next, size);
-  if (count) {
-    memcpy(made, list, count * size);
-  }
-  *capacity = next;
-  return made;
-}
-
 static MachineStep *step(Select *s, unsigned kind, unsigned type, uint32_t to) {
   MachineWork *w = s->w;
-  w->steps =
-      longer(w->memory, w->steps, w->step_count, &w->step_capacity, sizeof *w->steps);
+  w->steps = machine_longer(w->memory, w->steps, w->step_count, &w->step_capacity,
+                            sizeof *w->steps);
   MachineStep *made = w->steps + w->step_count++;
   *made = (MachineStep){.kind = (unsigned char)kind,
                         .type = (unsigned char)type,
@@ -58,8 +44,8 @@ static MachineStep *step(Select *s, unsigned kind, unsigned type, uint32_t to) {
 
 static uint32_t begin_group(Select *s) {
   MachineWork *w = s->w;
-  w->groups = longer(w->memory, w->groups, w->group_count, &w->group_capacity,
-                     sizeof *w->groups);
+  w->groups = machine_longer(w->memory, w->groups, w->group_count, &w->group_capacity,
+                             sizeof *w->groups);
   w->groups[w->group_count] = (MachineMoves){(uint32_t)w->move_count, 0};
   return (uint32_t)w->group_count++;
 }
@@ -67,8 +53,8 @@ static uint32_t begin_group(Select *s) {
 /* Adds to the newest group. */
 static MachineMove *move(Select *s, uint32_t value, uint32_t fixed, unsigned type) {
   MachineWork *w = s->w;
-  w->moves =
-      longer(w->memory, w->moves, w->move_count, &w->move_capacity, sizeof *w->moves);
+  w->moves = machine_longer(w->memory, w->moves, w->move_count, &w->move_capacity,
+                            sizeof *w->moves);
   MachineMove *made = w->moves + w->move_count++;
   *made = (MachineMove){.value = value, .fixed = fixed, .type = (unsigned char)type};
   w->groups[w->group_count - 1].count++;
@@ -907,13 +893,13 @@ static void choose(Select *s, unsigned type, uint32_t x, const Case *cases,
     MachineStep *made = step(s, K_TABLE, type, V_NONE);
     made->x = from;
     made->other = (uint32_t)w->tables_count;
-    w->tables = longer(w->memory, w->tables, w->tables_count, &w->tables_capacity,
-                       sizeof *w->tables);
+    w->tables = machine_longer(w->memory, w->tables, w->tables_count,
+                               &w->tables_capacity, sizeof *w->tables);
     w->tables[w->tables_count++] =
         (MachineMoves){(uint32_t)w->table_count, (uint32_t)range + 1};
     for (uint32_t k = 0, at = 0; k <= range; k++) {
-      w->table_labels = longer(w->memory, w->table_labels, w->table_count,
-                               &w->table_capacity, sizeof *w->table_labels);
+      w->table_labels = machine_longer(w->memory, w->table_labels, w->table_count,
+                                       &w->table_capacity, sizeof *w->table_labels);
       int hit = (uint64_t)cases[at].value - (uint64_t)cases[0].value == k;
       w->table_labels[w->table_count++] = hit ? cases[at].block : other;
       at += (uint32_t)hit;

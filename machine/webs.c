@@ -7,13 +7,14 @@
 
 typedef struct {
   Registers *r;
-  uint32_t *above; /* a node of the same part, or itself */
-  uint32_t *name;  /* the value for each part plus one */
-  uint32_t *now;   /* the node of each value at this place */
-  uint32_t *owner; /* the part that keeps the name of each value plus one */
-  uint32_t *base;  /* the nodes of what is alive before each block */
-  uint32_t next;   /* the node of the next write */
-  int renames;
+  char *many;         /* values that more than one step writes */
+  uint64_t *followed; /* the same for the ones that live in more than one block */
+  uint32_t *value_of; /* the value of each node */
+  uint32_t *above;    /* a node of the same part, or itself */
+  uint32_t *name;     /* the value for each part plus one */
+  uint32_t *now;      /* the node of each value at this place */
+  uint32_t *base;     /* the nodes of what is alive before each block */
+  uint32_t nodes;
 } Webs;
 
 static uint32_t part_of(Webs *w, uint32_t node) {
@@ -33,81 +34,142 @@ static void connect(Webs *w, uint32_t a, uint32_t b) {
   }
 }
 
-static uint32_t name_of(Webs *w, uint32_t value, uint32_t node) {
-  MachineWork *work = w->r->w;
-  uint32_t part = part_of(w, node);
-  if (!w->name[part]) {
-    if (!w->owner[value]) {
-      w->owner[value] = part + 1;
-      w->name[part] = value + 1;
-    } else {
-      w->name[part] = machine_piece(work, value) + 1;
-    }
+/* The value that step P writes as its number N, or NULL if it writes fewer. */
+static uint32_t *written(const Webs *w, MachineStep *p, uint32_t n) {
+  if (p->kind == K_NOTHING) {
+    return NULL;
   }
-  return w->name[part] - 1;
-}
-
-/* Homes keep their name, since pieces refer to them. */
-static int is_fixed_name(const Webs *w, uint32_t value) {
-  return !IS_VALUE(value) || w->r->w->pieces[value].is_home;
-}
-
-static void read_name(Webs *w, uint32_t *value) {
-  if (w->renames && !is_fixed_name(w, *value)) {
-    *value = name_of(w, *value, w->now[*value]);
+  if (n < 2) {
+    return n ? &p->to2 : &p->to;
   }
-}
-
-static void write_name(Webs *w, uint32_t *value) {
-  if (!is_fixed_name(w, *value)) {
-    uint32_t node = w->next++;
-    w->now[*value] = node;
-    if (w->renames) {
-      *value = name_of(w, *value, node);
-    }
+  const MachineWork *work = w->r->w;
+  if (p->kind != S_PARAMETERS || n - 2 >= work->groups[p->other].count) {
+    return NULL;
   }
+  return &work->moves[work->groups[p->other].first + n - 2].value;
 }
 
-static void go_through(Webs *w) {
+/* Only values with two writes can have two parts. Homes keep their name, since pieces
+ * refer to them. */
+static size_t find_many(Webs *w) {
   Registers *r = w->r;
-  MachineWork *work = r->w;
-  uint32_t words = r->words_alive;
-  for (uint32_t k = 0; k < r->block_count; k++) {
-    const Block *b = r->blocks + k;
-    uint32_t node = w->base[k];
-    for (uint32_t n = 0; n < words; n++) {
-      for (uint64_t bits = r->alive[(size_t)k * words + n]; bits; bits &= bits - 1) {
-        w->now[r->value_of[64 * n + lowest_bit(bits)]] = node++;
+  size_t found = 0; /* writes that are not the first one */
+  char *once = NEW(r->m, char, r->count + (size_t)1);
+  for (size_t i = 0; i < r->w->step_count; i++) {
+    const uint32_t *v;
+    for (uint32_t n = 0; (v = written(w, r->w->steps + i, n)); n++) {
+      if (IS_VALUE(*v)) {
+        if (once[*v] && !r->w->pieces[*v].is_home) {
+          w->many[*v] = 1;
+          found++;
+        }
+        once[*v] = 1;
       }
     }
+  }
+  return found;
+}
+
+/* The next node, for VALUE. */
+static uint32_t new_node(Webs *w, uint32_t value) {
+  w->value_of[w->nodes] = value;
+  w->above[w->nodes] = w->nodes;
+  return w->nodes++;
+}
+
+/* Calls NEXT with each followed value that is alive before BLOCK, in one order. */
+typedef void Alive(Webs *w, uint32_t value, uint32_t node);
+
+static void each_alive(Webs *w, uint32_t block, Alive *next) {
+  const Registers *r = w->r;
+  const uint64_t *alive = r->alive + (size_t)block * r->words_alive;
+  uint32_t node = w->base[block];
+  for (uint32_t n = 0; n < r->words_alive; n++) {
+    for (uint64_t bits = alive[n] & w->followed[n]; bits; bits &= bits - 1) {
+      next(w, r->value_of[64 * n + lowest_bit(bits)], node++);
+    }
+  }
+}
+
+static void is_now(Webs *w, uint32_t value, uint32_t node) {
+  w->now[value] = node;
+}
+
+static void comes_from(Webs *w, uint32_t value, uint32_t node) {
+  connect(w, node, w->now[value]);
+}
+
+static void find_parts(Webs *w) {
+  const Registers *r = w->r;
+  for (uint32_t k = 0; k < r->block_count; k++) {
+    const Block *b = r->blocks + k;
+    each_alive(w, k, is_now);
     for (uint32_t i = b->first; i < b->end; i++) {
+      const uint32_t *v;
+      for (uint32_t n = 0; (v = written(w, r->w->steps + i, n)); n++) {
+        if (IS_VALUE(*v) && w->many[*v]) {
+          w->now[*v] = new_node(w, *v);
+        }
+      }
+    }
+    for (uint32_t e = 0; e < b->next_count; e++) {
+      each_alive(w, r->edges[b->next + e], comes_from);
+    }
+  }
+}
+
+/* The first part of a value keeps its name. */
+static int name_parts(Webs *w) {
+  uint32_t *owner = NEW(w->r->m, uint32_t, w->r->count + (size_t)1);
+  int renames = 0;
+  for (uint32_t n = 0; n < w->nodes; n++) {
+    uint32_t part = part_of(w, n), value = w->value_of[n];
+    if (w->name[part]) {
+      continue;
+    }
+    if (!owner[value]) {
+      owner[value] = 1;
+      w->name[part] = value + 1;
+    } else {
+      w->name[part] = machine_piece(w->r->w, value) + 1;
+      renames = 1;
+    }
+  }
+  return renames;
+}
+
+static void rename_read(Webs *w, uint32_t *value) {
+  if (IS_VALUE(*value) && w->many[*value]) {
+    *value = w->name[part_of(w, w->now[*value])] - 1;
+  }
+}
+
+/* Goes the same way as find_parts, so the writes have the same nodes. */
+static void rename_parts(Webs *w) {
+  const Registers *r = w->r;
+  MachineWork *work = r->w;
+  for (uint32_t k = 0; k < r->block_count; k++) {
+    each_alive(w, k, is_now);
+    for (uint32_t i = r->blocks[k].first; i < r->blocks[k].end; i++) {
       MachineStep *p = work->steps + i;
       if (p->kind == K_NOTHING) {
         continue;
       }
-      read_name(w, &p->x);
-      read_name(w, &p->y);
-      read_name(w, &p->base);
-      read_name(w, &p->index);
+      rename_read(w, &p->x);
+      rename_read(w, &p->y);
+      rename_read(w, &p->base);
+      rename_read(w, &p->index);
       if (p->kind == K_CALL_SYMBOL || p->kind == K_CALL_VALUE || p->kind == K_RETURN) {
         for (uint32_t n = 0; n < work->groups[p->other].count; n++) {
-          read_name(w, &work->moves[work->groups[p->other].first + n].value);
+          rename_read(w, &work->moves[work->groups[p->other].first + n].value);
         }
       }
-      write_name(w, &p->to);
-      write_name(w, &p->to2);
-      if (p->kind == S_PARAMETERS) {
-        for (uint32_t n = 0; n < work->groups[p->other].count; n++) {
-          write_name(w, &work->moves[work->groups[p->other].first + n].value);
-        }
-      }
-    }
-    for (uint32_t e = 0; e < b->next_count && !w->renames; e++) {
-      uint32_t to = r->edges[b->next + e];
-      node = w->base[to];
-      for (uint32_t n = 0; n < words; n++) {
-        for (uint64_t bits = r->alive[(size_t)to * words + n]; bits; bits &= bits - 1) {
-          connect(w, node++, w->now[r->value_of[64 * n + lowest_bit(bits)]]);
+      uint32_t *v;
+      for (uint32_t n = 0; (v = written(w, p, n)); n++) {
+        if (IS_VALUE(*v) && w->many[*v]) {
+          uint32_t node = w->nodes++;
+          w->now[*v] = node;
+          *v = w->name[part_of(w, node)] - 1;
         }
       }
     }
@@ -193,34 +255,43 @@ void machine_use_copies(Registers *r) {
 /* ---------- parts ---------- */
 
 int machine_webs(Registers *r) {
-  Webs w = {.r = r};
-  uint32_t values = r->count, nodes = 0;
+  uint32_t values = r->count;
+  Webs w = {.r = r, .many = NEW(r->m, char, values + (size_t)1)};
+  size_t most = 2 * find_many(&w); /* writes of them */
+  if (!most) {
+    return 0;
+  }
+  w.followed = NEW(r->m, uint64_t, r->words_alive + (size_t)1);
+  for (uint32_t v = 0; v < values; v++) {
+    if (w.many[v] && r->dense[v]) {
+      set_bit(w.followed, r->dense[v] - 1);
+    }
+  }
   w.base = NEW(r->m, uint32_t, r->block_count + (size_t)1);
+  for (size_t n = 0; n < (size_t)r->block_count * r->words_alive; n++) {
+    for (uint64_t bits = r->alive[n] & w.followed[n % r->words_alive]; bits;
+         bits &= bits - 1) {
+      most++;
+    }
+  }
+  w.value_of = RAW(r->m, uint32_t, most + 1);
+  w.above = RAW(r->m, uint32_t, most + 1);
+  w.now = NEW(r->m, uint32_t, values + (size_t)1);
   for (uint32_t k = 0; k < r->block_count; k++) {
-    w.base[k] = nodes;
+    w.base[k] = w.nodes;
     for (uint32_t n = 0; n < r->words_alive; n++) {
-      for (uint64_t bits = r->alive[(size_t)k * r->words_alive + n]; bits;
-           bits &= bits - 1) {
-        nodes++;
+      for (uint64_t bits = r->alive[(size_t)k * r->words_alive + n] & w.followed[n];
+           bits; bits &= bits - 1) {
+        new_node(&w, r->value_of[64 * n + lowest_bit(bits)]);
       }
     }
   }
-  uint32_t first_write = nodes;
-  for (size_t i = 0; i < r->w->step_count; i++) {
-    const MachineStep *p = r->w->steps + i;
-    nodes += 2 + (p->kind == S_PARAMETERS ? r->w->groups[p->other].count : 0);
+  uint32_t first_write = w.nodes;
+  find_parts(&w);
+  w.name = NEW(r->m, uint32_t, w.nodes + (size_t)1);
+  if (name_parts(&w)) {
+    w.nodes = first_write;
+    rename_parts(&w);
   }
-  w.above = NEW(r->m, uint32_t, nodes + (size_t)1);
-  w.name = NEW(r->m, uint32_t, nodes + (size_t)1);
-  w.now = NEW(r->m, uint32_t, values + (size_t)1);
-  w.owner = NEW(r->m, uint32_t, values + (size_t)1);
-  for (uint32_t n = 0; n < nodes; n++) {
-    w.above[n] = n;
-  }
-  w.next = first_write;
-  go_through(&w);
-  w.next = first_write;
-  w.renames = 1;
-  go_through(&w);
   return r->w->f->register_count != values;
 }

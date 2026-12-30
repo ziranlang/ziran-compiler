@@ -262,7 +262,7 @@ static void send_jumps(Jumps *j) {
   j->known_in = NEW(j->m, uint32_t, f->register_count + (size_t)1);
   j->boolean_in = NEW(j->m, uint32_t, f->register_count + (size_t)1);
   j->numbers = NEW(j->m, int64_t, f->register_count + (size_t)1);
-  j->out = NEW(j->m, MachineOp, 2 * f->count + 1);
+  j->out = RAW(j->m, MachineOp, 2 * f->count + 1);
   j->stretch = 1;
   for (uint32_t k = 0; k < f->label_count; k++) {
     if (j->references[k]) {
@@ -319,9 +319,11 @@ static void send_jumps(Jumps *j) {
 
 void machine_jumps(MachineMemory *m, MachineFunction *f) {
   for (int round = 0, changed = 1; round < MOST_ROUNDS && changed; round++) {
+    MachineMemory mark = *m;
     Jumps j = {.m = m, .f = f};
     find_reached(&j);
     send_jumps(&j);
     changed = j.changed;
+    machine_back(m, mark);
   }
 }

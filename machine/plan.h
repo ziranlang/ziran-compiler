@@ -34,11 +34,20 @@ typedef struct {
 
 /* Zeroed. */
 void *machine_new(MachineMemory *, size_t count, size_t size);
+/* Not zeroed, for lists that only get longer at their end. */
+void *machine_raw(MachineMemory *, size_t count, size_t size);
+/* LIST with room for one more than COUNT. */
+void *machine_longer(MachineMemory *, void *list, size_t count, size_t *capacity,
+                     size_t size);
+/* Gives back what was taken since MARK, a copy of the MachineMemory from then. The next
+ * pass finds it in the processor's cache. */
+void machine_back(MachineMemory *, MachineMemory mark);
 /* Forgets everything, but keeps the memory. */
 void machine_reset(MachineMemory *);
 void machine_release(MachineMemory *);
 
 #define NEW(memory, type, count) ((type *)machine_new(memory, count, sizeof(type)))
+#define RAW(memory, type, count) ((type *)machine_raw(memory, count, sizeof(type)))
 
 /* Operations without a jump in or out between the first and the last. */
 typedef struct {

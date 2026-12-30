@@ -41,6 +41,9 @@ typedef struct {
   Reads *reads;
   size_t read_count, read_capacity;
   uint32_t *first_reads; /* of each value, plus one */
+  uint32_t *steps;       /* the ones that use a value that is cut, and calls */
+  uint32_t *first_step;  /* of each block in STEPS */
+  int is_used;           /* by the present step */
   /* Which calls a value has to be read again after, if a piece stands for it there */
   uint32_t numbers; /* of the values that are cut */
   uint32_t *number; /* of each value plus one */
@@ -174,7 +177,7 @@ static int find_cut(Split *s) {
   const Registers *r = s->r;
   MachineWork *w = s->w;
   int any = 0;
-  uint32_t *names = NEW(s->m, uint32_t, (size_t)MT_V128 *(s->count + 1));
+  uint32_t *names = NULL;
   for (uint32_t v = 0; v < s->count; v++) {
     s->instead[v] = v;
   }
@@ -194,6 +197,7 @@ static int find_cut(Split *s) {
       }
     } else if (!piece->is_home && w->places[root] >= AT_FRAME &&
                w->places[root] != AT_NONE) {
+      names = names ? names : NEW(s->m, uint32_t, (size_t)MT_V128 *(s->count + 1));
       name_class(s, names, v, root);
       any = 1;
     }
@@ -238,20 +242,6 @@ static int is_gone(const Split *s, const MachineStep *p) {
          p->x < s->count && s->instead[p->to] == s->instead[p->x];
 }
 
-static void *longer(MachineMemory *m, void *list, size_t count, size_t *capacity,
-                    size_t size) {
-  if (count < *capacity) {
-    return list;
-  }
-  size_t next = *capacity ? 2 * *capacity : 32;
-  void *made = machine_new(m, next, size);
-  if (count) {
-    memcpy(made, list, count * size);
-  }
-  *capacity = next;
-  return made;
-}
-
 static void note_use(void *data, uint32_t reg, uint32_t reads) {
   const Use *use = data;
   Split *s = use->s;
@@ -259,10 +249,11 @@ static void note_use(void *data, uint32_t reg, uint32_t reads) {
   if (v >= s->count || !is_cut_here(s, v, use->block)) {
     return;
   }
+  s->is_used = 1;
   uint32_t last = s->first_reads[v];
   if (!last || s->reads[last - 1].block != use->block) {
-    s->reads =
-        longer(s->m, s->reads, s->read_count, &s->read_capacity, sizeof *s->reads);
+    s->reads = machine_longer(s->m, s->reads, s->read_count, &s->read_capacity,
+                              sizeof *s->reads);
     s->reads[s->read_count] = (Reads){.block = use->block, .next = last};
     last = s->first_reads[v] = (uint32_t)++s->read_count;
   }
@@ -275,6 +266,30 @@ static void note_read(void *data, uint32_t reg) {
 
 static void note_write(void *data, uint32_t reg) {
   note_use(data, reg, 0);
+}
+
+static void find_uses(Split *s) {
+  const MachineWork *w = s->w;
+  const Registers *r = s->r;
+  uint32_t count = 0;
+  s->first_reads = NEW(s->m, uint32_t, s->count + (size_t)1);
+  s->steps = RAW(s->m, uint32_t, w->step_count + 1);
+  s->first_step = NEW(s->m, uint32_t, r->block_count + (size_t)1);
+  Use use = {.s = s};
+  for (use.block = 0; use.block < r->block_count; use.block++) {
+    for (uint32_t i = r->blocks[use.block].first; i < r->blocks[use.block].end; i++) {
+      const MachineStep *p = w->steps + i;
+      if (p->kind == K_NOTHING || is_gone(s, p)) {
+        continue;
+      }
+      s->is_used = is_call(p);
+      machine_step_reads(w, p, note_read, &use);
+      machine_step_writes(w, p, note_write, &use);
+      s->steps[count] = i;
+      count += (uint32_t)s->is_used;
+    }
+    s->first_step[use.block + 1] = count;
+  }
 }
 
 /* ---------- reloads ---------- */
@@ -301,8 +316,8 @@ static void need(void *data, uint32_t reg) {
 }
 
 static void add_reload(Split *s, uint32_t v, uint32_t k, uint32_t *here) {
-  s->reloads = longer(s->m, s->reloads, s->reload_count, &s->reload_capacity,
-                      sizeof *s->reloads);
+  s->reloads = machine_longer(s->m, s->reloads, s->reload_count, &s->reload_capacity,
+                              sizeof *s->reloads);
   s->reloads[s->reload_count++] =
       (Reload){.value = v, .block = k, .next = s->first_reload[v], .here = *here};
   s->first_reload[v] = *here = (uint32_t)s->reload_count;
@@ -312,11 +327,9 @@ static void add_reload(Split *s, uint32_t v, uint32_t k, uint32_t *here) {
 static void go_back(Split *s, uint32_t k, uint64_t *needed, uint32_t words, int note) {
   MachineWork *w = s->w;
   Needs needs = {.s = s, .block = k, .needed = needed};
-  for (uint32_t i = s->r->blocks[k].end; i-- > s->r->blocks[k].first;) {
+  for (uint32_t at = s->first_step[k + 1]; at-- > s->first_step[k];) {
+    uint32_t i = s->steps[at];
     const MachineStep *p = w->steps + i;
-    if (p->kind == K_NOTHING || is_gone(s, p)) {
-      continue;
-    }
     needs.writes = 1;
     machine_step_writes(w, p, need, &needs);
     if (is_call(p)) {
@@ -339,8 +352,8 @@ static void find_unread(Split *s, uint32_t words) {
   s->unread = NEW(s->m, uint64_t, (size_t)w->loop_count *words + 1);
   for (uint32_t k = 0; k < s->r->block_count; k++) {
     int calls = 0;
-    for (uint32_t i = s->r->blocks[k].first; i < s->r->blocks[k].end && !calls; i++) {
-      calls = is_call(w->steps + i);
+    for (uint32_t at = s->first_step[k]; at < s->first_step[k + 1] && !calls; at++) {
+      calls = is_call(w->steps + s->steps[at]);
     }
     for (uint32_t loop = calls ? s->block_loop[k] : V_NONE; loop != V_NONE;
          loop = w->loops[loop].outer) {
@@ -475,7 +488,8 @@ static void make_loop_piece(Split *s, uint32_t v, uint32_t k) {
   if (found == V_NONE) {
     return;
   }
-  s->made = longer(s->m, s->made, s->made_count, &s->made_capacity, sizeof *s->made);
+  s->made =
+      machine_longer(s->m, s->made, s->made_count, &s->made_capacity, sizeof *s->made);
   s->made[s->made_count++] = (LoopPiece){v, found, new_piece(s, v, found)};
 }
 
@@ -500,13 +514,7 @@ static void drop_inner_pieces(Split *s) {
 /* ---------- writing the steps ---------- */
 
 static MachineStep *put(Split *s, MachineStep step) {
-  if (s->out_count == s->out_capacity) {
-    size_t next = 2 * s->out_capacity;
-    MachineStep *made = NEW(s->m, MachineStep, next);
-    memcpy(made, s->out, s->out_count * sizeof *made);
-    s->out = made;
-    s->out_capacity = next;
-  }
+  s->out = machine_longer(s->m, s->out, s->out_count, &s->out_capacity, sizeof *s->out);
   s->out[s->out_count] = step;
   return s->out + s->out_count++;
 }
@@ -709,7 +717,7 @@ int machine_split(Registers *r) {
   size_t values = r->count + (size_t)1;
   s.instead = NEW(m, uint32_t, values);
   s.cut = NEW(m, char, values);
-  s.failed = NEW(m, LoopPiece, values);
+  s.failed = RAW(m, LoopPiece, values);
   for (uint32_t v = 0; v < r->count; v++) {
     s.round = s.round > w->pieces[v].round ? s.round : w->pieces[v].round;
   }
@@ -733,16 +741,7 @@ int machine_split(Registers *r) {
   s.first_reload = NEW(m, uint32_t, values);
   s.call_reload = NEW(m, uint32_t, w->step_count + 1);
   s.exit_reload = NEW(m, uint32_t, r->block_count + (size_t)1);
-  Use use = {.s = &s};
-  s.first_reads = NEW(m, uint32_t, values);
-  for (use.block = 0; use.block < r->block_count; use.block++) {
-    for (uint32_t i = r->blocks[use.block].first; i < r->blocks[use.block].end; i++) {
-      if (!is_gone(&s, w->steps + i)) {
-        machine_step_reads(w, w->steps + i, note_read, &use);
-        machine_step_writes(w, w->steps + i, note_write, &use);
-      }
-    }
-  }
+  find_uses(&s);
   find_reloads(&s);
   for (uint32_t v = 0; v < s.count; v++) {
     for (uint32_t n = s.first_reads[v]; n; n = s.reads[n - 1].next) {
@@ -757,7 +756,7 @@ int machine_split(Registers *r) {
   s.part_piece = NEW(m, uint32_t, values);
   s.part_starts_with_write = NEW(m, char, values);
   s.out_capacity = w->step_count + w->step_count / 4 + 16;
-  s.out = NEW(m, MachineStep, s.out_capacity);
+  s.out = RAW(m, MachineStep, s.out_capacity);
   for (uint32_t k = 0; k < r->block_count; k++) {
     rewrite_block(&s, k);
   }

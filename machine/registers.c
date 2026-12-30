@@ -115,15 +115,8 @@ static void add_range(Registers *r, Value *v, uint32_t start) {
     r->ranges[v->first].start = start;
     return;
   }
-  if (r->range_count == r->range_capacity) {
-    size_t next = r->range_capacity ? 2 * r->range_capacity : 256;
-    Range *made = NEW(r->m, Range, next);
-    if (r->range_count) {
-      memcpy(made, r->ranges, r->range_count * sizeof *made);
-    }
-    r->ranges = made;
-    r->range_capacity = next;
-  }
+  r->ranges = machine_longer(r->m, r->ranges, r->range_count, &r->range_capacity,
+                             sizeof *r->ranges);
   r->ranges[r->range_count] = (Range){start, end, v->first};
   v->first = (uint32_t)r->range_count++;
 }
@@ -330,7 +323,7 @@ static int by_weight(const void *a, const void *b) {
 /* A value and its copy that are never alive together need only one place. */
 static void join_values(Registers *r) {
   const MachineWork *w = r->w;
-  Joint *joints = NEW(r->m, Joint, w->step_count + 1);
+  Joint *joints = RAW(r->m, Joint, w->step_count + 1);
   size_t count = 0;
   for (uint32_t k = 0; k < r->block_count; k++) {
     for (uint32_t i = r->blocks[k].first; i < r->blocks[k].end; i++) {
@@ -589,7 +582,7 @@ static void give_place(Registers *r, uint32_t value) {
 /* Lets values have rax, rcx and rdx, and then those in the frame what that set free. */
 static void use_spare_registers(Registers *r, const Turn *turns, size_t count) {
   MachineWork *w = r->w;
-  uint32_t *values = NEW(r->m, uint32_t, count + 1);
+  uint32_t *values = RAW(r->m, uint32_t, count + 1);
   for (size_t k = 0; k < count; k++) {
     values[k] = turns[k].value;
   }
@@ -734,7 +727,7 @@ static int give_places(MachineWork *w, int first, int last) {
       }
     }
   }
-  Turn *turns = NEW(r.m, Turn, r.count + (size_t)1);
+  Turn *turns = RAW(r.m, Turn, r.count + (size_t)1);
   size_t count = 0;
   for (uint32_t v = 0; v < r.count; v++) {
     /* A home may be needed only by pieces that find no register. */
@@ -777,7 +770,7 @@ uint32_t machine_piece(MachineWork *w, uint32_t like) {
 }
 
 void machine_registers(MachineWork *w) {
-  enum { MOST_ROUNDS = 6 };
+  enum { MOST_ROUNDS = 3 }; /* More find hardly anything. */
 
   w->piece_count = w->f->register_count;
   w->pieces = NEW(w->memory, MachinePiece, w->piece_count + (size_t)1);
