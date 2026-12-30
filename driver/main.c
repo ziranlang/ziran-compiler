@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "json.h"
 #include "../core/profile.h"
+#include "../gpu/build.h"
 #include "../../platform/image.h"
 #include "../codegen/native/native_emit.h"
 #include "../../zx/opcodes.h"
@@ -304,7 +305,7 @@ static void usage(void) {
        "       ziran build SOURCE|IMAGE.zx [--target zx|zx01|native|web|windows] "
        "[-o "
        "PATH]\n"
-       "         [--sdk-from SOURCE] [--overlay-stdin] [--external-packages]\n"
+       "         [--sdk-from SOURCE] [--overlay-stdin] [--external-packages] [--gpu]\n"
        "       ziran encode SOURCE [--overlay-stdin] [-o IMAGE.zx]\n"
        "       ziran emit-native SOURCE|IMAGE.zx|- [-o FILE.ll]\n"
        "         [--functions-only] [--units -o DIRECTORY]\n"
@@ -340,7 +341,7 @@ static const char *root(Driver *d, const char *executable) {
    build folder as NAME.zx (or the NAME stem for other targets), running
    this compiler once per entry. */
 static void build_entries(Driver *d, const char *folder, const char *target,
-                          const char *executable) {
+                          const char *executable, int gpu) {
   char *project = host_realpath(folder);
   if (!project) {
     zx_error("cannot read input: %s", folder);
@@ -373,6 +374,9 @@ static void build_entries(Driver *d, const char *folder, const char *target,
     driver_argument(d, target);
     driver_argument(d, "-o");
     driver_argument(d, driver_path(d, build, file));
+    if (gpu) {
+      driver_argument(d, "--gpu");
+    }
     driver_run(d);
   }
   zx_dispose(&manifest_runtime);
@@ -503,7 +507,7 @@ int main(int argc, char **argv) {
   const char *sdk_from = NULL;
   int external_packages = 0;
   int functions_only = 0, units = 0, overlay = 0;
-  int graph = 0, ops = 0;
+  int graph = 0, ops = 0, gpu = 0;
   ZxImageLayout layout = {0}, *details = NULL;
   ZxRuntime runtime = {0};
   Driver d = {.runtime = &runtime};
@@ -578,6 +582,8 @@ int main(int argc, char **argv) {
       functions_only = 1;
     } else if (!strcmp(argv[i], "--units")) {
       units = 1;
+    } else if (!strcmp(argv[i], "--gpu")) {
+      gpu = 1;
     } else {
       zx_error("unknown compiler option %s", argv[i]);
     }
@@ -602,6 +608,10 @@ int main(int argc, char **argv) {
   }
   if (units && (strcmp(command, "emit-native") || !output || !*output)) {
     zx_error("--units requires emit-native with -o DIRECTORY");
+  }
+  if (gpu && (strcmp(command, "build") ||
+              (!image_target(target) && strcmp(target, "native")))) {
+    zx_error("--gpu requires a ZX or native build");
   }
   int bindings = !strcmp(command, "bindings");
   if (bindings && (argc != 3 || !ends(input, ".c"))) {
@@ -652,11 +662,15 @@ int main(int argc, char **argv) {
         zx_error("a project folder builds each entry into its build folder; -o and "
                  "--sdk-from take one source");
       }
-      build_entries(&d, input, target, argv[0]);
+      build_entries(&d, input, target, argv[0], gpu);
       source_free(&d.arena);
       free(d.args);
       return 0;
     }
+  }
+  /* Before compiling, so that a missing GPU stops the build at once. */
+  if (gpu) {
+    d.gpu = gpu_build_open();
   }
   int source_input =
       !strcmp(command, "source") || (strcmp(input, "-") && !ends(input, ".zx"));
@@ -888,6 +902,7 @@ int main(int argc, char **argv) {
       puts(output);
     }
   }
+  gpu_build_finish(d.gpu);
   /* File reads borrow driver storage. Streams and the encoder own buffers. */
   if (image.capacity) {
     free(image.data);

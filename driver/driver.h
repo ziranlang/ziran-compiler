@@ -24,6 +24,8 @@ typedef struct {
   /* Header and library folders of prebuilt C libraries and extra executable
      link flags, from Windows providers. */
   ZxValue include_paths, library_paths, link_flags;
+  /* Open when the build was asked to use a GPU, NULL otherwise. */
+  struct GpuDevice *gpu;
   int windows;
   /* A Windows provider opens its own window: link for the GUI subsystem. */
   int windowed;

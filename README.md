@@ -67,6 +67,7 @@ The source hierarchy follows compiler stages:
 - [semantics](semantics/): [binding](semantics/binding/), [checking](semantics/checking/) and [types](semantics/types/).
 - [codegen](codegen/): lowering, image encoding and [native backends](codegen/native/).
 - [driver](driver/): commands, builds, [packages](driver/packages/), [web](driver/web/) and [inspection](driver/inspect/).
+- [gpu](gpu/): the parts of a build that can run on a GPU, for `ziran build --gpu`.
 - [tools](tools/): standalone build, cache retention and Android crypto tooling.
 
 [tools/sources.list](tools/sources.list) is the ordered production compiler source manifest used by the standalone build and SDK consumers.

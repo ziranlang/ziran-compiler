@@ -47,6 +47,9 @@ driver/inspect/inspect_html.c
 driver/web/html.c
 driver/web/website.c
 driver/environment.c
+gpu/device.c
+gpu/primitives.c
+gpu/build.c
 frontends/java/parser.c
 frontends/go/parser.c
 frontends/kotlin/parser.c

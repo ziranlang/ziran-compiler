@@ -7,6 +7,9 @@ compute shaders, so AMD, Intel and NVIDIA cards work alike.
   loads `libvulkan.so.1` at run time. Building Ziran needs no Vulkan headers:
   [vulkan.h](vulkan.h) declares the few parts it uses.
 - [primitives.h](primitives.h) offers prefix sum, compaction and a stable radix sort.
+- [build.h](build.h) opens the GPU for `ziran build --gpu`, stops the build if it fails and
+  reports its stages. The option is described in the SDK's
+  [command line guide](https://git.waozi.xyz/ziran/ziran/src/branch/master/docs/cli.md).
 - [shaders](shaders/) holds the GLSL sources and what they compile to.
 
 A software device such as Mesa's llvmpipe counts as no GPU unless `ZIRAN_GPU` names it. The
@@ -37,6 +40,7 @@ never let one workgroup wait for another: Vulkan promises neither.
 ## Tests
 
 ```sh
+python3 src/compiler/tools/test_gpu_build.py --compiler PATH     # ziran build --gpu
 python3 src/compiler/tools/test_gpu_device.py                    # this computer's GPU
 python3 src/compiler/tools/test_gpu_device.py --device llvmpipe  # without one
 python3 src/compiler/tools/test_gpu_device.py --time             # times of the primitives
@@ -44,4 +48,5 @@ python3 src/compiler/tools/test_gpu_device.py --time             # times of the 
 
 The test compares the primitives with plain C on edge cases and random input, the
 declarations with Vulkan's own header if it is installed, and checks the reasons given
-when there is no usable GPU.
+when there is no usable GPU. `test_gpu_build.py` needs a `ziran-compile` that FTLC did not
+build, and checks that `--gpu` leaves the images as they are.
