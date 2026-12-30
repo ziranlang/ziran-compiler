@@ -794,7 +794,10 @@ static uint64_t go_hash(const GoType *t, const void *p) {
   }
   case GO_STRUCT:
     for (int i = 0; i < t->count; i++) {
-      h = go_mix(h ^ go_hash(t->fields[i].type, (const char *)p + t->fields[i].offset));
+      const GoField *field = &t->fields[i];
+      if (!go_same_text(field->name, GO_TEXT("_", 1))) {
+        h = go_mix(h ^ go_hash(field->type, (const char *)p + field->offset));
+      }
     }
     return h;
   case GO_ARRAY:

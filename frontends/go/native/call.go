@@ -82,27 +82,27 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 		return name + "(" + strings.Join(f.args(e, sig, keep, local, object), ", ") + ")"
 	}
 	if s, ok := fun.(*ast.SelectorExpr); ok {
-		if chosen := f.info.Selections[s]; chosen != nil && chosen.Kind() == types.MethodVal {
+		if chosen := f.info.Selections[s]; inner == f && chosen != nil && chosen.Kind() == types.MethodVal {
 			t := f.t(s.X)
 			method := f.lookupOn(t, chosen.Obj().(*types.Func), e.Pos())
 			var receiver string
 			target := method.Obj().(*types.Func).Signature().Recv()
 			if !isInterface(t) && pointee(t) == nil && target != nil && pointee(target.Type()) != nil {
 				receiver = f.place(s.X)
-				if keepsPlace := inner != f; keepsPlace {
-					receiver = "(*" + keep(types.NewPointer(t), "&"+receiver) + ")"
-				}
 			} else {
 				receiver = keep(t, f.operand(s.X))
 			}
 			mark, held := len(f.out), receiver
 			args := f.args(e, sig, keep, false, nil)
-			if inner == f && len(f.out) > mark && (isInterface(t) || pointee(t) != nil) {
+			if len(f.out) > mark && (isInterface(t) || pointee(t) != nil) {
 				f.hold2(mark, &held, t)
 			}
 			return inner.callMethod(e.Pos(), held, t, method, f.chosenTypes(s.Sel, method), args)
 		}
 	}
+	// A deferred or concurrent method call binds its receiver now. Use
+	// method value lowering to do any required dereferences and nil checks
+	// before the call is registered, just as for an explicit method value.
 	closure := keep(sig, f.tmp(sig, f.expr(fun)))
 	inner.line("GO_CHECK(%s);", closure)
 	args := f.args(e, sig, keep, false, nil)
@@ -549,8 +549,23 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 		return f.tmp(f.t(e), fmt.Sprintf("(%s){%s, %s, %s}", f.g.c(f.t(e)), p, n, n))
 	case "unsafe.Add":
 		return fmt.Sprintf("((void *)((char *)%s + %s))", paren(arg(0)), arg(1))
+	case "unsafe.Offsetof":
+		// A generic struct's layout becomes known at instantiation. Sum
+		// the offsets along the promoted field path without reading x.
+		field := ast.Unparen(e.Args[0]).(*ast.SelectorExpr)
+		t := f.t(field.X)
+		if elem := pointee(t); elem != nil {
+			t = elem
+		}
+		var offsets []string
+		for _, i := range f.path(f.info.Selections[field], field) {
+			s := under(t).(*types.Struct)
+			offsets = append(offsets, fmt.Sprintf("offsetof(%s, %s)", f.g.c(t), fieldName(s, i)))
+			t = s.Field(i).Type()
+		}
+		return "((uint64_t)(" + strings.Join(offsets, " + ") + "))"
 	case "unsafe.Alignof":
-		return fmt.Sprintf("((uint64_t)__alignof__(%s))", f.g.c(f.t(e.Args[0])))
+		return fmt.Sprintf("((uint64_t)_Alignof(%s))", f.g.c(f.t(e.Args[0])))
 	case "unsafe.Sizeof":
 		return fmt.Sprintf("((uint64_t)sizeof(%s))", f.g.c(f.t(e.Args[0])))
 	}

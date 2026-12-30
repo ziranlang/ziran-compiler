@@ -298,7 +298,13 @@ func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
 				f.line("%s = %s;", at, inner(pair.Value, of))
 				continue
 			}
-			f.line("%s.%s = %s;", value, fieldName(u, i), inner(item, u.Field(i).Type()))
+			field := u.Field(i)
+			v := inner(item, field.Type())
+			if field.Name() == "_" {
+				f.line("(void)%s;", v)
+			} else {
+				f.line("%s.%s = %s;", value, fieldName(u, i), v)
+			}
 		}
 		return value
 	case *types.Map:

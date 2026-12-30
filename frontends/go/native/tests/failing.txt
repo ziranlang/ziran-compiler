@@ -15,7 +15,6 @@ fixedbugs/issue14646.go
 fixedbugs/issue15002.go
 fixedbugs/issue15277.go
 fixedbugs/issue15281.go
-fixedbugs/issue15975.go
 fixedbugs/issue15992.go
 fixedbugs/issue16037_run.go
 fixedbugs/issue17381.go
@@ -43,7 +42,6 @@ fixedbugs/issue30116u.go
 fixedbugs/issue30606b.go
 fixedbugs/issue30606.go
 fixedbugs/issue30977.go
-fixedbugs/issue31546.go
 fixedbugs/issue32477.go
 fixedbugs/issue33724.go
 fixedbugs/issue35576.go
@@ -55,12 +53,10 @@ fixedbugs/issue4316.go
 fixedbugs/issue44830.go
 fixedbugs/issue45045.go
 fixedbugs/issue4562.go
-fixedbugs/issue4585.go
 fixedbugs/issue46725.go
 fixedbugs/issue46903.go
 fixedbugs/issue49110.go
 fixedbugs/issue51733.go
-fixedbugs/issue53137.go
 fixedbugs/issue54343.go
 fixedbugs/issue54467.go
 fixedbugs/issue5493.go
@@ -101,7 +97,6 @@ stackobj.go
 tinyfin.go
 typeparam/chans.go
 typeparam/dottype.go
-typeparam/issue47716.go
 typeparam/issue50193.go
 typeparam/nested.go
 unsafebuiltins.go

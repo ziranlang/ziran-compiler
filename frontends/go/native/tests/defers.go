@@ -159,7 +159,16 @@ func through(f func()) {
 	panic(4)
 }
 
+func nilReceiver() {
+	var c closer
+	registered := false
+	defer func() { fmt.Println("nil receiver", registered, recover() != nil) }()
+	defer c.Close()
+	registered = true
+}
+
 func main() {
+	nilReceiver()
 	deferredRecover(true)
 	deferredRecover(false)
 	through(indirect)
