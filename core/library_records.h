@@ -6,9 +6,22 @@ static const struct {
 #if !defined(ZIRAN_WITHOUT_JAVA) || !defined(ZIRAN_WITHOUT_KOTLIN)
 #include "../shared/jvm/library_records.h"
 #endif
-    /* When operands owns the math header globals, string-number's static
-     * data starts earlier than in a standalone parents build. */
-    {PACKAGE_ID "ziran/javascript/string-number.c", "operands-",
-     PACKAGE_ID "ziran/javascript/operands.c"},
+    {PACKAGE_ID "ziran/process/schedule.c", "process-", NULL},
+    {PACKAGE_ID "ziran/text/utf8.c", "text-", NULL},
+    {PACKAGE_ID "ziran/text/text.c", "text-", NULL},
+    {PACKAGE_ID "ziran/bytes/bytes.c", "bytes-", NULL},
+    {PACKAGE_ID "ziran/javascript/intl.c", "", NULL},
+    {PACKAGE_ID "ziran/javascript/temporal-state.c", "", NULL},
+/* Select the layout produced with the same owner of the math globals. */
+#define JS_HELPER(name) PACKAGE_ID "ziran/javascript/" name ".c"
+    {JS_HELPER("operands"), "bytes-", PACKAGE_ID "ziran/bytes/bytes.c"},
+    {JS_HELPER("operators"), "bytes-", PACKAGE_ID "ziran/bytes/bytes.c"},
+    {JS_HELPER("operands"), "text-", PACKAGE_ID "ziran/text/utf8.c"},
+    {JS_HELPER("operators"), "text-", PACKAGE_ID "ziran/text/utf8.c"},
+    {JS_HELPER("operands"), "number-", JS_HELPER("string-number")},
+    {JS_HELPER("operators"), "", JS_HELPER("string-number")},
+    {JS_HELPER("operators"), "operands-", JS_HELPER("operands")},
+    {JS_HELPER("string-number"), "operands-", JS_HELPER("operands")},
+#undef JS_HELPER
     {NULL, NULL, NULL},
 };

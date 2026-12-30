@@ -167,14 +167,32 @@ def ensure(languages, output=DEFAULT):
         groups['shared'] = BASE, SHARED
     if 'typescript' in selected:
         groups['javascript'] = PROBES, JS
-        # Keep this producer separate so it cannot replace the ordinary
-        # operator and parent records emitted by the other probes.
-        js = ROOT / 'modules/javascript'
+        # The order of the imports determines which unit owns shared globals.
+        modules = ROOT / 'modules'
+        js = modules / 'javascript'
+        mixed = ('export function sum(x:number[]){return x[0]+x[1]} '
+                 'export function add(a:any,b:any){return a+b}')
+        operators = {name: js / (name + '.c') for name in ('operands', 'operators')}
         groups['operands-first'] = (
-            {'mixed.ts': ('export function sum(x:number[]){return x[0]+x[1]} '
-                          'export function add(a:any,b:any){return a+b}')},
-            {'operands-string-number': js / 'string-number.c'},
-            (js / 'operands.c', js / 'operators.c'))
+            {'mixed.ts': mixed},
+            {'operands-string-number': js / 'string-number.c',
+             'operands-operators': js / 'operators.c'}, (js / 'operands.c',))
+        groups['intl'] = (
+            {'intl.ts': 'new Intl.NumberFormat().format(1);' + mixed},
+            {'intl': js / 'intl.c', 'temporal-state': js / 'temporal-state.c',
+             'number-operands': js / 'operands.c'}, (js / 'operators.c',))
+        groups['schedule'] = (
+            {'schedule.ts': 'import * as timers from "ziran/process/schedule";'},
+            {'process-schedule': modules / 'process/schedule.c'})
+        for package, entry, units in [('text', 'utf8', ('utf8', 'text')),
+                                      ('bytes', 'hex', ('bytes',))]:
+            paths = {name: modules / package / (name + '.c') for name in units}
+            paths.update(operators)
+            groups[package] = (
+                {package + '.ts': f'import * as lib from "ziran/{package}/{entry}";' + mixed},
+                {package + '-' + name: path for name, path in paths.items()},
+                (modules / package / 'zx-package.json',) +
+                ((modules / 'bytes/hex.ts',) if package == 'bytes' else ()))
     if 'lua' in selected:
         groups['lua'] = LUA, LUA_UNITS
     if 'python' in selected:

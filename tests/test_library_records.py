@@ -98,7 +98,9 @@ def main(folder):
     check_cache(folder)
     # Exercise real imports even when a language's Hello World uses no C.
     for fixture in ('python/tests/main.py', 'pascalscript/tests/branches.ps',
-                    'pascalscript/tests/pointers.ps'):
+                    'pascalscript/tests/pointers.ps', 'go/tests/bytes.go',
+                    'kotlin/tests/BinaryInput.kt', 'kotlin/tests/Background.kt',
+                    'kotlin/tests/Format.kt', 'kotlin/tests/Selectors.kt', 'kotlin/tests/Sets.kt'):
         source = ROOT / 'src/compiler/frontends' / fixture
         baseline, replay = folder / 'source.zx', folder / 'read.zx'
         parsed, types, before = build(source, baseline)

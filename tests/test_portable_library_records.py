@@ -61,6 +61,8 @@ if __name__ == '__main__':
         check(args.image.resolve(), PROBES)
     elif args.group == 'jvm':
         selected({'java', 'kotlin', 'typescript'}, {
+            **{name: ROOT / 'src/compiler/frontends/kotlin/tests' / name for name in (
+                'BinaryInput.kt', 'Background.kt', 'Format.kt', 'Selectors.kt', 'Sets.kt')},
             'Lines.kt': ROOT / 'src/compiler/frontends/kotlin/tests/Lines.kt',
             'Lines.java': ROOT / 'src/compiler/frontends/java/tests/Lines.java',
             'SharedJvm.kt': ROOT / 'src/compiler/frontends/kotlin/tests/SharedJvm.kt',
@@ -77,4 +79,7 @@ if __name__ == '__main__':
             'pointers.ps': ROOT / 'src/compiler/frontends/pascalscript/tests/pointers.ps',
         })
     else:
-        selected({'go', 'typescript'}, {**PROBES, 'calc.go': OTHER['calc.go']})
+        selected({'go', 'typescript'}, {
+            **PROBES, 'calc.go': OTHER['calc.go'],
+            'bytes.go': ROOT / 'src/compiler/frontends/go/tests/bytes.go',
+        })
