@@ -32,7 +32,10 @@ def build(source, output, *, error=None, **options):
     records = report['records']
     libraries = [r for r in records if '/modules/' in r['module'] and r['phase'].startswith('c99.')]
     parsed = [Path(r['module']).name for r in libraries if r['phase'] == 'c99.parse']
-    return parsed, diagnostics, {r['phase']: r['count'] for r in records if r['phase'].startswith('library.')}
+    counts = {r['phase']: r['count'] for r in records if r['phase'].startswith('library.')}
+    # Include compiler-owned helpers outside modules/ as well as SDK libraries.
+    counts['c99.modules.parsed'] = sum(r['count'] for r in records if r['phase'] == 'c99.modules.parsed')
+    return parsed, diagnostics, counts
 
 
 def execute(path):
@@ -87,6 +90,17 @@ def check_cache(folder):
 
 def main(folder):
     check_cache(folder)
+    # Exercise real imports even when a language's Hello World uses no C.
+    for fixture in ('python/tests/main.py', 'pascalscript/tests/branches.ps'):
+        source = ROOT / 'src/compiler/frontends' / fixture
+        baseline, replay = folder / 'source.zx', folder / 'read.zx'
+        parsed, types, before = build(source, baseline)
+        remaining, restored, after = build(source, replay, ZIRAN_PRELINK_READ=str(folder))
+        assert parsed and not remaining, (fixture, parsed, remaining)
+        assert before['c99.modules.parsed'] == after['library.records.read'], (fixture, before, after)
+        assert after['c99.modules.parsed'] == 0, (fixture, after)
+        assert types == restored and baseline.read_bytes() == replay.read_bytes(), fixture
+        print(fixture, before['c99.modules.parsed'], '-> 0', flush=True)
     sources = [ROOT / 'examples/hello-world' / ('main.' + ext) for ext in ('java', 'ts', 'py', 'lua')]
     # Keep the corruption probe on a program that actually imports helpers.
     for ext, text in [('kt', 'fun main() { val message = "Hello World"; println(message) }'),
@@ -135,6 +149,7 @@ def main(folder):
             seen.update(selected)
         remaining, restored, counts = build(source, replay, ZIRAN_PRELINK_READ=str(folder))
         assert remaining == [name for name in parsed if name not in selected], remaining
+        assert counts['c99.modules.parsed'] == 0, (source, counts)
         assert counts.get('library.records.read', 0) == len(selected), counts
         if selected:
             assert counts['library.functions.restored'] and counts['library.initializers.restored']
