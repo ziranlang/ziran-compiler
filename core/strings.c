@@ -1,6 +1,29 @@
 #include "frontend.h"
+#include "identifier_ranges.h"
 #include <stdlib.h>
 #include <string.h>
+
+static uint32_t identifier_word(const unsigned char *p) {
+  return p[0] | (p[1] << 8) | (p[2] << 16);
+}
+
+/* Shared by declaration writers and the source lexer. */
+int lex_identifier_point(uint32_t point, int first) {
+  size_t lo = 0, hi = (sizeof identifier_ranges - 1) / 6;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    const unsigned char *range = identifier_ranges + mid * 6;
+    uint32_t start = identifier_word(range);
+    if (point < (start >> 1)) {
+      hi = mid;
+    } else if (point > identifier_word(range + 3)) {
+      lo = mid + 1;
+    } else {
+      return !first || (start & 1);
+    }
+  }
+  return 0;
+}
 
 static size_t frontend_string_hash(const uint16_t *units, size_t length) {
   uint64_t h = 14695981039346656037ULL;

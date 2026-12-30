@@ -41,11 +41,6 @@ int token_take(Lexer *l, const char *s) {
   return token_is(l, s);
 }
 
-int lex_identifier_point(uint32_t point, int first) {
-  (void)point, (void)first;
-  refuse("type name");
-}
-
 int parse_assignment_operator(const char *op) {
   (void)op;
   return 0;
