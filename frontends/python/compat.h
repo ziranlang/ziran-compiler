@@ -99,7 +99,8 @@ static const char extra_source[] =
     "  if (typeof name !== 'string') throw $TypeError('attribute name must be "
     "string');\n"
     "  return $deleteAttr(x,name);\n"
-    "}\n"
+    "}\n";
+static const char slice_constructor[] =
     "function $py_slice(...args) {\n"
     "  const made = $sliceAPI.slice(...args);\n"
     "  made.$iteratorType = $py_slice;\n"

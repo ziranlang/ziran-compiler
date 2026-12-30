@@ -6313,6 +6313,9 @@ static size_t find_intrinsic(const char *name, size_t length) {
          (strncmp(intrinsics[i].name, name, length) || intrinsics[i].name[length])) {
     i++;
   }
+  if (i == sizeof intrinsics / sizeof *intrinsics) {
+    zx_error("unknown Python intrinsic %.*s", (int)length, name);
+  }
   return i;
 }
 
@@ -6438,8 +6441,8 @@ static void emit_intrinsic(Python *p, const Prelude *links, const char *body) {
     } else if (!strncmp(at, "$weak(", 6) || !strncmp(at, "$when(", 6)) {
       const char *name = strchr(at + 6, '$');
       size_t length = strcspn(name, ")");
-      emit(p, "%.*s", links->used[find_intrinsic(name, length)] ? (int)length : 9,
-           links->used[find_intrinsic(name, length)] ? name : "undefined");
+      int used = links->used[find_intrinsic(name, length)];
+      emit(p, "%.*s", used ? (int)length : 9, used ? name : "undefined");
       at = name + length + 1;
     } else {
       emit(p, "$");

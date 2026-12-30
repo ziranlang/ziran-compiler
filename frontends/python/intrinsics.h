@@ -1528,6 +1528,7 @@ static const struct {
                 "    $when('Map', $asDict)(a).__delitem__(i);\n"
                 "  } else a.splice($index(a, i, 'set'), 1);\n"
                 "}\n"},
+    {"$py_slice", slice_constructor},
     {"$slice",
      "function $slice(a, lo, hi, step) {\n"
      "  if (a != null && a.__getslice__) return a.__getslice__(lo, hi, step);\n"
