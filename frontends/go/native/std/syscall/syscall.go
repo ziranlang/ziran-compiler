@@ -105,3 +105,17 @@ func Faccessat(fd int, path string, mode uint32, flags int) error {
 
 func pread(fd int, b []byte, off int64) int
 func Pread(fd int, b []byte, off int64) (int, error) { return check(pread(fd, b, off)) }
+
+func unlinkAt(fd int, path string, flags int) int
+
+func unlinkat(fd int, path string, flags int) error {
+	if containsByte(path, 0) {
+		return EINVAL
+	}
+	_, err := check(unlinkAt(fd, path, flags))
+	return err
+}
+
+func Unlink(path string) error           { return Unlinkat(-100, path) }
+func Unlinkat(fd int, path string) error { return unlinkat(fd, path, 0) }
+func Rmdir(path string) error            { return unlinkat(-100, path, 0x200) }

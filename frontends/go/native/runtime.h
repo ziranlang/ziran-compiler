@@ -1378,6 +1378,7 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
   go_or_error(mkdirat((int)(fd), go_c_path(path), (mode_t)(mode)))
 #define gort_internal_syscall_unix_chmodAt(fd, path, mode, flags)                      \
   go_or_error(fchmodat((int)(fd), go_c_path(path), (mode_t)(mode), (int)(flags)))
+#define gort_syscall_unlinkAt gort_internal_syscall_unix_unlinkAt
 #define gort_internal_syscall_unix_unlinkAt(fd, path, flags)                           \
   go_or_error(unlinkat((int)(fd), go_c_path(path), (int)(flags)))
 #define gort_internal_syscall_unix_renameAt(from, old, to, path)                       \

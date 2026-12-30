@@ -42,6 +42,17 @@ func main() {
 	println(os.IsNotExist(err))
 	volume(name)
 	roots()
+	println(syscall.Unlink(name+"\x00suffix") == syscall.EINVAL)
+	must(syscall.Unlink(name))
+	println(syscall.Unlink(name) == syscall.ENOENT)
+	must(os.Mkdir("relative", 0700))
+	must(os.WriteFile("relative/item", nil, 0600))
+	dir, err := os.Open("relative")
+	must(err)
+	println(syscall.Rmdir("relative") == syscall.ENOTEMPTY)
+	must(syscall.Unlinkat(int(dir.Fd()), "item"))
+	must(dir.Close())
+	must(syscall.Rmdir("relative"))
 	directories()
 }
 
