@@ -23,6 +23,25 @@
     "write_marking_control": "One temporary executable, identical image hash with duplicate traversal (44.035 s) and single traversal (75.689 s). One pair cannot establish a speedup."
   },
   "java_memory_py_peak_rss_kib": {"baseline": 415852, "ef54618d": 214864, "f99f3570": 218392},
+  "compact_nodes_and_pipelined_uploads": {
+    "node_bytes_linux_x86_64": [192, 176],
+    "image_sha256": "7692b0fe0ac8d4f1cedae90146e11c8f9ebc5b580da07705f70318ac6940a528",
+    "runs": [
+      ["686d3bd5", "CPU", 42.665, 3432740, 12226, 16382, 1633],
+      ["e079d2fb", "GPU", 66.219, 3495608, 19156, 19214, 3564]
+    ],
+    "operator_analysis_ms_cpu_gpu": [1962, 8042],
+    "java_memory_py_peak_rss_kib": 205068,
+    "gpu_source_marks_ms": 1.02,
+    "cpu_next_upload_ms": 16.63,
+    "isolated_scan": {
+      "method": "Scan all raw Reference.java bytes with mark_source and the Java selector set on one open RX 570. Alternate ordering in pairs, discard one warmup pair. GNU ld --wrap=gpu_submit_with runs prepare immediately before gpu_submit for the serial control. Check every bit against scalar ASCII membership. Includes staging, GPU work, readback and buffer lifetime. Excludes Java parsing and device startup.",
+      "runs_per_mode": 12,
+      "columns_ms": ["min", "median", "max"],
+      "serial": [16.024, 24.040, 32.359],
+      "overlap": [9.426, 21.712, 82.968]
+    }
+  },
   "instrumented_reference_before_after_numeric_reuse_and_member_checks": {
     "main_arena_bytes_after_parse": [2140254018, 2140254018],
     "main_arena_bytes_after_check": [3862724221, 3135874873],
