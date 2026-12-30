@@ -22,8 +22,8 @@ static Scope *with_scope(Scope *scope, Node *name) {
   const char *key = !name || name->kind != N_NAME ? "[["
                     : name->b                     ? name->b->text
                                                   : name->text;
-  if (!strncmp(key, "[[", 2) || !strcmp(key, "eval") || !strcmp(key, "Function") ||
-      !strcmp(key, "import") || (name->flags & F_INTRINSIC_OBJECT)) {
+  if (!strncmp(key, "[[", 2) || !strcmp(key, "Function") || !strcmp(key, "import") ||
+      (name->flags & F_INTRINSIC_OBJECT)) {
     return NULL;
   }
   if (name->b) {
@@ -254,6 +254,18 @@ static void with_call(Frontend *f, SourceModule *m, Scope *scope, Scope *with,
   with_replace(n, annex_binary(n, ",", test, annex_binary(n, ",", get, apply)));
 }
 
+/* An eval that the object does not hold stays a direct one. */
+static void with_eval(Frontend *f, Node *n, Scope *with) {
+  Node *held = annex_node(n, N_CALL, NULL), *text = with_copy(n->items, NULL);
+  held->a = with_member(n, with, "eval");
+  held->items = text;
+  text->c = NULL;
+  Node *name = with_copy(n->a, NULL);
+  name->flags |= F_INTRINSIC_OBJECT;
+  with_replace(n,
+               with_choice(n, with_test(f, n, with, "eval"), held, with_copy(n, name)));
+}
+
 /* Rewrites a use of a name that a `with` may hold. */
 static void bind_with_name(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
   Scope *with;
@@ -282,7 +294,12 @@ static void bind_with_name(Frontend *f, SourceModule *m, Scope *scope, Node *n) 
     with_assignment(f, m, scope, with, n);
   } else if (n->kind == N_CALL && !(n->flags & (F_CONSTRUCT | F_OPTIONAL)) &&
              (with = with_scope(scope, n->a))) {
-    with_call(f, m, scope, with, n);
+    if (!strcmp(n->a->text, "eval") && n->items && !n->items->next &&
+        n->items->kind == N_STRING) {
+      with_eval(f, n, with);
+    } else {
+      with_call(f, m, scope, with, n);
+    }
   }
 }
 

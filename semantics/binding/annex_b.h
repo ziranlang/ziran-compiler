@@ -462,12 +462,26 @@ static void bind_eval_names(Frontend *f, Scope *scope, Node *body) {
   }
 }
 
+/* Whether SCOPE is that of the script of an indirect eval. Function makes functions
+ * with the same parent, but their own variables. The script is an arrow. */
+static int indirect_script(SourceModule *m, Scope *scope) {
+  Symbol *eval = frontend_find(scope, "eval", 0);
+  return scope->parent && scope->parent == m->scope->parent && eval &&
+         (scope->owner->flags & F_ARROW) && eval->builtin == FRONTEND_WINDOW_MEMBER;
+}
+
 static void eval_declare(Frontend *f, SourceModule *m, Scope *scope, Node *body,
                          Node *script, Node *names) {
   for (Node *n = names; n; n = n->next) {
     Symbol *s = frontend_find(scope, n->text, 0);
     if (!strcmp(n->text, "arguments") ||
         (s && s->scope == scope && !eval_variable(s))) {
+      continue;
+    }
+    if (indirect_script(m, scope)) {
+      /* A variable of the script, which is one of the global object. */
+      annex_variable(body, n, n->text);
+      hoist_variables(f, m, scope, body->items, 0);
       continue;
     }
     if (!s || s->scope != scope) {

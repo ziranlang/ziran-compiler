@@ -646,6 +646,11 @@ static void assigned_global(Frontend *f, SourceModule *m, Scope *scope, Node *ta
   cell->holder = holder;
 }
 
+/* The script of a direct eval has its own symbols for the variables of the script. */
+static Node *holder_of(Node *name) {
+  return name->symbol ? frontend_resolve(name->symbol)->holder : NULL;
+}
+
 /* Functions bound before a write (or a script declaration) must read the
  * same global cell as the code which runs after it. */
 static void resolve_globals(Node *n, Scope *globals) {
@@ -661,8 +666,8 @@ static void resolve_globals(Node *n, Scope *globals) {
       n->symbol = cell;
     }
   }
-  if (n->kind == N_NAME && n->symbol && n->symbol->holder) {
-    n->a = n->symbol->holder; /* A name without a symbol is a property of this. */
+  if (n->kind == N_NAME && holder_of(n)) {
+    n->a = holder_of(n); /* A name without a symbol is a property of this. */
     n->symbol = NULL;
     return;
   }
@@ -678,8 +683,17 @@ static void resolve_globals(Node *n, Scope *globals) {
 /* Indirect eval calls can pass through a const binding or a property of a
  * const object. Record the available script bodies on the original eval
  * value, leaving the actual property lookup and call intact at run time. */
+static int runs_scripts(Symbol *s) {
+  return s && (s->builtin == FRONTEND_RUN_SCRIPT ||
+               (s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "eval")));
+}
+
 static Node *eval_reference(Node *target) {
   Node *value = NULL;
+  Symbol *called = target->kind == N_NAME ? frontend_resolve(target->symbol) : NULL;
+  if (called && called->builtin == FRONTEND_RUN_SCRIPT) {
+    return target;
+  }
   if (target->kind == N_BINARY && !strcmp(target->text, ",")) {
     /* The comma operator strips the reference, making eval indirect. */
     value = target->b;
@@ -712,9 +726,7 @@ static Node *eval_reference(Node *target) {
   if (!value || value->kind != N_NAME) {
     return NULL;
   }
-  Symbol *s = frontend_resolve(value->symbol);
-  return s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "eval") ? value
-                                                                               : NULL;
+  return runs_scripts(frontend_resolve(value->symbol)) ? value : NULL;
 }
 
 #include "source_text.h"
@@ -868,8 +880,8 @@ static Node *eval_value(Node *value) {
       return NULL;
     }
     Symbol *s = frontend_resolve(value->symbol);
-    if (s && s->builtin == FRONTEND_WINDOW_MEMBER) {
-      return !strcmp(s->name, "eval") ? value : NULL;
+    if (s && (s->builtin == FRONTEND_WINDOW_MEMBER || runs_scripts(s))) {
+      return runs_scripts(s) ? value : NULL;
     }
     value = first_value(value, NULL);
   }
@@ -932,7 +944,9 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *k
     }
     return;
   }
-  if (body->a->flags & F_STRICT_BODY) {
+  Symbol *runner = target->kind == N_NAME ? frontend_resolve(target->symbol) : NULL;
+  int script = runner && runner->builtin == FRONTEND_RUN_SCRIPT;
+  if ((body->a->flags & F_STRICT_BODY) && !script) {
     return; /* Its variables are its own. */
   }
   Scope *globals = body->scope;
@@ -961,6 +975,7 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *k
       }
     }
     s->holder = cell->holder;
+    s->permanent = script;
     s->module = m;
     s->slot = cell->slot;
     s->lexical_ready = cell->lexical_ready;
@@ -973,8 +988,8 @@ static void hold_names(Node *n, Node *holder) {
     return;
   }
   if (n->kind == N_NAME) {
-    if (n->symbol && n->symbol->holder) {
-      n->a = n->symbol->holder;
+    if (holder_of(n)) {
+      n->a = holder_of(n);
       n->symbol = NULL;
     } else if (!n->symbol && strncmp(n->text, "[[", 2)) {
       n->a = holder;
@@ -1064,7 +1079,7 @@ static Node *bind_realm_scripts(Frontend *f, SourceModule *m) {
   }
   Node *eval = realm_eval(names->a->a);
   for (SourceCall *at = calls; at; at = at->next) {
-    Node *value = eval_value(at->call->a);
+    Node *value = at->value ? at->value : eval_value(at->call->a);
     if (value && value->kind != N_NAME) {
       bind_realm_script(f, m, at->call, NULL, eval, holder);
     }
@@ -1791,11 +1806,7 @@ static void block(Frontend *f, SourceModule *m, Scope *scope, Node *node, int gl
   }
   predeclare(f, m, scope, node->items, global);
   if (function && !evaluated && source_evaluates(node->source)) {
-    Symbol *eval = frontend_find(scope, "eval", 0);
-    /* The body of a function that Function makes has the same parent, but its own
-     * variables. The script of an eval is an arrow. */
-    if (scope->parent && scope->parent == m->scope->parent && eval &&
-        (scope->owner->flags & F_ARROW) && eval->builtin == FRONTEND_WINDOW_MEMBER) {
+    if (indirect_script(m, scope)) {
       for (Node *statement = node->items; statement; statement = statement->next) {
         eval_globally(statement);
       }
@@ -2908,7 +2919,8 @@ static void bind_known_sources(Frontend *f, SourceModule *m) {
   f->text_calls = NULL;
   /* A parameter or a variable that holds the program's own eval. */
   for (SourceCall *at = f->eval_calls; at; at = at->next) {
-    Node *value = eval_value(at->call->a);
+    /* Later the names of a script's variables lose their symbols. */
+    Node *value = at->value = eval_value(at->call->a);
     if (value && value->kind == N_NAME) {
       bind_indirect_eval(f, m, at->call, NULL, value);
     }

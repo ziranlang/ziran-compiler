@@ -80,10 +80,12 @@ void parse_reserved(Parser *p, const char *name, size_t at) {
     source_error(s, at, "TS1359: Identifier expected. '%s' is a reserved word here.",
                  name);
   }
-  if (p->strict && (!strcmp(name, "let") || !strcmp(name, "yield"))) {
-    source_error(s, at,
-                 "TS1212: Identifier expected. '%s' is a reserved word in strict mode.",
-                 name);
+  for (size_t i = 0; p->strict && strict_names[i]; i++) {
+    if (!strcmp(name, strict_names[i])) {
+      source_error(
+          s, at, "TS1212: Identifier expected. '%s' is a reserved word in strict mode.",
+          name);
+    }
   }
   if (p->class_field && !strcmp(name, "arguments")) {
     source_syntax_error(
@@ -186,6 +188,7 @@ static const char *numeric_property_name(Lexer *l, double value) {
  * floating-point representation. The lexer already stripped separators. */
 const char *parse_property_name(Parser *p) {
   Lexer *l = &p->lex;
+  parse_check_literal(p);
   if (l->token.kind == TOK_NUMBER) {
     const char *name = numeric_property_name(l, l->token.number);
     lex_next(l);

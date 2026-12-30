@@ -4117,12 +4117,13 @@ static void refuse_variable(Function *f, const char *name) {
 }
 
 /* The descriptor of a variable that a script adds to the global object. */
-static uint32_t variable_descriptor(Function *f, uint32_t value) {
+static uint32_t variable_descriptor(Function *f, const Symbol *s, uint32_t value) {
   uint32_t yes = TEMP(f, BOOLEAN, 1);
   return TEMP(f, OBJECT, frontend_name(f->frontend, "value"), value,
               frontend_name(f->frontend, "writable"), yes,
               frontend_name(f->frontend, "enumerable"), yes,
-              frontend_name(f->frontend, "configurable"), yes);
+              frontend_name(f->frontend, "configurable"),
+              s->permanent ? TEMP(f, BOOLEAN, 0) : yes);
 }
 
 static uint32_t own_descriptor(Function *f, uint32_t object, const char *name) {
@@ -4145,7 +4146,7 @@ static void declare_script(Function *f, Symbol *symbols) {
       if (create) {
         uint32_t define = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_DEFINE);
         TEMP(f, CALL, define, object, string(f, s->name),
-             variable_descriptor(f, undefined(f)));
+             variable_descriptor(f, s, undefined(f)));
         output(f)->code[there].args[1] = output(f)->length;
         continue;
       }
@@ -4188,7 +4189,7 @@ static void declare_script_function(Function *f, Symbol *s, uint32_t value) {
   uint32_t open = EMIT(f, BRANCH, fixed, 0);
   uint32_t done = EMIT(f, JUMP, 0);
   output(f)->code[there].args[1] = output(f)->code[open].args[1] = output(f)->length;
-  EMIT(f, MOVE, desc, variable_descriptor(f, value));
+  EMIT(f, MOVE, desc, variable_descriptor(f, s, value));
   output(f)->code[done].args[0] = output(f)->length;
   TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_DEFINE), object, name, desc);
   TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_SET), object, name, value, object);
@@ -4264,7 +4265,7 @@ static uint32_t indirect_eval(Function *f, Node *n, int isolated) {
 
 /* The value of the name eval: one function for the whole module, which knows the
  * scripts of every place that names it. A realm of its own has its own function. */
-static uint32_t eval_value(Function *f, Node *n) {
+static uint32_t script_value(Function *f, Node *n, struct ScriptValue *known) {
   for (Function *outer = f; outer; outer = outer->parent) {
     if (outer->isolated || outer->realm) {
       return indirect_eval(f, n, 0);
@@ -4272,25 +4273,25 @@ static uint32_t eval_value(Function *f, Node *n) {
   }
   SourceModule *m = f->module;
   ZxModule *image = &f->frontend->runtime->program.modules[m->index];
-  if (!m->evals) {
-    m->eval_function = reserve_function(f->frontend);
-    m->eval_slot = image->slots++;
+  if (!known->uses) {
+    known->function = reserve_function(f->frontend);
+    known->slot = image->slots++;
   }
-  struct EvalUse *use = source_alloc(&f->frontend->arena, sizeof *use);
-  *use = (struct EvalUse){n, m->evals};
-  m->evals = use;
-  uint32_t value = TEMP(f, GLOBAL_GET, m->index, m->eval_slot);
+  struct ScriptUse *use = source_alloc(&f->frontend->arena, sizeof *use);
+  *use = (struct ScriptUse){n, known->uses};
+  known->uses = use;
+  uint32_t value = TEMP(f, GLOBAL_GET, m->index, known->slot);
   uint32_t absent = TEMP(f, ARITH, binary_id("==="), value, undefined(f));
   uint32_t made = EMIT(f, BRANCH, absent, 0);
-  EMIT(f, MOVE, value, TEMP(f, CLOSURE, m->eval_function));
-  EMIT(f, GLOBAL_SET, m->index, m->eval_slot, value);
+  EMIT(f, MOVE, value, TEMP(f, CLOSURE, known->function));
+  EMIT(f, GLOBAL_SET, m->index, known->slot, value);
   output(f)->code[made].args[1] = output(f)->length;
   return value;
 }
 
 /* Two places can name the same text. */
-static int repeated_script(const struct EvalUse *use, const Node *body) {
-  for (const struct EvalUse *earlier = use->next; earlier; earlier = earlier->next) {
+static int repeated_script(const struct ScriptUse *use, const Node *body) {
+  for (const struct ScriptUse *earlier = use->next; earlier; earlier = earlier->next) {
     for (const Node *b = earlier->name->items; b; b = b->next) {
       if (b->text_length == body->text_length &&
           !memcmp(b->text, body->text, body->text_length)) {
@@ -4301,16 +4302,17 @@ static int repeated_script(const struct EvalUse *use, const Node *body) {
   return 0;
 }
 
-void frontend_lower_eval(Frontend *frontend, SourceModule *module) {
+static void lower_scripts(Frontend *frontend, SourceModule *module,
+                          struct ScriptValue *known, const char *name) {
   Function f;
-  start_reserved(&f, frontend, module, NULL, "<lambda>eval", module->evals->name->start,
-                 module->eval_function);
+  start_reserved(&f, frontend, module, NULL, name, known->uses->name->start,
+                 known->function);
   eval_parameters_of(&f, 0);
   uint32_t source = TEMP(&f, LOCAL_GET, 0);
   /* A script can name eval itself, which adds a use in front of the others. */
-  for (struct EvalUse *done = NULL; done != module->evals;) {
-    struct EvalUse *first = module->evals;
-    for (struct EvalUse *use = first; use != done; use = use->next) {
+  for (struct ScriptUse *done = NULL; done != known->uses;) {
+    struct ScriptUse *first = known->uses;
+    for (struct ScriptUse *use = first; use != done; use = use->next) {
       for (Node *body = use->name->items; body; body = body->next) {
         if (body->text != frontend_realm_names && !repeated_script(use, body)) {
           eval_script_of(&f, body, source, 0);
@@ -4320,6 +4322,17 @@ void frontend_lower_eval(Frontend *frontend, SourceModule *module) {
     done = first;
   }
   eval_rest(&f, source);
+}
+
+void frontend_lower_eval(Frontend *frontend, SourceModule *module) {
+  /* Scripts first, as they can name eval. An eval can name runScript in return. */
+  while (module->scripts.uses || module->evals.uses) {
+    struct ScriptValue *known =
+        module->scripts.uses ? &module->scripts : &module->evals;
+    lower_scripts(frontend, module, known,
+                  known == &module->scripts ? "<lambda>runScript" : "<lambda>eval");
+    known->uses = NULL;
+  }
 }
 
 /* Functions of C modules, which both languages read from their constructor. */
@@ -5096,6 +5109,12 @@ static uint32_t expression_value(Function *f, Node *n) {
   if (built == ZX_BUILTIN_CREATE_REALM && n->items) {
     return realm_factory(f, n);
   }
+  if (built == FRONTEND_RUN_SCRIPT) {
+    if (!frontend_javascript(f->module) || f->module->script) {
+      source_error(n->source, n->start, "runScript needs a JavaScript module");
+    }
+    return script_value(f, n, &f->module->scripts);
+  }
   if (built == FRONTEND_PROMISE) {
     return TEMP(f, CALL, promise_export(f, "getPromise"));
   }
@@ -5322,7 +5341,7 @@ static uint32_t expression_value(Function *f, Node *n) {
     }
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "eval") &&
         frontend_javascript(f->module) && !f->module->script) {
-      return eval_value(f, n);
+      return script_value(f, n, &f->module->evals);
     }
     if (s && s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Temporal")) {
       return TEMP(f, CALL,
@@ -6144,6 +6163,13 @@ static uint32_t expression_value(Function *f, Node *n) {
           return TEMP(f, CALL, promise_export(f, name), value);
         }
       }
+    }
+    if (!strcmp(n->text, "[[InvalidTarget]]")) {
+      uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_REFERENCE_ERROR);
+      EMIT(f, THROW,
+           TEMP(f, CALL, error,
+                string(f, "Invalid left-hand side of an assignment expression")));
+      return value;
     }
     if (!strcmp(n->text, "[[GeneratorExecutingError]]")) {
       uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);

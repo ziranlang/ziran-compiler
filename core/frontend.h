@@ -47,6 +47,7 @@ enum {
   FRONTEND_DATE_UTC,
   FRONTEND_REGEXP,
   FRONTEND_REGEXP_ESCAPE,
+  FRONTEND_RUN_SCRIPT, /* runScript, which runs a text as a script of its own. */
   FRONTEND_SYMBOL_KEY_FOR
 };
 

@@ -5,6 +5,7 @@
 
 typedef struct SourceCall {
   Node *call;
+  Node *value; /* The eval that it calls, once known. */
   struct SourceCall *next;
 } SourceCall;
 

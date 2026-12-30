@@ -214,7 +214,20 @@ static int directive(Node *n) {
 int parse_directive(Parser *p, Node *item) {
   int kind = directive(item);
   if (kind == STRICT_DIRECTIVE) {
+    if (p->octal_directive) {
+      source_error(item->source, item->start,
+                   "TS1488: A strict directive cannot follow an octal escape.");
+    }
     p->strict = p->strict_directive = 1;
+  } else if (kind == STRING_DIRECTIVE && frontend_javascript_source(item->source)) {
+    const char *raw = item->source->text;
+    for (size_t i = item->start + 1; raw[i] != raw[item->start]; i++) {
+      if (raw[i] == '\\') {
+        i++;
+        p->octal_directive |= isdigit((unsigned char)raw[i]) &&
+                              (raw[i] != '0' || isdigit((unsigned char)raw[i + 1]));
+      }
+    }
   }
   return kind != NO_DIRECTIVE;
 }
@@ -370,13 +383,15 @@ static Node *function_body(Parser *p, Node *function, int generator, int express
     expression = 0;
   } else {
     int outer_strict = p->strict;
-    int outer_directive = p->strict_directive;
+    int outer_directive = p->strict_directive, outer_octal = p->octal_directive;
+    p->octal_directive = 0;
     if (!expression && frontend_javascript_source(l->source) && token_is(l, "{")) {
       p->function_block = 1;
     }
     body = expression ? parse_expression(p, 2) : parse_statement(p);
     p->strict = outer_strict;
     p->strict_directive = outer_directive;
+    p->octal_directive = outer_octal;
   }
   p->statement_depth--;
   p->jump_depth--;
@@ -556,7 +571,17 @@ static Node *function(Parser *p, int declaration, int is_async) {
   }
   size_t name_start = n->start;
   if (l->token.kind == TOK_NAME) {
+    /* The name of a function expression belongs to that function. */
+    Parser outer = *p;
+    if (!declaration && frontend_javascript_source(l->source)) {
+      p->generator = NULL;
+      p->async_body = p->async_parameters = p->static_block = 0;
+    }
     parse_binding_name(p);
+    p->generator = outer.generator;
+    p->async_body = outer.async_body;
+    p->async_parameters = outer.async_parameters;
+    p->static_block = outer.static_block;
     if (!declaration && ((is_async && token_is(l, "await")) ||
                          (generator && frontend_javascript_source(l->source) &&
                           token_is(l, "yield")))) {
@@ -1094,7 +1119,6 @@ static Node *raw_chunk(Source *s, size_t from, size_t to) {
 
 static void check_yield_result(Parser *, Node *);
 static void check_import_expression(Lexer, int);
-static void check_literal_text(Parser *);
 static void check_escaped_word(Lexer *);
 static void check_import_name(Node *);
 
@@ -1803,7 +1827,7 @@ static Node *primary(Parser *p) {
     return regexp_literal(p);
   }
   check_import_expression(*l, 0);
-  check_literal_text(p);
+  parse_check_literal(p);
   /* A literal script or constructed function never inherits the enclosing
    * module goal. Recognize the meta-property only in expression position. */
   if (p->script_literal && token_is(l, "import")) {
@@ -2824,6 +2848,25 @@ static void check_target(Parser *p, Node *node) {
   }
 }
 
+/* Sloppy code can assign to a call. That runs the call and throws a ReferenceError
+ * before anything else happens. */
+static void call_target(Parser *p, Node *node) {
+  if (node->kind != N_CALL || p->strict || !p->script_literal ||
+      !frontend_javascript_source(node->source) ||
+      (node->flags & (F_OPTIONAL | F_CONSTRUCT))) {
+    return;
+  }
+  Node *call = source_node(node->source, N_CALL, node->start), *next = node->next;
+  *call = *node;
+  call->next = NULL;
+  Node *refuse = class_node(node, N_UNARY, "[[InvalidTarget]]");
+  refuse->a = call;
+  Node *member = class_node(node, N_GET, "value");
+  member->a = refuse;
+  *node = *member;
+  node->next = next;
+}
+
 static void assignment_pattern(Parser *p, Node *pattern) {
   Node *items = pattern->items, *tail = NULL;
   pattern->items = NULL;
@@ -3171,7 +3214,7 @@ static void check_export_name(Parser *p, const Token *name) {
 
 /* What the lexer reads more freely: a number ends before a name or a digit, and strict
  * code has no octal escapes and no \8 and \9 in its strings. */
-static void check_literal_text(Parser *p) {
+void parse_check_literal(Parser *p) {
   Source *s = p->lex.source;
   Token *token = &p->lex.token;
   if (!frontend_javascript_source(s)) {
@@ -3196,6 +3239,9 @@ static void check_literal_text(Parser *p) {
       source_error(s, i - 1, "TS1488: Escape sequence '\\%c' is not allowed.",
                    s->text[i]);
     }
+  }
+  if (token->legacy && p->strict) {
+    source_error(s, token->start, "TS1121: Octal literals are not allowed.");
   }
 }
 
@@ -3423,6 +3469,7 @@ Node *parse_expression(Parser *p, int minimum) {
       }
       private_target(operand, 1);
       if (frontend_javascript_source(l->source)) {
+        call_target(p, left->a);
         check_target(p, left->a);
       }
     }
@@ -3644,6 +3691,7 @@ Node *parse_expression(Parser *p, int minimum) {
         break;
       }
       if (frontend_javascript_source(l->source)) {
+        call_target(p, left);
         check_target(p, left);
       }
       private_target(left, 1);
@@ -3747,6 +3795,9 @@ Node *parse_expression(Parser *p, int minimum) {
         /* A pattern cannot stand in parentheses. */
         if (strcmp(op, "=") || target->start != expression_start ||
             (target->kind != N_ARRAY && target->kind != N_OBJECT)) {
+          if (strcmp(op, "&&=") && strcmp(op, "||=") && strcmp(op, "??=")) {
+            call_target(p, target);
+          }
           check_target(p, target);
         }
       } else if ((left->kind == N_BINARY && !(left->flags & F_ARROW)) ||
@@ -5197,6 +5248,8 @@ static Node *parse_statement_body(Parser *p) {
     lex_next(&after);
     lexical =
         after.token.kind == TOK_NAME || token_is(&after, "[") || token_is(&after, "{");
+  } else if (lexical && l->token.escaped && !p->strict && !p->module) {
+    lexical = 0;
   } else if (lexical && p->script_literal && !p->strict) {
     /* A name in sloppy code, unless a declaration can stand here. */
     Lexer after = *l;
@@ -5727,10 +5780,10 @@ static Node *parse_statement_body(Parser *p) {
       Lexer after = *l;
       lex_next(&after);
       /* Sloppy code can have a variable with the name let. */
-      int let_name =
-          token_is(l, "let") && frontend_javascript_source(l->source) && !p->strict &&
-          !p->module &&
-          (token_is(&after, "in") || token_is(&after, ";") || token_is(&after, "="));
+      int let_name = token_is(l, "let") && frontend_javascript_source(l->source) &&
+                     !p->strict && !p->module &&
+                     (l->token.escaped || token_is(&after, "in") ||
+                      token_is(&after, ";") || token_is(&after, "="));
       if ((token_is(l, "let") && !let_name) || token_is(l, "const") ||
           token_is(l, "var") || using_declaration(p, 1)) {
         n->a = variables(p, 0);
@@ -5774,6 +5827,7 @@ static Node *parse_statement_body(Parser *p) {
       }
       if (n->a && n->a->kind != N_VARIABLES && n->a->kind != N_ARRAY &&
           n->a->kind != N_OBJECT) {
+        call_target(p, n->a);
         check_target(p, n->a);
       }
       Node *assignment = NULL;

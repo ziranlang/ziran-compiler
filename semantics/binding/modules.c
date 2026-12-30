@@ -3927,6 +3927,7 @@ static void declare_core(Frontend *f, Scope *scope) {
     int id;
   } names[] = {{"print", ZX_BUILTIN_PRINT},
                {"createRealm", ZX_BUILTIN_CREATE_REALM},
+               {"runScript", FRONTEND_RUN_SCRIPT},
                {"signal", ZX_BUILTIN_SIGNAL},
                {"String", ZX_BUILTIN_STRING},
                {"today", ZX_BUILTIN_TODAY},
@@ -4346,7 +4347,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
     }
   }
   for (SourceModule *m = f.modules; m; m = m->next) {
-    if (m->evals) {
+    if (m->evals.uses || m->scripts.uses) {
       frontend_lower_eval(&f, m);
     }
   }

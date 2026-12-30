@@ -70,7 +70,8 @@ static int line_terminator(const char *, size_t);
 
 /* Only tagged templates preserve malformed escape sequences, exposing
  * undefined for the cooked chunk and the exact spelling in its raw array. */
-char *source_template(Source *s, size_t from, size_t to, size_t *length, int tagged) {
+static char *unescape(Source *s, size_t from, size_t to, size_t *length, int tagged,
+                      int octal) {
   char *out = source_alloc(s->arena, (to - from) * 4 + 1);
   size_t n = 0;
   for (size_t i = from; i < to; i++) {
@@ -104,6 +105,16 @@ char *source_template(Source *s, size_t from, size_t to, size_t *length, int tag
       } else if (c == '\r' && i + 1 < to && s->text[i + 1] == '\n') {
         i++;
       }
+      continue;
+    }
+    if (octal && c >= '0' && c <= '7') {
+      uint32_t value = c - '0';
+      for (int digits = c <= '3' ? 2 : 1;
+           digits && i + 1 < to && s->text[i + 1] >= '0' && s->text[i + 1] <= '7';
+           digits--) {
+        value = value * 8 + (s->text[++i] - '0');
+      }
+      utf8(out, &n, value);
       continue;
     }
     if (c == 'n') {
@@ -159,8 +170,12 @@ char *source_template(Source *s, size_t from, size_t to, size_t *length, int tag
   return out;
 }
 
+char *source_template(Source *s, size_t from, size_t to, size_t *length, int tagged) {
+  return unescape(s, from, to, length, tagged, 0);
+}
+
 char *source_unescape(Source *s, size_t from, size_t to, size_t *length) {
-  return source_template(s, from, to, length, 0);
+  return unescape(s, from, to, length, 0, 0);
 }
 
 static int name_start(unsigned char c) {
@@ -485,11 +500,16 @@ void lex_next(Lexer *l) {
           octal++;
         }
         legacy_octal = octal == i;
+        t.legacy = s->evaluated;
         size_t at = legacy_octal && start && p[start - 1] == '-' ? start - 1 : start;
-        source_syntax_diagnostic(
-            s, at,
-            legacy_octal ? "TS1121: Octal literals are not allowed. Use the 0o prefix."
-                         : "TS1489: Decimals with leading zeros are not allowed.");
+        /* The parser knows whether evaluated text is strict. */
+        if (!t.legacy) {
+          source_syntax_diagnostic(
+              s, at,
+              legacy_octal
+                  ? "TS1121: Octal literals are not allowed. Use the 0o prefix."
+                  : "TS1489: Decimals with leading zeros are not allowed.");
+        }
       }
       if (!legacy_octal && i < n && p[i] == '.') {
         i++;
@@ -524,6 +544,12 @@ void lex_next(Lexer *l) {
       t.number = strtod(text, &end);
       if (*end) {
         source_error(s, start, "invalid numeric literal");
+      }
+      if (t.legacy && legacy_octal) {
+        t.number = 0;
+        for (size_t j = 0; text[j]; j++) {
+          t.number = t.number * 8 + (text[j] - '0');
+        }
       }
     }
     t.text_length = i - start;
@@ -580,7 +606,7 @@ void lex_next(Lexer *l) {
       }
       i++;
     }
-    t.text = source_unescape(s, start, i, &t.text_length);
+    t.text = unescape(s, start, i, &t.text_length, 0, s->evaluated);
     if (i < n && p[i] == quote) {
       i++;
     } else {

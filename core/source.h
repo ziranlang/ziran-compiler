@@ -56,6 +56,7 @@ struct Source {
   Arena *arena;
   int evaluates; /* 2 when the text can call eval, 1 when not, 0 when unknown. */
   int literal;   /* 1 for the text of a direct eval inside a member, 2 when invalid. */
+  int evaluated; /* Text of eval or a Function constructor, which can be sloppy. */
 };
 
 /* A recoverable type error still rejects the module before lowering. */
@@ -84,6 +85,7 @@ typedef struct {
   double number;
   size_t start, end, text_length;
   int escaped, invalid_before;
+  int legacy; /* A number that strict code cannot write, such as 010. */
 } Token;
 
 typedef struct {
@@ -421,8 +423,9 @@ struct Symbol {
   Type *held;             /* What it can hold beside its type. See held_types.h. */
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
   uint32_t script_initializer; /* Separate from assignment for script let/const. */
-  Node *holder; /* The object that has this variable of a script as a property. */
-  Node *links;  /* What reads and writes each parameter, for `arguments`. */
+  Node *holder;  /* The object that has this variable of a script as a property. */
+  int permanent; /* Of a script and not of an eval: nothing can delete it. */
+  Node *links;   /* What reads and writes each parameter, for `arguments`. */
 };
 
 enum {
@@ -620,13 +623,17 @@ struct SourceModule {
   int needs_javascript_temporal;
   int needs_javascript_intl;
   int needs_atomics_tag;
-  /* The one function that the name eval gives, its variable and what names it. */
-  uint32_t eval_function, eval_slot;
 
-  struct EvalUse {
-    Node *name;
-    struct EvalUse *next;
-  } *evals;
+  /* The one function that the name eval or runScript gives, its variable and what
+   * names it. */
+  struct ScriptValue {
+    uint32_t function, slot;
+
+    struct ScriptUse {
+      Node *name;
+      struct ScriptUse *next;
+    } *uses;
+  } evals, scripts;
 
   int needs_javascript_clone;
   int asks_page; /* typeof with window, document or self */

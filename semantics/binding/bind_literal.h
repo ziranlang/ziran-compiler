@@ -4,7 +4,7 @@
 
 static Source *literal_source(Node *at, const char *text, size_t length) {
   Source *s = source_alloc(at->source->arena, sizeof *s);
-  *s = (Source){at->source->path, text, length, at->source->arena};
+  *s = (Source){at->source->path, text, length, at->source->arena, .evaluated = 1};
   return s;
 }
 
