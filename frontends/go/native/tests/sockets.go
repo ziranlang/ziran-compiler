@@ -9,6 +9,7 @@ func must(err error) {
 }
 
 func main() {
+	listener()
 	println(syscall.IPPROTO_TCP, syscall.TCP_NODELAY, syscall.IP_TTL, syscall.IPV6_V6ONLY)
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	must(err)
@@ -46,4 +47,36 @@ func main() {
 		_, err = syscall.GetsockoptInt(b, syscall.SOL_SOCKET, syscall.SO_TYPE)
 		println(err == syscall.EBADF)
 	}
+}
+
+func listener() {
+	println(syscall.Bind(-1, &syscall.SockaddrInet4{Port: -1}) == syscall.EINVAL)
+	println(syscall.Connect(-1, &syscall.SockaddrInet6{Port: 65536}) == syscall.EINVAL)
+	server, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_NONBLOCK, 0)
+	must(err)
+	defer syscall.Close(server)
+	must(syscall.Bind(server, &syscall.SockaddrUnix{}))
+	addr, err := syscall.Getsockname(server)
+	must(err)
+	name := addr.(*syscall.SockaddrUnix).Name
+	println(len(name) > 1, name[0] == '@')
+	must(syscall.Listen(server, 1))
+	_, _, err = syscall.Accept(server)
+	println(err == syscall.EAGAIN)
+	client, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	must(err)
+	defer syscall.Close(client)
+	must(syscall.Connect(client, addr))
+	peer, err := syscall.Getpeername(client)
+	must(err)
+	println(peer.(*syscall.SockaddrUnix).Name == name)
+	fd, _, err := syscall.Accept4(server, syscall.SOCK_CLOEXEC)
+	must(err)
+	defer syscall.Close(fd)
+	_, err = syscall.Write(client, []byte("connected"))
+	must(err)
+	var b [16]byte
+	n, err := syscall.Read(fd, b[:])
+	must(err)
+	println(string(b[:n]))
 }

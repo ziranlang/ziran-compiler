@@ -1384,6 +1384,21 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #include <netinet/in.h>
 #include <sys/socket.h>
 
+#ifndef GO_ON_ZX
+extern int accept4(int, struct sockaddr *, socklen_t *, int);
+#endif
+#define gort_syscall_bindAddress(fd, ptr, len)                                         \
+  go_or_error(bind((int)(fd), (const struct sockaddr *)(ptr), (socklen_t)(len)))
+#define gort_syscall_connectAddress(fd, ptr, len)                                      \
+  go_or_error(connect((int)(fd), (const struct sockaddr *)(ptr), (socklen_t)(len)))
+#define gort_syscall_acceptAddress(fd, ptr, len, flags)                                \
+  go_or_error(                                                                         \
+      accept4((int)(fd), (struct sockaddr *)(ptr), (socklen_t *)(len), (int)(flags)))
+#define gort_syscall_peerAddress(fd, ptr, len)                                         \
+  go_or_error(getpeername((int)(fd), (struct sockaddr *)(ptr), (socklen_t *)(len)))
+#define gort_syscall_localAddress(fd, ptr, len)                                        \
+  go_or_error(getsockname((int)(fd), (struct sockaddr *)(ptr), (socklen_t *)(len)))
+
 #define gort_syscall_socket(domain, type, proto)                                       \
   go_or_error(socket((int)(domain), (int)(type), (int)(proto)))
 #define gort_syscall_shutdown(fd, how) go_or_error(shutdown((int)(fd), (int)(how)))

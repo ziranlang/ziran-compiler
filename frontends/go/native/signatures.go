@@ -22,6 +22,11 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 		"Timeval": true, "Rusage": true, "WaitStatus": true,
 		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true, "Dirent": true,
 	}
+	for _, suffix := range []string{"", "Inet4", "Inet6", "Unix", "Netlink", "Linklayer"} {
+		records["Sockaddr"+suffix] = true
+		records["RawSockaddr"+suffix] = true
+	}
+	records["RawSockaddrAny"], records["_Socklen"] = true, true
 	known := maps.Clone(records)
 	for _, file := range item.files {
 		for _, d := range file.Decls {
@@ -45,7 +50,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 		if err != nil {
 			return nil, err
 		}
-		var declarations []ast.Decl
+		var declarations, implemented []ast.Decl
 		for _, d := range file.Decls {
 			if group, ok := d.(*ast.GenDecl); ok {
 				if selectSyscallData(group, records) {
@@ -54,6 +59,11 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 				continue
 			}
 			fn, ok := d.(*ast.FuncDecl)
+			if ok && fn.Body != nil && socketAddressFunction(fn) {
+				declarations = append(declarations, fn)
+				implemented = append(implemented, fn)
+				continue
+			}
 			if !ok || fn.Recv != nil || !fn.Name.IsExported() || known[fn.Name.Name] || fn.Type.TypeParams != nil {
 				continue
 			}
@@ -64,11 +74,38 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 			declarations = append(declarations, fn)
 		}
 		if len(declarations) != 0 {
-			file.Decls, file.Imports = declarations, nil
+			// Only the address codecs have real bodies. Keep all signature-only
+			// functions invisible to the code generator.
+			if len(implemented) > 0 {
+				item.files = append(item.files, &ast.File{Name: file.Name, Decls: implemented})
+				for _, imp := range file.Imports {
+					if imp.Path.Value == `"unsafe"` {
+						declarations = append([]ast.Decl{&ast.GenDecl{Tok: token.IMPORT, Specs: []ast.Spec{imp}}}, declarations...)
+						file.Imports = []*ast.ImportSpec{imp}
+						break
+					}
+				}
+			} else {
+				file.Imports = nil
+			}
+			file.Decls = declarations
 			files = append(files, file)
 		}
 	}
 	return files, nil
+}
+
+// Use Go's own byte ordering, port validation, Unix name handling and
+// address decoding. Only the calls that consume the raw buffers belong in C.
+func socketAddressFunction(fn *ast.FuncDecl) bool {
+	if fn.Recv != nil {
+		return fn.Name.Name == "sockaddr"
+	}
+	switch fn.Name.Name {
+	case "Bind", "Connect", "Getpeername", "Getsockname", "Accept", "Accept4", "anyToSockaddr":
+		return true
+	}
+	return false
 }
 
 // Select only independent declarations. In particular, removing another
@@ -86,6 +123,10 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 				continue
 			}
 			if _, literal := x.Values[0].(*ast.BasicLit); !literal {
+				continue
+			}
+			if strings.HasPrefix(x.Names[0].Name, "SizeofSockaddr") {
+				specs = append(specs, x)
 				continue
 			}
 			prefix, _, ok := strings.Cut(x.Names[0].Name, "_")

@@ -28,8 +28,9 @@ The host C comparison builds do not collect. `os` covers standard streams,
 arguments, the environment, file I/O, metadata and directory-relative operations.
 `os.Root` uses the installed Go toolchain's path walker and the C99 descriptor
 API. The ZX file space is memory-backed and local to the image. `net.InterfaceAddrs`
-reads host addresses and masks using `getifaddrs`. Unix socket pairs support
-reads, writes, options and half-close. Internet sockets,
+reads host addresses and masks using `getifaddrs`. The `syscall` package supports
+Unix socket pairs and abstract Unix listeners, including nonblocking accept,
+address queries, reads, writes, options and half-close. Internet sockets,
 calls through reflection, finalizers and call stack information are missing.
 
 ```sh

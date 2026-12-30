@@ -1,5 +1,7 @@
 package syscall
 
+import "unsafe"
+
 // Socket options and flags use the C99 descriptor ABI, which differs from
 // the architecture used to select portable Go sources.
 const (
@@ -48,4 +50,30 @@ func GetsockoptInt(fd, level, opt int) (int, error) {
 	var value int32
 	_, err := check(getOption(fd, level, opt, &value))
 	return int(value), err
+}
+
+func bindAddress(fd int, addr unsafe.Pointer, n _Socklen) int
+func connectAddress(fd int, addr unsafe.Pointer, n _Socklen) int
+func acceptAddress(fd int, addr *RawSockaddrAny, n *_Socklen, flags int) int
+func peerAddress(fd int, addr *RawSockaddrAny, n *_Socklen) int
+func localAddress(fd int, addr *RawSockaddrAny, n *_Socklen) int
+
+func bind(fd int, addr unsafe.Pointer, n _Socklen) error {
+	_, err := check(bindAddress(fd, addr, n))
+	return err
+}
+func connect(fd int, addr unsafe.Pointer, n _Socklen) error {
+	_, err := check(connectAddress(fd, addr, n))
+	return err
+}
+func accept4(fd int, addr *RawSockaddrAny, n *_Socklen, flags int) (int, error) {
+	return check(acceptAddress(fd, addr, n, flags))
+}
+func getpeername(fd int, addr *RawSockaddrAny, n *_Socklen) error {
+	_, err := check(peerAddress(fd, addr, n))
+	return err
+}
+func getsockname(fd int, addr *RawSockaddrAny, n *_Socklen) error {
+	_, err := check(localAddress(fd, addr, n))
+	return err
 }
