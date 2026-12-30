@@ -1158,8 +1158,12 @@ static void select_operation(Select *s, const MachineOp *op) {
                      : op->op == MO_MUL ? F_MUL
                                         : F_DIV;
       made->x = op->a;
-      const MachineOp *load = loaded(s, op->b, load_kind(op->type));
       made->y = op->b;
+      const MachineOp *load = loaded(s, op->b, load_kind(op->type));
+      if (!load && (op->op == MO_ADD || op->op == MO_MUL)) {
+        load = loaded(s, op->a, load_kind(op->type));
+        made->x = load ? op->b : op->a;
+      }
       if (load && op->a != op->b) {
         made->y = V_MEMORY;
         set_address(made, address_of(s, load->a, load->value));

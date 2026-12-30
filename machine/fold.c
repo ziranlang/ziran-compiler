@@ -925,6 +925,23 @@ static int rotate(Fold *f, MachineOp *op) {
   return 1;
 }
 
+/* A float times 2 is a sum, and one divided by a power of two a product. Both give the
+ * same bits. Y is the number that is B. */
+static void simplify_float(Fold *f, MachineOp *op, int64_t y) {
+  unsigned bits = op->type == MT_F64 ? 52 : 23, bias = op->type == MT_F64 ? 1023 : 127;
+  uint64_t number_bits = (uint64_t)y, power = number_bits >> bits;
+  if (number_bits & ((UINT64_C(1) << bits) - 1)) {
+    return;
+  }
+  if (op->op == MO_MUL && power == bias + 1) {
+    op->op = MO_ADD;
+    op->b = op->a;
+  } else if (op->op == MO_DIV && power > 0 && power < 2 * (uint64_t)bias) {
+    op->op = MO_MUL;
+    op->b = number(f, op->line, op->type, (int64_t)((2 * bias - power) << bits));
+  }
+}
+
 static void fold_pair(Fold *f, MachineOp op) {
   int64_t x = 0, y = 0, value;
   int floats = op.type >= MT_F32;
@@ -936,6 +953,16 @@ static void fold_pair(Fold *f, MachineOp op) {
     return;
   }
   if (floats) {
+    if (left && op.op == MO_MUL) {
+      uint32_t r = op.a;
+      op.a = op.b;
+      op.b = r;
+      y = x;
+      right = 1;
+    }
+    if (right) {
+      simplify_float(f, &op, y);
+    }
     write_once(f, op);
     return;
   }
