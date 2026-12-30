@@ -22,18 +22,23 @@ static void *numbers(size_t count) {
   return made;
 }
 
-/* Makes places of the sizes. */
-static void add_up(uint count) {
-  uint at = 0;
-  for (uint i = 0; i < count; i++) {
-    uint size = new_sizes[i];
-    sizes[i] = at;
+uint32_t machine_places(const uint32_t *words, const uint32_t *from, uint32_t *to,
+                        size_t count, uint32_t start, int last) {
+  uint32_t at = start;
+  for (size_t i = 0; i < count; i++) {
+    uint32_t size = from[i];
+    if (last && (words[MI_WORDS * i] & 255) == K_PAD) {
+      uint32_t left = LINE - (at - start) % LINE,
+               next = i + 1 < count ? from[i + 1] : 0;
+      size = next >= left && next <= MOST_PAD ? left : 0;
+    }
+    to[i] = at;
     if (size > UINT32_MAX / 4 - at) {
       zx_error("the code of a file is too large");
     }
     at += size;
   }
-  sizes[count] = at;
+  return at;
 }
 
 void machine_rules(const MachineItems *from, MachineCode *to) {
@@ -50,11 +55,11 @@ void machine_rules(const MachineItems *from, MachineCode *to) {
       zx_error("there are no rules for item %u", from->words[MI_WORDS * i] & 255);
     }
   }
-  add_up(count);
+  sizes[count] = machine_places(items, new_sizes, sizes, count, 0, 0);
   for (uint i = 0; i < count; i++) {
     machine_shrink(i);
   }
-  add_up(count);
+  sizes[count] = machine_places(items, new_sizes, sizes, count, 0, 1);
   code = numbers(sizes[count] / 4 + 2);
   mode = MODE_WRITE;
   for (uint i = 0; i < count; i++) {

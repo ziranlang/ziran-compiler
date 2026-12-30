@@ -114,8 +114,25 @@ static void check(const MachineGpu *g) {
   }
 }
 
-static Whole run(const MachineGpu *g, const uint32_t *items, uint32_t count,
-                 uint32_t relocations) {
+/* Reads the sizes and makes places of them for good. The processor does it, because the
+ * size of a K_PAD depends on everything before it. */
+static void add_up(const MachineGpu *g, const uint32_t *items,
+                   const MachineItems *units, uint32_t count, GpuBuffer *from,
+                   uint32_t *sizes) {
+  uint32_t at = 0;
+  gpu_read(g->gpu, from, 0, sizes, count * (size_t)4);
+  gpu_submit(g->gpu);
+  check(g);
+  for (uint32_t first = 0; first < count; units++) {
+    at = machine_places(items + first * (size_t)MI_WORDS, sizes + first, sizes + first,
+                        units->count, at, 1);
+    first += (uint32_t)units->count;
+  }
+  sizes[count] = at;
+}
+
+static Whole run(const MachineGpu *g, const uint32_t *items, const MachineItems *units,
+                 uint32_t count, uint32_t relocations) {
   GpuDevice *gpu = g->gpu;
   GpuBuffer *buffers[BUFFERS];
   Whole whole = {memory(count + (size_t)1, 4),
@@ -132,17 +149,15 @@ static Whole run(const MachineGpu *g, const uint32_t *items, uint32_t count,
   buffers[CODE] = cleared(gpu, 1);
   buffers[WRONG] = gpu_buffer(gpu, 4);
   gpu_fill(gpu, buffers[WRONG], 0, 4, UINT32_MAX);
-  for (int turn = 0; turn < 2; turn++) {
-    dispatch(g, turn ? g->shrink : g->write, buffers, count, MODE_SIZE);
-    gpu_scan(g->primitives, buffers[NEW_SIZES], (GpuCount){count, NULL, 0});
-    GpuBuffer *spare = buffers[SIZES];
-    buffers[SIZES] = buffers[NEW_SIZES];
-    buffers[NEW_SIZES] = spare;
-  }
-  gpu_read(gpu, buffers[SIZES], 0, whole.sizes, (count + (size_t)1) * 4);
+  dispatch(g, g->write, buffers, count, MODE_SIZE);
+  gpu_scan(g->primitives, buffers[NEW_SIZES], (GpuCount){count, NULL, 0});
+  GpuBuffer *spare = buffers[SIZES];
+  buffers[SIZES] = buffers[NEW_SIZES];
+  buffers[NEW_SIZES] = spare;
+  dispatch(g, g->shrink, buffers, count, MODE_SIZE);
   gpu_read(gpu, buffers[WRONG], 0, &wrong, 4);
-  gpu_submit(gpu);
-  check(g);
+  add_up(g, items, units, count, buffers[NEW_SIZES], whole.sizes);
+  gpu_write(gpu, buffers[SIZES], 0, whole.sizes, (count + (size_t)1) * 4);
   if (wrong != UINT32_MAX) {
     zx_error("there are no rules for item %u", items[MI_WORDS * (size_t)wrong] & 255);
   }
@@ -206,7 +221,7 @@ void machine_rules_gpu(MachineGpu *g, const MachineItems *items, size_t count,
   }
   Whole whole = {0};
   if (item) {
-    whole = run(g, words, item, relocation);
+    whole = run(g, words, items, item, relocation);
   } else {
     whole.sizes = calloc(1, sizeof *whole.sizes);
   }

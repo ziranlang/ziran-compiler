@@ -75,6 +75,13 @@
 #define K_SWITCH_STACK 35u /* the whole of zx_context_switch */
 #define K_ALLOCATE 36u     /* TO = the address of X bytes below Y or the frame. The stack
                               ends VALUE bytes further down. */
+/* Keeps the next item from crossing the end of a line of LINE bytes and from ending there,
+ * if it has at most MOST_PAD bytes. Processors of the Skylake family run a jump that does
+ * so without their cache of decoded instructions (Intel, "Mitigations for Jump Conditional
+ * Code Erratum"). machine_places in machine/rules.c finds out how many bytes that takes. */
+#define K_PAD 37u
+#define MOST_PAD 16u
+#define LINE 32u
 
 #define FLAG_TEST 1u
 #define FLAG_NOT 2u /* K_BRANCH: goes there if the comparison is false */

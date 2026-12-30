@@ -278,6 +278,11 @@ typedef struct {
 } MachineCode;
 
 void machine_rules(const MachineItems *, MachineCode *);
+
+/* Makes places of the sizes FROM of the COUNT items of a unit whose code begins at
+ * START, and returns where it ends. The LAST time each K_PAD gets its size. */
+uint32_t machine_places(const uint32_t *items, const uint32_t *from, uint32_t *to,
+                        size_t count, uint32_t start, int last);
 /* The same for COUNT units at once. */
 void machine_rules_gpu(MachineGpu *, const MachineItems *, size_t count, MachineCode *);
 /* Takes the code out of the MachineCode. */

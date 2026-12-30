@@ -759,6 +759,76 @@ static void check_shape(const Shape *s) {
   }
 }
 
+/* ---------- pads ---------- */
+
+static uint32_t *add_item(MachineItems *to, unsigned kind, unsigned type) {
+  uint32_t *made = to->words + MI_WORDS * to->count++;
+  for (uint32_t k = 0; k < MI_WORDS; k++) {
+    made[k] = AT_NONE;
+  }
+  made[MI_KIND] = kind | type << MI_TYPE_SHIFT;
+  made[MI_OFFSET] = made[MI_VALUE] = 0;
+  return made;
+}
+
+/* A branch behind a K_PAD, after AT bytes of other code. It must neither cross the end
+ * of a line nor end there. The pad must do nothing, and be there only if it has to. */
+static int pad_is_right(uint32_t at, unsigned type, uint32_t y, uint32_t value) {
+  uint32_t words[MI_WORDS * 2 * LINE];
+  MachineItems items = {.words = words};
+  MachineCode code;
+  for (uint32_t left = at; left;) {
+    uint32_t bytes = left % 2 ? 3 : 2, *move;
+    move = add_item(&items, K_MOVE, bytes == 3 ? T_I64 : T_I32);
+    move[MI_TO] = RAX;
+    move[MI_X] = RBX;
+    left -= bytes;
+  }
+  uint32_t pad = (uint32_t)items.count;
+  add_item(&items, K_PAD, 0);
+  uint32_t *branch = add_item(&items, K_BRANCH, type);
+  branch[MI_TO] = pad + 2;
+  branch[MI_X] = RBX;
+  branch[MI_Y] = y;
+  branch[MI_VALUE] = value;
+  add_item(&items, K_NOTHING, 0);
+  machine_rules(&items, &code);
+  uint32_t start = code.sizes[pad + 1], end = code.sizes[pad + 2], needed = 0;
+  if (at % LINE + (end - start) >= LINE) {
+    needed = LINE - at % LINE;
+  }
+  int right = code.sizes[pad] == at && start == at + needed && end == code.size &&
+              start / LINE == end / LINE;
+  Built built = {.code = code};
+  put_code(&built, &(Shape){{0}, {0}, {0}});
+  for (unsigned k = 0; k < REGISTERS; k++) {
+    places_before.general[k] = 0xabcd000000000000u + k * 0x0101010101u;
+  }
+  places_before.general[RSP] = (uint64_t)(area + FRAME);
+  places_code = (uint64_t)area;
+  if (sigsetjmp(stopped, 1)) {
+    right = 0;
+  } else {
+    places_enter();
+    for (unsigned k = 1; k < REGISTERS; k++) {
+      right &= places_after.general[k] == places_before.general[k];
+    }
+  }
+  release(&built);
+  return right;
+}
+
+static void check_pads(void) {
+  for (uint32_t at = 2; at < LINE + 2; at++) {
+    if (!pad_is_right(at, T_I32, RDX, 0) || !pad_is_right(at, T_I64, RDX, 0) ||
+        !pad_is_right(at, T_I64, AT_NUMBER, 5) ||
+        !pad_is_right(at, T_I64, AT_NUMBER, 5000)) {
+      printf("the pad after %u bytes is wrong\n", at);
+      wrong++;
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc != 4 && argc != 6) {
     zx_error("usage: machine_places FIRST COUNT SIZE [PART PARTS]");
@@ -778,6 +848,7 @@ int main(int argc, char **argv) {
     }
   }
   prepare();
+  check_pads();
   for (size_t k = part; k < shape_count; k += parts) {
     check_shape(shapes + k);
   }

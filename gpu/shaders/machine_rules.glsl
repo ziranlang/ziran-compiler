@@ -583,6 +583,29 @@ RULE void put_jump(uint cc) {
   }
 }
 
+/* Instructions that do nothing, as few as possible. */
+RULE void item_pad() {
+  uint left = mode == MODE_WRITE ? sizes[item_at + 1u] - sizes[item_at] : MOST_PAD;
+  while (left != 0u) {
+    uint bytes = left < 8u ? left : 8u;
+    uint word = bytes == 1u   ? 0x90u
+                : bytes == 2u ? 0x9066u
+                : bytes == 3u ? 0x001f0fu
+                : bytes == 4u ? 0x401f0fu
+                : bytes == 5u ? 0x441f0fu
+                : bytes == 6u ? 0x441f0f66u
+                : bytes == 7u ? 0x801f0fu
+                              : 0x841f0fu;
+    put_listed(0u, FORM_BYTES, 0u);
+    with_number(bytes < 4u ? bytes : 4u, word, 0u);
+    if (bytes > 4u) {
+      put_listed(0u, FORM_BYTES, 0u);
+      with_number(bytes - 4u, 0u, 0u);
+    }
+    left -= bytes;
+  }
+}
+
 RULE void item_branch() {
   uint cc = put_compare();
   if (!in_two_flags()) {
@@ -1157,6 +1180,9 @@ RULE void list_item() {
     break;
   case K_ALLOCATE:
     item_allocate();
+    break;
+  case K_PAD:
+    item_pad();
     break;
   default:
     atomicOr(notes[item_at], NOTE_ERROR);

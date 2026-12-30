@@ -289,8 +289,16 @@ static void put_jump(Items *g, uint32_t label, uint32_t i) {
   }
 }
 
+/* Before a jump that may run often */
+static void put_pad(Items *g) {
+  if (g->w->level > 1) {
+    item(g, K_PAD, 0, 0, 0);
+  }
+}
+
 static void put_test(Items *g, const MachineStep *p, uint32_t to, unsigned detail,
                      unsigned flags) {
+  put_pad(g);
   uint32_t *made = item(g, K_BRANCH, p->type, 0, detail);
   made[MI_KIND] |= flags << MI_FLAG_SHIFT;
   made[MI_TO] = to;
@@ -325,6 +333,7 @@ static void put_branch(Items *g, const MachineStep *p, uint32_t i) {
 }
 
 static void put_table(Items *g, const MachineStep *p) {
+  put_pad(g);
   uint32_t *made = item(g, K_TABLE, p->type, 0, 0);
   made[MI_KIND] |= (p->flags & STEP_CLEAN ? FLAG_NARROW : 0) << MI_FLAG_SHIFT;
   made[MI_X] = place_of(g, p->x);
