@@ -181,7 +181,7 @@ func (p *program) check(path string) (*types.Package, error) {
 				case "types.go", "types_unix.go", "stat.go", "stat_linux.go",
 					"error.go", "error_errno.go", "dir.go", "dir_unix.go", "dirent_linux.go", "removeall_at.go",
 					"path.go", "path_unix.go", "root.go", "root_unix.go", "root_openat.go",
-					"root_nonwindows.go", "eloop_other.go", "tempfile.go", "exec.go", "exec_posix.go":
+					"root_nonwindows.go", "eloop_other.go", "tempfile.go", "exec.go", "exec_posix.go", "exec_linux.go", "exec_unix.go":
 				default:
 					continue
 				}
@@ -199,6 +199,14 @@ func (p *program) check(path string) (*types.Package, error) {
 		file, err := parser.ParseFile(p.fset, name, nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return nil, err
+		}
+		// C99 process descriptors use PIDs. Keep the toolchain's PID signal
+		// checks and substitute only the entry points that require pidfds.
+		if item.Standard && path == "os" && filepath.Base(name) == "exec_unix.go" {
+			file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
+				fn, ok := d.(*ast.FuncDecl)
+				return ok && (fn.Name.Name == "findProcess" || fn.Name.Name == "signal")
+			})
 		}
 		// The C99 host exposes getifaddrs, not Linux netlink messages.
 		if item.Standard && path == "net" && filepath.Base(name) == "interface_linux.go" {

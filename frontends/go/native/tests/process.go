@@ -7,6 +7,16 @@ import (
 
 func main() {
 	println(os.Getpid() > 0, os.Getpid() == syscall.Getpid(), os.Getppid() == syscall.Getppid())
+	p, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		panic(err)
+	}
+	println(p.Pid == os.Getpid(), p.Signal(syscall.Signal(0)) == nil)
+	println(p.Release() == nil, p.Signal(syscall.Signal(0)) != nil)
+	var uninitialized os.Process
+	println(uninitialized.Signal(syscall.Signal(0)) != nil)
+	tv := syscall.Timeval{Sec: 2, Usec: 935}
+	println(tv.Nano())
 	var state *os.ProcessState
 	println(state.ExitCode(), state.String())
 	for _, w := range []syscall.WaitStatus{0, 7 << 8, 0x8b, 0xffff, 0x3057f} {
@@ -20,11 +30,11 @@ func main() {
 	println(*vec[0].Base, vec[0].Len)
 	var conn syscall.RawConn
 	println(conn == nil, syscall.AF_INET != syscall.AF_INET6, syscall.MSG_PEEK != 0)
-	p := syscall.ProcAttr{Sys: &syscall.SysProcAttr{
+	attr := syscall.ProcAttr{Sys: &syscall.SysProcAttr{
 		Credential:  &syscall.Credential{Uid: 17},
 		UidMappings: []syscall.SysProcIDMap{{Size: 8}},
 	}}
-	println(p.Sys.Credential.Uid, p.Sys.UidMappings[0].Size, os.Getpagesize() == syscall.Getpagesize())
+	println(attr.Sys.Credential.Uid, attr.Sys.UidMappings[0].Size, os.Getpagesize() == syscall.Getpagesize())
 	os.Clearenv()
 	println(len(os.Environ()), os.Setenv("TEST", "first=value") == nil)
 	before := os.Environ()

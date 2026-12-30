@@ -44,6 +44,14 @@ func Environ() []string {
 
 func Getpid() int
 func Getppid() int
+func kill(pid int, sig Signal) int
+
+func Kill(pid int, sig Signal) error {
+	_, err := check(kill(pid, sig))
+	return err
+}
+
+func (tv *Timeval) Nano() int64 { return tv.Sec*1e9 + tv.Usec*1e3 }
 
 // Linux wait status stores either a signal in the low seven bits, an exit
 // code in the next byte, or a stop marker with a signal in the next byte.
