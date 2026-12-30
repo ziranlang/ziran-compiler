@@ -7049,6 +7049,33 @@ static int library_entry(const Frontend *frontend) {
   return exports;
 }
 
+/* The methods of Atomics have a name and a length, and no enumeration shows them. */
+static void name_atomic_methods(Function *f, uint32_t ns) {
+  static const struct {
+    const char *name;
+    int length;
+  } methods[] = {
+      {"load", 2},       {"store", 3}, {"exchange", 3},  {"compareExchange", 4},
+      {"add", 3},        {"sub", 3},   {"and", 3},       {"or", 3},
+      {"xor", 3},        {"wait", 4},  {"waitAsync", 4}, {"notify", 3},
+      {"isLockFree", 1}, {"pause", 0}};
+
+  uint32_t define = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE);
+  uint32_t value = frontend_name(f->frontend, "value");
+  uint32_t configurable = frontend_name(f->frontend, "configurable");
+  uint32_t yes = TEMP(f, BOOLEAN, 1), no = TEMP(f, BOOLEAN, 0);
+  uint32_t hidden = TEMP(f, OBJECT, frontend_name(f->frontend, "enumerable"), no);
+  for (size_t i = 0; i < sizeof methods / sizeof *methods; i++) {
+    uint32_t name = string(f, methods[i].name);
+    uint32_t method = TEMP(f, GET, ns, name);
+    TEMP(f, CALL, define, method, string(f, "length"),
+         TEMP(f, OBJECT, value, number(f, methods[i].length), configurable, yes));
+    TEMP(f, CALL, define, method, string(f, "name"),
+         TEMP(f, OBJECT, value, name, configurable, yes));
+    TEMP(f, CALL, define, ns, name, hidden);
+  }
+}
+
 void frontend_lower(Frontend *frontend, SourceModule *module) {
   Function f;
   if (module->linked_target || module->script_entry || module->dynamic_target ||
@@ -7088,6 +7115,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
              frontend_name(frontend, "configurable"), TEMP(&f, BOOLEAN, 1));
     TEMP(&f, CALL, TEMP(&f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), ns,
          well_known(&f, "toStringTag"), desc);
+    name_atomic_methods(&f, ns);
     frontend->atomics_tag_scheduled = 1;
   }
   ask_prototype(&f, PROTOTYPE_OBJECT, "Object");
