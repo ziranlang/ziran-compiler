@@ -79,7 +79,7 @@ static const ValueParent value_parents[] = {
      ZX_BUILTIN_FINALIZATION_REGISTRY},
     {"numericParent",
      "constructor byteLength maxByteLength resizable detached slice resize transfer "
-     "transferToFixedLength",
+     "transferToFixedLength transferToImmutable immutable",
      "toStringTag", 49, 49, 1, BYTES, 0},
     {"numericParent", "constructor BYTES_PER_ELEMENT", "toStringTag", 50, 59, 17, BYTES,
      0},
