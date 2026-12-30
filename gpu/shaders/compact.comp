@@ -1,0 +1,45 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "blocks.glsl"
+/* Moves the kept items of each block behind those of the blocks before it, whose number
+ * is in `sums`. */
+
+layout(constant_id = 0) const bool KEEP_INDEXES = false;
+layout(set = 0, binding = 0) readonly buffer Keep { uint keep[]; };
+layout(set = 0, binding = 1) readonly buffer Values { uint values[]; };
+layout(set = 0, binding = 2) readonly buffer Sums { uint sums[]; };
+layout(set = 0, binding = 3) readonly buffer Counts { uint counts[]; };
+layout(set = 0, binding = 4) writeonly buffer Kept { uint kept[]; };
+layout(push_constant) uniform Push {
+  uint most, count_at;
+  uint sums_at;
+} push;
+
+shared uint subgroup_sums[SUBGROUPS];
+
+void main() {
+  uint count = push.most;
+  if (push.count_at != NO_BUFFER) {
+    count = min(count, counts[push.count_at]);
+  }
+  uint first = gl_WorkGroupID.x * BLOCK + lane() * EACH, sum = 0;
+  bool wanted[EACH];
+  for (uint i = 0; i < EACH; i++) {
+    wanted[i] = first + i < count && keep[first + i] != 0;
+    sum += uint(wanted[i]);
+  }
+  uint before = subgroupExclusiveAdd(sum);
+  if (gl_SubgroupInvocationID == gl_SubgroupSize - 1) {
+    subgroup_sums[gl_SubgroupID] = before + sum;
+  }
+  barrier();
+  for (uint i = 0; i < gl_SubgroupID; i++) {
+    before += subgroup_sums[i];
+  }
+  before += sums[push.sums_at + gl_WorkGroupID.x];
+  for (uint i = 0; i < EACH; i++) {
+    if (wanted[i]) {
+      kept[before++] = KEEP_INDEXES ? first + i : values[first + i];
+    }
+  }
+}

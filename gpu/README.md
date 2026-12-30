@@ -1,0 +1,47 @@
+# Compiling on a GPU
+
+This folder holds the parts of the compiler that can run on a GPU. They use Vulkan 1.3
+compute shaders, so AMD, Intel and NVIDIA cards work alike.
+
+- [device.h](device.h) opens a GPU, runs shaders, copies memory and times each stage. It
+  loads `libvulkan.so.1` at run time. Building Ziran needs no Vulkan headers:
+  [vulkan.h](vulkan.h) declares the few parts it uses.
+- [primitives.h](primitives.h) offers prefix sum, compaction and a stable radix sort.
+- [shaders](shaders/) holds the GLSL sources and what they compile to.
+
+A software device such as Mesa's llvmpipe counts as no GPU unless `ZIRAN_GPU` names it. The
+same variable picks one of several GPUs by a part of its name.
+
+## Shaders
+
+`shaders/NAME.comp` is GLSL 4.60 for Vulkan 1.3 and may include `.glsl` files of that
+folder. `shaders/NAME.h` holds the same shader as SPIR-V, the form Vulkan takes. Both are
+committed, so building Ziran needs no shader compiler. After changing a shader, run:
+
+```sh
+python3 src/compiler/tools/gpu-shaders.py          # compile what changed
+python3 src/compiler/tools/gpu-shaders.py --check  # name what is out of date, without a compiler
+```
+
+The first run builds [glslang](https://github.com/KhronosGroup/glslang) 16.2.0 at a fixed
+commit into `~/.cache/ziran/glslang`, which needs Git, CMake and a C++ compiler. Each header
+records a hash of its sources, the compiler's commit and its options. `--check --compile`
+compiles everything again and compares the bytes.
+
+A shader has up to 16 storage buffers, in set 0 at bindings 0 and up, and up to 128 bytes
+of push constants. The script reads both from the compiled shader. One that uses subgroups
+runs in full subgroups of the GPU's usual size: 64 on an AMD RX 570, 32 on an NVIDIA RTX
+5060 Ti, 8 on llvmpipe. Do not assume which local index an invocation of a subgroup has, and
+never let one workgroup wait for another: Vulkan promises neither.
+
+## Tests
+
+```sh
+python3 src/compiler/tools/test_gpu_device.py                    # this computer's GPU
+python3 src/compiler/tools/test_gpu_device.py --device llvmpipe  # without one
+python3 src/compiler/tools/test_gpu_device.py --time             # times of the primitives
+```
+
+The test compares the primitives with plain C on edge cases and random input, the
+declarations with Vulkan's own header if it is installed, and checks the reasons given
+when there is no usable GPU.

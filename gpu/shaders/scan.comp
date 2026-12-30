@@ -1,0 +1,43 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "blocks.glsl"
+/* Replaces each word by the sum of all before it. `sums` holds the sum before each block.
+ * The word after the last receives the sum of all. */
+
+layout(set = 0, binding = 0) buffer Values { uint values[]; };
+layout(set = 0, binding = 1) readonly buffer Sums { uint sums[]; };
+layout(set = 0, binding = 2) readonly buffer Counts { uint counts[]; };
+layout(push_constant) uniform Push {
+  uint most, count_at;
+  uint values_at, sums_at; /* NO_BUFFER for a single block */
+} push;
+
+shared uint subgroup_sums[SUBGROUPS];
+
+void main() {
+  uint count = push.most;
+  if (push.count_at != NO_BUFFER) {
+    count = min(count, counts[push.count_at]);
+  }
+  uint first = gl_WorkGroupID.x * BLOCK + lane() * EACH, sum = 0;
+  uint items[EACH];
+  for (uint i = 0; i < EACH; i++) {
+    items[i] = first + i < count ? values[push.values_at + first + i] : 0;
+    sum += items[i];
+  }
+  uint before = subgroupExclusiveAdd(sum);
+  if (gl_SubgroupInvocationID == gl_SubgroupSize - 1) {
+    subgroup_sums[gl_SubgroupID] = before + sum;
+  }
+  barrier();
+  for (uint i = 0; i < gl_SubgroupID; i++) {
+    before += subgroup_sums[i];
+  }
+  if (push.sums_at != NO_BUFFER) {
+    before += sums[push.sums_at + gl_WorkGroupID.x];
+  }
+  for (uint i = 0; i < EACH && first + i <= count; i++) {
+    values[push.values_at + first + i] = before;
+    before += items[i];
+  }
+}

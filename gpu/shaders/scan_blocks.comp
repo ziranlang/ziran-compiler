@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "blocks.glsl"
+/* Sums each block of words, or counts those that are not zero, for scan.comp. */
+
+layout(constant_id = 0) const bool COUNT_KEPT = false;
+layout(set = 0, binding = 0) readonly buffer Values { uint values[]; };
+layout(set = 0, binding = 1) writeonly buffer Sums { uint sums[]; };
+layout(set = 0, binding = 2) readonly buffer Counts { uint counts[]; };
+layout(push_constant) uniform Push {
+  uint most, count_at; /* the number of items is in `counts` unless NO_BUFFER */
+  uint values_at, sums_at;
+} push;
+
+shared uint total;
+
+void main() {
+  uint count = push.most;
+  if (push.count_at != NO_BUFFER) {
+    count = min(count, counts[push.count_at]);
+  }
+  if (gl_LocalInvocationIndex == 0) {
+    total = 0;
+  }
+  barrier();
+  uint first = gl_WorkGroupID.x * BLOCK + lane() * EACH, sum = 0;
+  for (uint i = first; i < first + EACH; i++) {
+    if (i < count) {
+      uint value = values[push.values_at + i];
+      sum += COUNT_KEPT ? uint(value != 0) : value;
+    }
+  }
+  sum = subgroupAdd(sum);
+  if (subgroupElect()) {
+    atomicAdd(total, sum);
+  }
+  barrier();
+  if (gl_LocalInvocationIndex == 0) {
+    sums[push.sums_at + gl_WorkGroupID.x] = total;
+  }
+}

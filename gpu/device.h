@@ -3,6 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Only ziran-compile for Linux can use a GPU so far. Without ZIRAN_GPU the C files of
+ * this folder are empty, and nothing may call them. */
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE)
+#define ZIRAN_GPU 1
+#endif
+
 /* Compute work on a GPU through Vulkan 1.3, for `ziran build --gpu` alone.
  * libvulkan.so.1 is loaded by gpu_open, so a normal build neither links nor opens it.
  *
@@ -73,8 +79,8 @@ void gpu_fail(GpuDevice *, const char *format, ...)
     ;
 
 /* Memory of the GPU, not cleared. Offsets and sizes below are multiples of four. A
- * buffer must stay until the gpu_submit that uses it has returned. gpu_close releases
- * what is left. */
+ * buffer may be released as soon as the steps that use it are recorded. gpu_close
+ * releases what is left. */
 GpuBuffer *gpu_buffer(GpuDevice *, size_t bytes);
 size_t gpu_buffer_bytes(const GpuBuffer *);
 void gpu_release(GpuDevice *, GpuBuffer *);
@@ -111,13 +117,13 @@ void gpu_together(GpuDevice *, int on);
 int gpu_submit(GpuDevice *);
 
 /* Time by stage, in the order the stages first ran. The device adds its own stages:
- * "open", "programs" (preparing shaders), "copy in", "wait" (host time inside
- * gpu_submit) and "copy out". */
+ * "open", "programs" (preparing shaders), "copy in", "wait" (gpu_submit until the GPU
+ * is done) and "copy out". Steps of a stage have GPU time only. */
 typedef struct {
   const char *name;
   uint64_t host_ns; /* on this computer's processor */
   uint64_t gpu_ns;  /* on the GPU, 0 when its queue has no clock */
-  uint32_t runs;
+  uint32_t runs;    /* steps, or calls of "open", "programs" and "wait" */
 } GpuTiming;
 
 const GpuTiming *gpu_timings(const GpuDevice *, size_t *count);

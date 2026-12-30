@@ -1,0 +1,36 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "blocks.glsl"
+/* Counts how often each digit occurs in each block. The table holds all blocks of digit 0
+ * first, then those of digit 1, so that its prefix sums are the places for sort_move. */
+
+layout(set = 0, binding = 0) readonly buffer Keys { uint keys[]; };
+layout(set = 0, binding = 1) writeonly buffer Table { uint table[]; };
+layout(set = 0, binding = 2) readonly buffer Counts { uint counts[]; };
+layout(push_constant) uniform Push {
+  uint most, count_at;
+  uint table_at, blocks;
+  uint shift, mask;
+} push;
+
+shared uint digits[16];
+
+void main() {
+  uint count = push.most;
+  if (push.count_at != NO_BUFFER) {
+    count = min(count, counts[push.count_at]);
+  }
+  uint self = gl_LocalInvocationIndex;
+  if (self < 16) {
+    digits[self] = 0;
+  }
+  barrier();
+  uint first = gl_WorkGroupID.x * BLOCK + self * EACH;
+  for (uint i = first; i < first + EACH && i < count; i++) {
+    atomicAdd(digits[keys[i] >> push.shift & push.mask], 1);
+  }
+  barrier();
+  if (self < 16) {
+    table[push.table_at + self * push.blocks + gl_WorkGroupID.x] = digits[self];
+  }
+}
