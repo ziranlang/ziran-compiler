@@ -568,6 +568,7 @@ static void note_test(void *data, uint32_t *reg) {
 static Tests find_tests(MachineFunction *f) {
   Tests t = {.is_zero = zeroed(f->register_count, 1),
              .counts = zeroed(f->register_count, 1)};
+  memset(t.is_zero, 2, f->parameter_count); /* The first registers are parameters. */
   for (size_t i = 0; i < f->count; i++) {
     const MachineOp *op = f->code + i;
     if (op->to != MACHINE_NONE) {
