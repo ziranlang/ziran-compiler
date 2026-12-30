@@ -341,7 +341,7 @@ enum {
   /* N_IMPORT uses these bits only for resource bindings. */
   F_IMPORT_TEXT = 1 << 24,
   F_IMPORT_URL = 1 << 25,
-  /* N_IMPORT the compiler adds for a library, which no source line wrote. */
+  /* Reserved for frontend caches built against contract 2. */
   F_IMPORT_LIBRARY = 1 << 26,
   /* N_IMPORT and its namespace object use the deferred evaluation phase. */
   F_IMPORT_DEFER = 1 << 27,
@@ -539,6 +539,14 @@ enum { ITERATORS_KEPT = 1, ITERATOR_METHODS = 2 };
 
 enum ScriptEntry { SCRIPT_DEPENDENCY, SCRIPT_IMPORT, SCRIPT_HANDLER, SCRIPT_TAG };
 
+/* A compiler-requested library is a public package edge, even for a
+ * source module without a syntax tree. */
+typedef struct LibraryRequest {
+  SourceModule *target;
+  const char *identity;
+  struct LibraryRequest *next;
+} LibraryRequest;
+
 typedef struct ModuleImport {
   SourceModule *target;
   int defer;
@@ -722,6 +730,7 @@ struct SourceModule {
   uint32_t evaluator;
   // Ordered static imports only. Dynamic imports start a separate evaluation.
   ModuleImport *imports;
+  LibraryRequest *libraries;
   Node *missing_request;     /* Unresolved static dependency of this graph. */
   const char *link_error;    /* What is wrong there, if it is a SyntaxError. */
   ModuleImport *c99_imports; /* What a C module imports, so what starts before it. */

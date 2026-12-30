@@ -144,6 +144,17 @@ static void resolve_packages(Frontend *f, Link *link) {
   }
 }
 
+static void package_edge(Frontend *f, Link *link, SourceModule *dep,
+                         const char *identity, int effect) {
+  Module *m = &link->modules[dep->index];
+  ZxValue imports = package_field(f->runtime, f->package_snapshot, "imports");
+  ZxValue target = package_field(f->runtime, imports, identity);
+  m->package = target.type == ZX_STRING
+                   ? package_string(f->runtime, &f->arena, target, "import target")
+                   : identity;
+  m->effect |= effect;
+}
+
 /* Follow relative imports until a package boundary. Resource imports have no
  * SourceModule. They stay with the source file that owns the reference. */
 static void local_imports(Frontend *f, Link *link, SourceModule *source) {
@@ -152,6 +163,11 @@ static void local_imports(Frontend *f, Link *link, SourceModule *source) {
     return;
   }
   current->local = 1;
+  for (LibraryRequest *edge = source->libraries; edge; edge = edge->next) {
+    if (edge->target->index >= 0) {
+      package_edge(f, link, edge->target, edge->identity, 1);
+    }
+  }
   if (!source->tree) {
     return;
   }
@@ -173,13 +189,7 @@ static void local_imports(Frontend *f, Link *link, SourceModule *source) {
       if (n->text[0] == '.' || n->text[0] == '/') {
         local_imports(f, link, dep);
       } else {
-        Module *m = &link->modules[dep->index];
-        ZxValue imports = package_field(f->runtime, f->package_snapshot, "imports");
-        ZxValue target = package_field(f->runtime, imports, n->text);
-        m->package = target.type == ZX_STRING ? package_string(f->runtime, &f->arena,
-                                                               target, "import target")
-                                              : n->text;
-        m->effect |= !n->items;
+        package_edge(f, link, dep, n->text, !n->items);
       }
       break;
     }

@@ -2170,19 +2170,12 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
   *dependency = load_module(f, library, builtins, 1, NULL);
   /* Keep the public edge: external-library builds must declare the shared
    * dependency instead of embedding an indirect private source file. */
-  Node *import = source_node(&m->source, N_IMPORT, 0);
   char *identity = source_alloc(&f->arena, strlen(entry) + sizeof "ziran/");
   sprintf(identity, "ziran/%s", entry);
-  import->flags = F_IMPORT_LIBRARY;
-  import->text = identity;
-  import->a = source_node(&m->source, N_STRING, 0);
-  import->a->text = library;
-  if (!m->tree) {
-    m->tree = source_node(&m->source, N_BLOCK, 0);
-    m->tree->scope = m->scope;
-  }
-  import->next = m->tree->items;
-  m->tree->items = import;
+  LibraryRequest *edge = source_alloc(&f->arena, sizeof *edge);
+  *edge = (LibraryRequest){
+      .target = *dependency, .identity = identity, .next = m->libraries};
+  m->libraries = edge;
 }
 
 /* One name that a module exports. FILE and TEXT tell where it comes from, so that a
@@ -3737,8 +3730,7 @@ SourceModule *frontend_script(Frontend *f, const char *path, const char *source,
   }
   if (classic) {
     for (Node *n = m->tree->items; n; n = n->next) {
-      if ((n->kind == N_IMPORT && !(n->flags & F_IMPORT_LIBRARY)) ||
-          n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
+      if (n->kind == N_IMPORT || n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
         source_error(n->source, n->start,
                      "imports and exports require a module script");
       }
@@ -3951,7 +3943,7 @@ static void link_value_parents(Frontend *f) {
     const char *at = strstr(m->path, library);
     parent_free &=
         m->tree ? m->tree->literal_print : m->c99 && !((C99 *)m->c99)->uses_value_api;
-    needed |= m->tree != NULL;
+    needed |= m->tree != NULL || m->libraries != NULL;
     if (at && !strcmp(at + sizeof library - 1, "promise.c")) {
       f->promise_library = m;
     }
