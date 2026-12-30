@@ -92,10 +92,17 @@ typedef struct {
 } Token;
 
 typedef struct {
+  /* Recognize an additional quoted literal or operator at token->start.
+   * On success fill the token including its end offset. */
+  int (*symbol)(Source *, Token *);
+  int allow_leading_zero;
+} LexerRules;
+
+typedef struct {
   Source *source;
   size_t at, previous_end;
   Token token;
-  int java_literals;
+  const LexerRules *rules;
 
   /* Only complete .js programs have a checking mode. Embedded types and
    * generated scripts sharing the lexer do not inherit it. */
