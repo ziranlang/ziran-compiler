@@ -125,6 +125,26 @@ static int high_bit(int x) {
   return x;
 }
 
+/* A variable that gets a number nobody reads on one of two ways */
+ALONE int written_in_vain(int x, int y) {
+  int result = x * y;
+  if (x > y) {
+    result = 7;
+    if (y > 3) {
+      result = x - y;
+    } else {
+      return x;
+    }
+  }
+  for (int i = 0; i < 3; i++) {
+    int last = result;
+    result = 9;
+    y += last;
+    result = y ^ i;
+  }
+  return result;
+}
+
 int main(void) {
   unsigned char bytes[] = {0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8, 0x19, 0x2a};
   uint32_t words[3];
@@ -147,6 +167,8 @@ int main(void) {
   printf("%d %d\n", left, all);
   printf("%ld %ld\n", narrow_before(123456789), add_before(10, 3));
   printf("%d\n", high_bit(0x8000fffe));
+  printf("%d %d %d\n", written_in_vain(9, 5), written_in_vain(9, 2),
+         written_in_vain(2, 9));
   printf("%ld\n", small_minus_large());
   printf("%ld\n", count_in_thread(1, 2, 3, 4, 5, 6));
   return 0;

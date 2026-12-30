@@ -158,6 +158,13 @@ static void find_alive(Registers *r) {
   }
 }
 
+/* Whether nobody reads what P writes before it is written again. After longjmp somebody
+ * could. */
+static int is_useless(const Registers *r, const MachineStep *p) {
+  return !r->w->twice && !p->stays && IS_VALUE(p->to) && !r->values[p->to].open &&
+         !(IS_VALUE(p->to2) && r->values[p->to2].open);
+}
+
 static void find_ranges(Registers *r) {
   const MachineWork *w = r->w;
   uint32_t words = r->words_alive;
@@ -182,11 +189,14 @@ static void find_ranges(Registers *r) {
       for (uint32_t i = b->end; i-- > b->first;) {
         MachineStep *p = w->steps + i;
         r->position = 2 * i;
-        if (!w->twice && p->kind == K_MOVE && IS_VALUE(p->to) && is_split(r, p->to) &&
-            !r->values[p->to].open) {
-          /* A piece or a home that nobody reads again. After longjmp somebody would. */
-          p->kind = K_NOTHING;
-          p->to = p->x = V_NONE;
+        if (is_useless(r, p)) {
+          *p = (MachineStep){.kind = K_NOTHING,
+                             .to = V_NONE,
+                             .to2 = V_NONE,
+                             .x = V_NONE,
+                             .y = V_NONE,
+                             .base = V_NONE,
+                             .index = V_NONE};
           continue;
         }
         machine_step_writes(w, w->steps + i, write_value, r);
@@ -504,8 +514,8 @@ static int find_register(Registers *r, uint32_t value) {
   return 1;
 }
 
-/* Values that lost their register and choose again. LOOKS is how many values may still be
- * looked at, so that a very long function does not take long. */
+/* Values that lost their register and choose again. LOOKS is how many values may still
+ * be looked at, so that a very long function does not take long. */
 typedef struct {
   uint32_t *values;
   uint32_t count;
@@ -733,7 +743,9 @@ static int give_places(MachineWork *w, int first, int last) {
     }
   }
   qsort(turns, count, sizeof *turns, by_rank);
+
   enum { LOOKS = 32 }; /* for each value; most functions need 2 at most */
+
   Losers losers = {.values = RAW(r.m, uint32_t, r.count + (size_t)1),
                    .looks = quick ? 0 : LOOKS * count};
   for (size_t k = 0; k < count; k++) {

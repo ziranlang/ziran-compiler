@@ -7,6 +7,7 @@ typedef struct {
   const MachineWork *w;
   MachineItems *out;
   size_t first;         /* item of this function */
+  unsigned char *used;  /* the labels that something goes to */
   uint32_t *label_step; /* where each label stands */
   uint32_t *label_item; /* and the item there */
   uint32_t entry;       /* from the frame to the first argument on the stack */
@@ -238,7 +239,8 @@ static void put_group(Items *g, uint32_t which, int incoming) {
 /* The step that a label leads to. */
 static uint32_t step_at(const Items *g, uint32_t label) {
   uint32_t i = g->label_step[label];
-  while (i < g->w->step_count && g->w->steps[i].kind == S_LABEL) {
+  while (i < g->w->step_count &&
+         (g->w->steps[i].kind == S_LABEL || g->w->steps[i].kind == K_NOTHING)) {
     i++;
   }
   return i;
@@ -257,14 +259,19 @@ static uint32_t end_of(const Items *g, uint32_t label) {
   return label;
 }
 
-/* Whether LABEL stands right behind step I. */
+/* Whether nothing is between the jump at step I and LABEL, apart from steps that are
+ * not reached. */
 static int is_next(const Items *g, uint32_t label, uint32_t i) {
   uint32_t at = g->label_step[label];
+  int reached = 0;
   if (at <= i) {
     return 0;
   }
   for (i++; i < at; i++) {
-    if (g->w->steps[i].kind != S_LABEL) {
+    const MachineStep *p = g->w->steps + i;
+    if (p->kind == S_LABEL) {
+      reached |= g->used[p->target];
+    } else if (reached && p->kind != K_NOTHING) {
       return 0;
     }
   }
@@ -483,7 +490,7 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   for (uint32_t reg = 0; reg < 16; reg++) {
     g.entry += 8 * (w->saved >> reg & 1);
   }
-  unsigned char *used = NEW(w->memory, unsigned char, w->label_count + (size_t)1);
+  g.used = NEW(w->memory, unsigned char, w->label_count + (size_t)1);
   for (uint32_t i = 0; i < w->step_count; i++) {
     if (w->steps[i].kind == S_LABEL) {
       g.label_step[w->steps[i].target] = i;
@@ -492,14 +499,14 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   for (uint32_t i = 0; i < w->step_count; i++) {
     const MachineStep *p = w->steps + i;
     if (p->kind == K_JUMP || p->kind == K_BRANCH) {
-      used[end_of(&g, p->target)] = 1;
+      g.used[end_of(&g, p->target)] = 1;
       if (p->kind == K_BRANCH) {
-        used[end_of(&g, p->other)] = 1;
+        g.used[end_of(&g, p->other)] = 1;
       }
     }
   }
   for (size_t k = 0; k < w->table_count; k++) {
-    used[end_of(&g, w->table_labels[k])] = 1;
+    g.used[end_of(&g, w->table_labels[k])] = 1;
   }
   uint32_t *made = item(&g, K_HEAD, 0, 0, 0);
   made[MI_X] = w->saved;
@@ -508,7 +515,7 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   for (uint32_t i = 0; i < w->step_count; i++) {
     const MachineStep *p = w->steps + i;
     if (p->kind == S_LABEL) {
-      reached |= used[p->target];
+      reached |= g.used[p->target];
     }
     if (reached || p->kind == S_LABEL) {
       put_step(&g, p, i);
