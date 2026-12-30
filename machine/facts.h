@@ -3,7 +3,7 @@
 #include "plan.h"
 
 /* What is known about the registers of a function at one place of it, while something
- * goes through its blocks from the first to the last. */
+ * goes through its blocks. */
 typedef struct {
   const MachineFunction *function;
   MachineFlow flow;
@@ -12,7 +12,9 @@ typedef struct {
   uint32_t *def;       /* the last of them in OUT, or V_NONE */
   uint32_t *def_block; /* and its block */
   uint32_t block;
-  uint32_t block_start; /* or what follows the last call that returns twice */
+  /* The first operation of the block, or of the first of several that follow each other
+   * without another way in, or what follows the last call that returns twice. */
+  uint32_t block_start;
 } MachineFacts;
 
 /* An operation that gives the same at any time. */

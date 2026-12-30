@@ -1446,7 +1446,7 @@ static void forget_read(void *data, uint32_t *reg) {
   ((uint32_t *)data)[*reg]--;
 }
 
-static void remove_unused(Fold *f, uint32_t *starts) {
+static void remove_unused(Fold *f) {
   uint32_t *reads = NEW(f->m, uint32_t, f->f->register_count + (size_t)1);
   for (uint32_t i = 0; i < f->count; i++) {
     machine_reads(f->f, f->facts.out + i, count_read, reads);
@@ -1464,16 +1464,6 @@ static void remove_unused(Fold *f, uint32_t *starts) {
       }
     }
   }
-  uint32_t kept = 0, block = 0;
-  for (uint32_t i = 0; i <= f->count; i++) {
-    while (block < f->facts.flow.count && starts[block] == i) {
-      starts[block++] = kept;
-    }
-    if (i < f->count && f->facts.out[i].op != MO_NOTHING) {
-      f->facts.out[kept++] = f->facts.out[i];
-    }
-  }
-  f->count = kept;
 }
 
 static void count_write(Fold *f, uint32_t reg) {
@@ -1560,6 +1550,53 @@ static void enter_block(Fold *f, uint32_t k, const Loops *loops) {
   }
 }
 
+/* The next block of those that only block K goes to, or V_NONE. In a loop with its test
+ * at the end this is the body. */
+static uint32_t next_of(const MachineFlow *flow, uint32_t k, const char *done) {
+  const MachineBlock *b = flow->blocks + k;
+  uint32_t found = V_NONE;
+  for (uint32_t e = 0; e < b->next_count; e++) {
+    uint32_t to = flow->edges[b->next + e], ways = 0;
+    if (done[to] || to >= found) {
+      continue;
+    }
+    for (uint32_t n = 0; n < flow->blocks[to].before_count; n++) {
+      ways += flow->blocks[flow->edges[flow->blocks[to].before + n]].order != 0;
+    }
+    if (ways == 1) {
+      found = to;
+    }
+  }
+  return found;
+}
+
+/* Puts the operations that are left back in the order of the blocks in the text. */
+static void put_back(Fold *f, const uint32_t *starts, const uint32_t *ends) {
+  MachineFunction *function = f->f;
+  const MachineFlow *flow = &f->facts.flow;
+  uint32_t *places = NEW(f->m, uint32_t, flow->count + (size_t)1), kept = 0;
+  if (f->count > function->capacity) {
+    function->capacity = f->count;
+    function->code = realloc(function->code, f->count * sizeof *function->code);
+    if (!function->code) {
+      zx_error("out of memory");
+    }
+  }
+  for (uint32_t k = 0; k < flow->count; k++) {
+    places[k] = kept;
+    for (uint32_t i = starts[k]; i < ends[k]; i++) {
+      if (f->facts.out[i].op != MO_NOTHING) {
+        function->code[kept++] = f->facts.out[i];
+      }
+    }
+  }
+  function->count = kept;
+  for (size_t k = 0; k < function->label_count; k++) {
+    uint32_t block = flow->label_block[k];
+    function->labels[k] = block == V_NONE ? MACHINE_NONE : places[block];
+  }
+}
+
 void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *function) {
   MachineMemory mark = *m;
   Fold f = {.m = m, .u = u, .f = function, .facts = {.function = function}};
@@ -1584,7 +1621,9 @@ void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *funct
   f.table = NEW(m, uint32_t, size);
   f.mask = size - 1;
   size_t blocks = f.facts.flow.count + (size_t)1;
-  uint32_t *starts = NEW(m, uint32_t, blocks);
+  uint32_t *starts = NEW(m, uint32_t, blocks), *ends = NEW(m, uint32_t, blocks);
+  uint32_t *sorted = NEW(m, uint32_t, blocks);
+  char *done = NEW(m, char, blocks);
   Loops loops = {.writes = NEW(m, char, blocks),
                  .seen = NEW(m, uint32_t, blocks),
                  .list = NEW(m, uint32_t, blocks)};
@@ -1596,37 +1635,41 @@ void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *funct
   }
   f.state_after = NEW(m, uint32_t, blocks);
   new_state(&f, 0); /* 0 stands for none. */
-  for (uint32_t k = 0; k < f.facts.flow.count; k++) {
-    const MachineBlock *b = f.facts.flow.blocks + k;
-    starts[k] = f.count;
+  const MachineFlow *flow = &f.facts.flow;
+  uint32_t reached = 0;
+  for (uint32_t k = 0; k < flow->count; k++) {
+    const MachineBlock *b = flow->blocks + k;
     if (!b->order) {
       continue;
     }
-    f.facts.block = k;
-    f.facts.block_start = f.count;
-    enter_block(&f, k, &loops);
-    for (uint32_t i = b->first; i < b->end; i++) {
-      fold_operation(&f, function->code[i]);
-    }
-    f.state_after[k] = f.state;
-    if (!machine_ends(function, function->code + b->end - 1) &&
-        k + 1 < f.facts.flow.count && !f.facts.flow.blocks[k + 1].order) {
+    sorted[b->order - 1] = k;
+    reached++;
+    if (!machine_ends(function, function->code + b->end - 1) && k + 1 < flow->count &&
+        !flow->blocks[k + 1].order) {
       zx_error("a block that nothing reaches follows one that ends open");
     }
   }
-  remove_unused(&f, starts);
-  if (f.count > function->capacity) {
-    function->capacity = f.count;
-    function->code = realloc(function->code, f.count * sizeof *function->code);
-    if (!function->code) {
-      zx_error("out of memory");
+  /* Every block comes after those that dominate it. One that has a single way in comes
+   * right after the block before it if possible, and all that is known there still is.
+   */
+  for (uint32_t n = 0; n < reached; n++) {
+    if (done[sorted[n]]) {
+      continue;
+    }
+    f.facts.block_start = f.count;
+    for (uint32_t k = sorted[n]; k != V_NONE; k = next_of(flow, k, done)) {
+      done[k] = 1;
+      starts[k] = f.count;
+      f.facts.block = k;
+      enter_block(&f, k, &loops);
+      for (uint32_t i = flow->blocks[k].first; i < flow->blocks[k].end; i++) {
+        fold_operation(&f, function->code[i]);
+      }
+      f.state_after[k] = f.state;
+      ends[k] = f.count;
     }
   }
-  memcpy(function->code, f.facts.out, f.count * sizeof *f.facts.out);
-  function->count = f.count;
-  for (size_t k = 0; k < function->label_count; k++) {
-    uint32_t block = f.facts.flow.label_block[k];
-    function->labels[k] = block == V_NONE ? MACHINE_NONE : starts[block];
-  }
+  remove_unused(&f);
+  put_back(&f, starts, ends);
   machine_back(m, mark);
 }
