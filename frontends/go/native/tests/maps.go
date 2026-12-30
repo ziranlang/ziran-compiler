@@ -1,6 +1,11 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+	"math"
+	"runtime"
+)
 
 type point struct{ x, y int }
 
@@ -70,7 +75,44 @@ func grow() {
 	missing[0]++
 }
 
+func clone() {
+	type names map[int][]int
+	var empty names
+	fmt.Println(maps.Clone(empty) == nil, maps.Clone(names{}) != nil)
+	m := names{}
+	for i := range 1024 {
+		m[i] = []int{i}
+	}
+	for i := 0; i < 1024; i += 3 {
+		delete(m, i)
+	}
+	var copied names = maps.Clone(m)
+	copied[1][0] = 71
+	delete(copied, 2)
+	copied[0] = []int{5}
+	fmt.Println(m[1][0], m[2][0], len(m[0]), len(copied[2]), len(copied))
+	clear(m)
+	runtime.GC()
+	sum := 0
+	for k, v := range copied {
+		sum += k + v[0]
+	}
+	fmt.Println(len(m), sum)
+	floats := map[float64]int{}
+	for i := range 20 {
+		floats[math.NaN()] = i
+	}
+	other := maps.Clone(floats)
+	clear(floats)
+	sum = 0
+	for _, v := range other {
+		sum += v
+	}
+	fmt.Println(len(other), sum)
+}
+
 func main() {
+	clone()
 	grow()
 	readKeys()
 	m := map[int]int{}

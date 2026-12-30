@@ -899,6 +899,26 @@ static void go_map_rebuild(GoMap *m) {
   m->used = m->live;
 }
 
+/* maps.Clone preserves the dynamic type and copies keys and values by
+ * assignment. Reuse the stored hashes, even for non-reflexive keys. */
+static GoAny gort_maps_clone(GoAny value) {
+  GoMap *src = *(GoMap **)value.data;
+  if (!src) {
+    return value;
+  }
+  GoMap *dst = go_map_new(src->key, src->elem, src->live);
+  if (src->live) {
+    dst->live = src->live;
+    dst->used = src->used;
+    dst->entries = src->entries;
+    dst->hashes = src->hashes;
+    go_map_rebuild(dst);
+  }
+  GoMap **box = go_new(sizeof *box);
+  *box = dst;
+  return (GoAny){value.t, box};
+}
+
 static inline uint32_t go_map_hash(const GoMap *m, const void *key) {
   uint64_t hash;
   if (m->plain == GO_INT) {
