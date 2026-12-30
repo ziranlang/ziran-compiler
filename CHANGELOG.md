@@ -1,6 +1,6 @@
 # Changelog
 ## [Unreleased]
-- Linux users can make GPU compilation the default for AOT and package builds with `~/.config/ziran/gpu-aot` and override it with `--no-gpu`.
+- Repeat GPU builds reuse verified AOT libraries before generating machine code. Linux users can make GPU compilation the default for AOT and package builds with `~/.config/ziran/gpu-aot` and override it with `--no-gpu`.
 - `Crypto`, `CryptoKey`, `SubtleCrypto`, `Storage`, `Lock` and `LockManager` are global names.
 - Classes with thousands of private fields compile.
 - A TypeScript program that uses the same generic types thousands of times needs less memory to compile, 4.0 GB instead of 7.1 GB for one of 27 MB.

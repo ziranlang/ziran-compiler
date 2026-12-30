@@ -12,13 +12,16 @@ ROOT = Path(__file__).resolve().parents[3]
 COMPILER = ROOT / 'build/ziran-compile'
 
 
-def compile_gpu(*args, explicit=True, **settings):
+def compile_gpu(*args, explicit=True, cached=False, **settings):
     result = subprocess.run([COMPILER, *args, *(['--gpu'] if explicit else [])], cwd=ROOT, text=True, capture_output=True,
                             env=dict(os.environ, ZIRAN_ROOT=str(ROOT), **settings))
     if settings:
         assert result.returncode and next(iter(settings)) in result.stderr, result.stderr
         return
     assert not result.returncode, result.stderr
+    if cached:
+        assert 'reused AOT machine code' in result.stderr and 'code: write' not in result.stderr, result.stderr
+        return
     counts = re.search(r'machine code for (\d+) of (\d+) functions', result.stderr)
     assert counts and int(counts[1]) > 0 and counts[1] == counts[2], result.stderr
     assert 'code: write' in result.stderr, result.stderr
@@ -29,6 +32,8 @@ def main():
         package = Path(work) / 'app'
         source = ROOT / 'tests/benchmarks/gpu/hello.c'
         os.environ['XDG_CONFIG_HOME'] = work
+        os.environ['XDG_CACHE_HOME'] = work + '/cache'
+        os.environ['ZIRAN_ZX01_AOT_CACHE'] = '1'
         marker = Path(work) / 'ziran/gpu-aot'
         marker.parent.mkdir()
         marker.touch()
@@ -41,7 +46,7 @@ def main():
         for mode in ('package', 'build', 'repeat'):
             if mode != 'package':
                 library.unlink()
-                compile_gpu(*build, explicit=mode == 'repeat')
+                compile_gpu(*build, explicit=mode == 'repeat', cached=True)
             assert image.read_bytes() == original
             profile = package / f"{mode}.profile"
             run = subprocess.run(['./ziran-run', '--config', 'launch.json', image.name],
@@ -50,6 +55,10 @@ def main():
             assert profile.read_text().splitlines()[1] == hashlib.sha256(original).hexdigest()
             assert run.stdout == '1083855598\n', run.stdout
             print(mode, 'passed')
+        entry, = (Path(work) / 'cache/ziran/native').glob('aot-*.so')
+        entry.write_bytes(b'broken')
+        compile_gpu(*build)
+        assert entry.read_bytes() == library.read_bytes()
         library.unlink()
         compile_gpu(*build, ZIRAN_ZX01_PROFILE='unsupported')
         assert not library.exists()

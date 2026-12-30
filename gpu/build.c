@@ -50,8 +50,7 @@ void gpu_build_finish(GpuDevice *gpu) {
   fprintf(stderr, "gpu: %s\n", gpu_info(gpu)->name);
   c99_gpu_finish();
   if (!stages) {
-    fputs("gpu: no stage of this build used the GPU, so the processor did all of it\n",
-          stderr);
+    fputs("gpu: no stage of this build used the GPU\n", stderr);
   }
   /* The stages of the build first, then what using the GPU cost. */
   for (int overhead = 0; overhead < 2; overhead++) {

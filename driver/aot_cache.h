@@ -31,7 +31,8 @@ static void aot_key_file(Driver *d, ZxValue key, const char *path, const char *n
   key_text(d, key, digest);
 }
 
-static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch) {
+static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch,
+                                  const char *digest) {
   const char *setting = driver_environment(d, "ZIRAN_ZX01_AOT_CACHE");
   if (setting && !strcmp(setting, "0")) {
     return NULL;
@@ -46,7 +47,15 @@ static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch) {
     return NULL;
   }
   ZxValue key = zx_array(d->runtime, NULL, 0);
-  key_text(d, key, "zx-llvm-aot-2");
+  if (d->gpu) {
+    /* GPU AOT always selects every body. The image and running compiler
+     * (including embedded shaders) identify the object before generating it. */
+    key_text(d, key, "zx-gpu-aot-1");
+    key_text(d, key, digest);
+    aot_key_file(d, key, "/proc/self/exe", "ziran-compile");
+  } else {
+    key_text(d, key, "zx-llvm-aot-2");
+  }
   aot_key_file(d, key, compiler, compiler);
   free(compiler);
   Driver probe = {0};
@@ -64,7 +73,7 @@ static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch) {
   key_text(d, key, driver_capture(&probe));
   /* Only compiled.c includes SDK headers. Use its actual preprocessor inputs
    * (including system headers), not the provider search tree. The other
-   * translation unit is generated IR and is hashed below. */
+   * translation unit is generated IR or a GPU object. */
   const char *adapter = driver_path(d, d->root, "src/zx/compiled.c");
   const char *expanded = driver_path(d, scratch, "compiled.i");
   size_t i = 0;
@@ -94,7 +103,11 @@ static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch) {
   for (size_t i = 0; i < cc->count; ++i) {
     const char *arg = cc->args[i];
     if (!strncmp(arg, scratch, prefix) && arg[prefix] == '/') {
-      aot_key_file(d, key, arg, arg + prefix + 1);
+      if (d->gpu && !strcmp(arg + prefix + 1, "program.o")) {
+        key_text(d, key, "program.o");
+      } else {
+        aot_key_file(d, key, arg, arg + prefix + 1);
+      }
     } else {
       key_text(d, key, arg);
     }
@@ -131,20 +144,34 @@ static char *aot_stage(Driver *d, const char *path) {
   return temporary;
 }
 
-static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *output) {
-  const char *path = aot_cache_path(d, cc, scratch);
+static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *output,
+                       CompilerImage image, const char *input, const char *digest) {
+  const char *path = aot_cache_path(d, cc, scratch, digest);
+  char *receipt = NULL;
+  HostLock *lock = NULL;
+  if (path) {
+    size_t size = strlen(path) + sizeof ".sha256";
+    receipt = source_alloc(&d->arena, size);
+    snprintf(receipt, size, "%s.sha256", path);
+    lock = lock_provider(d, path);
+  }
+  int hit = path && aot_valid(path, receipt);
+#ifdef ZIRAN_GPU
+  if (d->gpu && !hit) {
+    x86_native(d->gpu, &d->runtime->program, image, NULL, input);
+  }
+#else
+  (void)image;
+  (void)input;
+#endif
   if (!path) {
     driver_argument(cc, "-o");
     driver_argument(cc, output);
     return driver_run_status(cc);
   }
-  size_t size = strlen(path) + sizeof ".sha256";
-  char *receipt = source_alloc(&d->arena, size);
-  snprintf(receipt, size, "%s.sha256", path);
-  HostLock *lock = lock_provider(d, path);
   char *temporary = NULL;
   int status = 0;
-  if (!aot_valid(path, receipt)) {
+  if (!hit) {
     temporary = aot_stage(d, path);
     size_t count = cc->count;
     driver_argument(cc, "-o");
@@ -154,7 +181,7 @@ static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *o
   }
   /* Inputs may change while compiling or waiting for a concurrent builder.
    * Verify both newly built libraries and cache hits before publication. */
-  const char *now = aot_cache_path(d, cc, scratch);
+  const char *now = aot_cache_path(d, cc, scratch, digest);
   cc->count = 0;
   if (!status && (!now || strcmp(now, path))) {
     if (temporary) {
@@ -178,6 +205,10 @@ static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *o
       host_unlock(lock);
       return 1;
     }
+  }
+  if (hit && d->gpu) {
+    fprintf(stderr, "gpu: reused AOT machine code for %u functions\n",
+            d->runtime->program.function_count);
   }
   char *copy = aot_stage(d, output);
   int failed = host_copy(path, copy, 1) || host_rename(copy, output);

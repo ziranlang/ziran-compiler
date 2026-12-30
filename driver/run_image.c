@@ -1325,8 +1325,8 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
 }
 
 #ifdef __linux__
-#include "aot_cache.h"
 #include "../gpu/x86.h"
+#include "aot_cache.h"
 #endif
 
 void driver_aot(Driver *d, const char *output, CompilerImage image) {
@@ -1338,15 +1338,15 @@ void driver_aot(Driver *d, const char *output, CompilerImage image) {
   const ZxProgram *program = &d->runtime->program;
   const char *scratch = driver_build_scratch(d);
   const char *input;
+  char digest[65];
+  zx_sha256_hex((const char *)image.data, image.length, digest);
 #ifdef ZIRAN_GPU
   if (d->gpu) {
     input = driver_path(d, scratch, "program.o");
-    x86_native(d->gpu, program, image, NULL, input);
   } else
 #endif
   {
-    char digest[65], profile_digest[65];
-    zx_sha256_hex((const char *)image.data, image.length, digest);
+    char profile_digest[65];
     signed char *heat = compiler_aot_profile(program, digest, profile_digest);
     input = driver_path(d, scratch, "program.ll");
     FILE *out = zx_open_output(NULL, input);
@@ -1368,7 +1368,7 @@ void driver_aot(Driver *d, const char *output, CompilerImage image) {
   driver_argument(&cc, driver_path(d, d->root, "src/zx/compiled.c"));
   driver_argument(&cc, input);
   driver_argument(&cc, "-lm");
-  int status = aot_compile(d, &cc, scratch, output);
+  int status = aot_compile(d, &cc, scratch, output, image, input, digest);
   free(cc.args);
   driver_remove_build(scratch);
   if (status) {
