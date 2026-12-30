@@ -1,0 +1,779 @@
+/* Moves what is the same in every turn of a loop in front of it, before machine_jumps.
+ *
+ * A loop that begins with its test may take no turn at all. A copy of the test in front
+ * of it then decides first, so that nothing gets read which the program would not read.
+ */
+#include "plan.h"
+
+enum {
+  MOST_TEST = 16, /* operations of a test that is worth a copy */
+  MOST_STORES = 24,
+  MOST_DEPTH = 6, /* operations between a value and what it comes from */
+  MOST_INTEGERS =
+      6, /* values that a loop gets from outside, for the registers there are */
+  MOST_FLOATS = 8
+};
+
+typedef struct Moved Moved;
+
+struct Moved {
+  MachineOp op;
+  Moved *next;
+};
+
+typedef struct {
+  uint32_t header, parent; /* the loop around it, or V_NONE */
+  uint32_t first;          /* the block of it that comes first in the code */
+  uint32_t entry;          /* a label before it if something goes there, or V_NONE */
+  uint32_t copies;         /* blocks that begin with the header and make up the test */
+  Moved *moved, **end;
+  uint32_t stores[MOST_STORES], store_count;
+  unsigned char calls, writes_all; /* any memory may change in it */
+  unsigned char loads; /* It divides, or reads memory outside of its header. */
+  uint32_t integers, floats;
+} Loop;
+
+typedef struct {
+  uint32_t op,
+      next; /* an operation that writes the register, and the next one plus one */
+} Write;
+
+typedef struct {
+  MachineMemory *m;
+  const MachineUnit *u;
+  MachineFunction *f;
+  MachineFlow flow;
+  uint32_t *block_of; /* each operation */
+  uint32_t *loop_of;  /* each block: the innermost loop, or V_NONE */
+  uint32_t *headed;   /* each block: the loop that begins there plus one */
+  uint32_t *label_of; /* each block: one of its labels plus one */
+  Loop *loops;
+  uint32_t count;
+  Write *writes;
+  uint32_t write_count;
+  uint32_t *written; /* each register: a list in WRITES plus one */
+  uint32_t *copy,
+      *copy_in;       /* a register before a loop with the same value, and the loop */
+  uint32_t *moved_to; /* each operation: the loop before which it is now, plus one */
+} Loops;
+
+/* ---------- which loops there are ---------- */
+
+static int contains(const Loops *l, uint32_t loop, uint32_t inner) {
+  while (inner != V_NONE && inner != loop) {
+    inner = l->loops[inner].parent;
+  }
+  return inner == loop;
+}
+
+static uint32_t outermost(const Loops *l, uint32_t loop) {
+  while (l->loops[loop].parent != V_NONE) {
+    loop = l->loops[loop].parent;
+  }
+  return loop;
+}
+
+static void find_loop(Loops *l, uint32_t header, uint32_t *list) {
+  const MachineFlow *flow = &l->flow;
+  const MachineBlock *h = flow->blocks + header;
+  uint32_t count = 0, self = l->count;
+  for (uint32_t k = 0; k < h->before_count; k++) {
+    uint32_t from = flow->edges[h->before + k];
+    if (flow->blocks[from].order && machine_dominates(flow, header, from)) {
+      list[count++] = from;
+    }
+  }
+  if (!count) {
+    return;
+  }
+  Loop *loop = l->loops + l->count++;
+  *loop = (Loop){.header = header, .parent = V_NONE, .first = header, .entry = V_NONE};
+  loop->end = &loop->moved;
+  l->headed[header] = self + 1;
+  while (count) {
+    uint32_t block = list[--count], inner = l->loop_of[block];
+    if (inner != V_NONE) {
+      inner = outermost(l, inner);
+      if (inner == self) {
+        continue;
+      }
+      l->loops[inner].parent = self;
+      loop->first =
+          l->loops[inner].first < loop->first ? l->loops[inner].first : loop->first;
+      block = l->loops[inner].header;
+    } else {
+      l->loop_of[block] = self;
+      loop->first = block < loop->first ? block : loop->first;
+    }
+    if (block == header) {
+      continue;
+    }
+    const MachineBlock *b = flow->blocks + block;
+    for (uint32_t k = 0; k < b->before_count; k++) {
+      uint32_t from = flow->edges[b->before + k];
+      if (flow->blocks[from].order && l->loop_of[from] != self) {
+        list[count++] = from;
+      }
+    }
+  }
+  l->loop_of[header] = self;
+}
+
+/* Finds the loops, inner ones before those around them. */
+static void find_loops(Loops *l) {
+  MachineFunction *f = l->f;
+  machine_flow(l->m, f, &l->flow);
+  uint32_t blocks = l->flow.count, edges = 0;
+  uint32_t *in_order = NEW(l->m, uint32_t, blocks + 1);
+  l->block_of = NEW(l->m, uint32_t, f->count + 1);
+  l->loop_of = NEW(l->m, uint32_t, blocks + 1);
+  l->headed = NEW(l->m, uint32_t, blocks + 1);
+  l->label_of = NEW(l->m, uint32_t, blocks + 1);
+  l->loops = NEW(l->m, Loop, blocks + 1);
+  l->count = 0;
+  for (uint32_t b = 0; b < blocks; b++) {
+    const MachineBlock *block = l->flow.blocks + b;
+    l->loop_of[b] = V_NONE;
+    edges += block->before_count;
+    if (block->order) {
+      in_order[block->order] = b + 1;
+    }
+    for (uint32_t i = block->first; i < block->end; i++) {
+      l->block_of[i] = b;
+    }
+  }
+  for (uint32_t k = 0; k < f->label_count; k++) {
+    if (f->labels[k] != MACHINE_NONE && f->labels[k] < f->count) {
+      l->label_of[l->flow.label_block[k]] = k + 1;
+    }
+  }
+  uint32_t *list = NEW(l->m, uint32_t, edges + (size_t)blocks + 1);
+  for (uint32_t k = blocks + 1; k-- > 1;) {
+    if (in_order[k]) {
+      find_loop(l, in_order[k] - 1, list);
+    }
+  }
+}
+
+/* ---------- jumps ---------- */
+
+/* Where something in LOOP that goes to LABEL goes now. */
+static uint32_t target(const Loops *l, uint32_t label, uint32_t loop) {
+  uint32_t headed = l->headed[l->flow.label_block[label]];
+  if (headed && l->loops[headed - 1].entry != V_NONE &&
+      !contains(l, headed - 1, loop)) {
+    return l->loops[headed - 1].entry;
+  }
+  return label;
+}
+
+static void send(const Loops *l, MachineOp *op, uint32_t loop) {
+  if (op->op == MO_JUMP) {
+    op->a = target(l, op->a, loop);
+  } else if (op->op == MO_BRANCH) {
+    op->b = target(l, op->b, loop);
+    op->c = target(l, op->c, loop);
+  } else if (op->op == MO_SWITCH) {
+    MachineSwitch *s = l->f->switches + op->b;
+    for (uint32_t k = 0; k < s->count; k++) {
+      l->f->cases[s->first + k].label =
+          target(l, l->f->cases[s->first + k].label, loop);
+    }
+    s->other = target(l, s->other, loop);
+  }
+}
+
+static void add(MachineFunction *f, const MachineOp *op) {
+  *machine_op(f, op->op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = *op;
+}
+
+/* ---------- the test in front ---------- */
+
+/* What the test of a loop does with each register. */
+typedef struct {
+  uint32_t *reads, *all_reads;    /* how many operations of the test, and of all */
+  uint32_t *fresh;                /* the register of the copy plus one */
+  unsigned char *written, *older; /* The test reads a value from before it. */
+} Test;
+
+static void count_read(void *data, uint32_t *reg) {
+  ((uint32_t *)data)[*reg]++;
+}
+
+static void read_in_test(void *data, uint32_t *reg) {
+  Test *test = data;
+  test->reads[*reg]++;
+  test->older[*reg] |= !test->written[*reg];
+}
+
+static void forget_read(void *data, uint32_t *reg) {
+  Test *test = data;
+  test->reads[*reg] = 0;
+  test->older[*reg] = 0;
+}
+
+static void rename_read(void *data, uint32_t *reg) {
+  const Test *test = data;
+  *reg = test->fresh[*reg] ? test->fresh[*reg] - 1 : *reg;
+}
+
+static int stays_in(const Loops *l, uint32_t loop, uint32_t label) {
+  return contains(l, loop, l->loop_of[l->flow.label_block[label]]);
+}
+
+/* The label that BLOCK goes to within LOOP, if its last operation decides whether the
+ * loop ends and a copy of the block does no harm. */
+static uint32_t stay_label(const Loops *l, uint32_t loop, uint32_t block) {
+  const MachineBlock *b = l->flow.blocks + block;
+  const MachineOp *end = l->f->code + b->end - 1;
+  if (end->op != MO_BRANCH) {
+    return MACHINE_NONE;
+  }
+  for (uint32_t i = b->first; i + 1 < b->end; i++) {
+    const MachineOp *op = l->f->code + i;
+    if (op->op == MO_CALL || op->op == MO_CALL_VALUE || op->op == MO_ATOMIC ||
+        op->op == MO_FENCE || op->op > MO_BRANCH || op->is_volatile) {
+      return MACHINE_NONE;
+    }
+  }
+  int first = stays_in(l, loop, end->b), second = stays_in(l, loop, end->c);
+  return first == second ? MACHINE_NONE : first ? end->b : end->c;
+}
+
+/* Finds how many blocks from the header on make up the test of a loop. */
+static void find_test(Loops *l, uint32_t index) {
+  Loop *loop = l->loops + index;
+  uint32_t block = loop->header, count = 0;
+  if (!loop->loads || loop->calls) {
+    return;
+  }
+  for (;;) {
+    const MachineBlock *b = l->flow.blocks + block;
+    uint32_t label = stay_label(l, index, block);
+    count += b->end - b->first;
+    if (label == MACHINE_NONE || count > MOST_TEST ||
+        (loop->copies && b->before_count != 1)) {
+      return;
+    }
+    block = l->flow.label_block[label];
+    if (block == loop->header) {
+      loop->copies = 0; /* It is at the end already. */
+      return;
+    }
+    loop->copies++;
+  }
+}
+
+/* Copies the test of LOOP. A register that only the test uses gets another one in the
+ * copy, since more is known about a register with one write. */
+static void copy_test(Loops *l, uint32_t index, Test *test, const MachineOp *old) {
+  MachineFunction *f = l->f;
+  const Loop *loop = l->loops + index;
+  for (int rounds = 0; rounds < 3; rounds++) {
+    uint32_t block = loop->header;
+    for (uint32_t k = 0; k < loop->copies; k++) {
+      const MachineBlock *b = l->flow.blocks + block;
+      const MachineOp *end = old + b->end - 1;
+      int first = stays_in(l, index, end->b);
+      for (uint32_t i = b->first; i < b->end; i++) {
+        MachineOp op = old[i];
+        uint32_t extra = op.op == MO_OVERFLOW ? op.c : MACHINE_NONE;
+        machine_reads(f, &op,
+                      rounds == 0   ? read_in_test
+                      : rounds == 1 ? rename_read
+                                    : forget_read,
+                      test);
+        if (rounds != 1) {
+          if (op.to != MACHINE_NONE) {
+            test->written[op.to] = !rounds;
+            test->fresh[op.to] = 0;
+          }
+          if (extra != MACHINE_NONE) {
+            test->written[extra] = !rounds;
+          }
+          continue;
+        }
+        if (op.to != MACHINE_NONE && extra == MACHINE_NONE && !test->older[op.to] &&
+            test->reads[op.to] == test->all_reads[op.to]) {
+          if (!test->fresh[op.to]) {
+            test->fresh[op.to] = machine_register(f, f->types[op.to]) + 1;
+          }
+          op.to = test->fresh[op.to] - 1;
+        }
+        if (op.op == MO_BRANCH) {
+          uint32_t *stay = first ? &op.b : &op.c, *leave = first ? &op.c : &op.b;
+          *leave = target(l, *leave, loop->parent);
+          *stay = target(l, *stay, index);
+          if (k + 1 < loop->copies) {
+            *stay = machine_label(f);
+            add(f, &op);
+            machine_place(f, *stay);
+            continue;
+          }
+        }
+        add(f, &op);
+      }
+      block = l->flow.label_block[first ? end->b : end->c];
+    }
+  }
+}
+
+/* ---------- what is known about registers and memory ---------- */
+
+static void add_write(Loops *l, uint32_t reg, uint32_t op) {
+  l->writes[++l->write_count] = (Write){op, l->written[reg]};
+  l->written[reg] = l->write_count;
+}
+
+static void find_writes(Loops *l) {
+  const MachineFunction *f = l->f;
+  l->writes = NEW(l->m, Write, 2 * f->count + 1);
+  l->written = NEW(l->m, uint32_t, f->register_count + (size_t)1);
+  for (uint32_t i = 0; i < f->count; i++) {
+    if (f->code[i].to != MACHINE_NONE) {
+      add_write(l, f->code[i].to, i);
+    }
+    if (f->code[i].op == MO_OVERFLOW) {
+      add_write(l, f->code[i].c, i);
+    }
+  }
+}
+
+/* The operation that gives R its only value, or V_NONE. */
+static uint32_t definition_of(const Loops *l, uint32_t r) {
+  const Write *w = l->writes + l->written[r];
+  return l->written[r] && !w->next && r >= l->f->parameter_count ? w->op : V_NONE;
+}
+
+/* Whether LOOP writes R. What moved in front of it no longer counts. */
+static int writes_register(const Loops *l, uint32_t loop, uint32_t r) {
+  int count = 0;
+  for (uint32_t k = l->written[r]; k; k = l->writes[k].next) {
+    uint32_t op = l->writes[k].op, moved = l->moved_to[op];
+    uint32_t place = moved ? l->loops[moved - 1].parent : l->loop_of[l->block_of[op]];
+    if (contains(l, loop, place) || ++count > 16) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* An address as a register, a stack object or a symbol, and a number to add. */
+typedef struct {
+  unsigned char op; /* MO_NOTHING, MO_STACK or MO_SYMBOL */
+  uint32_t base;
+  int64_t offset;
+} Place;
+
+static Place place_of(const Loops *l, uint32_t loop, uint32_t r, int64_t offset) {
+  for (int depth = 0; depth < MOST_DEPTH; depth++) {
+    uint32_t d = definition_of(l, r);
+    if (d == V_NONE) {
+      break;
+    }
+    const MachineOp *op = l->f->code + d;
+    if (op->op == MO_STACK || op->op == MO_SYMBOL) {
+      return (Place){op->op, op->a, offset + op->value};
+    }
+    if (op->op == MO_ADD && op->type == MT_I64) {
+      uint32_t e = definition_of(l, op->b);
+      if (e == V_NONE || l->f->code[e].op != MO_CONST) {
+        break;
+      }
+      offset += l->f->code[e].value;
+    } else if (op->op != MO_COPY) {
+      break;
+    }
+    /* R stands for A only if A has not changed since. */
+    if (definition_of(l, op->a) == V_NONE &&
+        (writes_register(l, loop, op->a) ||
+         !contains(l, loop, l->loop_of[l->block_of[d]]))) {
+      break;
+    }
+    r = op->a;
+  }
+  return (Place){MO_NOTHING, r, offset};
+}
+
+static uint64_t bytes_of(const MachineOp *op) {
+  static const unsigned char loads[ML_KINDS] = {1, 1, 2, 2, 4, 8, 4, 8, 16},
+                             stores[MS_KINDS] = {1, 2, 4, 8, 4, 8, 16};
+  return op->op == MO_LOAD    ? loads[op->kind]
+         : op->op == MO_STORE ? stores[op->kind]
+                              : (uint64_t)op->value;
+}
+
+static int reads_float(const MachineOp *op) {
+  return op->kind == ML_F32 || op->kind == ML_F64;
+}
+
+static int stores_float(const MachineOp *op) {
+  return op->kind == MS_F32 || op->kind == MS_F64;
+}
+
+static int is_defined(const Loops *l, const Place *p) {
+  return p->op != MO_SYMBOL || l->u->symbols[p->base].place != MD_UNDEFINED;
+}
+
+static int may_overlap(const Loops *l, uint32_t loop, const Place *a,
+                       const MachineOp *load, const MachineOp *store) {
+  if (store->op == MO_STORE && !store->aliases && !load->aliases &&
+      (bytes_of(store) != bytes_of(load) || reads_float(load) != stores_float(store))) {
+    return 0; /* objects of different types */
+  }
+  Place b = place_of(l, loop, store->a, store->op == MO_STORE ? store->value : 0);
+  if (a->op != b.op || a->base != b.base) {
+    /* Symbols of other units can be two names of one place. */
+    return a->op == MO_NOTHING || b.op == MO_NOTHING ||
+           !(is_defined(l, a) || is_defined(l, &b));
+  }
+  if (a->op == MO_NOTHING && writes_register(l, loop, a->base)) {
+    return 1;
+  }
+  return a->offset < b.offset + (int64_t)bytes_of(store) &&
+         b.offset < a->offset + (int64_t)bytes_of(load);
+}
+
+/* Whether nothing in LOOP changes what LOAD reads, and it is certain to be there. */
+static int same_in(const Loops *l, uint32_t index, const MachineOp *load,
+                   int *is_there) {
+  const Loop *loop = l->loops + index;
+  Place place = place_of(l, index, load->a, load->value);
+  uint64_t size = place.op == MO_STACK    ? l->f->objects[place.base].size
+                  : place.op == MO_SYMBOL ? l->u->symbols[place.base].size
+                                          : 0;
+  *is_there = place.offset >= 0 && (uint64_t)place.offset + bytes_of(load) <= size;
+  if (place.op == MO_SYMBOL && l->u->symbols[place.base].place == MD_CONST) {
+    return 1;
+  }
+  if (loop->writes_all) {
+    return 0;
+  }
+  for (uint32_t k = 0; k < loop->store_count; k++) {
+    if (may_overlap(l, index, &place, load, l->f->code + loop->stores[k])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int divides(const MachineOp *op) {
+  return op->op >= MO_DIV && op->op <= MO_UREM;
+}
+
+/* What each loop does to memory. */
+static void find_effects(Loops *l) {
+  const MachineFunction *f = l->f;
+  for (uint32_t b = 0; b < l->flow.count; b++) {
+    const MachineBlock *block = l->flow.blocks + b;
+    for (uint32_t at = l->loop_of[b]; at != V_NONE; at = l->loops[at].parent) {
+      Loop *loop = l->loops + at;
+      for (uint32_t i = block->first; i < block->end; i++) {
+        const MachineOp *op = f->code + i;
+        switch (op->op) {
+        case MO_CALL:
+        case MO_CALL_VALUE:
+          loop->calls = 1;
+          loop->writes_all = 1;
+          break;
+        case MO_ATOMIC:
+        case MO_FENCE:
+        case MO_VA_START:
+        case MO_SAVED_REGISTERS:
+        case MO_SWITCH_STACK:
+        case MO_ALLOCATE:
+          loop->writes_all = 1;
+          break;
+        case MO_STORE:
+        case MO_MOVE:
+        case MO_FILL:
+          if (loop->store_count == MOST_STORES) {
+            loop->writes_all = 1;
+          } else {
+            loop->stores[loop->store_count++] = i;
+          }
+          break;
+        case MO_LOAD:
+          loop->loads |= b != loop->header && !op->is_volatile;
+          break;
+        default:
+          loop->loads |= divides(op);
+        }
+      }
+    }
+  }
+}
+
+/* ---------- what moves ---------- */
+
+/* The last block that every turn of LOOP goes through, also the last turn. */
+static uint32_t common_block(const Loops *l, uint32_t index) {
+  uint32_t common = V_NONE;
+  for (uint32_t b = 0; b < l->flow.count; b++) {
+    const MachineBlock *block = l->flow.blocks + b;
+    if (!contains(l, index, l->loop_of[b])) {
+      continue;
+    }
+    int ends = !block->next_count;
+    for (uint32_t k = 0; k < block->next_count; k++) {
+      uint32_t to = l->flow.edges[block->next + k];
+      ends |= to == l->loops[index].header || !contains(l, index, l->loop_of[to]);
+    }
+    if (ends) {
+      common = common == V_NONE ? b : common;
+      while (!machine_dominates(&l->flow, common, b)) {
+        common = l->flow.blocks[common].dominator;
+      }
+    }
+  }
+  return common;
+}
+
+static void move(Loops *l, uint32_t loop, const MachineOp *op) {
+  Moved *moved = NEW(l->m, Moved, 1);
+  moved->op = *op;
+  *l->loops[loop].end = moved;
+  l->loops[loop].end = &moved->next;
+}
+
+static int is_cheap(const MachineOp *op) {
+  return op->op == MO_CONST || op->op == MO_SYMBOL || op->op == MO_STACK ||
+         op->op == MO_COPY || op->op == MO_COMPARE || op->op == MO_CONVERT ||
+         op->op == MO_ADD || op->op == MO_SUB || op->op == MO_MUL ||
+         (op->op >= MO_AND && op->op <= MO_NOT);
+}
+
+/* Whether R has one value in LOOP that can also be had in front of it. */
+static int is_same(const Loops *l, uint32_t loop, uint32_t r, int depth) {
+  if (!writes_register(l, loop, r)) {
+    return 1;
+  }
+  uint32_t d = definition_of(l, r);
+  const MachineOp *op = l->f->code + d;
+  return d != V_NONE && depth < MOST_DEPTH && is_cheap(op) &&
+         (op->op == MO_CONST || op->op == MO_SYMBOL || op->op == MO_STACK ||
+          (is_same(l, loop, op->a, depth + 1) &&
+           (op->op == MO_COPY || op->op == MO_CONVERT || op->op == MO_NEG ||
+            op->op == MO_NOT || is_same(l, loop, op->b, depth + 1))));
+}
+
+/* A register with the value of R in front of LOOP. The operations that it takes stay in
+ * the loop too, and machine_fold removes them if nothing there needs them. */
+static uint32_t bring(Loops *l, uint32_t loop, uint32_t r) {
+  if (!writes_register(l, loop, r)) {
+    return r;
+  }
+  if (l->copy[r] && l->copy_in[r] == loop) {
+    return l->copy[r] - 1;
+  }
+  MachineOp op = l->f->code[definition_of(l, r)];
+  if (op.op != MO_CONST && op.op != MO_SYMBOL && op.op != MO_STACK) {
+    op.a = bring(l, loop, op.a);
+    if (op.op != MO_COPY && op.op != MO_CONVERT && op.op != MO_NEG && op.op != MO_NOT) {
+      op.b = bring(l, loop, op.b);
+    }
+  }
+  op.to = machine_register(l->f, l->f->types[r]);
+  move(l, loop, &op);
+  l->copy[r] = op.to + 1;
+  l->copy_in[r] = loop;
+  return op.to;
+}
+
+/* Numbers that take an instruction of their own, or memory. */
+static int is_large_number(const MachineOp *op) {
+  return op->op == MO_CONST &&
+         (op->type >= MT_F32 ? op->value != 0
+                             : op->type == MT_I64 && op->value != (int32_t)op->value &&
+                                   op->value != (int64_t)(uint32_t)op->value);
+}
+
+static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common) {
+  const MachineOp *op = l->f->code + at;
+  const Loop *loop = l->loops + index;
+  int is_there = 1;
+  if (op->type >= MT_F32 ? loop->floats == MOST_FLOATS
+                         : loop->integers == MOST_INTEGERS) {
+    return 0;
+  }
+  if (loop->calls) {
+    return 0; /* It would take one of the few registers that calls keep. */
+  }
+  if (is_large_number(op)) {
+    return 1;
+  }
+  if (!is_same(l, index, op->a, 0)) {
+    return 0;
+  }
+  if (op->op == MO_LOAD) {
+    if (!same_in(l, index, op, &is_there)) {
+      return 0;
+    }
+  } else if (!is_same(l, index, op->b, 0)) {
+    return 0;
+  } else if (divides(op) && op->type < MT_F32) {
+    uint32_t d = definition_of(l, op->b);
+    int64_t by = d != V_NONE && l->f->code[d].op == MO_CONST ? l->f->code[d].value : 0;
+    is_there = by && (int32_t)by != -1;
+  }
+  return is_there || machine_dominates(&l->flow, l->block_of[at], common);
+}
+
+static void move_out(Loops *l) {
+  MachineFunction *f = l->f;
+  uint32_t *in_order = NEW(l->m, uint32_t, l->flow.count + 1);
+  uint32_t *common = NEW(l->m, uint32_t, l->count + 1);
+  l->copy = NEW(l->m, uint32_t, f->register_count + (size_t)1);
+  l->copy_in = NEW(l->m, uint32_t, f->register_count + (size_t)1);
+  for (uint32_t k = 0; k < l->count; k++) {
+    common[k] = l->loops[k].calls ? 0 : common_block(l, k);
+  }
+  for (uint32_t b = 0; b < l->flow.count; b++) {
+    if (l->flow.blocks[b].order) {
+      in_order[l->flow.blocks[b].order] = b + 1;
+    }
+  }
+  for (uint32_t k = 1; k <= l->flow.count; k++) {
+    uint32_t b = in_order[k] - 1;
+    if (!in_order[k] || l->loop_of[b] == V_NONE) {
+      continue;
+    }
+    for (uint32_t i = l->flow.blocks[b].first; i < l->flow.blocks[b].end; i++) {
+      MachineOp op = f->code[i];
+      uint32_t best = V_NONE;
+      if (!(op.op == MO_LOAD && !op.is_volatile) && op.op != MO_MUL && !divides(&op) &&
+          !is_large_number(&op)) {
+        continue;
+      }
+      if (definition_of(l, op.to) != i) {
+        continue;
+      }
+      for (uint32_t at = l->loop_of[b]; at != V_NONE && can_move(l, at, i, common[at]);
+           at = l->loops[at].parent) {
+        best = at;
+      }
+      if (best == V_NONE) {
+        continue;
+      }
+      if (op.op != MO_CONST) {
+        op.a = bring(l, best, op.a);
+        op.b = op.op == MO_LOAD ? op.b : bring(l, best, op.b);
+      }
+      move(l, best, &op);
+      l->moved_to[i] = best + 1;
+      for (uint32_t at = l->loop_of[b]; at != l->loops[best].parent;
+           at = l->loops[at].parent) {
+        *(op.type >= MT_F32 ? &l->loops[at].floats : &l->loops[at].integers) += 1;
+      }
+    }
+  }
+}
+
+/* ---------- the new code ---------- */
+
+/* Puts what goes in front of each loop before the first of its blocks. */
+static void rewrite(Loops *l, Test *test) {
+  MachineFunction *f = l->f;
+  MachineOp *old = f->code;
+  size_t count = f->count, label_count = f->label_count;
+  uint32_t *new_place = NEW(l->m, uint32_t, count + 1);
+  uint32_t *before = NEW(l->m, uint32_t, l->flow.count + (size_t)1);
+  uint32_t *next = NEW(l->m, uint32_t, l->count + (size_t)1);
+  for (uint32_t k = 0; k < l->count; k++) {
+    if (l->loops[k].copies || l->loops[k].moved) {
+      l->loops[k].entry = machine_label(f);
+      next[k] = before[l->loops[k].first];
+      before[l->loops[k].first] = k + 1; /* The ones around it come first. */
+    }
+  }
+  f->code = NULL;
+  f->count = f->capacity = 0;
+  for (uint32_t i = 0; i < count; i++) {
+    uint32_t block = l->block_of[i];
+    if (i == l->flow.blocks[block].first) {
+      for (uint32_t k = before[block]; k; k = next[k - 1]) {
+        const Loop *loop = l->loops + k - 1;
+        f->line = old[i].line;
+        machine_place(f, loop->entry);
+        if (loop->copies) {
+          copy_test(l, k - 1, test, old);
+          continue;
+        }
+        for (const Moved *moved = loop->moved; moved; moved = moved->next) {
+          add(f, &moved->op);
+        }
+        machine_op(f, MO_JUMP, 0, MACHINE_NONE, l->label_of[loop->header] - 1,
+                   MACHINE_NONE);
+      }
+    }
+    new_place[i] = (uint32_t)f->count;
+    if (l->moved_to && l->moved_to[i]) {
+      continue;
+    }
+    MachineOp op = old[i];
+    send(l, &op, l->loop_of[block]);
+    add(f, &op);
+  }
+  new_place[count] = (uint32_t)f->count;
+  for (size_t k = 0; k < label_count; k++) {
+    if (f->labels[k] != MACHINE_NONE) {
+      f->labels[k] = new_place[f->labels[k]];
+    }
+  }
+  free(old);
+}
+
+static int has_loop(const MachineFunction *f) {
+  int back = 0;
+  for (uint32_t i = 0; i < f->count; i++) {
+    const MachineOp *op = f->code + i;
+    if ((op->op == MO_CALL || op->op == MO_CALL_VALUE) && f->calls[op->b].twice) {
+      return 0; /* What was written before a longjmp has to be in its place. */
+    }
+    back |= (op->op == MO_JUMP && f->labels[op->a] <= i) ||
+            (op->op == MO_BRANCH && (f->labels[op->b] <= i || f->labels[op->c] <= i)) ||
+            op->op == MO_SWITCH;
+  }
+  return back;
+}
+
+void machine_loops(MachineMemory *m, const MachineUnit *u, MachineFunction *f) {
+  Loops l = {.m = m, .u = u, .f = f};
+  if (!has_loop(f)) {
+    return;
+  }
+  find_loops(&l);
+  if (!l.count) {
+    return;
+  }
+  find_effects(&l);
+  int any = 0;
+  for (uint32_t k = 0; k < l.count; k++) {
+    find_test(&l, k);
+    any |= l.loops[k].copies != 0;
+  }
+  if (any) {
+    size_t registers = f->register_count + (size_t)1;
+    Test test = {NEW(m, uint32_t, registers), NEW(m, uint32_t, registers),
+                 NEW(m, uint32_t, registers), NEW(m, unsigned char, registers),
+                 NEW(m, unsigned char, registers)};
+    for (size_t i = 0; i < f->count; i++) {
+      machine_reads(f, f->code + i, count_read, test.all_reads);
+    }
+    rewrite(&l, &test);
+    find_loops(&l);
+    find_effects(&l);
+  }
+  l.moved_to = NEW(m, uint32_t, f->count + 1);
+  l.write_count = 0;
+  find_writes(&l);
+  move_out(&l);
+  any = 0;
+  for (uint32_t k = 0; k < l.count; k++) {
+    l.loops[k].copies = 0;
+    any |= l.loops[k].moved != NULL;
+  }
+  if (any) {
+    rewrite(&l, NULL);
+  }
+}

@@ -23,7 +23,8 @@ TOOLS = Path(__file__).resolve().parent
 SOURCES = [TOOLS / name for name in ("machine_test.c", "machine_c.c", "machine_random.c")]
 SOURCES += sorted((TOOLS.parent / "machine").glob("*.c")) + [TOOLS.parents[2] / "modules/elf/ziran_elf.c"]
 # What happens to the unit before it becomes C or an object file.
-PASSES = (("inline", 2), ("objects",), ("inline", 9, "objects"), ("code", 0), ("code", 2), ("code", 9))
+PASSES = (("inline", 2), ("objects",), ("loops",), ("inline", 9, "objects", "loops"),
+          ("code", 0), ("code", 2), ("code", 9))
 FLAGS = "-fno-strict-aliasing -fwrapv -fno-math-errno -ffp-contract=off -w -fmax-errors=5".split()
 CHECKS = ["-std=gnu11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
           "-fno-sanitize-recover"]

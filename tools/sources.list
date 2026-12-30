@@ -80,6 +80,7 @@ core/languages.c
 machine/unit.c
 machine/inline.c
 machine/objects.c
+machine/loops.c
 machine/flow.c
 machine/fold.c
 machine/select.c

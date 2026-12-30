@@ -7,6 +7,7 @@
 /* How the functions of a unit become the items that the rules in
  * gpu/shaders/machine_rules.glsl turn into machine code:
  *
+ *   loops.c     moves what is the same in every turn out of loops
  *   flow.c      blocks, which is reached from which, loops
  *   fold.c      known values, repeated and unused operations, division by constants
  *   select.c    operations to steps of the processor, with addresses and conditions
@@ -65,6 +66,9 @@ int machine_ends(const MachineFunction *, const MachineOp *);
 /* The registers that an operation reads, up to all arguments of a call. */
 typedef void MachineVisit(void *, uint32_t *reg);
 void machine_reads(MachineFunction *, MachineOp *, MachineVisit *, void *);
+
+/* Moves what is the same in every turn of a loop in front of it. */
+void machine_loops(MachineMemory *, const MachineUnit *, MachineFunction *);
 
 /* Simplifies the operations of F and leaves only blocks that something reaches. */
 void machine_fold(MachineMemory *, const MachineUnit *, MachineFunction *);

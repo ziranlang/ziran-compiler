@@ -431,6 +431,7 @@ static void load_piece(MachineFunction *f, const Piece *piece, uint32_t base,
                                                 ML_F32, ML_F64, ML_V128};
   unsigned type = f->types[piece->reg];
   MachineOp *op = machine_op(f, MO_LOAD, type, piece->reg, base, MACHINE_NONE);
+  op->aliases = 1;
   op->kind = piece->size == 1 ? ML_U8 : piece->size == 2 ? ML_U16 : kinds[type];
   op->value = at;
 }
@@ -441,6 +442,7 @@ static void store_piece(MachineFunction *f, const Piece *piece, uint32_t base,
                                                 MS_F32, MS_F64, MS_V128};
   unsigned type = f->types[piece->reg];
   MachineOp *op = machine_op(f, MO_STORE, type, MACHINE_NONE, base, piece->reg);
+  op->aliases = 1;
   op->kind = piece->size == 1 ? MS_I8 : piece->size == 2 ? MS_I16 : kinds[type];
   op->value = at;
 }

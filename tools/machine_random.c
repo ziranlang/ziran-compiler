@@ -123,6 +123,7 @@ static uint32_t load(Maker *m, unsigned kind, uint32_t from, int64_t value) {
                                                 MT_I64, MT_F32, MT_F64, MT_V128};
   uint32_t to = new_register(m, types[kind]);
   MachineOp *op = machine_op(m->f, MO_LOAD, types[kind], to, from, MACHINE_NONE);
+  op->aliases = 1;
   op->kind = (unsigned char)kind;
   op->value = value;
   op->is_volatile = !pick(m, 12);
@@ -133,6 +134,7 @@ static void store(Maker *m, unsigned kind, uint32_t at, int64_t value, uint32_t 
   static const unsigned char types[MS_KINDS] = {MT_I32, MT_I32, MT_I32, MT_I64,
                                                 MT_F32, MT_F64, MT_V128};
   MachineOp *op = machine_op(m->f, MO_STORE, types[kind], MACHINE_NONE, at, from);
+  op->aliases = 1;
   op->kind = (unsigned char)kind;
   op->value = value;
   op->is_volatile = !pick(m, 12);
@@ -329,7 +331,11 @@ static uint32_t place(Maker *m, unsigned size, int64_t *value) {
   }
   if (!pick(m, 3)) {
     /* An index from 0 to 3, times a power of two */
-    uint32_t shift = pick(m, 4), most = 3u << shift;
+    uint32_t shift = pick(m, 4);
+    while (size + (3u << shift) > room) {
+      shift--;
+    }
+    uint32_t most = 3u << shift;
     uint32_t index = operate(m, MO_AND, MT_I64, any(m, MT_I64), constant(m, MT_I64, 3));
     index = operate(m, MO_SHL, MT_I64, index, constant(m, MT_I32, shift));
     base = operate(m, MO_ADD, MT_I64, base, index);
@@ -476,14 +482,19 @@ static void small_field(Maker *m, uint32_t k) {
   uint32_t field = small_sizes[k] == 8 ? 3 + pick(m, 3) : pick(m, small_sizes[k] / 8);
   uint32_t way = pick(m, 2), at = m->small[k];
   int64_t place = fields[field].at;
+  int one_type = fields[field].types[0] == fields[field].types[1] &&
+                 fields[field].stores[0] != MS_I8;
   if (!pick(m, 4)) {
     at = operate(m, MO_ADD, MT_I64, at, constant(m, MT_I64, (uint64_t)place));
     place = 0;
   }
   if (pick(m, 2)) {
-    store(m, fields[field].stores[way], at, place, any(m, fields[field].types[way]));
+    uint32_t value = any(m, fields[field].types[way]);
+    store(m, fields[field].stores[way], at, place, value);
+    m->f->code[m->f->count - 1].aliases = !one_type;
   } else {
     uint32_t to = load(m, fields[field].loads[way], at, place);
+    m->f->code[m->f->count - 1].aliases = !one_type;
     put(m, m->f->types[to], to);
   }
 }

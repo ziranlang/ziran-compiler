@@ -76,6 +76,9 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
   MachineWork w = {.memory = memory, .unit = u, .f = f};
   machine_parameters(&w);
   if (options->level) {
+    if (options->level > 1) {
+      machine_loops(memory, u, f);
+    }
     machine_fold(memory, u, f);
   }
   machine_select(&w);

@@ -761,14 +761,15 @@ static int needs_more_vectors(const MachineFunction *f) {
 }
 
 /* Clang lacks the functions that GCC has for this. With an array of variable length in
- * the function, both reach everything else without the stack pointer. */
+ * the function, both reach everything else without the stack pointer. Naming it as an
+ * operand keeps Clang from doing this before the function has set up its frame. */
 static const char stack_pointer[] =
     "#ifdef __clang__\n"
+    "register unsigned long stack_pointer __asm__(\"rsp\");\n"
     "#define stack_save() ({ void *at; __asm__ volatile(\"mov %%rsp, %0\" : "
-    "\"=r\"(at)); "
-    "at; })\n"
-    "#define stack_restore(at) __asm__ volatile(\"mov %0, %%rsp\" : : \"r\"(at) : "
-    "\"memory\")\n"
+    "\"=r\"(at), \"+r\"(stack_pointer)); at; })\n"
+    "#define stack_restore(at) __asm__ volatile(\"mov %1, %%rsp\" : "
+    "\"+r\"(stack_pointer) : \"r\"(at) : \"memory\")\n"
     "#else\n"
     "#define stack_save() __builtin_stack_save()\n"
     "#define stack_restore(at) __builtin_stack_restore(at)\n"
