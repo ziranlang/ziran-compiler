@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Compiling Java and other languages uses less memory for short names and numbers.
 - Repeat GPU builds reuse Vulkan pipelines and verified AOT libraries before generating machine code. Linux users can make GPU compilation the default for AOT and package builds with `~/.config/ziran/gpu-aot` and override it with `--no-gpu`.
 - `Crypto`, `CryptoKey`, `SubtleCrypto`, `Storage`, `Lock` and `LockManager` are global names.
 - Classes with thousands of private fields compile.
