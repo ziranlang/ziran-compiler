@@ -203,11 +203,12 @@ func (g *gen) jsonDecoder(name, original, bytes, list, elem string, fields []jso
 	fmt.Fprintf(&g.prototypes, "%s;\n", head)
 	var out strings.Builder
 	emit := func(format string, a ...any) { fmt.Fprintf(&out, format+"\n", a...) }
-	emit("static int64_t %s_scan(GoJSON s, %s *out) {", name, elem)
+	emit("static int64_t %s_scan(GoJSON s, %s *out, int64_t limit) {", name, elem)
 	emit(`  if (!go_json_byte(&s, '[')) return -1;
   int64_t count = 0;
   if (!go_json_byte(&s, ']')) {
-  do {`)
+  do {
+  if (out) GO_BOUND(count, limit);`)
 	for i, field := range fields {
 		start := ","
 		if i == 0 {
@@ -272,10 +273,11 @@ func (g *gen) jsonDecoder(name, original, bytes, list, elem string, fields []jso
 	emit("%s {", head)
 	emit("  %s *dst = dest.data;", list)
 	emit("  GoJSON s = {data.p, data.n};")
-	emit("  int64_t count = dst && !dst->p ? %s_scan(s, NULL) : -1;", name)
+	emit("  int64_t count = dst && !dst->p ? %s_scan(s, NULL, 0) : -1;", name)
 	emit("  if (count < 0) return %s(data, dest);", original)
+	emit("  GO_MAKE(count, count, sizeof(%s));", elem)
 	emit("  %s *items = go_new(count * (int64_t)sizeof(*items));", elem)
-	emit("  %s_scan(s, items);", name)
+	emit(`  if (%s_scan(s, items, count) != count) go_panic_text("JSON input changed during decoding");`, name)
 	emit("  *dst = (%s){items, count, count};", list)
 	emit("  return (GoAny){0};\n}")
 	g.code.WriteString(out.String())
