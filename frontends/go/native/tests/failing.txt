@@ -15,7 +15,6 @@ fixedbugs/issue14646.go
 fixedbugs/issue15002.go
 fixedbugs/issue15277.go
 fixedbugs/issue15281.go
-fixedbugs/issue15992.go
 fixedbugs/issue16037_run.go
 fixedbugs/issue17381.go
 fixedbugs/issue18149.go
@@ -44,7 +43,6 @@ fixedbugs/issue30606.go
 fixedbugs/issue30977.go
 fixedbugs/issue32477.go
 fixedbugs/issue33724.go
-fixedbugs/issue35576.go
 fixedbugs/issue38093.go
 fixedbugs/issue40954.go
 fixedbugs/issue42032.go
@@ -62,7 +60,6 @@ fixedbugs/issue54467.go
 fixedbugs/issue5493.go
 fixedbugs/issue56990.go
 fixedbugs/issue57823.go
-fixedbugs/issue5793.go
 fixedbugs/issue58300b.go
 fixedbugs/issue58300.go
 fixedbugs/issue5856.go
@@ -72,7 +69,6 @@ fixedbugs/issue73748a.go
 fixedbugs/issue73748b.go
 fixedbugs/issue7690.go
 fixedbugs/issue79762.go
-fixedbugs/issue79812.go
 fixedbugs/issue79874.go
 fixedbugs/issue8606b.go
 fixedbugs/issue9321.go
@@ -90,14 +86,11 @@ nil.go
 nilptr.go
 nosplit.go
 peano.go
-range.go
 recover4.go
 stackobj3.go
 stackobj.go
 tinyfin.go
 typeparam/chans.go
-typeparam/dottype.go
-typeparam/issue50193.go
 typeparam/nested.go
 unsafebuiltins.go
 winbatch.go

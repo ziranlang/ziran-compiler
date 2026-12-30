@@ -22,6 +22,15 @@ type keeper func(types.Type, string) string
 func (f *fn) call(e *ast.CallExpr, discard bool) string {
 	fun := ast.Unparen(e.Fun)
 	if tv := f.info.Types[fun]; tv.IsType() {
+		// Conversions to a type parameter are not constant expressions, but
+		// their operand can still be an untyped numeric constant. Round it
+		// directly to the chosen type without an intermediate C conversion.
+		if v := f.info.Types[e.Args[0]].Value; v != nil && basicInfo(f.t(e))&types.IsNumeric != 0 && basicInfo(f.t(e.Args[0]))&types.IsNumeric != 0 {
+			if basicInfo(f.t(e))&types.IsComplex == 0 {
+				v = constant.Real(v)
+			}
+			return f.constant(e.Pos(), v, f.t(e))
+		}
 		return f.conversion(e.Pos(), f.expr(e.Args[0]), f.t(e.Args[0]), f.t(e))
 	} else if tv.IsBuiltin() {
 		value := f.builtin(e, fun)
@@ -373,7 +382,32 @@ func (f *fn) held(c, value string) string {
 	return name
 }
 
+// builtinArgs splits a multi-result operand exactly once. Synthetic
+// identifiers let the ordinary builtin lowering see each result's type,
+// including when a defer or go statement captures those values.
+func (f *fn) builtinArgs(e *ast.CallExpr) *ast.CallExpr {
+	if len(e.Args) != 1 {
+		return e
+	}
+	tuple, ok := f.info.TypeOf(e.Args[0]).(*types.Tuple)
+	if !ok {
+		return e
+	}
+	call := *e
+	call.Args = make([]ast.Expr, tuple.Len())
+	f.info.Types[&call] = f.info.Types[e]
+	for i, value := range f.many(e.Args[0], tuple.Len()) {
+		t := subst(tuple.At(i).Type(), f.with)
+		id := ast.NewIdent("result")
+		v := types.NewVar(token.NoPos, nil, id.Name, t)
+		f.info.Uses[id], f.info.Types[id] = v, types.TypeAndValue{Type: t}
+		f.names[v], call.Args[i] = value, id
+	}
+	return &call
+}
+
 func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
+	e = f.builtinArgs(e)
 	name := ""
 	switch x := fun.(type) {
 	case *ast.Ident:

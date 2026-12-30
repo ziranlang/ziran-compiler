@@ -636,36 +636,48 @@ func (f *fn) loop(s *ast.ForStmt, label string) {
 	f.line("}")
 }
 
+// A range assignment snapshots both iteration values and evaluates both
+// destinations before either store. The first store may change the index
+// of the second, or even overwrite the element being iterated.
+func (f *fn) rangeAssign(s *ast.RangeStmt, key string, kt types.Type, value string, vt types.Type) {
+	targets := [2]ast.Expr{s.Key, s.Value}
+	values := [2]string{key, value}
+	kinds := [2]types.Type{kt, vt}
+	var setters [2]func(string)
+	define := s.Tok == token.DEFINE
+	for i, e := range targets {
+		if id, ok := e.(*ast.Ident); ok && id.Name == "_" {
+			targets[i] = nil
+		} else if e != nil && !define {
+			values[i] = f.tmp(kinds[i], values[i])
+		}
+	}
+	if !define {
+		for i, e := range targets {
+			if e != nil {
+				setters[i] = f.target(e)
+			}
+		}
+	}
+	for i, e := range targets {
+		if setters[i] != nil {
+			setters[i](f.convert(values[i], kinds[i], f.t(e)))
+		} else if e != nil {
+			f.store(e, values[i], kinds[i], define)
+		}
+	}
+}
+
 func (f *fn) ranges(s *ast.RangeStmt, label string) {
 	t := f.t(s.X)
 	f.line("{")
 	at := f.enter(label, true)
 	at.natural = true
-	define := s.Tok == token.DEFINE
-	set := func(e ast.Expr, value string, from types.Type) {
-		if e != nil {
-			if name, ok := e.(*ast.Ident); ok && name.Name == "_" {
-				return
-			}
-			f.store(e, value, from, define)
-		}
-	}
 	integer := types.Typ[types.Int]
 	i := f.next("i")
 	array := func(items string, elem types.Type, count string) {
 		f.line("for (int64_t %s = 0; %s < %s; %s++) {", i, i, count, i)
-		if s.Value != nil && !define {
-			value := f.target(s.Value)
-			set(s.Key, i, integer)
-			if item := fmt.Sprintf("%s[%s]", items, i); value != nil {
-				value(f.convert(item, elem, f.t(s.Value)))
-			} else {
-				set(s.Value, item, elem)
-			}
-			return
-		}
-		set(s.Key, i, integer)
-		set(s.Value, fmt.Sprintf("%s[%s]", items, i), elem)
+		f.rangeAssign(s, i, integer, fmt.Sprintf("%s[%s]", items, i), elem)
 	}
 	switch u := under(t).(type) {
 	case *types.Basic:
@@ -677,8 +689,7 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 			f.line("int32_t %s = %s.p[%s];", r, text, i)
 			f.line("%s = 1;", width)
 			f.line("if (%s >= 128) %s = go_decode(%s, %s, &%s);", r, r, text, i, width)
-			set(s.Key, i, integer)
-			set(s.Value, r, types.Typ[types.Int32])
+			f.rangeAssign(s, i, integer, r, types.Typ[types.Int32])
 			break
 		}
 		kind := t
@@ -690,7 +701,7 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 		}
 		end := f.tmp(kind, f.convert(f.expr(s.X), t, kind))
 		f.line("for (%s %s = 0; %s < %s; %s++) {", f.g.c(kind), i, i, end, i)
-		set(s.Key, i, kind)
+		f.rangeAssign(s, i, kind, "", nil)
 	case *types.Slice:
 		items := f.tmp(t, f.expr(s.X))
 		array(items+".p", u.Elem(), items+".n")
@@ -711,15 +722,15 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 	case *types.Map:
 		m := f.tmp(t, f.expr(s.X))
 		f.line("for (int64_t %s = 0; go_map_next(%s, &%s); %s++) {", i, m, i, i)
-		set(s.Key, fmt.Sprintf("*(%s *)go_map_key(%s, %s)", f.g.c(u.Key()), m, i), u.Key())
-		set(s.Value, fmt.Sprintf("*(%s *)go_map_value(%s, %s)", f.g.c(u.Elem()), m, i), u.Elem())
+		f.rangeAssign(s, fmt.Sprintf("*(%s *)go_map_key(%s, %s)", f.g.c(u.Key()), m, i), u.Key(),
+			fmt.Sprintf("*(%s *)go_map_value(%s, %s)", f.g.c(u.Elem()), m, i), u.Elem())
 	case *types.Chan:
 		c := f.tmp(t, f.expr(s.X))
 		item := f.next("item")
 		f.line("for (;;) {")
 		f.line("%s %s = %s;", f.g.c(u.Elem()), item, f.g.zero(u.Elem()))
 		f.line("if (!go_receive(%s, &%s)) break;", c, item)
-		set(s.Key, item, u.Elem())
+		f.rangeAssign(s, item, u.Elem(), "", nil)
 	case *types.Signature:
 		f.scopes = f.scopes[:len(f.scopes)-1]
 		f.rangeFunction(s, u, label)
@@ -875,6 +886,7 @@ func (f *fn) later(call *ast.CallExpr, once, deferred bool) string {
 	inner := &fn{g: f.g, info: f.info, with: f.with, sig: f.sig, names: map[types.Object]string{}, boxed: f.boxed}
 	env := f.next("env")
 	if tv := f.info.Types[ast.Unparen(call.Fun)]; tv.IsBuiltin() {
+		call = f.builtinArgs(call)
 		// Each operand becomes a variable of the closure.
 		plainCall := *call
 		// Builtins such as recover still need their result type when the
@@ -994,6 +1006,8 @@ func (f *fn) rangeFunction(s *ast.RangeStmt, over *types.Signature, label string
 		inner.called = "env->called"
 		fields, stores = append(fields, "GoFrame *called;"), append(stores, fmt.Sprintf("%s->called = %s;", env, f.called))
 	}
+	// Go lowers range-over-func targets to successive assignments in
+	// the yield callback, so the second target sees the first store.
 	for i, e := range []ast.Expr{s.Key, s.Value} {
 		if e != nil {
 			inner.store(e, fmt.Sprintf("p%d", i), yield.Params().At(i).Type(), s.Tok == token.DEFINE)
