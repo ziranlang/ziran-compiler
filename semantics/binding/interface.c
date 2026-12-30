@@ -47,6 +47,60 @@ int frontend_javascript(SourceModule *module) {
   return frontend_javascript_source(&module->source);
 }
 
+Node *frontend_module_object(const Node *declaration) {
+  Node *object = declaration && declaration->kind == N_BIND ? declaration->b : NULL;
+  return object && object->kind == N_OBJECT && object->symbol &&
+                 object->symbol->module_object
+             ? object
+             : NULL;
+}
+
+Node *frontend_module_member(const Node *member) {
+  if (member->kind != N_GET || (member->flags & F_OPTIONAL) ||
+      member->a->kind != N_NAME || !member->a->symbol) {
+    return NULL;
+  }
+  Node *object =
+      frontend_module_object(frontend_resolve(member->a->symbol)->declaration);
+  for (Node *item = object ? object->items : NULL; item; item = item->next) {
+    if (!strcmp(item->text, member->text)) {
+      return item->a;
+    }
+  }
+  return NULL;
+}
+
+void frontend_use_module(SourceModule *m, Node *object) {
+  m->needs_javascript_proxy |= PROXY_MODULE_OBJECTS;
+  object->symbol->module_object = MODULE_OBJECT_USED;
+  object->symbol->namespace_module->namespace_used = 1;
+}
+
+/* A nested function counts too, although it has its own `this`. */
+static int reads_receiver(const Node *tree) {
+  for (const Node *n = tree; n; n = n->next) {
+    if ((n->kind == N_NAME && (!strcmp(n->text, "this") || !strcmp(n->text, "eval"))) ||
+        reads_receiver(n->a) || reads_receiver(n->b) || reads_receiver(n->c) ||
+        reads_receiver(n->d) || reads_receiver(n->items)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int frontend_ignores_receiver(Symbol *symbol) {
+  if (!symbol->receiver) {
+    const Node *decl = symbol->declaration, *fn = decl;
+    if (decl && decl->kind == N_BIND && (decl->flags & F_CONST)) {
+      fn = decl->b;
+    }
+    int plain = fn && fn->kind == N_FUNCTION && !reads_receiver(fn->a) &&
+                !reads_receiver(fn->items);
+    symbol->receiver = plain ? 1 : 2;
+  }
+  return symbol->receiver == 1;
+}
+
 int python_module(const SourceModule *module) {
   const char *extension = strrchr(module->source.path, '.');
   return extension && !strcmp(extension, ".py");
@@ -79,7 +133,7 @@ void frontend_exports(Frontend *f, SourceModule *m) {
     if (!exported) {
       continue;
     }
-    Symbol *target = frontend_resolve(s);
+    Symbol *target = s->export_slot ? s->export_slot : frontend_resolve(s);
     uint32_t slot = target->slot;
     if (target->module != m) {
       if (!m->script || !target->module || !target->module->script) {

@@ -4891,7 +4891,11 @@ static Node *parse_statement_body(Parser *p) {
                             : l->token.start;
       }
       n->a = parse_expression(p, 2);
-      parse_semicolon(p);
+      if (!(n->flags & F_CLASS)) {
+        parse_semicolon(p);
+      } else {
+        token_take(l, ";");
+      }
       return n;
     }
     if (token_take(l, "*")) {
@@ -5654,10 +5658,10 @@ static Node *parse_statement_body(Parser *p) {
       Lexer after = *l;
       lex_next(&after);
       /* Sloppy code can have a variable with the name let. */
-      int let_name = token_is(l, "let") && frontend_javascript_source(l->source) &&
-                     !p->strict && !p->module &&
-                     (token_is(&after, "in") || token_is(&after, ";") ||
-                      token_is(&after, "="));
+      int let_name =
+          token_is(l, "let") && frontend_javascript_source(l->source) && !p->strict &&
+          !p->module &&
+          (token_is(&after, "in") || token_is(&after, ";") || token_is(&after, "="));
       if ((token_is(l, "let") && !let_name) || token_is(l, "const") ||
           token_is(l, "var") || using_declaration(p, 1)) {
         n->a = variables(p, 0);

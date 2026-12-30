@@ -28,6 +28,10 @@ typedef struct SourcePosition {
 typedef struct {
   Allocation *allocations;
   jmp_buf *script_syntax;
+  /* The same for the text of a file that only import() loads. MODULE_ERROR gets the
+   * message, which is a warning for the build. */
+  jmp_buf *module_syntax;
+  char *module_error;
   /* Set while a file that the program may not need is tried: every error is
    * printed and returns here. */
   jmp_buf *trial;
@@ -394,6 +398,8 @@ struct Symbol {
   Type *type;
   Scope *scope;
   Symbol *next, *alias, *bucket_next;
+  Symbol *export_slot; /* The variable for the export table: see forward_live_export. */
+  size_t read_early;   /* Where code can first read it, plus one: see first_reads. */
   SourceModule *module, *namespace_module;
   int slot, builtin, is_type, checking, optional, numeric_key;
   /* Values it can hold, and what a signal in it holds or a function gives.
@@ -405,7 +411,9 @@ struct Symbol {
      fills with known values or passes to callbacks that cannot reach it. */
   struct KindArray *array;
   int written;            /* The module tree assigns this binding somewhere. */
+  int module_object;      /* MODULE_OBJECT_ use, for the object of namespace_module. */
   int accessor;           /* A member of a literal that a function gives or takes. */
+  int receiver;           /* Whether it can read `this`, plus one: see interface.c. */
   int shared;             /* SHARED_ bits: where an assignment to it stands, */
   Type *held;             /* What it can hold beside its type. See held_types.h. */
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
@@ -581,7 +589,7 @@ struct SourceModule {
   int inlines_math;          /* Calls that are operations, unless Math changes. */
   int changes_math;          /* Math itself is a value here. */
   int needs_javascript_reflect;
-  int needs_javascript_proxy;
+  int needs_javascript_proxy; /* PROXY_ parts of the library. */
   int needs_javascript_promise, awaits;
   int needs_javascript_primitive;   /* Boolean, Symbol and BigInt methods. */
   int needs_javascript_function;    /* Function.prototype methods. */
@@ -635,6 +643,9 @@ struct SourceModule {
   int waits;           /* It awaits at the top level, or imports a module that does. */
   uint32_t start_slot; /* The function that runs a waiting entry, plus one. */
   uint32_t namespace_slot, defer_slot;
+  uint32_t object_maker;   /* The function that gives import() this object, plus one. */
+  ModuleImport *requested; /* What import() can load for this module. */
+  int namespace_used;      /* A program holds the object with the exports. */
   uint32_t evaluating_slot; /* One-based guard for synchronous namespace access. */
   int defer_target, sync_evaluation, has_tla;
   enum ScriptEntry script_entry;
@@ -642,10 +653,12 @@ struct SourceModule {
   // Ordered static imports only. Dynamic imports start a separate evaluation.
   ModuleImport *imports;
   Node *missing_request;     /* Unresolved static dependency of this graph. */
+  const char *link_error;    /* What is wrong there, if it is a SyntaxError. */
   ModuleImport *c99_imports; /* What a C module imports, so what starts before it. */
   ModuleImport *defer_waits; /* Async dependencies started by import.defer(). */
   ReceiverImport *receiver_imports;
   SourceModule *cycle, *stack_next;
+  int reads_early; /* Code can read a variable before its declaration. */
   unsigned visit, ancestor;
   uint32_t failure_slot;
   uint32_t
@@ -741,6 +754,7 @@ struct Frontend {
   /* No console call can format %j, so javascript/console links no JSON. */
   int console_without_json;
   int computed_defer; /* A deferred request can name any linked JS module. */
+  int loads_dynamic;  /* Only import() leads to the files that it loads now. */
   int module_lines;   /* Error traces also name the lines of C modules. */
   struct PackageBinding *bindings;
   struct PackageSource *package_sources;

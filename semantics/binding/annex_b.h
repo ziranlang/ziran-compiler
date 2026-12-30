@@ -47,6 +47,9 @@ static int eval_script(Node *n) {
 static Symbol *find_name(Scope *scope, Node *n) {
   Symbol *s = n->b ? frontend_find(n->b->scope ? n->b->scope : scope, n->b->text, 0)
                    : frontend_find(scope, n->text, 0);
+  while (s && export_name(s) && javascript_namespace_source(n->source->path)) {
+    s = frontend_find(s->scope->parent, n->text, 0);
+  }
   /* The script of an eval has other names for its caller's variables. */
   return s && s->alias && eval_script(s->scope->owner) ? s->alias : s;
 }

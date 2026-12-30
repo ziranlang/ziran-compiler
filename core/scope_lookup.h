@@ -19,6 +19,13 @@ static inline Symbol *scope_candidates(Scope *scope, const char *name) {
   return scope->buckets ? scope->buckets[symbol_bucket(scope, name)] : scope->symbols;
 }
 
+/* Whether S is only the name that an export clause gives something. Code of the module
+ * does not see it, and a variable can have the same name. */
+static inline int export_name(const Symbol *s) {
+  return !s->is_type && s->alias && s->declaration->kind == N_EXPORT &&
+         !(s->declaration->flags & (F_DEFAULT | F_AMBIENT));
+}
+
 static inline Symbol *frontend_find(Scope *scope, const char *name, int is_type) {
   while (scope) {
     /* Instance fields retain the class receiver, private slots and generated
@@ -29,11 +36,18 @@ static inline Symbol *frontend_find(Scope *scope, const char *name, int is_type)
       scope = scope->field_outer;
       continue;
     }
+    Symbol *exported = NULL;
     for (Symbol *s = scope_candidates(scope, name); s;
          s = scope->buckets ? s->bucket_next : s->next) {
       if (s->is_type == is_type && !strcmp(s->name, name)) {
-        return s;
+        if (!export_name(s)) {
+          return s;
+        }
+        exported = s;
       }
+    }
+    if (exported) {
+      return exported;
     }
     scope = scope->parent;
   }

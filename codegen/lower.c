@@ -246,6 +246,22 @@ static int needs_receiver(Function *f, Node *call) {
   return method_receiver(method) || receiver_method_owner(owner);
 }
 
+/* Whether CALL calls an export through the object of its module without needing that
+ * object. NAME becomes the export's own name. */
+static int called_export(Function *f, Node *call, Node *name) {
+  Node *alias = call->flags & F_CONSTRUCT ? NULL : frontend_module_member(call->a);
+  if (!alias || (!frontend_ignores_receiver(frontend_resolve(alias->symbol)) &&
+                 needs_receiver(f, call))) {
+    return 0;
+  }
+  *name = *alias;
+  name->scope = call->a->scope;
+  name->start = call->a->start;
+  name->end = call->a->end;
+  name->next = NULL;
+  return 1;
+}
+
 /* SuperProperty retains the method's receiver independently of the object
  * where lookup begins. Evaluate the key expression before GetSuperBase,
  * and leave its conversion to a property key until after that lookup. */
@@ -1785,6 +1801,11 @@ static uint32_t chain_call(Function *f, Node *original, Chain *chain) {
     call.flags &= ~F_OPTIONAL;
     return expression(f, &call);
   }
+  Node named = *n, exported;
+  if (called_export(f, n, &exported)) {
+    named.a = &exported;
+    n = &named;
+  }
   note_method(f, n);
   note_prototype_call(f, n);
   int method = n->a->kind == N_GET && builtin_method(f, n);
@@ -2305,10 +2326,15 @@ static uint32_t load_symbol(Function *f, Symbol *s, Node *n) {
   return temporary(f, l.kind == 1 ? ZX_OP_LOCAL_GET : ZX_OP_CAPTURE_GET, &l.slot, 1);
 }
 
+static uint32_t symbol_guard(Symbol *symbol) {
+  Symbol *s = frontend_resolve(symbol);
+  return s ? s->lexical_ready : 0;
+}
+
 static void check_lexical(Function *f, Symbol *symbol, Node *use) {
   Symbol *s = frontend_resolve(symbol);
-  if (!s) {
-    return;
+  if (!s || (use->kind == N_NAME && !strncmp(use->text, "[[Reexport", 10))) {
+    return; /* The export table of a cycle can have a value that is not there yet. */
   }
   if (frontend_javascript(f->module)) {
     for (Node *p = f->pending; p; p = p->next) {
@@ -4793,9 +4819,12 @@ static uint32_t expression_at(Function *f, Node *n) {
   return n->member_name->value = expression_value(f, n);
 }
 
-static void reject_missing_request(Function *f, Node *request) {
-  uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
-  EMIT(f, THROW, TEMP(f, CALL, error, string(f, request->text)));
+static void reject_missing_request(Function *f, SourceModule *module) {
+  const char *text = module->link_error;
+  uint32_t error =
+      TEMP(f, BUILTIN, text ? ZX_BUILTIN_SYNTAX_ERROR : ZX_BUILTIN_TYPE_ERROR);
+  EMIT(f, THROW,
+       TEMP(f, CALL, error, string(f, text ? text : module->missing_request->text)));
 }
 
 /* Back edges only need the in-progress guard. An importer outside the
@@ -4850,12 +4879,12 @@ static uint32_t deferred_evaluator(Function *f, SourceModule *target) {
 }
 
 /* Capture live module slots rather than reading them during linking. The
- * adapter gets pairs in namespace key order, without the reserved then key. */
-static uint32_t deferred_namespace(Function *f, Node *n, SourceModule *target) {
+ * adapter gets pairs in namespace key order. A deferred module has no then key. */
+static uint32_t module_object(Function *f, Node *n, SourceModule *target, int defer) {
   Words pairs = {0};
   for (Symbol *s = target->scope->symbols; s; s = s->next) {
     if (s->is_type || (target->tree && !(s->declaration->flags & F_EXPORT)) ||
-        !strcmp(s->name, "then")) {
+        (defer && !strcmp(s->name, "then"))) {
       continue;
     }
     Function child;
@@ -4882,9 +4911,40 @@ static uint32_t deferred_namespace(Function *f, Node *n, SourceModule *target) {
   }
   uint32_t readers = temporary(f, ZX_OP_ARRAY, pairs.data, pairs.count);
   free(pairs.data);
+  if (!defer) {
+    return TEMP(f, CALL,
+                library_export(f, f->module->javascript_proxy, "moduleNamespace"),
+                readers);
+  }
   uint32_t evaluate = deferred_evaluator(f, target);
   uint32_t create = library_export(f, f->module->javascript_proxy, "deferredNamespace");
   return TEMP(f, CALL, create, evaluate, readers);
+}
+
+/* A module has one object of each kind, which its first use makes. */
+static uint32_t cached_object(Function *f, Node *n, SourceModule *target, int defer) {
+  uint32_t slot = defer ? target->defer_slot : target->namespace_slot;
+  uint32_t cached = TEMP(f, GLOBAL_GET, target->index, slot);
+  uint32_t missing = TEMP(f, ARITH, 6, cached, undefined(f));
+  uint32_t skip = EMIT(f, BRANCH, missing, 0);
+  uint32_t value = module_object(f, n, target, defer);
+  EMIT(f, GLOBAL_SET, target->index, slot, value);
+  EMIT(f, MOVE, cached, value);
+  output(f)->code[skip].args[1] = output(f)->length;
+  return cached;
+}
+
+/* Lets the engine's import() give the objects of the modules that MODULE requests. */
+static void give_module_objects(Function *f, SourceModule *module) {
+  for (ModuleImport *edge = module->requested; edge; edge = edge->next) {
+    Function child;
+    start(&child, f->frontend, f->module, NULL, "<module object>", 0);
+    uint32_t object = cached_object(&child, module->tree, edge->target, 0);
+    EMIT(&child, RETURN, object);
+    finish(&child);
+    EMIT(f, GLOBAL_SET, edge->target->index, edge->target->object_maker - 1,
+         TEMP(f, CLOSURE, child.index));
+  }
 }
 
 /* Resolve against image module IDs. A request for an unlinked file rejects
@@ -5239,12 +5299,14 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (n->kind == N_OBJECT && n->symbol && n->symbol->namespace_module) {
       SourceModule *target = n->symbol->namespace_module;
       if (target->missing_request) {
-        reject_missing_request(f, target->missing_request);
+        reject_missing_request(f, target);
         return undefined(f);
       }
       int defer = n->flags & F_IMPORT_DEFER;
-      uint32_t module = target->index,
-               slot = defer ? target->defer_slot : target->namespace_slot;
+      int use = n->symbol->module_object;
+      if (use == MODULE_OBJECT_UNUSED) {
+        return undefined(f); /* The module only reads exports by their names. */
+      }
       if (defer && (n->flags & F_ASYNC)) {
         Words waiting = {0};
         for (ModuleImport *edge = target->defer_waits; edge; edge = edge->next) {
@@ -5256,19 +5318,22 @@ static uint32_t expression_value(Function *f, Node *n) {
         }
         free(waiting.data);
       }
-      if (!defer && target->deferred) {
+      if (!defer && target->deferred && use != MODULE_OBJECT_USED) {
         uint32_t completion = evaluate_module(f, target, 0);
         if (frontend_javascript(target) || target->waits) {
           TEMP(f, AWAIT, completion);
         }
       }
+      if (defer || use) {
+        return cached_object(f, n, target, defer);
+      }
+      uint32_t module = target->index, slot = target->namespace_slot;
       uint32_t cached = TEMP(f, GLOBAL_GET, module, slot);
       uint32_t missing = TEMP(f, ARITH, 6, cached, undefined(f));
       uint32_t skip = EMIT(f, BRANCH, missing, 0);
       Node object = *n;
       object.symbol = NULL;
-      uint32_t value =
-          defer ? deferred_namespace(f, n, target) : expression(f, &object);
+      uint32_t value = expression(f, &object);
       EMIT(f, GLOBAL_SET, module, slot, value);
       EMIT(f, MOVE, cached, value);
       output(f)->code[skip].args[1] = output(f)->length;
@@ -5393,6 +5458,10 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (frontend_math_constant(n, &constant)) {
       return number(f, constant);
     }
+    Node *alias = frontend_module_member(n);
+    if (alias) {
+      return read_symbol(f, alias->symbol, n);
+    }
     return member_read(f, n, expression(f, n->a));
   }
   case N_AWAIT: {
@@ -5415,9 +5484,12 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (f->module->console_text_only && frontend_console_call(n)) {
       return console_line(f, n);
     }
-    Node unwrapped = *n;
+    Node unwrapped = *n, exported;
     unwrapped.a = frontend_reference(n->a);
     n = &unwrapped;
+    if (called_export(f, n, &exported)) {
+      unwrapped.a = &exported;
+    }
     uint32_t tested;
     if (regexp_search(f, n, &tested)) {
       return tested;
@@ -6399,7 +6471,10 @@ static void statement(Function *f, Node *n, int global) {
       uint32_t first = output(f)->length;
       uint32_t value = named_value(f, b->b, binding_name(b->a));
       BindMode mode = global || (n->flags & F_VAR) ? BIND_EXISTING : BIND_LOCAL;
-      if (global && (f->module->script || f->module->cycle) && !(n->flags & F_VAR)) {
+      int guarded = f->module->script || f->module->cycle ||
+                    (f->module->reads_early &&
+                     (b->a->kind != N_NAME || symbol_guard(b->a->symbol)));
+      if (global && guarded && !(n->flags & F_VAR)) {
         mode = BIND_LEXICAL;
       }
       bind_pattern(f, b->a, value, mode);
@@ -6846,7 +6921,7 @@ static void lower_script(Function *init, SourceModule *module) {
   /* A linked import() enters here directly. Reject before evaluating
    * even the first sibling of an unresolved dependency. */
   if (module->missing_request) {
-    reject_missing_request(&body, module->missing_request);
+    reject_missing_request(&body, module);
   }
   if (module->evaluating_slot) {
     EMIT(&body, GLOBAL_SET, module->index, module->evaluating_slot - 1,
@@ -7062,7 +7137,7 @@ static void install_libraries(Function *f, int realm) {
   if (module->javascript_reflect) {
     install_library(f, module->javascript_reflect, "installReflect");
   }
-  if (module->javascript_proxy) {
+  if (module->needs_javascript_proxy & PROXY_ALL) {
     install_library(f, module->javascript_proxy, "installProxy");
   }
   if (module->javascript_promise) {
@@ -7331,6 +7406,13 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
     ZxProgram *program = &frontend->runtime->program;
     javascript_namespace_order(&program->modules[module->index], program->strings);
   }
+  if (module->object_maker) {
+    ZxModule *m = &frontend->runtime->program.modules[module->index];
+    m->exports = resize(m->exports, m->export_count + 1, sizeof *m->exports);
+    m->exports[m->export_count++] =
+        (ZxExport){frontend_name(frontend, "[[object]]"), module->object_maker - 1,
+                   ZX_FUNCTION, UINT32_MAX};
+  }
   mark_writes(module->tree);
   start(&f, frontend, module, NULL, "<init>", 0);
   frontend->runtime->program.modules[module->index].init = f.index;
@@ -7392,6 +7474,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   if (module->language_values) {
     give_language_values(&f, module->language_values);
   }
+  give_module_objects(&f, module);
   if (module->script || module->deferred) {
     lower_script(&f, module);
     if (module == frontend->entry && module->deferred) {

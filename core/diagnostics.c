@@ -124,6 +124,15 @@ void source_range_diagnostic(Source *s, size_t at, size_t end, const char *forma
   va_end(args);
 }
 
+static _Noreturn void refuse_module(Source *s, size_t at, const char *format,
+                                    va_list args) {
+  char text[512];
+  vsnprintf(text, sizeof text, format, args);
+  source_warning(s, at, text);
+  s->arena->module_error = source_text(s->arena, text, strlen(text));
+  longjmp(*s->arena->module_syntax, 1);
+}
+
 void source_syntax_diagnostic(Source *s, size_t at, const char *format, ...) {
   /* A constant eval or Function body must raise its own SyntaxError, even
    * when the scanner can recover and read the rest of the outer file. */
@@ -132,6 +141,9 @@ void source_syntax_diagnostic(Source *s, size_t at, const char *format, ...) {
   }
   va_list args;
   va_start(args, format);
+  if (s->arena->module_syntax) {
+    refuse_module(s, at, format, args);
+  }
   record_diagnostic(s, at, at, 1, format, args);
   va_end(args);
 }
@@ -201,6 +213,11 @@ static _Noreturn void fatal_diagnostic(Source *s, size_t at, int syntax,
       (syntax || (!strncmp(format, "TS1", 3) && strspn(format + 3, "0123456789") == 3 &&
                   format[6] == ':'))) {
     longjmp(*s->arena->script_syntax, 1);
+  }
+  if (s->arena && s->arena->module_syntax &&
+      (syntax || !strncmp(format, "TS1", 3) || !strncmp(format, "TS2300", 6) ||
+       !strncmp(format, "TS2451", 6))) {
+    refuse_module(s, at, format, args);
   }
   if (s->arena && s->arena->diagnostics && !strncmp(format, "TS", 2)) {
     record_diagnostic(s, at, at, syntax, format, args);

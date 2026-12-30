@@ -124,6 +124,26 @@ void frontend_bind_queries(Frontend *, SourceModule *);
 int frontend_javascript_source(const Source *);
 int frontend_relative_script(const char *);
 int frontend_javascript(SourceModule *);
+
+/* The objects of modules need no Proxy constructor. */
+enum { PROXY_MODULE_OBJECTS = 1, PROXY_ALL };
+
+/* How a program uses the object of a module. The others are ordinary objects. */
+enum {
+  MODULE_OBJECT_UNUSED = 1,
+  MODULE_OBJECT_USED,
+  MODULE_OBJECT_AWAITED /* import() first lets the module run. */
+};
+
+/* The object of `import * as name` in ECMAScript code that DECLARATION names, whose
+ * members are the live variables of the module. */
+Node *frontend_module_object(const Node *declaration);
+/* The alias of the export that MEMBER reads from such an object. */
+Node *frontend_module_member(const Node *member);
+/* Notes that module M needs the OBJECT itself. */
+void frontend_use_module(SourceModule *m, Node *object);
+/* Whether a call can leave out the object that it reads SYMBOL from. */
+int frontend_ignores_receiver(Symbol *symbol);
 int frontend_page_name(const Symbol *);
 void frontend_check(Frontend *, SourceModule *);
 /* Follows the check of every module: see checking/held_types.h. */

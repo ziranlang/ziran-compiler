@@ -10,6 +10,7 @@
 #include "../../codegen/parents.h"
 #include "../../driver/web/resource_mime.h"
 #include "../../core/language.h"
+#include "../../frontends/typescript/namespace.h"
 #include "../../frontends/typescript/parser.h"
 #include "../../frontends/c99/c99.h"
 #include "../../frontends/lua/lua.h"
@@ -124,9 +125,12 @@ static void insert_symbol(Frontend *f, Scope *scope, Symbol *s) {
 
 Symbol *frontend_declare(Frontend *f, Scope *scope, const char *name, Node *node,
                          int is_type) {
+  int exported =
+      node && node->kind == N_EXPORT && !(node->flags & (F_DEFAULT | F_AMBIENT));
   for (Symbol *s = scope_candidates(scope, name); s;
        s = scope->buckets ? s->bucket_next : s->next) {
-    if (s->is_type == is_type && !strcmp(s->name, name)) {
+    if (s->is_type == is_type && !strcmp(s->name, name) &&
+        (is_type || export_name(s) == exported)) {
       Node *first = s->declaration;
       /* The module pass reports duplicate default exports at both source
        * declarations. Do not collide again on the synthetic alias. */
@@ -1595,6 +1599,12 @@ static Symbol *module_export(SourceModule *m, const char *name, int is_type) {
   if (s) {
     return s;
   }
+  for (s = is_type ? NULL : scope_candidates(m->scope, name); s;
+       s = m->scope->buckets ? s->bucket_next : s->next) {
+    if (export_name(s) && !strcmp(s->name, name)) {
+      return s;
+    }
+  }
   s = frontend_find(m->scope, name, is_type);
   if (!s || s->scope != m->scope ||
       ((m->tree || is_type) && !(s->declaration->flags & F_EXPORT))) {
@@ -2181,9 +2191,21 @@ static SourceModule *requested_module(Frontend *f, SourceModule *m, Node *reques
   return load_module(f, target, f->builtins, 0, NULL);
 }
 
+/* Lets import() of M fail, as its module has no export with the name of BINDING. */
+static void refuse_export(Frontend *f, SourceModule *m, Node *binding) {
+  if (!m->missing_request) {
+    char text[256];
+    snprintf(text, sizeof text, "module does not export %s", binding->text);
+    source_warning(binding->source, binding->start, text);
+    m->missing_request = binding;
+    m->link_error = source_text(&f->arena, text, strlen(text));
+  }
+}
+
 /* An export of the imported name LOCAL comes from the module that has it. */
 static void export_origin(Frontend *f, SourceModule *m, const char *local,
                           const char **file, const char **text) {
+  SourceModule *start = m;
   const char *place = !strncmp(local, "[[ExportSlot", 12) ? local + 12 : NULL;
   *file = m->path;
   *text = local;
@@ -2214,6 +2236,10 @@ static void export_origin(Frontend *f, SourceModule *m, const char *local,
     }
     for (OriginStep *step = seen; step; step = step->next) {
       if (step->binding == found) {
+        if (f->loads_dynamic) {
+          refuse_export(f, start, found);
+          return;
+        }
         if (frontend_javascript(m)) {
           source_error(found->source, found->start, "module does not export %s",
                        found->text);
@@ -2246,6 +2272,58 @@ static void export_origin(Frontend *f, SourceModule *m, const char *local,
         }
       }
     }
+  }
+}
+
+/* Lets importers of what `export { name } from` forwards read the variable of the
+ * module that has it, as IMPORTED does. The slot that the forwarding module fills once
+ * is only for the export table of the image. */
+static void forward_live_export(SourceModule *m, Symbol *imported) {
+  if (strncmp(imported->name, "[[Reexport", 10)) {
+    return;
+  }
+  for (Symbol *s = m->scope->symbols; s; s = s->next) {
+    Symbol *slot = s->declaration && s->declaration->kind == N_EXPORT ? s->alias : NULL;
+    if (slot && !strncmp(slot->name, "[[ExportSlot", 12) &&
+        !strcmp(slot->name + 12, imported->name + 10)) {
+      s->alias = imported;
+      s->export_slot = slot;
+      return;
+    }
+  }
+}
+
+/* Whether M exports its variable NAME. */
+static int exports_binding(SourceModule *m, const char *name) {
+  Symbol *s = frontend_find(m->scope, name, 0);
+  if (s && s->scope == m->scope && (s->declaration->flags & F_EXPORT)) {
+    return 1;
+  }
+  for (Node *n = m->tree->items; n; n = n->next) {
+    for (Node *e = n->kind == N_EXPORT ? n->items : NULL; e; e = e->next) {
+      if (!strcmp(e->text, name)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+/* The declaration with the OBJECT of an import, which follows IMPORT. */
+static Node *module_object_declaration(Node *import, Node *object) {
+  Node *decl = import->next;
+  int found =
+      decl && decl->kind == N_VARIABLES && decl->items && decl->items->b == object;
+  return found ? decl : NULL;
+}
+
+/* The object is there before the code of M runs. */
+static void hoist_module_object(SourceModule *m, Node *import, Node *object) {
+  Node *decl = module_object_declaration(import, object);
+  if (decl) {
+    import->next = decl->next;
+    decl->next = m->tree->items;
+    m->tree->items = decl;
   }
 }
 
@@ -2478,6 +2556,47 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
                                   int runtime, const char *inline_source,
                                   const char **files, size_t count,
                                   const char *c_input);
+
+/* Runs STEP for M. An error in the text of a file that only import() loads gives 0: the
+ * import then fails when the program runs. */
+static int accept_module(Frontend *f, SourceModule *m,
+                         void (*step)(Frontend *, SourceModule *)) {
+  Arena *arena = &f->arena;
+  jmp_buf syntax, *outer = arena->module_syntax;
+  if (!f->loads_dynamic || !frontend_javascript(m)) {
+    arena->module_syntax = NULL;
+    step(f, m);
+    arena->module_syntax = outer;
+    return 1;
+  }
+  if (setjmp(syntax)) {
+    arena->module_syntax = outer;
+    return 0;
+  }
+  arena->module_syntax = &syntax;
+  step(f, m);
+  arena->module_syntax = outer;
+  return 1;
+}
+
+static void parse_module(Frontend *f, SourceModule *m) {
+  (void)f;
+  m->tree = source_parse(&m->source, m->script);
+}
+
+static void declare_module(Frontend *f, SourceModule *m) {
+  frontend_declare_javascript(f, m);
+}
+
+static void refuse_module(SourceModule *m) {
+  m->scope->symbols = NULL;
+  m->scope->buckets = NULL;
+  m->scope->symbol_count = m->scope->bucket_count = 0;
+  m->tree = source_node(&m->source, N_BLOCK, 0);
+  m->tree->scope = m->scope;
+  m->missing_request = m->tree;
+  m->link_error = m->source.arena->module_error;
+}
 
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
@@ -2806,9 +2925,11 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   CompilerProfile parsing;
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
   m->tree = language ? language->parse(f, &m->source, files, count, !m->next)
-            : ends(path, ".html") || ends(path, ".htm")
-                ? frontend_html(&m->source)
-                : source_parse(&m->source, m->script);
+            : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
+                                                        : NULL;
+  if (!m->tree && !accept_module(f, m, parse_module)) {
+    refuse_module(m);
+  }
   compiler_profile_leave(&parsing);
 parsed:
   if (m->script && (m->tree->flags & F_WEB_SCRIPT)) {
@@ -2833,7 +2954,9 @@ imports:
   if (runtime && frontend_javascript(m)) {
     // Publish declarations before following a cyclic import. Module ids are
     // assigned after binding and selected compatibility dependencies load.
-    frontend_declare_javascript(f, m);
+    if (!accept_module(f, m, declare_module)) {
+      refuse_module(m);
+    }
   }
   ModuleImport **tail = &m->imports;
   for (Node *n = m->tree->items; n; n = n->next) {
@@ -2933,14 +3056,24 @@ imports:
             values = 1;
           }
         }
+        int lazy = (n->flags & F_ASYNC) && !(n->flags & F_IMPORT_DEFER);
+        f->loads_dynamic += lazy;
         SourceModule *dependency =
             load_module(f, target, builtins, runtime && values, NULL);
+        f->loads_dynamic -= lazy;
         if (ends(target, ".json")) {
           check_json_members(m, n, dependency);
         }
         if (runtime && (n->flags & F_ASYNC)) {
           if (!n->items) {
             dependency->linked_target = 1;
+            if (dependency->tree && javascript_namespace_source(dependency->path)) {
+              ModuleImport *edge = source_alloc(&f->arena, sizeof *edge);
+              *edge = (ModuleImport){.target = dependency, .next = m->requested};
+              m->requested = edge;
+              m->needs_javascript_proxy |= PROXY_MODULE_OBJECTS;
+              dependency->namespace_used = dependency->object_maker = 1;
+            }
           } else if (!(n->flags & F_IMPORT_DEFER)) {
             dependency->dynamic_target = 1;
           }
@@ -2973,7 +3106,7 @@ imports:
               continue;
             }
             if (runtime && (n->flags & F_IMPORT_DEFER)) {
-              m->needs_javascript_proxy = 1;
+              m->needs_javascript_proxy |= PROXY_ALL;
               dependency->defer_target = 1;
               b->b->flags |= F_IMPORT_DEFER;
             }
@@ -2987,9 +3120,24 @@ imports:
               }
             } else if (runtime) {
               import_namespace(f, m, b, dependency);
-              if (n->flags & (F_ASYNC | F_IMPORT_DEFER)) {
+              int live = !b->c && dependency->tree &&
+                         javascript_namespace_source(m->path) &&
+                         javascript_namespace_source(dependency->path);
+              if (live || (n->flags & (F_ASYNC | F_IMPORT_DEFER))) {
                 b->b->symbol = source_alloc(&f->arena, sizeof(Symbol));
                 b->b->symbol->namespace_module = dependency;
+              }
+              if (live && !(n->flags & F_IMPORT_DEFER)) {
+                b->b->symbol->module_object = MODULE_OBJECT_UNUSED;
+                Node *decl = module_object_declaration(n, b->b);
+                if ((n->flags & F_ASYNC) || (decl && (decl->flags & F_EXPORT)) ||
+                    exports_binding(m, b->a->text)) {
+                  frontend_use_module(m, b->b);
+                }
+                if (n->flags & F_ASYNC) {
+                  b->b->symbol->module_object = MODULE_OBJECT_AWAITED;
+                }
+                hoist_module_object(m, n, b->b);
               }
             }
             continue;
@@ -2999,6 +3147,9 @@ imports:
              * that slot's own import has been resolved. Trace it to its owner. */
             const char *file, *text;
             export_origin(f, m, b->a->text, &file, &text);
+            if (m->link_error) {
+              continue;
+            }
           }
           Symbol *original = is_type ? type_export(dependency, b->text)
                                      : module_export(dependency, b->text, 0);
@@ -3035,6 +3186,10 @@ imports:
             continue;
           }
           /* Only explicitly exported declarations can cross source modules. */
+          if (f->loads_dynamic && !original && frontend_javascript(m)) {
+            refuse_export(f, m, b);
+            continue;
+          }
           if (!original ||
               (dependency->tree && !(original->declaration->flags & F_EXPORT))) {
             source_error(b->source, b->start, "module does not export %s", b->text);
@@ -3042,6 +3197,10 @@ imports:
           Symbol *s = frontend_declare(f, m->scope, b->a->text, b, original->is_type);
           s->alias = original;
           b->a->symbol = s;
+          if (runtime && !m->script && !original->is_type &&
+              javascript_namespace_source(m->path)) {
+            forward_live_export(m, s);
+          }
           if (!original->is_type) {
             import_instance_type(f, m, dependency, b);
             import_namespace_types(f, m, dependency, b);
@@ -3376,6 +3535,7 @@ static void mark_waiting(Frontend *f) {
          * across all static edges, including deferred ones, before pruning. */
         if (!m->missing_request && e->target->missing_request) {
           m->missing_request = e->target->missing_request;
+          m->link_error = e->target->link_error;
           again = 1;
         }
       }
@@ -3451,9 +3611,60 @@ static void deferred_dependencies(Frontend *f) {
   }
 }
 
+/* The function that the declaration DECL alone gives a name. */
+static Node *declared_function(Node *decl) {
+  if (decl->kind == N_BIND && (decl->flags & F_CONST) && decl->a->kind == N_NAME) {
+    decl = decl->b;
+  }
+  return decl && decl->kind == N_FUNCTION && !(decl->flags & F_CLASS) ? decl : NULL;
+}
+
+/* Notes in read_early the first position in M at which code can read each variable of
+ * the module. The body of a function that a declaration names runs from the first
+ * position that reads this name: FROM is that position, or SIZE_MAX for other code. */
+static int first_reads(SourceModule *m, Node *n, size_t from) {
+  int changed = 0;
+  for (; n; n = n->next) {
+    Symbol *named = n->kind == N_FUNCTION                       ? n->symbol
+                    : n->kind == N_BIND && n->a->kind == N_NAME ? n->a->symbol
+                                                                : NULL;
+    Node *fn = named && named->module == m && named->declaration == n
+                   ? declared_function(n)
+                   : NULL;
+    if (fn) {
+      if (named->read_early) {
+        changed |= first_reads(m, fn->a, named->read_early - 1) |
+                   first_reads(m, fn->items, named->read_early - 1);
+      }
+      continue;
+    }
+    Symbol *s = n->kind == N_NAME && n->symbol ? frontend_resolve(n->symbol) : NULL;
+    size_t at = from == SIZE_MAX ? n->start : from;
+    if (s && s->module == m && s->declaration && n != s->declaration->a &&
+        (!s->read_early || at + 1 < s->read_early)) {
+      s->read_early = at + 1;
+      changed = 1;
+    }
+    changed |= first_reads(m, n->a, from) | first_reads(m, n->b, from) |
+               first_reads(m, n->c, from) | first_reads(m, n->d, from) |
+               first_reads(m, n->items, from);
+  }
+  return changed;
+}
+
+/* Whether code can read the variable S before its declaration gives it a value. */
+static int reads_before_declaration(const Symbol *s) {
+  const Node *decl = s->declaration;
+  size_t end = decl->b && decl->b->end > decl->end ? decl->b->end : decl->end;
+  return s->read_early && s->read_early <= (end > decl->start ? end : decl->start);
+}
+
 static void link_javascript(Frontend *f) {
   mark_waiting(f);
   Node *missing = f->entry->missing_request;
+  if (missing && f->entry->link_error) {
+    source_error(missing->source, missing->start, "%s", f->entry->link_error);
+  }
   if (missing) {
     source_error(missing->source, missing->start,
                  "module or resource does not exist: %s", missing->text);
@@ -3478,7 +3689,10 @@ static void link_javascript(Frontend *f) {
   }
   mark_evaluation(f->entry, !f->entry->waits && !has_defer);
   for (SourceModule *m = f->modules; m; m = m->next) {
-    if (m->dynamic_target) {
+    if (m->object_maker) {
+      m->object_maker = ++f->runtime->program.modules[m->index].slots;
+    }
+    if (m->dynamic_target || m->namespace_used) {
       m->namespace_slot = f->runtime->program.modules[m->index].slots++;
     }
     if ((m->dynamic_target || m->linked_target || m->defer_target) && m->tree) {
@@ -3513,12 +3727,18 @@ static void link_javascript(Frontend *f) {
         m->cycle_task = ++out->slots;
       }
     }
-    if (!m->script && m->cycle) {
+    if (!m->script && !m->cycle && javascript_namespace_source(m->path)) {
+      while (first_reads(m, m->tree->items, SIZE_MAX)) {
+      }
+    }
+    if (!m->script) {
       for (Symbol *s = m->scope->symbols; s; s = s->next) {
         Node *n = s->declaration;
         if (s->module == m && !s->is_type && !(n->flags & F_VAR) &&
+            (m->cycle || reads_before_declaration(s)) &&
             (n->kind == N_BIND || n->kind == N_EXPORT)) {
           s->lexical_ready = out->slots++;
+          m->reads_early = 1;
         }
       }
     }

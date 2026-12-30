@@ -1,4 +1,5 @@
 #include "../../core/frontend.h"
+#include "../../frontends/typescript/namespace.h"
 #include "../../../ui/html/document.h"
 #include "../../core/methods.h"
 #include <math.h>
@@ -140,6 +141,32 @@ static int prototype_method_name(const char *name) {
 /* The Boolean, Symbol, BigInt or Object function used other than as a
  * callee or a static member's base, so code can make wrapper objects with it
  * or read the Symbol function's own properties. */
+/* A read of an export needs no object. Another use of the name N of a module needs it,
+ * as does a function that can have it as `this`. */
+static void note_module_object(SourceModule *m, Node *n, Node *parent, Node *outer) {
+  Symbol *s = n->symbol ? frontend_resolve(n->symbol) : NULL;
+  Node *object = s ? frontend_module_object(s->declaration) : NULL;
+  if (!object) {
+    return;
+  }
+  Node *alias = parent && parent->a == n ? frontend_module_member(parent) : NULL;
+  if (alias && outer && outer->a == parent) {
+    int called = outer->kind == N_CALL && !(outer->flags & F_CONSTRUCT);
+    int written = outer->kind == N_BIND || outer->kind == N_POSTFIX ||
+                  (outer->kind == N_UNARY &&
+                   (!strcmp(outer->text, "++") || !strcmp(outer->text, "--") ||
+                    !strcmp(outer->text, "delete"))) ||
+                  (outer->kind == N_BINARY && parse_assignment_operator(outer->text));
+    if (written ||
+        (called && !frontend_ignores_receiver(frontend_resolve(alias->symbol)))) {
+      alias = NULL;
+    }
+  }
+  if (!alias) {
+    frontend_use_module(m, object);
+  }
+}
+
 static void note_prototype_escape(SourceModule *m, Node *n, Node *parent, Node *outer) {
   Symbol *s = n->symbol ? frontend_resolve(n->symbol) : NULL;
   if (!s || s->builtin == -1) {
@@ -367,7 +394,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
       reach_prototype_methods(m, 1);
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {
-    m->needs_javascript_proxy = 1;
+    m->needs_javascript_proxy |= PROXY_ALL;
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "Promise")) {
     m->needs_javascript_promise = 1;
@@ -2081,10 +2108,17 @@ static void bind_defaults(Frontend *f, SourceModule *m, Scope *scope, Node *targ
   }
 }
 
-static void declare_export(Frontend *f, Scope *scope, Node *n, Node *e, Symbol *s) {
+static void declare_export(Frontend *f, SourceModule *m, Scope *scope, Node *n, Node *e,
+                           Symbol *s) {
+  Node *object = frontend_module_object(frontend_resolve(s)->declaration);
+  if (object) {
+    frontend_use_module(m, object);
+  }
   if (strcmp(e->a->text, s->name)) {
     e->symbol = frontend_declare(f, scope, e->a->text, n, s->is_type);
-    e->symbol->alias = s;
+    if (!e->symbol->export_slot) {
+      e->symbol->alias = s;
+    }
   } else {
     e->symbol = s;
     s->declaration->flags |= F_EXPORT;
@@ -2103,7 +2137,7 @@ void frontend_declare_javascript(Frontend *f, SourceModule *m) {
     for (Node *e = n->items; e; e = e->next) {
       Symbol *s = frontend_find(m->scope, e->text, 0);
       if (s && s->scope == m->scope) {
-        declare_export(f, m->scope, n, e, s);
+        declare_export(f, m, m->scope, n, e, s);
       }
     }
   }
@@ -2454,7 +2488,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
                        "exported from a module.",
                        e->text);
         }
-        declare_export(f, scope, n, e, s);
+        declare_export(f, m, scope, n, e, s);
       }
     }
     return;
@@ -2511,7 +2545,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   case N_CALL:
     if ((n->flags & F_IMPORT_DEFER) && n->a->kind == N_NAME &&
         !strcmp(n->a->text, "import")) {
-      m->needs_javascript_proxy = 1;
+      m->needs_javascript_proxy |= PROXY_ALL;
       f->computed_defer = 1;
     }
     if (n->a->kind == N_NAME && !strcmp(n->a->text, "eval") && n->items &&
@@ -2578,6 +2612,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       note_page_name(f, m, frontend_resolve(n->symbol), 0);
     }
     note_prototype_escape(m, n, parent, outer);
+    note_module_object(m, n, parent, outer);
     if (frontend_javascript(m) && !m->script &&
         frontend_builtin(n) == ZX_BUILTIN_CREATE_REALM) {
       n->symbol = realm_binding(f, m, n);
