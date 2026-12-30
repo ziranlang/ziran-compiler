@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include "c_program.h"
 #include "json.h"
 #include "../core/profile.h"
 #include "../gpu/build.h"
@@ -446,6 +447,9 @@ int main(int argc, char **argv) {
   if (!strcmp(argv[1], "update") || !strcmp(argv[1], "install") ||
       !strcmp(argv[1], "link") || !strcmp(argv[1], "unlink")) {
     return package_command(argc, argv);
+  }
+  if (!strcmp(argv[1], "cc")) {
+    return driver_c_program(argc, argv);
   }
   if (!strcmp(argv[1], "inspect-html")) {
     if (argc != 3) {

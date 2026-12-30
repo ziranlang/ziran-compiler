@@ -21,6 +21,7 @@ CORE = """value native protect frontend number load resources
 verified apps async fiber context pattern""".split()
 HOST = """platform/files platform/streams platform/posix/environment
 platform/posix/files platform/posix/process""".split()
+ELF = "ziran_elf ziran_elf_link ziran_elf_read".split()
 HTML = "attributes reflection document storage tokenizer references".split()
 # Independently packaged frontends, linked as archives built from these sources.
 FRONTENDS = ("c99", "java", "lua", "python", "typescript")
@@ -224,6 +225,7 @@ def main():
         archives = [str(output / packages[name].ARCHIVE) for name in tools.link_order(packages)]
         core = [f"src/zx/{name}.c" for name in CORE] + ["src/pcre2.c"]
         sources += ["src/zx/execute.c", "modules/json/host.c", *core]
+        sources += [f"modules/elf/{name}.c" for name in ELF]
         sources += [f"src/{name}.c" for name in HOST]
         sources += [f"src/ui/html/{name}.c" for name in HTML]
         cc = os.environ.get("CC", "cc")

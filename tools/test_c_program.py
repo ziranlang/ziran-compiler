@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Check `ziran cc`, which makes Linux programs without another linker.
+
+    python3 src/compiler/tools/test_c_program.py --compiler PATH/ziran-compile
+
+Needs x86-64 Linux with glibc and a C compiler, which makes the objects to link.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+import unittest
+
+COMPILER = None
+MAIN = """
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+int twice(int);
+static void *work(void *value) { *(int *)value = twice(*(int *)value); return NULL; }
+int main(int argc, char **argv) {
+  pthread_t thread;
+  int value = 21;
+  pthread_create(&thread, NULL, work, &value);
+  pthread_join(thread, NULL);
+  printf("%d %s %.1f\\n", value, argv[argc - 1], cos(argc - 2));
+  return 3;
+}
+"""
+
+
+class Programs(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        (self.folder / "main.c").write_text(MAIN)
+        (self.folder / "twice.c").write_text("int twice(int x) { return 2 * x; }\n")
+        for name in ("main", "twice"):
+            subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-O1", "-fPIC", "-c", name + ".c"],
+                           cwd=self.folder, check=True)
+
+    def cc(self, *arguments, **settings):
+        return subprocess.run([COMPILER, "cc", *arguments], cwd=self.folder, text=True,
+                              capture_output=True, env=dict(os.environ, **settings))
+
+    def program(self, name, *arguments, **settings):
+        done = self.cc(*arguments, **settings)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        ran = subprocess.run([self.folder / name, "word"], capture_output=True, text=True)
+        self.assertEqual((ran.returncode, ran.stdout), (3, "42 word 1.0\n"))
+        return (self.folder / name).read_bytes()
+
+    def refuse(self, reason, *arguments):
+        done = self.cc(*arguments)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(reason, done.stderr)
+
+    def test_links_objects(self):
+        objects = ("main.o", "twice.o")
+        fixed = self.program("a.out", *objects, "-lm", "-lpthread", "-ldl")
+        self.assertEqual(fixed, self.program("again", *objects, "-lm", "-o", "again"))
+        self.assertEqual(fixed, self.program("lines", "-std=gnu11", "-O2", "-Wall", "-j", "2", "-g",
+                                             "-I", "here", "-DNAME=1", "-olines", *objects, "-lm"))
+        self.assertNotEqual(fixed, self.program("moves", "-pie", *objects, "-lm", "-o", "moves"))
+        self.assertLess(len(self.program("bare", "-s", *objects, "-lm", "-o", "bare")), len(fixed))
+
+    def test_finds_libraries(self):
+        libraries = self.folder / "own"
+        libraries.mkdir()
+        cc = shlex.split(os.environ.get("CC", "cc"))
+        subprocess.run([*cc, "-shared", "twice.o", "-o", "own/libtwice.so"], cwd=self.folder, check=True)
+        self.refuse("cannot find libtwice.so", "main.o", "-lm", "-ltwice")
+        for options, settings in ((("-Lown",), {}), (("-L", "own"), {}), ((), {"LIBRARY_PATH": "own"})):
+            done = self.cc("main.o", "-lm", "-ltwice", *options, "-o", "shared", **settings)
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            ran = subprocess.run([self.folder / "shared"], capture_output=True, text=True,
+                                 env=dict(os.environ, LD_LIBRARY_PATH=str(libraries)))
+            self.assertEqual(ran.returncode, 3)
+            self.assertTrue(ran.stdout.startswith("42 "))
+
+    def test_refuses_what_it_cannot_do(self):
+        self.refuse("twice is not defined, and no library has it", "main.o", "-lm")
+        self.refuse("main is defined in", "main.o", "main.o", "twice.o", "-lm")
+        self.refuse("does not know the option -static", "-static", "main.o")
+        self.refuse("Ziran compiles C99, C11 and C17", "-std=c89", "main.o")
+        self.refuse("-o needs a value", "main.o", "-o")
+        self.refuse("-j 0", "main.o", "-j", "0")
+        self.refuse("cannot read nothing.o", "nothing.o")
+        self.refuse("usage: ziran cc", "-O2")
+        self.assertFalse((self.folder / "a.out").exists())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", required=True, type=Path)
+    options, rest = parser.parse_known_args()
+    COMPILER = str(options.compiler.resolve(strict=True))
+    unittest.main(argv=[parser.prog, *rest])
