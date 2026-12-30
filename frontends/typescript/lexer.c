@@ -1,3 +1,4 @@
+#include "../../core/frontend.h"
 #include "../../core/punctuation.h"
 #include <ctype.h>
 #include <stdint.h>
