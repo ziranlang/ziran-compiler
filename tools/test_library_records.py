@@ -86,7 +86,8 @@ def check_cache(folder):
 def main(folder):
     check_cache(folder)
     sources = [ROOT / 'examples/hello-world' / ('main.' + ext) for ext in ('java', 'ts', 'py', 'lua')]
-    for ext, text in [('kt', 'fun main() { println("Hello World") }'),
+    # Keep the corruption probe on a program that actually imports helpers.
+    for ext, text in [('kt', 'fun main() { val message = "Hello World"; println(message) }'),
                       ('go', 'package main\nimport "fmt"\nfunc main() { fmt.Println("Hello World") }'),
                       ('js', 'function plus(a,b){return a+b} console.log(plus("3",4), +"2.3e4", (plus("3",4) & 7), [1,2].join("-"))')]:
         path = folder / ('main.' + ext)
