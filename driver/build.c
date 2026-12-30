@@ -638,6 +638,7 @@ void driver_ui_core_sources(Driver *d, ZxValue sources) {
                                    "src/ui/css/syntax.c",
                                    "src/ui/css/logical.c",
                                    "src/ui/css/color.c",
+                                   "src/ui/css/effect.c",
                                    "src/ui/css/supports.c",
                                    "src/ui/css/gradient.c",
                                    "src/ui/css/grid.c",
