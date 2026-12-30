@@ -9,6 +9,7 @@ func must(err error) {
 }
 
 func main() {
+	println(syscall.IPPROTO_TCP, syscall.TCP_NODELAY, syscall.IP_TTL, syscall.IPV6_V6ONLY)
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	must(err)
 	println(syscall.Listen(fd, 1) == syscall.EINVAL)
