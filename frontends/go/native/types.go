@@ -94,6 +94,9 @@ func (g *gen) record(t types.Type) *ctype {
 		var body strings.Builder
 		for i := range u.NumFields() {
 			field := u.Field(i)
+			if under(field.Type()) == types.Typ[types.Invalid] {
+				unsupported(field.Pos(), "cannot determine the type of field %s.%s", t, field.Name())
+			}
 			fmt.Fprintf(&body, "  %s %s;\n", g.c(field.Type()), fieldName(u, i))
 			r.need(g, field.Type())
 		}

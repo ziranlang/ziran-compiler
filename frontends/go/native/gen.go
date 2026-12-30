@@ -412,6 +412,16 @@ func (g *gen) head(made *instance, sig *types.Signature) string {
 }
 
 func (g *gen) emit(made *instance) {
+	// A type synthesized during lowering may have no position of its own.
+	// Retain the enclosing declaration when reporting such failures.
+	defer func() {
+		if problem := recover(); problem != nil {
+			if fail, ok := problem.(failure); ok && !fail.pos.IsValid() {
+				unsupported(made.fn.Pos(), "in %s: %s", made.fn.FullName(), fail.why)
+			}
+			panic(problem)
+		}
+	}()
 	decl, sig := g.declared[made.fn], made.fn.Signature()
 	f := &fn{g: g, info: g.home[made.fn.Pkg()].info, with: made.with, sig: sig,
 		names: map[types.Object]string{}, boxed: map[types.Object]bool{}}
