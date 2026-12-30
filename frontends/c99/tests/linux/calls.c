@@ -221,6 +221,21 @@ __attribute__((noinline)) static double after_floats(double a, double b, double 
   return a + b + c + d + e + f + g + h * i * j + t.c[2] + (double)both.a / both.b;
 }
 
+__attribute__((noinline)) static long digits(long a, long b, long c, long d, long e,
+                                             long f) {
+  return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f;
+}
+
+/* Every register that need not be preserved gets a parameter here, and some of them
+ * change places. */
+__attribute__((noinline)) static long nine(long a, long b, long c, long d, long e,
+                                           long f, long g, long h, long i) {
+  i ^= g;
+  h ^= a;
+  f += b;
+  return digits(i, h, f, d, c, e);
+}
+
 int main(void) {
   Three t = three((Three){{1, 2, 3}}, 1);
   Mixed m = mixed((Mixed){21, 5});
@@ -261,5 +276,6 @@ int main(void) {
     jump(code + 1);
   }
   printf("%d %d\n", code, tries);
+  printf("%ld\n", nine(1, 2, 3, 4, 5, 6, 7, 8, 9));
   return 0;
 }

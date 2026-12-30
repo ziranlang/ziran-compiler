@@ -127,9 +127,9 @@ static int is_needed(const Copy *copies, uint32_t count, const Copy *c) {
   return 0;
 }
 
-/* A register that a function need not preserve and that none of these copies uses:
- * those from WAITING on are done. What lives on after a call or a return is not in one.
- */
+/* A register that a function need not preserve and that none of these copies between
+ * registers uses: those from WAITING on are done. What lives on after a call or a
+ * return is not in one. */
 static uint32_t unused_register(const Copy *copies, uint32_t count, uint32_t waiting,
                                 int floating) {
   static const unsigned char order[] = {0, 10, 11, 1, 2, 8, 9, 6, 7};
@@ -182,9 +182,10 @@ static void put_copies(Items *g, Copy *copies, uint32_t count) {
       copies[k] = c;
       continue;
     }
-    /* Registers that change places */
+    /* Registers that change places. There is one for that: eight at most have been
+     * written or wait. The others are written last, from memory or with a number. */
     Copy saved = copies[0];
-    saved.to = unused_register(copies, left, waiting, is_floating(&saved));
+    saved.to = unused_register(copies, registers, waiting, is_floating(&saved));
     for (uint32_t n = 0; n < waiting; n++) {
       if (copies[n].from == saved.from && copies[n].type > saved.type &&
           is_floating(copies + n) == is_floating(&saved)) {
