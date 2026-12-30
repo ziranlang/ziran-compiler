@@ -214,7 +214,7 @@ static int directive(Node *n) {
 int parse_directive(Parser *p, Node *item) {
   int kind = directive(item);
   if (kind == STRICT_DIRECTIVE) {
-    p->strict = 1;
+    p->strict = p->strict_directive = 1;
   }
   return kind != NO_DIRECTIVE;
 }
@@ -370,11 +370,13 @@ static Node *function_body(Parser *p, Node *function, int generator, int express
     expression = 0;
   } else {
     int outer_strict = p->strict;
+    int outer_directive = p->strict_directive;
     if (!expression && frontend_javascript_source(l->source) && token_is(l, "{")) {
       p->function_block = 1;
     }
     body = expression ? parse_expression(p, 2) : parse_statement(p);
     p->strict = outer_strict;
+    p->strict_directive = outer_directive;
   }
   p->statement_depth--;
   p->jump_depth--;
@@ -2638,7 +2640,7 @@ static Node *primary(Parser *p) {
                         "in nested functions inside constructors.");
       n->flags |= F_INVALID_SUPER;
     } else if (!typed && !web_script(l->source) && token_is(&look, "(") &&
-               (!p->constructor || !(p->constructor->flags & F_CONSTRUCT)) && p->home) {
+               (!p->constructor || (p->constructor->flags & F_ORDINARY_FUNCTION))) {
       source_syntax_error(l->source, n->start,
                           "TS2337: Super calls are not permitted outside constructors "
                           "or in nested functions inside constructors.");
@@ -3328,6 +3330,7 @@ Node *parse_expression(Parser *p, int minimum) {
     int update = !strcmp(left->text, "++") || !strcmp(left->text, "--");
     left->a = trailing_operand(p, update ? 16 : 15, in_branch);
     if (!strcmp(left->text, "delete") && left->a->kind == N_NAME && p->strict &&
+        (p->module || p->script_literal || p->strict_directive) &&
         strcmp(left->a->text, "this") && left->a->text[0] != '[' &&
         frontend_javascript_source(l->source)) {
       source_syntax_error(
@@ -6136,7 +6139,7 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
       p.lex.js_mode = s->arena->check_js ? JS_CHECKED : JS_UNCHECKED;
     }
   }
-  int prologue = frontend_javascript_source(s) && !p.strict;
+  int prologue = frontend_javascript_source(s);
   lex_next(&p.lex);
   Node *root = source_node(s, N_BLOCK, 0), *tail = NULL;
   size_t length = strlen(s->path);
