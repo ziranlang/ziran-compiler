@@ -545,7 +545,9 @@ static void copy_flow_dispose(CopyFlow *flow) {
 static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *out,
                                            const NativeCalls *calls,
                                            const ZxFunction *home, int homes) {
-  if (!f->length || !f->registers) {
+  /* Reflection reads and writes the original frame slots across calls.
+   * Those uses are invisible to instruction-only copy liveness. */
+  if (!f->length || !f->registers || f->debug_scope) {
     return f;
   }
   size_t words = 0;
