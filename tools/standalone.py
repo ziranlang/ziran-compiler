@@ -48,6 +48,39 @@ def build_check_tools(stage, spec_stage, output, flags):
     return validator
 
 
+def build_runner(stage, output, cache, helper, flags, core, env):
+    """Use the SDK's POSIX loader and its direct-image provider contracts."""
+    def build(name, options, sources, libraries):
+        target = output / name
+        run([str(helper), "python3", "tools/compiler-cache.py", str(cache / name),
+             str(target), *flags, *options, "--", *sources, "--link", *libraries],
+            cwd=stage, env=env)
+        return target
+
+    def provider_sources(*manifests):
+        return subprocess.check_output(
+            ["python3", "tools/runner/sources.py", "native", *manifests],
+            cwd=stage, text=True).splitlines()
+
+    runner = build("ziran-run", ["-DZIRAN_POSIX_RUNNER", "-DZX_DIRECT_CLIB",
+                                  "-Imodules/host", "-pthread"],
+                   ["modules/host/clib.c", "src/zx/main.c", "src/zx/launch.c",
+                    "src/zx/execute.c", *core, "modules/json/host.c", "src/zx/runner.c",
+                    "src/zx/hot_code.c", "src/zx/ui/timers.c", "modules/host/services.c",
+                    "modules/host/c_service.c", "src/platform/posix/host.c"],
+                   ["-Wl,--export-dynamic", "-lm", "-ldl", "-pthread"])
+    runner.chmod(0o755)
+    # The loader resolves these names beside the executable and checks their ABI.
+    modules = ("math", "json", "host", "lua", "time", "process")
+    native = provider_sources(*(f"modules/{name}/native.json" for name in modules))
+    build("zx-modules.so", ["-fPIC"],
+          ["src/zx/provider_abi.c", "tools/runner/register.c", *native], ["-shared", "-lm"])
+    build("zx-process.so", ["-fPIC", "-Imodules/host"],
+          ["src/zx/provider_abi.c", "modules/json/host.c",
+           *provider_sources("modules/process/service.json")], ["-shared", "-lm", "-ldl"])
+    return runner
+
+
 def archive(repo, revision, output, paths=()):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile() as stream:
@@ -118,7 +151,8 @@ def staged_sources(sdk, runtime=None, spec=None, committed=False):
     with tempfile.TemporaryDirectory(prefix="sources-", dir=cache) as temporary:
         stage = Path(temporary)
         archive(sdk, lock["revision"], stage,
-                ("src", "tools/compiler-cache.py", "types", "LICENSE", "VERSION"))
+                ("src", "tools/compiler-cache.py", "tools/runner/sources.py",
+                 "tools/runner/register.c", "types", "LICENSE", "VERSION"))
         # The SDK's compiler is never a build input. Replace it with this repo.
         compiler = stage / "src/compiler"
         shutil.rmtree(compiler)
@@ -136,21 +170,19 @@ def staged_sources(sdk, runtime=None, spec=None, committed=False):
             ["git", "-C", str(runtime), "remote", "get-url", "origin"], text=True).strip()
         if runtime_origin != lock["runtime"]["repository"]:
             raise ValueError("runtime origin differs from sdk.lock.json")
-        runtime_stage = stage / "runtime-package"
-        archive(runtime, lock["runtime"]["revision"], runtime_stage, ("src",))
-        for path in (runtime_stage / "src").rglob("*"):
-            if path.is_file():
-                destination = stage / path.relative_to(runtime_stage)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                if destination.is_symlink():
-                    destination.unlink()
-                shutil.copyfile(path, destination)
+        archive(runtime, lock["runtime"]["revision"], stage / "zx-runtime", ("src",))
+        runner = sdk / "zx-runner"
+        runner_origin = subprocess.check_output(
+            ["git", "-C", str(runner), "remote", "get-url", "origin"], text=True).strip()
+        if runner_origin != lock["runner"]["repository"]:
+            raise ValueError("runner origin differs from sdk.lock.json")
+        archive(runner, lock["runner"]["revision"], stage / "zx-runner", ("src",))
         spec = (spec or sdk / "spec/zx-spec").resolve(strict=True)
         spec_origin = subprocess.check_output(
             ["git", "-C", str(spec), "remote", "get-url", "origin"], text=True).strip()
         if spec_origin != lock["spec"]["repository"]:
             raise ValueError("spec origin differs from sdk.lock.json")
-        spec_stage = stage / "specification"
+        spec_stage = stage / "spec/zx-spec"
         archive(spec, lock["spec"]["revision"], spec_stage)
         spec_headers = spec_stage / "src"
         required_headers = {"builtin_ids.h", "capabilities.h", "descriptors.h",
@@ -160,11 +192,6 @@ def staged_sources(sdk, runtime=None, spec=None, committed=False):
         if missing:
             raise ValueError("pinned specification is missing required headers: " +
                              ", ".join(missing))
-        for header in spec_headers.glob("*.h"):
-            destination = stage / "src/zx" / header.name
-            if destination.is_symlink():
-                destination.unlink()
-            shutil.copyfile(header, destination)
         yield stage, compiler, spec_stage, lock, compiler_revision, cache
 
 
@@ -238,13 +265,11 @@ def main():
             validator = build_check_tools(stage, spec_stage, output, flags[1:])
             result["native_registers_checked"] = True
             # Build an independent saved-image consumer from the same pinned SDK.
-            runner = output / "zx-core"
-            run([str(helper), "python3", "tools/compiler-cache.py", str(cache / "runner"),
-                 str(runner), *[flag for flag in flags if flag != "-DZIRAN_NATIVE"], "--", "src/zx/main.c", "src/zx/launch.c",
-                 "src/zx/execute.c", "modules/json/host.c", *core,
-                 "src/platform/posix/host.c"],
-                cwd=stage, env=env)
-            runner.chmod(0o755)
+            runner = build_runner(stage, output, cache, helper,
+                                  [flag for flag in flags if flag != "-DZIRAN_NATIVE"], core, env)
+            result["runner_sha256"] = {
+                name: hashlib.sha256((output / name).read_bytes()).hexdigest()
+                for name in (runner.name, "zx-modules.so", "zx-process.so", validator.name)}
             source = stage / "smoke.ts"
             source.write_text('import { print } from "ziran";\n'
                               'export function main() { print("compiler-extraction", 6 * 7); }\n')

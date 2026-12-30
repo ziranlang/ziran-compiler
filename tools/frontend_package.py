@@ -216,7 +216,13 @@ def package_main(root, description):
 def verify_image(image, runner, validator, env, expected):
     """Validate a saved image independently and compare its execution output."""
     subprocess.run([str(validator), str(image)], check=True)
-    actual = subprocess.check_output([str(runner), str(image)], env=env, text=True)
+    # Match a direct POSIX launch. The process service reads /proc/self/cmdline,
+    # so the runner path must not become an extra argument of the application.
+    with Path(image).open("rb") as stream:
+        fd = stream.fileno()
+        actual = subprocess.check_output([str(image)], executable=str(runner),
+                                         pass_fds=(fd,), text=True,
+                                         env=dict(env, ZIRAN_RUN_IMAGE_FD=str(fd)))
     if actual != expected:
         raise AssertionError((str(image), actual, expected))
     return {"matches_oracle": True, "saved_image_output": actual,
