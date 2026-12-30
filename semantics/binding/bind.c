@@ -654,32 +654,7 @@ static Node *eval_reference(Node *target) {
                                                                                : NULL;
 }
 
-/* Fold only string literals, with no coercion or execution of guest code. */
-static int script_text(Node *n, char *out, size_t *offset) {
-  if (n->kind == N_BINARY && !strcmp(n->text, "+")) {
-    return script_text(n->a, out, offset) && script_text(n->b, out, offset);
-  }
-  if (n->kind != N_STRING || n->text_length >= SIZE_MAX - *offset) {
-    return 0;
-  }
-  if (out) {
-    memcpy(out + *offset, n->text, n->text_length);
-  }
-  *offset += n->text_length;
-  return 1;
-}
-
-static Node *constant_script(Node *arg) {
-  size_t length = 0;
-  if (!arg || !script_text(arg, NULL, &length)) {
-    return NULL;
-  }
-  Node *literal = source_node(arg->source, N_STRING, arg->start);
-  char *text = source_alloc(arg->source->arena, length + 1);
-  script_text(arg, text, &literal->text_length);
-  literal->text = text;
-  return literal;
-}
+#include "source_text.h"
 
 static Node *literal_target(Node *, Node **);
 
@@ -750,7 +725,7 @@ static Symbol *realm_binding(Frontend *f, SourceModule *m, Node *at) {
   return cell;
 }
 
-static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
+static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *known) {
   Node *target = eval_reference(call->a);
   int isolated = 0;
   if (!target && literal_member(call->a, "evaluate")) {
@@ -764,8 +739,14 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
       }
     }
   }
-  Node *literal = target ? constant_script(call->items) : NULL;
+  if (!target) {
+    return;
+  }
+  Node *literal = guess_script(call->items, known);
   if (!literal) {
+    if (!known) {
+      keep_call(&f->unknown_sources, call);
+    }
     return;
   }
   size_t length = literal->text_length;
@@ -902,7 +883,7 @@ static void bind_dynamic_constructor(Frontend *f, SourceModule *m, Node *member)
 }
 
 static void bind_constructor_candidate(Frontend *f, SourceModule *m, Node *call,
-                                       Node *candidate) {
+                                       Node *candidate, Node *known) {
   Node *callee = call->a;
   Node *target = literal_target(candidate, &callee);
   int ordinary = target && target->kind == N_NAME && target->symbol &&
@@ -915,8 +896,11 @@ static void bind_constructor_candidate(Frontend *f, SourceModule *m, Node *call,
   Node *entry = source_node(call->source, N_CALL, call->start);
   Node *body = NULL;
   for (Node *arg = call->items; arg; arg = arg->next) {
-    Node *literal = constant_script(arg);
+    Node *literal = guess_script(arg, known);
     if (!literal) {
+      if (!known) {
+        keep_call(&f->unknown_sources, call);
+      }
       return;
     }
     parse_append(&entry->items, &body, literal);
@@ -949,7 +933,8 @@ static void bind_constructor_candidate(Frontend *f, SourceModule *m, Node *call,
   ctor->items = entry;
 }
 
-static void bind_constructor_source(Frontend *f, SourceModule *m, Node *call) {
+static void bind_constructor_source(Frontend *f, SourceModule *m, Node *call,
+                                    Node *known) {
   Node *callee = call->a;
   Symbol *s = callee->kind == N_NAME ? callee->symbol : NULL;
   Node *loop = s && s->scope ? s->scope->owner : NULL;
@@ -960,12 +945,12 @@ static void bind_constructor_source(Frontend *f, SourceModule *m, Node *call) {
     Node *values = literal_target(loop->b, NULL);
     if (values && values->kind == N_ARRAY) {
       for (Node *item = values->items; item; item = item->next) {
-        bind_constructor_candidate(f, m, call, item);
+        bind_constructor_candidate(f, m, call, item, known);
       }
     }
     return;
   }
-  bind_constructor_candidate(f, m, call, callee);
+  bind_constructor_candidate(f, m, call, callee, known);
 }
 
 static Node *bound_name(Node *pattern, const char *name) {
@@ -2488,8 +2473,11 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       bind_dynamic_constructor(f, m, n);
     } else if (n->kind == N_CALL) {
       bind_import_receiver(f, m, n);
-      bind_indirect_eval(f, m, n);
-      bind_constructor_source(f, m, n);
+      bind_indirect_eval(f, m, n, NULL);
+      bind_constructor_source(f, m, n, NULL);
+      if (known_text(n)) {
+        keep_call(&f->text_calls, n);
+      }
     }
   }
 }
@@ -2522,6 +2510,23 @@ static void keep_constructed(Node *tree, Node *constructor) {
   }
 }
 
+/* Compile the texts that a call of eval or Function gets from the callers of its own
+ * function. The program still compares the text it has with each of them. */
+static void bind_known_sources(Frontend *f, SourceModule *m) {
+  while (f->unknown_sources) {
+    Node *source = f->unknown_sources->call;
+    f->unknown_sources = f->unknown_sources->next;
+    SourceCall *compiled = NULL;
+    for (SourceCall *known = f->text_calls; known; known = known->next) {
+      if (new_script(&compiled, source, known->call)) {
+        bind_indirect_eval(f, m, source, known->call);
+        bind_constructor_source(f, m, source, known->call);
+      }
+    }
+  }
+  f->text_calls = NULL;
+}
+
 void frontend_bind(Frontend *f, SourceModule *m) {
   for (Symbol *s = m->scope->symbols; s; s = s->next) {
     if (s->module == m && s->slot < 0 && !s->is_type) {
@@ -2536,6 +2541,7 @@ void frontend_bind(Frontend *f, SourceModule *m) {
       bind_node(f, m, m->scope, n);
     }
     bind_node(f, m, m->scope, m->tree->d);
+    bind_known_sources(f, m);
     if (m->scope->parent && m->scope->parent->owner == m->tree) {
       Scope *globals = m->scope->parent;
       resolve_globals(m->tree, globals);

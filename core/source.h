@@ -761,6 +761,8 @@ struct Frontend {
   Scope *builtins, *library;
   /* The program can add names to the global object, which bare names then find. */
   int global_names;
+  /* Calls with text for a parameter, and calls that compile text of unknown value. */
+  struct SourceCall *text_calls, *unknown_sources;
   int withs;             /* A `with` statement was bound. */
   size_t with_variables; /* How many with_names.h declared. */
   Scope *defaults;       /* The function whose parameter defaults are being bound. */
