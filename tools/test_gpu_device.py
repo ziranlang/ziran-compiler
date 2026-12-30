@@ -19,7 +19,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 GPU = ROOT / "gpu"
-# Not FTLC, whose programs cannot load a library such as Vulkan's.
 CC = shlex.split(os.environ.get("CC", "cc"))
 SHADERS = ["scan_blocks", "scan", "compact", "sort_count", "sort_move"]
 

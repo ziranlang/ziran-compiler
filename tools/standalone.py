@@ -7,8 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import platform
-import re
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -25,62 +24,15 @@ ELF = "ziran_elf ziran_elf_link ziran_elf_read".split()
 HTML = "attributes reflection document storage tokenizer references".split()
 # Independently packaged frontends, linked as archives built from these sources.
 FRONTENDS = ("c99", "java", "lua", "python", "typescript")
-# FTLC builds the check programs only when asked: FTLC=1, or ZIRAN_FTLC=1.
-FTLC_OFF = ("", "0", "no", "off", "false")
-CPUINFO = Path("/proc/cpuinfo")
 
 
 def run(*args, **kwargs):
     return subprocess.run(*args, check=True, **kwargs)
 
 
-def ftlc_unsupported():
-    """Why FTLC cannot build here, or None. Its x64-linux release needs AVX2 and BMI2."""
-    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
-        return "FTLC runs only on x86-64 Linux"
-    try:
-        lines = CPUINFO.read_text().splitlines()
-    except OSError:
-        lines = []
-    flags = next((line.partition(":")[2].split() for line in lines
-                  if line.startswith("flags")), [])
-    missing = [flag.upper() for flag in ("avx2", "bmi2") if flag not in flags]
-    if missing:
-        return f"this CPU has no {' and '.join(missing)}, which FTLC needs"
-    if not shutil.which("ftlc"):
-        return "no ftlc on PATH"
-    return None
-
-
-def machine_ftlc():
-    """Read the SDK's per-machine switch without executing makefile code."""
-    settings = Path.home() / ".config/ziran/build.mk"
-    try:
-        lines = settings.read_text().splitlines()
-    except FileNotFoundError:
-        return ""
-    for line in lines:
-        match = re.fullmatch(r"\s*ZIRAN_FTLC\s*\??=\s*(\w+)\s*(?:#.*)?", line)
-        if match:
-            return match[1]
-    return ""
-
-
 def check_cc():
-    """Choose the compiler for the self-contained checks without downloading tools."""
-    cc = os.environ.get("CC", "cc")
-    # As in the SDK, explicit FTLC wins over CC, which wins over ZIRAN_FTLC.
-    default = ""
-    if "CC" not in os.environ and "FTLC" not in os.environ:
-        default = os.environ.get("ZIRAN_FTLC")
-        if default is None:
-            default = machine_ftlc()
-    if os.environ.get("FTLC", default).strip() in FTLC_OFF:
-        return [cc]
-    reason = ftlc_unsupported()
-    if reason:
-        raise SystemExit(f"ftlc: {reason}. Build with FTLC=0 to use {cc}.")
-    return ["ftlc", "-j", "1"]
+    """The compiler of the self-contained checks."""
+    return shlex.split(os.environ.get("CC", "cc"))
 
 
 def build_check_tools(stage, spec_stage, output, flags):

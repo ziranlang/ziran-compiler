@@ -4,8 +4,7 @@
     python3 src/compiler/tools/test_gpu_build.py --compiler PATH/ziran-compile
     python3 src/compiler/tools/test_gpu_build.py --compiler PATH/ziran-compile --large
 
-The compiler must be one that can load libraries, so not one that FTLC built. ZIRAN_GPU
-names the device. --large adds Ziran's own compiler, 67 C files.
+ZIRAN_GPU names the device. --large adds Ziran's own compiler, 67 C files.
 """
 
 import argparse

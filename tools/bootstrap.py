@@ -54,7 +54,7 @@ def sources(languages=LANGUAGES):
             '$(HTML_DOCUMENT_SRCS) $(HOST_COMMON) $(ZX_JSON_HOST) '
             '$(filter-out src/zx/launch.c src/zx/execute.c src/zx/async.c src/zx/fiber.c,$(ZX_PORTABLE))')
     paths = subprocess.check_output(
-        ['make', '-s', '--no-print-directory', 'FTLC=0', 'TCC=0', '--eval=.PHONY: bootstrap-inputs',
+        ['make', '-s', '--no-print-directory', 'SELF=0', 'TCC=0', '--eval=.PHONY: bootstrap-inputs',
          '--eval=' + rule, 'bootstrap-inputs'], cwd=ROOT, text=True).splitlines()
     if not paths or paths[0] != 'src/compiler/driver/portable.c':
         raise SystemExit('missing portable compiler entry in SDK build inputs')

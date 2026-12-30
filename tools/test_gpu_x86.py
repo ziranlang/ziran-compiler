@@ -6,8 +6,7 @@
 
 Every program runs interpreted, built with Clang and built on the GPU. Output, errors and
 exit status must be the same. The GPU must also write the same bytes as its rules do when
-they run on the processor. The compiler must be one that can load libraries, so not one
-that FTLC built. ZIRAN_GPU names the device. The fixed programs cover each operation, trap
+they run on the processor. ZIRAN_GPU names the device. The fixed programs cover each operation, trap
 and call. The random ones are C with loops, memory and calls for an even seed, and
 JavaScript with values of any type for an odd one. The file's name has the seed.
 """

@@ -68,13 +68,7 @@ void gpu_build_finish(GpuDevice *gpu) {
 #else
 GpuDevice *gpu_build_open(int splits_c) {
   (void)splits_c;
-#ifdef __FTLC__
-  zx_error(
-      "--gpu cannot be used: FTLC built this ziran-compile, and its programs cannot "
-      "load the Vulkan library; build it again with make FTLC=0");
-#else
   zx_error("--gpu cannot be used: it needs ziran-compile for Linux");
-#endif
   return NULL;
 }
 

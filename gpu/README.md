@@ -63,9 +63,8 @@ python3 src/compiler/tools/test_gpu_device.py --time             # times of the 
 
 `test_gpu_device.py` compares the primitives with plain C on edge cases and random input, the
 declarations with Vulkan's own header if it is installed, and checks the reasons given
-when there is no usable GPU. `test_gpu_build.py` needs a `ziran-compile` that FTLC did not
-build, and checks that `--gpu` leaves the images as they are. `test_gpu_x86.py` needs one
-too. It runs programs interpreted, built with Clang and built on the GPU, and compares what
+when there is no usable GPU. `test_gpu_build.py` checks that `--gpu` leaves the images as they
+are. `test_gpu_x86.py` runs programs interpreted, built with Clang and built on the GPU, and compares what
 they do. `test_gpu_c99_tokens.py` compares the tokens of every C file here, edge cases and
 random text with those of the C reader, and with `--images --compiler PATH` whole images.
 `--sanitize` also finds memory errors and leaks.

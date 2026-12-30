@@ -120,7 +120,7 @@ def build_reader(program, flags, jobs):
 
 def compiler_files():
     """The C files of ziran-compile and its options, from the Makefile."""
-    listing = run(["make", "-n", "-B", "FTLC=1", "build/ziran-compile"], cwd=ROOT, check=True).stdout
+    listing = run(["make", "-n", "-B", "SELF=1", "build/ziran-compile"], cwd=ROOT, check=True).stdout
     line = [text for text in listing.replace("\\\n", " ").split("\n")
             if "build-steady.sh" in text and "driver/main.c" in text][-1]
     words = shlex.split(line[line.index("sh tools/build-steady.sh"):])

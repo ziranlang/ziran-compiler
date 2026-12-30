@@ -10,8 +10,8 @@
 It reads every C file and header of the Ziran checkout and its modules, hand-made edge
 cases and random text, and compares each field of each token, each pair of brackets and
 each error message. --images builds programs with and without --gpu, with every C file on
-the GPU, and compares the bytes. That needs a ziran-compile that can load Vulkan, so not
-one that FTLC built. --compiler names it; build/ziran-compile is the usual one.
+the GPU, and compares the bytes. --compiler names the ziran-compile for that;
+build/ziran-compile is the usual one.
 """
 
 import argparse
@@ -24,7 +24,6 @@ import tempfile
 
 COMPILER = Path(__file__).resolve().parents[1]
 ROOT = COMPILER.parents[1]
-# Not FTLC, whose programs cannot load a library such as Vulkan's.
 CC = shlex.split(os.environ.get("CC", "cc"))
 FLAGS = ["-std=gnu11", "-O2", "-Wall", "-DZIRAN_NATIVE", f"-I{ROOT / 'src'}"]
 OWN = ["gpu/tests/c99_tokens.c", "gpu/c99_tokens.c"]

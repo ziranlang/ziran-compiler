@@ -3,11 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Only ziran-compile for Linux can use a GPU so far, and not one that FTLC built, whose
- * programs cannot load a library. Without ZIRAN_GPU the C files of this folder are
- * empty but for build.c, and nothing may call them. */
-#if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE) &&            \
-    !defined(__FTLC__)
+/* Only ziran-compile for Linux can use a GPU so far. Without ZIRAN_GPU the C files of
+ * this folder are empty but for build.c, and nothing may call them. */
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE)
 #define ZIRAN_GPU 1
 #endif
 

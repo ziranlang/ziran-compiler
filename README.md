@@ -33,10 +33,7 @@ success or failure. Cache archives remain outside source; final outputs are in
 `build/`.
 
 Standalone checks use `CC` (default `cc`) for the register test, ZX01 validator
-and C fixtures. Set `FTLC=1` to use `ftlc` on `PATH` for these programs.
-`ZIRAN_FTLC=1` selects it when neither `CC` nor `FTLC` is set. The checks never
-download FTLC. If FTLC is selected but missing or the host lacks x86-64 Linux
-with AVX2 and BMI2, the checks stop. Set `FTLC=0` to use `CC`.
+and C fixtures.
 The compiler and runner still use the system toolchain for native objects and libraries.
 
 `check` builds a headless saved-image consumer and the pinned specification's

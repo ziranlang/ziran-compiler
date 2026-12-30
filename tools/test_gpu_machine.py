@@ -3,8 +3,7 @@
 
     python3 src/compiler/tools/test_gpu_machine.py --compiler PATH/ziran-compile
 
-The compiler must be one that can load libraries, so not one that FTLC built. ZIRAN_GPU
-names the device.
+ZIRAN_GPU names the device.
 """
 
 import argparse
