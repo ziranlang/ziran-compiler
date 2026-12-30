@@ -1740,8 +1740,10 @@ static void block(Frontend *f, SourceModule *m, Scope *scope, Node *node, int gl
   predeclare(f, m, scope, node->items, global);
   if (function && !evaluated && source_evaluates(node->source)) {
     Symbol *eval = frontend_find(scope, "eval", 0);
+    /* The body of a function that Function makes has the same parent, but its own
+     * variables. The script of an eval is an arrow. */
     if (scope->parent && scope->parent == m->scope->parent && eval &&
-        eval->builtin == FRONTEND_WINDOW_MEMBER) {
+        (scope->owner->flags & F_ARROW) && eval->builtin == FRONTEND_WINDOW_MEMBER) {
       for (Node *statement = node->items; statement; statement = statement->next) {
         eval_globally(statement);
       }

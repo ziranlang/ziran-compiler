@@ -3091,27 +3091,19 @@ static uint32_t global_receiver(Function *f, uint32_t value) {
   return value;
 }
 
-/* Sloppy functions say that they do not know their caller. Every other function
- * inherits members that throw. */
-static uint32_t sloppy_members(Function *f, Node *node, const char *name,
-                               uint32_t value) {
+/* Marks a sloppy function. The caller and arguments that all functions inherit are null
+ * for it and throw for every other function. */
+static uint32_t sloppy_mark(Function *f, Node *node, const char *name, uint32_t value) {
   Function inner = {.function = node, .parent = f};
   if ((node->flags & (F_ARROW | F_CLASS | F_ASYNC | F_GENERATOR)) ||
       (name && !strncmp(name, "<lambda>", 8)) ||
       function_mode(&inner) != F_DYNAMIC_FUNCTION) {
     return value;
   }
-  static const char *const members[] = {"arguments", "caller"};
-  for (int i = 0; i < 2; i++) {
-    uint32_t no = TEMP(f, BOOLEAN, 0);
-    uint32_t desc =
-        TEMP(f, OBJECT, frontend_name(f->frontend, "value"),
-             temporary(f, ZX_OP_NULL, NULL, 0), frontend_name(f->frontend, "writable"),
-             no, frontend_name(f->frontend, "enumerable"), no,
-             frontend_name(f->frontend, "configurable"), no);
-    TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), value,
-         string(f, members[i]), desc);
-  }
+  uint32_t shared = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE),
+           key = TEMP(f, CALL, shared, string(f, "SloppyFunctions"));
+  TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_STATE_SET), value, key,
+       string(f, "Function"), TEMP(f, BOOLEAN, 1));
   return value;
 }
 
@@ -3314,7 +3306,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
       (!type->arity ||
        (!frontend_javascript(f->module) && type->required == type->arity))) {
     return child.generator ? generator_function(f, child.generator, raw, node)
-                           : sloppy_members(f, node, name, raw);
+                           : sloppy_mark(f, node, name, raw);
   }
   size_t length = 0;
   for (Node *p = type->receiver ? node->items->next : node->items;
@@ -3345,7 +3337,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   if (callee) {
     write_symbol(f, callee, wrapped, node);
   }
-  return sloppy_members(f, node, name, wrapped);
+  return sloppy_mark(f, node, name, wrapped);
 }
 
 /* Typed source constructs with a plain call, and its factories need not be
