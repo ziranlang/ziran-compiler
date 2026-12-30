@@ -26,9 +26,6 @@ TOOLS = runpy.run_path(str(COMPILER / 'tools/frontend_package.py'))
 LANGUAGES = sorted({path.split('/')[1] for path in
                    (COMPILER / 'tools/sources.list').read_text().splitlines()
                    if path.startswith('frontends/')})
-# These builds still compile C library sources in addition to the host imports
-# declared by their own package. Remove entries as records replace those sources.
-C_LIBRARIES = {'lua', 'go', 'java', 'kotlin', 'pascalscript', 'python'}
 # The checker and the lowering of trees, which only languages with trees use.
 TREES = ('semantics/types/types.c', 'semantics/types/type_operators.c',
          'semantics/types/member_lookup.c', 'semantics/types/object_spread.c',
@@ -50,9 +47,7 @@ def select(names):
             raise SystemExit(f'expected frontend {name}, got {package.NAME}')
         TOOLS['check_contract'](package, COMPILER)
         chosen.add(name)
-        pending.extend(package.REQUIRES)
-        if name in C_LIBRARIES:
-            pending.append('c99')
+        pending.extend(package.PORTABLE_REQUIRES)
     return chosen
 
 
@@ -98,6 +93,11 @@ def portable_options(languages=LANGUAGES):
             '-include', 'src/compiler/frontends/c99/include/zx/runtime.h',
             '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX',
             *(f'-DZIRAN_WITHOUT_{name.upper()}' for name in LANGUAGES if name not in languages)]
+
+
+def prepare_libraries(languages):
+    if 'c99' not in languages:
+        runpy.run_path(str(COMPILER / 'tools/library_records.py'))['ensure'](languages)
 
 
 def digest(path):
@@ -157,6 +157,7 @@ def main():
     if args.check:
         subprocess.run([HOST, 'check', *options], cwd=ROOT, env=env, check=True)
         return
+    prepare_libraries(languages)
     if args.output:
         output = args.output.absolute()
         subprocess.run([HOST, 'build', *options, '--target', 'zx', '-o', output],

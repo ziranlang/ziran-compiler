@@ -62,8 +62,12 @@ inspect selection, or `npm run check:all` for the complete SDK suite. Tests
 specific to one language live under its `tests/` directory. Cross-language
 comparisons remain in the SDK.
 
-Each package declares a core interface version, host units, exports and required
-frontends. The SDK and standalone compiler link the resulting archives. The
+Each package declares a core interface version, host units and exports.
+`REQUIRES` lists the other frontend archives it uses. `PORTABLE_REQUIRES`
+lists the frontends its portable compiler needs, including readers for library
+sources. The bootstrap follows those dependencies starting at the requested
+packages. A build without C99 prepares the required precompiled library records.
+The SDK and standalone compiler link the resulting archives. The
 standalone checks validate symbol and header boundaries, compile fixtures and
 compare saved-image execution with the expected output. A committed build reads
 each frontend from the commit recorded by the compiler, even when its checkout
