@@ -959,16 +959,6 @@ int check_statement(Check *c, Node *n) {
   return terminal;
 }
 
-int frontend_javascript_source(const Source *source) {
-  const char *extension = strrchr(source->path, '.');
-  return extension && (!strcmp(extension, ".js") || !strcmp(extension, ".mjs") ||
-                       !strcmp(extension, ".jsx") || !strcmp(extension, ".py"));
-}
-
-int frontend_javascript(SourceModule *module) {
-  return frontend_javascript_source(&module->source);
-}
-
 void frontend_check(Frontend *f, SourceModule *module) {
   /* JavaScript strict signature checks run during parsing and binding.
    * A JavaScript module uses dynamic values. Binding still resolves lexical

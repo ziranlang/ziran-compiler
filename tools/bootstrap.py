@@ -5,8 +5,8 @@ Run from the SDK with a freshly built build/ziran-compile and the independent
 spec/zx-spec/build/zx01-check reader. Use --check to stop after type checking
 and linking the complete source input, or --sources to print the input list.
 
---languages go,lua -o compiler.zx writes a compiler with only these languages, beside C
-and TypeScript, which every compiler has.
+--languages go,lua -o compiler.zx writes a compiler with only these languages and those
+that they need.
 """
 import argparse
 import hashlib
@@ -20,8 +20,16 @@ HOST = ROOT / 'build/ziran-compile'
 READER = ROOT / 'spec/zx-spec/build/zx01-check'
 # The folders in frontends/ that a compiler can leave out (core/languages.c), and the
 # languages that each one needs. Python needs a python3 process, so no image has it.
-LANGUAGES = {'go': (), 'java': (), 'kotlin': ('java',), 'lua': (), 'pascalscript': ()}
+# C is a need of the languages whose libraries are written in it.
+LANGUAGES = {'c99': (), 'typescript': (), 'lua': ('c99',),
+             'go': ('typescript', 'c99'), 'java': ('typescript', 'c99'),
+             'kotlin': ('java', 'typescript', 'c99'), 'pascalscript': ('typescript', 'c99')}
 OPTIONAL = [*LANGUAGES, 'python']
+# The checker and the lowering of trees, which only languages with trees use.
+TREES = ('semantics/types/types.c', 'semantics/types/type_operators.c',
+         'semantics/types/member_lookup.c', 'semantics/types/object_spread.c',
+         'semantics/checking/', 'semantics/binding/bind.c', 'codegen/lower.c',
+         'codegen/regexp.c')
 
 
 def select(names):
@@ -52,7 +60,11 @@ def sources(languages=LANGUAGES):
         raise SystemExit('missing portable compiler entry in SDK build inputs')
     left_out = tuple(f'src/compiler/frontends/{name}/' for name in OPTIONAL
                      if name not in languages)
+    if 'typescript' not in languages:
+        left_out += tuple(f'src/compiler/{name}' for name in TREES)
     paths = [path for path in paths if not path.startswith(left_out)]
+    paths += [f'src/compiler/core/without_{name}.c' for name in ('typescript', 'c99')
+              if name not in languages]
     seen = set()
     for path in paths:
         source = ROOT / path
@@ -106,12 +118,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--sources', action='store_true')
     mode.add_argument('--check', action='store_true')
-    parser.add_argument('--languages', metavar='NAMES', help='separated by commas, or none')
+    parser.add_argument('--languages', metavar='NAMES', help='separated by commas')
     parser.add_argument('-o', '--output', type=Path)
     args = parser.parse_args()
     languages = LANGUAGES
     if args.languages is not None:
-        languages = select(name for name in args.languages.split(',') if name and name != 'none')
+        languages = select(args.languages.split(','))
     inputs = sources(languages)
     if args.sources:
         print(*inputs, sep='\n')

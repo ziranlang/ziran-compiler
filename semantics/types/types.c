@@ -8,18 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-Type *frontend_primitive(Frontend *f, int kind) {
-  Type *t = source_alloc(&f->arena, sizeof *t);
-  t->kind = kind;
-  return t;
-}
-
-Type *frontend_undefined(Frontend *f) {
-  Type *t = frontend_primitive(f, ZX_VOID);
-  t->name = "undefined";
-  return t;
-}
-
 /* An empty structural type can hold a primitive. Check the resolved members
  * too, since interface merging can add properties to an empty declaration. */
 int frontend_empty_structure(Type *t) {
@@ -33,28 +21,6 @@ int frontend_empty_structure(Type *t) {
   }
   return shape && (shape->kind == N_TYPE_OBJECT || shape->kind == N_OBJECT) &&
          !shape->items && !shape->a && !(shape->flags & F_ENUM);
-}
-
-int frontend_kind(Type *t) {
-  if (!t) {
-    return TYPE_UNKNOWN;
-  }
-  if (t->kind == TYPE_ELEMENT) {
-    return ZX_OBJECT;
-  }
-  /* Iterable is a protocol. Its runtime value can be an array, a string
-   * or an object providing an iterator, so it has no single ZX tag. */
-  if (t->kind == ZX_OBJECT && t->name && !strcmp(t->name, "Iterable") && t->result) {
-    return TYPE_UNKNOWN;
-  }
-  if (t->kind == TYPE_UNION) {
-    int a = frontend_kind(t->element), b = frontend_kind(t->result);
-    return a == b ? a : TYPE_UNKNOWN;
-  }
-  if (t->kind == TYPE_LITERAL) {
-    return t->element->kind;
-  }
-  return t->kind > ZX_NULL ? TYPE_UNKNOWN : t->kind;
 }
 
 /* A method that an interface declares on top of an array type is called

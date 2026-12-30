@@ -1152,16 +1152,6 @@ static void note_member(Function *f, Node *member) {
   }
 }
 
-void frontend_ask_prototype(Frontend *f, uint32_t function, int prototype) {
-  SourcePrototypeDemand *known = f->prototype_demands;
-  if (known && known->function == function && known->prototype == prototype) {
-    return;
-  }
-  SourcePrototypeDemand *demand = source_alloc(&f->arena, sizeof *demand);
-  *demand = (SourcePrototypeDemand){function, prototype, known};
-  f->prototype_demands = demand;
-}
-
 static void demand_prototype(Function *f, int which) {
   if (which >= PROTOTYPE_COUNT || !(f->module->prototypes >> which & 1)) {
     return;
@@ -1171,11 +1161,6 @@ static void demand_prototype(Function *f, int which) {
   if (ranges && ranges[which].end > ranges[which].first) {
     demand_range(f, ranges[which], f->index);
   }
-}
-
-int python_module(const SourceModule *module) {
-  const char *extension = strrchr(module->source.path, '.');
-  return extension && !strcmp(extension, ".py");
 }
 
 static int named_object(Type *type, const char *name) {
