@@ -55,7 +55,8 @@ const (
 // These layouts mirror GoType, GoField and GoMethod in runtime.h.
 type rtype struct {
 	name, bare, home string
-	kind             int
+	kind             int32
+	reflectKind      uint32
 	size             int
 	elem, key        *rtype
 	length           int
@@ -239,64 +240,7 @@ func (t *rtype) Align() int {
 
 func (t *rtype) FieldAlign() int { return t.Align() }
 
-func (t *rtype) Kind() Kind {
-	switch t.kind {
-	case 1:
-		return Bool
-	case 2, 3:
-		k := Int
-		if t.kind == 3 {
-			k = Uint
-		}
-		switch t.size {
-		case 1:
-			return k + 1
-		case 2:
-			return k + 2
-		case 4:
-			return k + 3
-		}
-		// Named types keep the name of int64 or uint64 only in the text of
-		// their declaration, which the compiler records as the length.
-		if t.length == 64 {
-			return k + 4
-		}
-		if t.length == 1 {
-			return Uintptr
-		}
-		return k
-	case 4:
-		return Float32
-	case 5:
-		return Float64
-	case 6:
-		return String
-	case 7:
-		return Pointer
-	case 8:
-		return Struct
-	case 9:
-		return Array
-	case 10:
-		return Slice
-	case 11:
-		return Map
-	case 12:
-		return Func
-	case 13:
-		return Interface
-	case 14:
-		return UnsafePointer
-	case 16:
-		if t.size == 8 {
-			return Complex64
-		}
-		return Complex128
-	case 15:
-		return Chan
-	}
-	return Invalid
-}
+func (t *rtype) Kind() Kind { return Kind(t.reflectKind) }
 
 func (t *rtype) Elem() Type {
 	if t.elem == nil {
@@ -532,6 +476,7 @@ func makeType(key madeKey, t *rtype) *rtype {
 	if old := made[key]; old != nil {
 		return old
 	}
+	t.reflectKind = uint32(key.kind)
 	made[key] = t
 	return t
 }

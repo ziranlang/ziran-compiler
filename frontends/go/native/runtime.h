@@ -64,7 +64,8 @@ typedef struct {
 /* internal/reflectlite in std mirrors these layouts. */
 struct GoType {
   GoString name, bare, package;
-  int64_t kind;
+  int32_t kind;
+  uint32_t reflect_kind;
   int64_t size;
   const GoType *elem, *key;
   int64_t length;

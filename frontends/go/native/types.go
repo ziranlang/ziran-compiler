@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"reflect"
 	"strings"
 )
 
@@ -338,6 +339,25 @@ func (g *gen) boxIf(t types.Type, boxed bool) {
 	}
 }
 
+// The runtime groups the integer widths together for hashing and equality.
+// Record their precise reflection kinds when emitting the descriptor, while
+// the underlying Go types are available. This also distinguishes int and
+// int64 on 64-bit targets without overloading the length field.
+var basicReflection = [...]reflect.Kind{
+	types.Bool: reflect.Bool, types.Int: reflect.Int, types.Int8: reflect.Int8,
+	types.Int16: reflect.Int16, types.Int32: reflect.Int32, types.Int64: reflect.Int64,
+	types.Uint: reflect.Uint, types.Uint8: reflect.Uint8, types.Uint16: reflect.Uint16,
+	types.Uint32: reflect.Uint32, types.Uint64: reflect.Uint64, types.Uintptr: reflect.Uintptr,
+	types.Float32: reflect.Float32, types.Float64: reflect.Float64, types.Complex64: reflect.Complex64,
+	types.Complex128: reflect.Complex128, types.String: reflect.String, types.UnsafePointer: reflect.UnsafePointer,
+}
+
+var compositeReflection = [...]reflect.Kind{
+	kindPointer: reflect.Pointer, kindStruct: reflect.Struct, kindArray: reflect.Array,
+	kindSlice: reflect.Slice, kindMap: reflect.Map, kindFunc: reflect.Func,
+	kindInterface: reflect.Interface, kindChan: reflect.Chan,
+}
+
 // describe writes the runtime descriptions after every type is known.
 func (g *gen) describe(out *strings.Builder) {
 	var bodies strings.Builder
@@ -351,12 +371,6 @@ func (g *gen) describe(out *strings.Builder) {
 		switch u := under(t).(type) {
 		case *types.Basic:
 			kind = basicKind(u)
-			switch u.Kind() {
-			case types.Int64, types.Uint64:
-				length = 64
-			case types.Uintptr:
-				length = 1
-			}
 		case *types.Pointer:
 			kind, elem = kindPointer, g.descriptor(u.Elem())
 		case *types.Struct:
@@ -403,6 +417,15 @@ func (g *gen) describe(out *strings.Builder) {
 		case *types.Interface:
 			kind = kindInterface
 		}
+		var reflected reflect.Kind
+		if b, ok := under(t).(*types.Basic); ok {
+			base := types.Default(b).(*types.Basic)
+			if int(base.Kind()) < len(basicReflection) {
+				reflected = basicReflection[base.Kind()]
+			}
+		} else {
+			reflected = compositeReflection[kind]
+		}
 		methods, listed := "0", 0
 		if u, ok := under(t).(*types.Interface); ok {
 			if listed = u.NumMethods(); listed > 0 {
@@ -447,8 +470,8 @@ func (g *gen) describe(out *strings.Builder) {
 				pointer = "&" + p.name
 			}
 		}
-		fmt.Fprintf(&bodies, "static const GoType %s = {%s, %s, %s, %d, sizeof(%s), %s, %s, %d, %s, %d, %s, %d, %s, %s, %d, %d, %d};\n", d.name,
-			text(spell(t, short)), text(bare), text(home), kind, g.c(t), elem, key, length, fields, count, methods, listed,
+		fmt.Fprintf(&bodies, "static const GoType %s = {%s, %s, %s, %d, %d, sizeof(%s), %s, %s, %d, %s, %d, %s, %d, %s, %s, %d, %d, %d};\n", d.name,
+			text(spell(t, short)), text(bare), text(home), kind, reflected, g.c(t), elem, key, length, fields, count, methods, listed,
 			pointer, params, ins, outs, variadic)
 	}
 	if len(g.descriptorOrder) != total {
