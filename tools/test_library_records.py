@@ -60,6 +60,8 @@ def main(folder):
         path.write_text(text + '\n')
         sources.append(path)
     targets = {'string-number.c', 'parents.c', 'operators.c', 'operands.c', 'console.c', 'json.c'}
+    lua = {'lua.c', 'state.c', 'number_format.c', 'location.c', 'number_parse.c', 'base.c', 'text.c'}
+    targets.update(lua)
     seen = set()
     for source in sources:
         baseline = folder / 'source.zx'
@@ -69,8 +71,10 @@ def main(folder):
         # One producer, multiple consumers with different pools and function bases.
         if selected:
             for name in selected:
-                data = (folder / (name + '.zlib')).read_bytes()
-                assert ('package://ziran/javascript/' + name).encode() in data
+                prefix = 'lua-' if name in lua else ''
+                package = 'lua' if name in lua else 'javascript'
+                data = (folder / (prefix + name + '.zlib')).read_bytes()
+                assert f'package://ziran/{package}/{name}'.encode() in data
                 if name == 'string-number.c':
                     assert b'stringNumber' in data and b'string_number' in data
                 if name == 'parents.c':

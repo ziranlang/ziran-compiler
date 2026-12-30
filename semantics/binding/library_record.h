@@ -10,6 +10,12 @@ typedef struct LibraryName {
   uint32_t offset;
 } LibraryName;
 
+typedef struct LibraryImport {
+  struct LibraryImport *next;
+  uint32_t original;
+  SourceModule *target;
+} LibraryImport;
+
 struct LibraryRecord {
   Frontend *frontend;
   char *data;
@@ -18,8 +24,8 @@ struct LibraryRecord {
   uint32_t original, base, count, module;
   LibraryName *names, *tentative;
   uint32_t initializer;
-  uint32_t number_module, json_module;
-  SourceModule *number;
+  uint32_t json_module;
+  LibraryImport *imports;
   int uses_value_api;
 };
 typedef struct LibraryRecord LibraryRecord;
@@ -71,7 +77,8 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
     return NULL;
   }
   const char *id = module_id(f, m->path);
-  if (strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
+  int lua = !strncmp(id, PACKAGE_ID "ziran/lua/", sizeof(PACKAGE_ID "ziran/lua/") - 1);
+  if (!lua && strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/operands.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/console.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/json.c") &&
@@ -83,9 +90,62 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   if (f->console_without_json && !strcmp(leaf, "console.c")) {
     leaf = "console-no-json.c";
   }
-  char *path = source_alloc(&f->arena, strlen(dir) + strlen(leaf) + 8);
-  sprintf(path, "%s/%s.zlib", dir, leaf);
+  char *path = source_alloc(&f->arena, strlen(dir) + strlen(leaf) + 12);
+  sprintf(path, "%s/%s%s.zlib", dir, lua ? "lua-" : "", leaf);
   return path;
+}
+
+/* frontend_import prepends each edge. Replay in original discovery order
+ * because the first translation unit owns shared tentative definitions. */
+static void library_imports(LibraryRecord *r, SourceModule *m) {
+  Frontend *f = r->frontend;
+  uint32_t n = 0;
+  for (ModuleImport *edge = m->c99_imports; edge; edge = edge->next) {
+    n++;
+  }
+  n = record_word(r, n);
+  SourceModule **ordered = source_alloc(&f->arena, (n + 1) * sizeof *ordered);
+  uint32_t at = n;
+  for (ModuleImport *edge = m->c99_imports; edge; edge = edge->next) {
+    ordered[--at] = edge->target;
+  }
+  for (uint32_t i = 0; i < n; i++) {
+    SourceModule *target = ordered[i];
+    LibraryImport *item = source_alloc(&f->arena, sizeof *item);
+    item->original = record_word(r, target ? (uint32_t)target->index : 0);
+    const char *leaf = record_name(r, target ? strrchr(target->path, '/') + 1 : NULL);
+    const char *id = record_name(r, target ? module_id(f, target->path) : NULL);
+    if (r->reading) {
+      char *relative = source_alloc(&f->arena, strlen(leaf) + 3);
+      sprintf(relative, "./%s", leaf);
+      target = frontend_import(f, m, relative);
+      if (strcmp(module_id(f, target->path), id)) {
+        zx_error("different library import %s", leaf);
+      }
+    }
+    item->target = target;
+    item->next = r->imports;
+    r->imports = item;
+  }
+}
+
+/* Core exports are primitive values, arrays, and dynamic callbacks. */
+static Type *library_type(LibraryRecord *r, Type *type, unsigned depth) {
+  if (depth > 16 || (type && (type->properties || type->arity || type->syntax))) {
+    zx_error("unsupported library type");
+  }
+  uint32_t kind = record_word(r, type ? type->kind : 0);
+  if (r->reading) {
+    type = frontend_primitive(r->frontend, kind);
+  }
+  type->takes_arguments = record_word(r, type->takes_arguments);
+  if (record_word(r, type->element != NULL)) {
+    type->element = library_type(r, type->element, depth + 1);
+  }
+  if (record_word(r, type->result != NULL)) {
+    type->result = library_type(r, type->result, depth + 1);
+  }
+  return type;
 }
 
 static void library_declarations(LibraryRecord *r, SourceModule *m) {
@@ -93,26 +153,13 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   C99 *c = m->c99;
   char source_digest[65];
   zx_sha256_hex(m->source.text, m->source.length, source_digest);
-  if (record_word(r, 0x5a4c5202) != 0x5a4c5202 ||
+  if (record_word(r, 0x5a4c5203) != 0x5a4c5203 ||
       strcmp(record_name(r, source_digest), source_digest) ||
       strcmp(record_name(r, strrchr(m->path, '/') + 1), strrchr(m->path, '/') + 1) ||
       strcmp(record_name(r, module_id(f, m->path)), module_id(f, m->path))) {
     zx_error("different library identity");
   }
-  /* number.h imports the same reader from both conversion libraries. Use
-   * source discovery so it shares one identity with all other consumers. */
-  for (ModuleImport *edge = m->c99_imports; edge; edge = edge->next) {
-    if (strcmp(module_id(f, edge->target->path),
-               PACKAGE_ID "ziran/javascript/string-number.c")) {
-      zx_error("unsupported library import %s", edge->target->path);
-    }
-    r->number = edge->target;
-  }
-  r->number_module =
-      record_word(r, r->number ? (uint32_t)r->number->index : UINT32_MAX);
-  if (r->reading && r->number_module != UINT32_MAX) {
-    r->number = frontend_import(f, m, "./string-number.c");
-  }
+  library_imports(r, m);
   r->json_module = record_word(
       r, m->javascript_json ? (uint32_t)m->javascript_json->index : UINT32_MAX);
   if (r->reading && r->json_module != UINT32_MAX) {
@@ -169,7 +216,6 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       tail = &item->next;
     }
   }
-  /* These libraries publish dynamic callbacks with a primitive result. */
   ZxModule *z = c ? &f->runtime->program.modules[m->index] : NULL;
   uint32_t count = record_word(r, z ? z->export_count : 0);
   for (uint32_t i = 0; i < count; i++) {
@@ -177,12 +223,8 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       ZxExport *e = &z->exports[i];
       char *name = zx_to_utf8(f->runtime, f->runtime->program.strings[e->name]);
       Type *t = frontend_find(m->scope, name, 0)->type;
-      if (t->kind != ZX_FUNCTION || !t->takes_arguments || t->arity || !t->result ||
-          t->result->properties || t->result->element) {
-        zx_error("unsupported library type %s", name);
-      }
       record_name(r, name);
-      record_word(r, t->result->kind);
+      library_type(r, t, 0);
       record_word(r, e->slot);
       free(name);
     } else {
@@ -191,9 +233,7 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       n->flags = F_EXPORT;
       Symbol *s = frontend_declare(f, m->scope, n->text, n, 0);
       s->module = m;
-      s->type = frontend_primitive(f, ZX_FUNCTION);
-      s->type->takes_arguments = 1;
-      s->type->result = frontend_primitive(f, record_word(r, 0));
+      s->type = library_type(r, NULL, 0);
       s->slot = record_word(r, 0);
     }
   }
@@ -408,8 +448,12 @@ static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
     frontend_link_strings(*op, strings, count, 1);
     if (op->op == ZX_OP_GLOBAL_GET || op->op == ZX_OP_GLOBAL_SET) {
       uint32_t *index = op->args + (op->op == ZX_OP_GLOBAL_GET);
-      if (r->number && *index == r->number_module) {
-        *index = r->number->index;
+      LibraryImport *item = r->imports;
+      while (item && *index != item->original) {
+        item = item->next;
+      }
+      if (item) {
+        *index = item->target->index;
         continue;
       }
       if (m->javascript_json && *index == r->json_module) {
