@@ -22,6 +22,24 @@ class Types { public static void main(String[] args) {
 } }
 ''',
     'types.kt': 'fun main() { println(android.view.View.OnClickListener::class.java.name) }\n',
+    'Click.java': '''import android.content.DialogInterface.OnClickListener;
+import android.content.DialogInterface;
+import android.view.View;
+public class Click implements OnClickListener, DialogInterface {
+    int total;
+    public void cancel() { total = total + 1; }
+    public void dismiss() { total = total + 2; }
+    public void onClick(DialogInterface dialog, int which) {
+        if (dialog != null && which == 7) dialog.cancel();
+    }
+    public static void main(String[] args) {
+        Click instance = new Click();
+        OnClickListener listener = instance;
+        listener.onClick(instance, 7);
+        System.out.println(instance.total == 1);
+    }
+}
+''',
     'Plain.java': '''class Plain { static int twice(int x) { return x + x; }
   public static void main(String[] args) { int y = twice(2); } }
 ''',

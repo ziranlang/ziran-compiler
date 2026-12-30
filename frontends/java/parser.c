@@ -236,7 +236,6 @@ static void declare(Java *j, Name **names, const char *name, const char *type,
 static void expression(Java *j, const char *target);
 static void wrap(Java *j, size_t start, const char *prefix, const char *suffix);
 #include "swing_synth.h"
-#include "android_callbacks.h"
 #include "android_sdk.h"
 #include "android_styles.h"
 #include "android_speech.h"
@@ -525,11 +524,21 @@ static const char *binding_table(Java *j, const char *path, const char *name, si
   return target;
 }
 
+static const char *callback_record(Java *j, char tag, const char *name) {
+  return sdk_metadata(j->l.source->arena, j->frontend->compiler_root, tag, name);
+}
+
+static const char *next_field(const char *field) {
+  return field + strlen(field) + 1;
+}
+
 /* A callback may refer to itself or to another callback in its contract.
  * Declare each reachable type once. Only explicit imports expose a simple
  * name, so transitive dependencies never shadow an application type. */
-static void android_listener(Java *j, size_t i, const char *simple) {
-  const char *symbol = android_callbacks[i].symbol;
+static void android_listener(Java *j, const char *name, const char *members,
+                             const char *simple) {
+  const char *symbol = next_field(members);
+  const char *kind = next_field(symbol);
   if (*symbol) {
     if (lookup(j->android_emitted, symbol)) {
       return;
@@ -538,34 +547,33 @@ static void android_listener(Java *j, size_t i, const char *simple) {
   }
   /* An imported interface may reference other listeners even if no
    * callback refers back to it. Emit its dependencies in either case. */
-  for (unsigned n = android_callbacks[i].begin; n < android_callbacks[i].end; ++n) {
-    android_listener(j, android_callback_edges[n], NULL);
+  for (const char *dependency = next_field(kind); *dependency;
+       dependency = next_field(dependency)) {
+    android_listener(j, dependency, callback_record(j, 'C', dependency), NULL);
   }
   /* Callback signatures can refer to executable library types that the
    * caller never imports directly. */
-  if (strstr(android_callbacks[i].members, "$Matcher")) {
+  if (strstr(members, "$Matcher")) {
     j->scan = 1;
   }
-  if (strstr(android_callbacks[i].members, "$GraphicsPoint")) {
+  if (strstr(members, "$GraphicsPoint")) {
     graphics_type(j, GRAPH_POINT);
   }
-  if (strstr(android_callbacks[i].members, "$GraphicsRect") ||
-      strstr(android_callbacks[i].members, "$GraphicsInsets")) {
+  if (strstr(members, "$GraphicsRect") || strstr(members, "$GraphicsInsets")) {
     graphics_type(j, GRAPH_RECT);
   }
-  if (strstr(android_callbacks[i].members, "$JavaCharSequence")) {
+  if (strstr(members, "$JavaCharSequence")) {
     j->char_sequences = 1;
   }
   /* The inherited marker also identifies application-defined finders. */
-  if (!strcmp(android_callbacks[i].name, segment_finder)) {
+  if (!strcmp(name, segment_finder)) {
     write_word(j, format(j, "abstract class %s { '[[java:%s]]'=true; %s }", simple,
-                         segment_finder, android_callbacks[i].members));
+                         segment_finder, members));
     return;
   }
-  write_word(j, format(j,
-                       android_callbacks[i].kind ? "abstract class %s { %s }"
-                                                 : "interface %s { %s }",
-                       *symbol ? symbol : simple, android_callbacks[i].members));
+  write_word(
+      j, format(j, *kind == '1' ? "abstract class %s { %s }" : "interface %s { %s }",
+                *symbol ? symbol : simple, members));
 }
 
 /* Keep SDK types separate from built-ins used by generated helpers. */
@@ -638,66 +646,63 @@ static void binding(Java *j, const char *name, const char *simple, size_t at,
                     !strncmp(name, "java.", 5));
       if ((shared || !strncmp(name, "android.", 8)) &&
           !lookup(j->declared_types, simple)) {
-        for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
-             ++i) {
-          if (!strcmp(name, android_callbacks[i].name)) {
-            const char *alias = android_type_alias(j, simple);
-            declare(j, &j->android_types, alias, name, 0);
-            android_listener(j, i, alias);
-            /* Only the requested spelling participates in Java lookup.
-             * A reachable contract can also have been emitted transitively. */
-            for (size_t n = 0; n < sizeof android_overloads / sizeof *android_overloads;
-                 ++n) {
-              if (android_overloads[n].owner != i) {
-                continue;
-              }
-              declare(j, members, android_overloads[n].name,
-                      android_overloads[n].result, 0);
-              Name *m = *members;
-              m->arity = android_overloads[n].arity;
-              const char *parameter = android_overloads[n].parameter;
-              m->by_arity = !*parameter;
-              if (m->by_arity) {
-                m->overload = format(j, "%s$$arity%d", m->name, m->arity);
-              } else {
-                m->signature = parameter;
-                m->overload = overload_name(j, m);
-              }
-            }
-            const char *symbol = android_callbacks[i].symbol;
-            if (*symbol) {
-              declare(j, &j->android_listeners, alias, symbol, 0);
-              write_word(j, format(j, "type %s = %s;", alias, symbol));
-            }
-            /* Raw Java actions in Android callbacks accept user classes as
-             * well as lambda objects. Record only direct SDK references. */
-            if (!strcmp(name, "java.lang.Runnable") ||
-                !strcmp(name, "java.util.concurrent.Callable") ||
-                !strcmp(name, "java.util.function.Consumer") ||
-                !strcmp(name, "java.util.function.IntFunction")) {
-              declare(j, &j->android_actions, name, simple, 0);
-            }
-            return;
+        const char *contract = callback_record(j, 'C', name);
+        if (contract) {
+          const char *alias = android_type_alias(j, simple);
+          declare(j, &j->android_types, alias, name, 0);
+          android_listener(j, name, contract, alias);
+          /* Only the requested spelling participates in Java lookup.
+           * A reachable contract can also have been emitted transitively. */
+          const char *symbol = next_field(contract);
+          const char *field = next_field(next_field(symbol));
+          while (*field) {
+            field = next_field(field);
           }
+          /* Each overload has a name, result type, arity and parameter signature. */
+          for (field = next_field(field); *field;) {
+            const char *result = next_field(field);
+            const char *arity = next_field(result);
+            const char *parameter = next_field(arity);
+            declare(j, members, field, result, 0);
+            field = next_field(parameter);
+            Name *m = *members;
+            m->arity = atoi(arity);
+            m->by_arity = !*parameter;
+            if (m->by_arity) {
+              m->overload = format(j, "%s$$arity%d", m->name, m->arity);
+            } else {
+              m->signature = parameter;
+              m->overload = overload_name(j, m);
+            }
+          }
+          if (*symbol) {
+            declare(j, &j->android_listeners, alias, symbol, 0);
+            write_word(j, format(j, "type %s = %s;", alias, symbol));
+          }
+          /* Raw Java actions in Android callbacks accept user classes as
+           * well as lambda objects. Record only direct SDK references. */
+          if (!strcmp(name, "java.lang.Runnable") ||
+              !strcmp(name, "java.util.concurrent.Callable") ||
+              !strcmp(name, "java.util.function.Consumer") ||
+              !strcmp(name, "java.util.function.IntFunction")) {
+            declare(j, &j->android_actions, name, simple, 0);
+          }
+          return;
         }
         /* A framework object passed to an app callback is opaque. Keep its
          * identity distinct from other imported SDK types even when null. */
-        for (size_t i = 0;
-             i < sizeof android_callback_refs / sizeof *android_callback_refs; ++i) {
-          if (!strcmp(name, android_callback_refs[i].name)) {
-            if (!strcmp(name, "java.util.regex.Matcher")) {
-              j->scan = 1;
-            }
-            int graphics = graphics_kind(j, name);
-            if (graphics) {
-              graphics_type(j, graphics);
-            }
-            simple = android_type_alias(j, simple);
-            declare(j, &j->android_types, simple, name, 0);
-            write_word(j, format(j, "type %s = %s;", simple,
-                                 android_callback_refs[i].storage));
-            break;
+        const char *storage = callback_record(j, 'R', name);
+        if (storage) {
+          if (!strcmp(name, "java.util.regex.Matcher")) {
+            j->scan = 1;
           }
+          int graphics = graphics_kind(j, name);
+          if (graphics) {
+            graphics_type(j, graphics);
+          }
+          simple = android_type_alias(j, simple);
+          declare(j, &j->android_types, simple, name, 0);
+          write_word(j, format(j, "type %s = %s;", simple, storage));
         }
       }
       return;
@@ -757,21 +762,8 @@ static void qualified_imports(Java *j) {
         continue;
       }
       int contract = prescribed_type(name) || splitter_type(name) || span_kind(name);
-      for (size_t i = 0; i < sizeof android_callbacks / sizeof *android_callbacks;
-           i++) {
-        if (!strcmp(name, android_callbacks[i].name)) {
-          contract = 1;
-          break;
-        }
-      }
-      for (size_t i = 0; !contract && i < sizeof android_callback_refs /
-                                              sizeof *android_callback_refs;
-           i++) {
-        if (!strcmp(name, android_callback_refs[i].name)) {
-          contract = 1;
-          break;
-        }
-      }
+      contract =
+          contract || callback_record(j, 'C', name) || callback_record(j, 'R', name);
       if (!contract || source_import(j, name, at)) {
         continue;
       }

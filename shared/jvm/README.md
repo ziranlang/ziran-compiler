@@ -25,3 +25,9 @@ Type keys begin with `!A` for Android platform types, `!B` for Android's
 decimal modifiers. Enum keys begin with `!E` for Android or `!F` for the JDK.
 Their comma-separated values preserve declaration order. None of these tags
 can begin a Java identifier.
+
+Callback contracts (`!C`) hold members, a type symbol and a class flag,
+then a list of dependency names and a list of overloads. Each overload has
+four fields for name, result, arity and parameter signature. An empty name
+terminates each list. `!R` holds opaque reference types and `!M` holds enum
+markers used in callback signatures.

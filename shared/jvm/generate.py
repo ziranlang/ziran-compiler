@@ -1,5 +1,7 @@
-"""Build the shared JVM ConstantValue index from the pinned SDK inventories."""
+"""Build the shared JVM index from the pinned SDK inventories."""
 import argparse
+from collections import Counter
+from types import SimpleNamespace
 from hashlib import sha256
 import json
 import math
@@ -32,6 +34,65 @@ def jdk_types():
             continue
         rows.append((canonical, binary, int(flags)))
     return sorted(rows)
+
+
+def callback_records(api, types):
+    interfaces, shared, java = api.interface_sets(types)
+    additional = [row for _, rows in api.additional_sets(types) for row in rows]
+    interfaces = interfaces + shared + java + api.boot_sets(types) + additional
+    classes = api.xml_sets(types) + api.framework_sets(types)
+    # Emit named contracts for listeners that also appear as parameters or
+    # return values. The dependency list includes cycles (DOM Node/Document)
+    # and is independent of import order and simple-name collisions.
+    kinds = [(owner, methods, 0) for owner, methods in interfaces]
+    kinds += [(owner, methods, 1) for owner, methods in classes]
+    contracts = {'L' + owner + ';' for owner, _, _ in kinds}
+    refs = {t for _, methods, _ in kinds for t in api.references(methods)}
+    symbols = {t: '$sdk_' + api.reference_name(t).replace('.', '_') for t in refs & contracts}
+    if len(set(symbols.values())) != len(symbols):
+        raise ValueError('Duplicate Android callback type symbol')
+
+    def member_type(t):
+        if t in symbols:
+            return symbols[t] + '|null'
+        if t.startswith('[') and t[1:] in symbols:
+            return '(' + member_type(t[1:]) + ')[]'
+        return api.storage(t)
+
+    records = {}
+    for owner, methods, kind in kinds:
+        overloads = []
+        parts = []
+        names = Counter(name for name, _, _, _ in methods)
+        shapes = Counter((name, len(args)) for name, _, args, _ in methods)
+        slots = set()
+        for name, _, args, result in methods:
+            params = ','.join(f'p{i}:{member_type(t)}' + ('|null' if t.startswith('[') and api.reference(t[1:]) else '')
+                              for i, t in enumerate(args))
+            if names[name] > 1:
+                # Distinct arities need no type selection. Equal arities use
+                # the complete static Java signature, including array rank.
+                parameter = ''
+                if shapes[name, len(args)] > 1:
+                    parameter = ','.join(api.java_type(t, qualified=True) for t in args)
+                overloads.extend((name, api.java_type(result), str(len(args)), parameter))
+                suffix = parameter.replace('.', '$').replace(',', '$$').replace('[]', '$array')
+                name += '$$' + (suffix or f'arity{len(args)}')
+            if name in slots:
+                raise ValueError(f'Duplicate dispatch slot {owner}.{name}')
+            slots.add(name)
+            parts.append(('abstract ' if kind else '') + f'{name}({params}):{member_type(result)};')
+        canonical = owner.replace('/', '.').replace('$', '.')
+        symbol = symbols.get('L' + owner + ';', '')
+        edges = [api.reference_name(t) for t in api.references(methods) if t in symbols]
+        records['!C' + canonical] = (''.join(parts), symbol, str(kind), *edges, '', *overloads, '')
+    for t, method in api.FUNCTIONS.items():
+        records['!C' + api.reference_name(t)] = (method, '', '0', '', '')
+    for t in refs - symbols.keys() - api.FUNCTIONS.keys():
+        records['!R' + api.reference_name(t)] = (api.storage(t),)
+    for t in api.ENUM_VALUES:
+        records['!M' + api.reference_name(t)] = (api.enum_marker(t),)
+    return records
 
 
 def metadata(rows, jar, run):
@@ -76,6 +137,8 @@ def metadata(rows, jar, run):
     for line in (COVERAGE / 'java/enums.tsv').read_text().splitlines():
         owner, *members = line.split('\t')
         records['!F' + owner] = (','.join(members),)
+    callbacks = SimpleNamespace(**runpy.run_path(str(COVERAGE / 'android/callbacks/generate.py')))
+    records.update(callback_records(callbacks, callbacks.read_types(jar)))
     return records
 
 
@@ -100,7 +163,7 @@ def generate(android, jdk, records):
         index.extend(struct.pack('<I', start + len(data)))
         for field in (key, *records[key]):
             if '\0' in field:
-                raise ValueError(f'NUL in constant: {key}')
+                raise ValueError(f'NUL in JVM table record: {key}')
             data.extend(field.encode('ascii') + b'\0')
     payload = index + data
     digest = sha256(payload).hexdigest()
