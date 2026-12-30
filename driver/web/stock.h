@@ -34,7 +34,11 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name) {
     }
     WasmReader expected = wasm_take(&r, 64);
     /* SDK headers can be links into the runtime module. Verify the target. */
-    char *resolved = host_realpath(driver_path(d, d->root, path));
+    const char *input_path =
+        !strncmp(path, "@zoneinfo/", 10) && path[10] && path[10] != '/'
+            ? driver_path(d, "/usr/share/zoneinfo", path + 10)
+            : driver_path(d, d->root, path);
+    char *resolved = host_realpath(input_path);
     size_t size;
     const char *bytes = resolved ? host_map_regular(resolved, &size) : NULL;
     free(resolved);
@@ -141,17 +145,23 @@ static int web_stock_mounted(const ZxProgram *p) {
 
 /* Only unextended engines use the SDK packs. Never discard a selected LLVM
  * unit, custom library, asset, provider or an explicit toolchain request. */
-static const char *web_stock_directory(Driver *d, const char *services, int extended) {
+static const char *web_stock_directory(Driver *d, const char *services,
+                                       const WebStock *stock) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
-  if (extended || (engine && !strcmp(engine, "build")) || strcmp(services, "{}") ||
-      driver_environment(d, "ZIRAN_WEB_ASSETS") ||
+  if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
+      strcmp(services, "{}") || driver_environment(d, "ZIRAN_WEB_ASSETS") ||
       driver_environment(d, "ZIRAN_WEB_WAITS") ||
       driver_environment(d, "ZIRAN_WEB_AOT") ||
-      driver_environment(d, "ZIRAN_WEB_RUNNER") ||
-      driver_environment(d, "EMCC_CFLAGS")) {
+      driver_environment(d, "ZIRAN_WEB_RUNNER") || driver_environment(d, "CPATH") ||
+      driver_environment(d, "C_INCLUDE_PATH") || driver_environment(d, "EMCC_CFLAGS")) {
     return NULL;
   }
-  const char *dir = driver_environment(d, "ZIRAN_WEB_STOCK");
+  if (stock->natives &&
+      (driver_environment(d, "TZDIR") || driver_environment(d, "ZIRAN_WEB_PREVIEW"))) {
+    return NULL;
+  }
+  const char *dir =
+      stock->prepare ? stock->prepare : driver_environment(d, "ZIRAN_WEB_STOCK");
   if (!dir || !*dir) {
     const char *build = driver_environment(d, "BUILD_DIR");
     dir = driver_path(d, driver_path(d, d->root, build && *build ? build : "build"),
@@ -162,6 +172,9 @@ static const char *web_stock_directory(Driver *d, const char *services, int exte
   }
   for (size_t i = 0; i < d->web_features.heap->length; i++) {
     const ZxHeap *name = d->web_features.heap->items[i].heap;
+    if (stock->natives && name->length == 8 && web_ascii_at(name, 0, "zoneinfo")) {
+      continue;
+    }
     if (!(name->length == 11 && web_ascii_at(name, 0, "no-patterns")) &&
         !(name->length == 10 && web_ascii_at(name, 0, "c-executor"))) {
       return NULL;
@@ -170,8 +183,9 @@ static const char *web_stock_directory(Driver *d, const char *services, int exte
   return dir;
 }
 
-static int web_stock(Driver *d, const char *directory, const char *scratch,
+static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
                      const ZxProgram *p, WebParts *parts, int units, int editing) {
+  const char *directory = stock->directory;
   int view = p->view >= 0;
   if (parts->graph || parts->operations[ZX_OP_SERVICE] ||
       parts->operations[ZX_OP_VALUE_SERVICE] || (view && web_stock_mounted(p))) {
@@ -187,6 +201,31 @@ static int web_stock(Driver *d, const char *directory, const char *scratch,
   const char *name = waits ? suffix(d, kind, "-async") : kind;
   if (editing || driver_patterns(d)) {
     name = suffix(d, name, "-patterns");
+  }
+  if (stock->natives) {
+    /* Preserve registration and link order. The descriptor includes sources,
+       include paths, features, files and ports. Zone data is pruned by use. */
+    char digest[65];
+    /* Replace a quoted SDK path prefix with a NUL, which cannot occur in
+       the JSON. Never conflate a relative path with an SDK source. */
+    ZxSha256 hash = zx_sha256_begin();
+    const char *prefix = suffix(d, suffix(d, "\"", d->root), "/");
+    const char *start = stock->natives, *at;
+    while ((at = strstr(start, prefix))) {
+      zx_sha256_update(&hash, start, (size_t)(at - start));
+      zx_sha256_update(&hash, "", 1);
+      start = at + strlen(prefix);
+    }
+    zx_sha256_update(&hash, start, strlen(start));
+    zx_sha256_finish(hash, digest);
+    name = suffix(d, suffix(d, name, parts->zone ? "-zones-" : "-provider-"), digest);
+    if (stock->prepare) {
+      parts->provider = name;
+      return 0;
+    }
+    if (!package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
+      return 0;
+    }
   }
   const char *shell = suffix(d, "shell-", kind);
   if (editing) {

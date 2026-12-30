@@ -350,7 +350,7 @@ static HostLock *lock_web_output(Driver *d, const char *output) {
  * into it. Their slots and constants must be the finished image's, so they come
  * from that image. A preview changes its image too often and interprets all. */
 static int write_compiled_functions(Driver *d, const char *scratch, WebParts *parts,
-                                    const char *stock) {
+                                    const WebStock *stock) {
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
   int editing = preview && *preview;
   if (editing && (!stock || strcmp(preview, "1"))) {
@@ -434,8 +434,14 @@ int driver_web(Driver *d, const char *output) {
     }
     source_free(&arena);
   } else {
-    const char *stock = web_stock_directory(d, services, extended);
-    inputs = write_compiled_functions(d, scratch, &parts, stock);
+    WebStock stock = {.natives = extended ? natives : NULL,
+                      .prepare = driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER")};
+    stock.directory = web_stock_directory(d, services, &stock);
+    if (stock.prepare && (!stock.directory || !extended || mode)) {
+      zx_error("cannot prepare a provider pack for this web build");
+    }
+    inputs =
+        write_compiled_functions(d, scratch, &parts, stock.directory ? &stock : NULL);
   }
   int status = 0;
   if (!inputs || !parts.stock_wasm) {

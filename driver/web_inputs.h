@@ -9,7 +9,8 @@ enum { WEB_PARTS = 0xfff };
 typedef struct {
   unsigned char operations[WEB_PARTS], builtins[WEB_PARTS], methods[WEB_PARTS];
   unsigned char values[ZX_PART_HOSTED + 1];
-  int dynamic, async, graph;
+  int dynamic, async, graph, zone;
+  const char *provider;
   unsigned char stock_mode;
   const unsigned char *stock_wasm;
   size_t stock_length;
@@ -80,11 +81,16 @@ static void web_indices(FILE *out, const char *key, const unsigned char *set,
   fputc(']', out);
 }
 
-static int web_stock(Driver *, const char *, const char *, const ZxProgram *,
+typedef struct {
+  const char *directory, *natives, *prepare;
+} WebStock;
+
+static int web_ascii_at(const ZxHeap *, size_t, const char *);
+static int web_stock(Driver *, const WebStock *, const char *, const ZxProgram *,
                      WebParts *, int, int);
 
 static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
-                             WebParts *selected, const char *stock, int units,
+                             WebParts *selected, const WebStock *stock, int units,
                              int editing) {
   const ZxProgram *p = &image->program;
   WebParts parts = {0};
@@ -109,6 +115,8 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
             parts.graph = 1;
           }
           names[a[1]] = 1;
+          const ZxHeap *name = p->strings[a[1]].heap;
+          parts.zone |= name->length == 13 && web_ascii_at(name, 0, "time.zoneFile");
         }
         break;
       case ZX_OP_SERVICE:
@@ -142,6 +150,10 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
   if ((stock && web_stock(d, stock, scratch, p, selected, units, editing)) || editing) {
     free(names);
     return;
+  }
+  if (stock && stock->prepare && !selected->provider) {
+    zx_error("web provider packs require a fixed engine without app-specific units or "
+             "services");
   }
   const char *file = driver_path(d, scratch, "web-inputs.json");
   FILE *out = fopen(file, "wb");
@@ -179,6 +191,9 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
       fputc('"', out);
     }
     fputc(']', out);
+    if (selected->provider) {
+      fprintf(out, ",\"provider\":\"%s\"", selected->provider);
+    }
     web_indices(out, "natives", names, p->string_count);
     web_indices(out, "services", services, p->string_count);
     web_indices(out, "operations", parts.operations, WEB_PARTS);
