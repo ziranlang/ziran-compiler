@@ -2,7 +2,8 @@
  *
  *   machine_test operations | random SEED SIZE  [inline LEVEL] [objects] [loops]
  *                                                [text]
- *   machine_test operations | random SEED SIZE  code LEVEL */
+ *   machine_test operations | random SEED SIZE  code | gpu LEVEL */
+#include "../gpu/device.h"
 #include "../machine/inline.h"
 #include "../machine/machine.h"
 #include "../machine/objects.h"
@@ -22,18 +23,36 @@ _Noreturn void zx_error(const char *format, ...) {
   exit(1);
 }
 
-static void write_code(MachineUnit *u, int level) {
+static void write_code(MachineUnit *u, const MachineOptions *options) {
   ziran_elf_object object;
   unsigned char *data;
   size_t size;
   char error[256];
-  machine_compile(&u, 1, &(MachineOptions){.level = level, .threads = 1}, &object);
+  machine_compile(&u, 1, options, &object);
   if (!ziran_elf_write(&object, &data, &size, error, sizeof error)) {
     zx_error("%s", error);
   }
   fwrite(data, 1, size, stdout);
   free(data);
   machine_free_object(&object);
+}
+
+/* The same on a GPU. */
+static void write_code_there(MachineUnit *u, int level) {
+#ifdef ZIRAN_GPU
+  char reason[GPU_REASON];
+  GpuDevice *gpu = gpu_open(NULL, reason);
+  if (!gpu) {
+    zx_error("%s", reason);
+  }
+  MachineGpu *shaders = machine_gpu(gpu);
+  write_code(u, &(MachineOptions){.level = level, .threads = 1, .gpu = shaders});
+  machine_gpu_free(shaders);
+  gpu_close(gpu);
+#else
+  (void)u, (void)level;
+  zx_error("machine_test can use a GPU on Linux only");
+#endif
 }
 
 static void move_out_of_loops(MachineUnit *u) {
@@ -54,7 +73,7 @@ int main(int argc, char **argv) {
                        (unsigned)strtoul(argv[3], NULL, 10));
   } else {
     zx_error("usage: machine_test operations | random SEED SIZE  [inline LEVEL] "
-             "[objects] [loops] [text] | code LEVEL");
+             "[objects] [loops] [text] | code LEVEL | gpu LEVEL");
   }
   for (int i = 2; i + 1 < argc; i++) {
     if (!strcmp(argv[i], "inline")) {
@@ -73,7 +92,9 @@ int main(int argc, char **argv) {
     zx_error("%s", wrong);
   }
   if (!strcmp(argv[argc - 2], "code")) {
-    write_code(u, atoi(argv[argc - 1]));
+    write_code(u, &(MachineOptions){.level = atoi(argv[argc - 1]), .threads = 1});
+  } else if (!strcmp(argv[argc - 2], "gpu")) {
+    write_code_there(u, atoi(argv[argc - 1]));
   } else if (!strcmp(argv[argc - 1], "text")) {
     machine_print(u, stdout);
   } else {

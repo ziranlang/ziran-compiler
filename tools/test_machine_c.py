@@ -3,6 +3,7 @@
 
     python3 src/compiler/tools/test_machine_c.py
     python3 src/compiler/tools/test_machine_c.py --first 100 --count 200 --size 30
+    python3 src/compiler/tools/test_machine_c.py --gpu    # the rules run on a GPU too
 
 One program does every operation and compares with known results. The others are random;
 tools/machine_c.c writes them as C, and every compiler, level and pass and Ziran's own code
@@ -22,6 +23,7 @@ import tempfile
 TOOLS = Path(__file__).resolve().parent
 SOURCES = [TOOLS / name for name in ("machine_test.c", "machine_c.c", "machine_random.c")]
 SOURCES += sorted((TOOLS.parent / "machine").glob("*.c")) + [TOOLS.parents[2] / "modules/elf/ziran_elf.c"]
+SOURCES += [TOOLS.parent / "gpu" / name for name in ("device.c", "primitives.c")]
 # What happens to the unit before it becomes C or an object file.
 PASSES = (("inline", 2), ("objects",), ("loops",), ("inline", 9, "objects", "loops"),
           ("code", 0), ("code", 2), ("code", 9))
@@ -58,16 +60,23 @@ def main():
     parser.add_argument("--size", type=int, default=8)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--keep", type=Path)
+    parser.add_argument("--gpu", action="store_true")
     options = parser.parse_args()
+    ways_to_write = PASSES + ((("gpu", 0), ("gpu", 2)) if options.gpu else ())
+    # Shaders that are older than the rules would write other code than the processor.
+    subprocess.run([sys.executable, TOOLS / "gpu-shaders.py", "--check", "machine_items", "machine_shrink"],
+                   check=True)
     with tempfile.TemporaryDirectory(prefix="machine-c-") as scratch:
         folder, commands = Path(scratch), compilers()
         tool = folder / "machine_test"
         subprocess.run(["gcc", *CHECKS, *SOURCES, "-lm", "-o", tool], check=True)
 
         def results(name, arguments, commands=commands):
-            source = folder / f"{name}.{'o' if 'code' in arguments else 'c'}"
+            source = folder / f"{name}.{'o' if {'code', 'gpu'} & set(arguments) else 'c'}"
             with source.open("w") as out:
-                subprocess.run([tool, *map(str, arguments)], stdout=out, check=True)
+                # Vulkan drivers keep some memory when they close.
+                subprocess.run([tool, *map(str, arguments)], stdout=out, check=True,
+                               env=dict(os.environ, ASAN_OPTIONS=f"detect_leaks={int('gpu' not in arguments)}"))
             answers = []
             for index, command in enumerate(commands):
                 program = folder / f"{name}-{index}"
@@ -80,7 +89,7 @@ def main():
             seed, size = program
             source, answers = results(f"random{seed}", ("random", seed, size))
             ways = [" ".join(command) for command in commands]
-            for number, passes in enumerate(PASSES):
+            for number, passes in enumerate(ways_to_write):
                 changed, more = results(f"random{seed}p{number}", ("random", seed, size, *passes),
                                         commands[:1])
                 answers += more
@@ -112,7 +121,7 @@ def main():
     if wrong:
         sys.exit("\n".join(wrong))
     print(f"PASS {checked} operations and {options.count} random programs, "
-          f"{len(commands)} ways to compile each, {len(PASSES)} other ways")
+          f"{len(commands)} ways to compile each, {len(ways_to_write)} other ways")
 
 
 if __name__ == "__main__":
