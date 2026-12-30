@@ -85,6 +85,31 @@ func (w WaitStatus) TrapCause() int {
 func (w WaitStatus) CoreDump() bool  { return w.Signaled() && w&128 != 0 }
 func (w WaitStatus) Continued() bool { return w == 65535 }
 
+// Descriptor operations use the command numbers of the C99 implementation.
+const (
+	F_GETFL      = 3
+	F_SETFL      = 4
+	F_SETPIPE_SZ = 1031
+	F_GETPIPE_SZ = 1032
+)
+
+func fcntl(fd, op, arg int32) (int32, int32)
+
+func SetNonblock(fd int, nonblocking bool) error {
+	flags, errno := fcntl(int32(fd), F_GETFL, 0)
+	if errno != 0 {
+		return Errno(errno)
+	}
+	if (flags&O_NONBLOCK != 0) == nonblocking {
+		return nil
+	}
+	_, errno = fcntl(int32(fd), F_SETFL, flags^O_NONBLOCK)
+	if errno != 0 {
+		return Errno(errno)
+	}
+	return nil
+}
+
 func pipe2(first, second *int32, flags int) int
 func Pipe(p []int) error { return Pipe2(p, 0) }
 func Pipe2(p []int, flags int) error {

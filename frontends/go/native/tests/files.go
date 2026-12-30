@@ -217,7 +217,12 @@ func transfer(name string) {
 	n, err = syscall.Sendfile(to, from, &offset, 4)
 	println(n, err == nil, offset)
 	var pipe [2]int
-	must(syscall.Pipe2(pipe[:], syscall.O_NONBLOCK))
+	must(syscall.Pipe(pipe[:]))
+	println(syscall.F_SETPIPE_SZ, syscall.F_GETPIPE_SZ, syscall.SetNonblock(-1, true) == syscall.EBADF)
+	must(syscall.SetNonblock(pipe[0], true))
+	must(syscall.SetNonblock(pipe[0], true))
+	must(syscall.SetNonblock(pipe[0], false))
+	must(syscall.SetNonblock(pipe[0], true))
 	defer syscall.Close(pipe[0])
 	defer syscall.Close(pipe[1])
 	offset = 0
@@ -230,6 +235,9 @@ func transfer(name string) {
 	println(m, at)
 	m, err = syscall.Splice(pipe[0], nil, to, nil, 1, 2)
 	println(m, err == syscall.EAGAIN)
+	var one [1]byte
+	n, err = syscall.Read(pipe[0], one[:])
+	println(n, err == syscall.EAGAIN)
 	b, err := os.ReadFile("sent")
 	must(err)
 	println(string(b))

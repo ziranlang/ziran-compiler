@@ -1571,6 +1571,15 @@ done:
 extern int pipe2(int pair[2], int flags);
 #endif
 
+static void gort_internal_syscall_unix_fcntl(int32_t fd, int32_t op, int32_t arg,
+                                             int32_t *value, int32_t *error) {
+  int n = fcntl(fd, op, arg);
+  *error = n < 0 ? errno : 0;
+  *value = n;
+}
+
+#define gort_syscall_fcntl gort_internal_syscall_unix_fcntl
+
 static int64_t gort_syscall_pipe2(int32_t *first, int32_t *second, int64_t flags) {
   int pair[2];
   if (pipe2(pair, (int)flags) < 0) {
