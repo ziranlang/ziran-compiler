@@ -158,6 +158,8 @@ def verify_extensions(compiler, runner, output, env, results):
                 'console.log(a, b, c);', "1 3 4")
         (root / "unit.ts").unlink()
         execute("jsx.ts", 'import { value } from "./unit.js"; console.log(value);', "5")
+        # Text in an element can start with a character that no name can have.
+        execute("symbol.jsx", 'const a = 2; const v = () => <b>⌄ {a}</b>; console.log(a);', "2")
         execute("plain.mjs", 'import { value } from "./unit.mjs"; console.log(value);', "2")
         execute("dynamic.ts", 'import("./unit.mjs").then(m => console.log(m.value));', "2")
         (root / "tsconfig.json").write_text(json.dumps({"compilerOptions": {"checkJs": True}}))

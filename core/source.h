@@ -85,7 +85,8 @@ typedef struct {
   double number;
   size_t start, end, text_length;
   int escaped, invalid_before;
-  int legacy; /* A number that strict code cannot write, such as 010. */
+  int legacy;   /* A number that strict code cannot write, such as 010. */
+  int unusable; /* A name with a character that no name can have. */
 } Token;
 
 typedef struct {

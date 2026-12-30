@@ -217,8 +217,8 @@ int lex_identifier_part(const Source *s, size_t i) {
          !invalid_latin1(text + i, s->length - i);
 }
 
-/* Refuses a character beyond ASCII that no name can have. */
-static void check_identifier(Source *s, size_t at, const char *name, size_t length) {
+/* Whether NAME has a character beyond ASCII that no name can have. */
+static int invalid_identifier(const char *name, size_t length) {
   for (size_t i = 0; i < length;) {
     unsigned char lead = name[i];
     int more = lead < 0xc0 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
@@ -227,10 +227,11 @@ static void check_identifier(Source *s, size_t at, const char *name, size_t leng
       point = point << 6 | ((unsigned char)name[i + k] & 0x3f);
     }
     if (point >= 128 && !lex_identifier_point(point, !i)) {
-      source_syntax_error(s, at, "TS1127: Invalid character.");
+      return 1;
     }
     i += more + 1;
   }
+  return 0;
 }
 
 static int line_terminator(const char *p, size_t remaining) {
@@ -344,6 +345,11 @@ static int check_directive(const char *p, const char *end) {
 }
 
 void lex_next(Lexer *l) {
+  /* The parser looks at the start of the text in an element as if it were a name, and
+   * then goes on from another place. Refuse a name only when it is used as one. */
+  if (l->token.unusable && l->at == l->token.end) {
+    source_syntax_error(l->source, l->token.start, "TS1127: Invalid character.");
+  }
   l->previous_end = l->at;
   l->jsdoc = 0;
   Source *s = l->source;
@@ -451,9 +457,8 @@ void lex_next(Lexer *l) {
     t.text_length = i - start;
     t.text = escaped ? source_unescape(s, start, i, &t.text_length)
                      : source_text(s->arena, p + start, i - start);
-    if (wide && frontend_javascript_source(s)) {
-      check_identifier(s, start, t.text, t.text_length);
-    }
+    t.unusable = wide && frontend_javascript_source(s) &&
+                 invalid_identifier(t.text, t.text_length);
   } else if (isdigit((unsigned char)p[i]) ||
              (p[i] == '.' && i + 1 < n && isdigit((unsigned char)p[i + 1]))) {
     size_t start = i;
