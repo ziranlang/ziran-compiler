@@ -6561,6 +6561,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "Storage",
                                              "Lock",
                                              "LockManager",
+                                             "XSLTProcessor",
                                              "ReportingObserver",
                                              "LargestContentfulPaint",
                                              "PerformancePaintTiming",
