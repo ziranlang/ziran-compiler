@@ -1,8 +1,6 @@
 /* SDK ConstantValue fields are Java compile-time constants, not host
  * calls. Keep their declared Java type for promotion, overloads and casts. */
-#include "android_constants.h"
-
-#include "jdk_constants.h"
+#include "../../shared/jvm/constants.h"
 #include "sdk_enums.h"
 #include "descriptors.h"
 
@@ -47,47 +45,6 @@ static const SdkType *sdk_type_info(const char *name) {
 
 static const char *class_object(Java *j, const char *name);
 
-/* A single name ordering keeps fields from both SDKs together for static
- * wildcard imports. Negative entries address the JDK table, starting at -1. */
-typedef char SdkJdkCountMatches
-    [sizeof jdk_constants / sizeof *jdk_constants == sdk_jdk_count ? 1 : -1];
-static const size_t sdk_count = sizeof sdk_constants / sizeof *sdk_constants;
-
-static const char *sdk_name(size_t index) {
-  int32_t entry = sdk_constants[index];
-  if (entry < 0) {
-    return jdk_constants[-entry - 1];
-  }
-  size_t offset = (size_t)entry, width = sizeof android_constant_text[0];
-  return android_constant_text[offset / width] + offset % width;
-}
-
-static size_t sdk_lower_bound(const char *name) {
-  size_t low = 0, high = sdk_count;
-  while (low < high) {
-    size_t middle = low + (high - low) / 2;
-    if (strcmp(sdk_name(middle), name) < 0) {
-      low = middle + 1;
-    } else {
-      high = middle;
-    }
-  }
-  return low;
-}
-
-/* Return public ConstantValue fields with literals shared by Java and Kotlin. */
-const char *java_sdk_constant(const char *key) {
-  size_t index = sdk_lower_bound(key);
-  if (index == sdk_count || strcmp(sdk_name(index), key)) {
-    return NULL;
-  }
-  const char *record = sdk_name(index) + strlen(key) + 1;
-  if (strcmp(record, "int") && strcmp(record, "boolean") && strcmp(record, "String")) {
-    return NULL;
-  }
-  return record + strlen(record) + 1;
-}
-
 /* A binary lookup can see protected members without granting source access. */
 static int sdk_public_type(const char *name) {
   const SdkType *type = sdk_type_info(name);
@@ -99,17 +56,18 @@ static int sdk_class(Java *j, const char *name) {
     return 1;
   }
   const char *prefix = format(j, "%s#", name);
-  size_t index = sdk_lower_bound(prefix);
-  return index < sdk_count && !strncmp(sdk_name(index), prefix, strlen(prefix));
+  const char *table = sdk_constants(j->l.source->arena, j->frontend->compiler_root);
+  size_t index = sdk_lower_bound(table, prefix);
+  return index < sdk_count(table) &&
+         !strncmp(sdk_name(table, index), prefix, strlen(prefix));
 }
 
 static const char *sdk_field(Java *j, const char *owner, const char *field) {
   const char *key = format(j, "%s#%s", owner, field);
-  size_t index = sdk_lower_bound(key);
-  if (index == sdk_count || strcmp(sdk_name(index), key)) {
+  const char *record = sdk_record(j->l.source->arena, j->frontend->compiler_root, key);
+  if (!record) {
     return NULL;
   }
-  const char *record = sdk_name(index) + strlen(key) + 1;
   /* Protected fields only participate in same-package lookup here. Never
    * expose them through a public type or an unrelated static import. */
   if (*record == '@') {

@@ -47,7 +47,8 @@ static Text android_field(Parser *p, Text path) {
       (!isupper((unsigned char)field[1]) && strncmp(path, "android.R.", 10))) {
     return NULL;
   }
-  return java_sdk_constant(fmt(p, "%.*s#%s", (int)(field - path), path, field + 1));
+  return java_sdk_constant(p->src->arena, p->compiler_root,
+                           fmt(p, "%.*s#%s", (int)(field - path), path, field + 1));
 }
 
 /* Resolve aliases, wildcard imports and fully qualified Android fields.

@@ -1,9 +1,17 @@
-#include "source.h"
+#include "mapping.h"
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct SourceMapping {
+  struct SourceMapping *next;
+  const char *key, *bytes;
+  size_t length;
+  void (*release)(const char *, size_t);
+} SourceMapping;
+
 struct Allocation {
   Allocation *next;
+  SourceMapping *mappings;
   size_t used, capacity;
   max_align_t alignment;
   unsigned char data[];
@@ -34,6 +42,12 @@ void *source_alloc(Arena *arena, size_t size) {
     p->capacity = capacity;
     Allocation **link = dedicated && arena->allocations ? &arena->allocations->next
                                                         : &arena->allocations;
+    /* Only the head holds the arena's mapping list. Dedicated blocks are
+     * inserted behind it and leave ownership unchanged. */
+    if (link == &arena->allocations && *link) {
+      p->mappings = (*link)->mappings;
+      (*link)->mappings = NULL;
+    }
     p->next = *link;
     *link = p;
   }
@@ -48,7 +62,28 @@ char *source_text(Arena *arena, const char *text, size_t length) {
   return p;
 }
 
+const char *source_mapping(Arena *arena, const char *key) {
+  SourceMapping *head = arena->allocations ? arena->allocations->mappings : NULL;
+  for (SourceMapping *m = head; m; m = m->next) {
+    if (m->key == key) {
+      return m->bytes;
+    }
+  }
+  return NULL;
+}
+
+void source_keep_mapping(Arena *arena, const char *key, const char *bytes,
+                         size_t length, void (*release)(const char *, size_t)) {
+  SourceMapping *m = source_alloc(arena, sizeof *m);
+  *m = (SourceMapping){arena->allocations->mappings, key, bytes, length, release};
+  arena->allocations->mappings = m;
+}
+
 void source_free(Arena *arena) {
+  SourceMapping *head = arena->allocations ? arena->allocations->mappings : NULL;
+  for (SourceMapping *m = head; m; m = m->next) {
+    m->release(m->bytes, m->length);
+  }
   arena->positions = NULL;
   arena->diagnostics = NULL;
   arena->diagnostic_count = 0;

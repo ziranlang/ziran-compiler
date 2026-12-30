@@ -821,10 +821,13 @@ static void path(Java *j, int imported) {
           android_imports(j, name, simple);
           const char *prefix = format(j, "%s#", name);
           size_t length = strlen(prefix);
-          for (size_t index = sdk_lower_bound(prefix);
-               index < sdk_count && !strncmp(sdk_name(index), prefix, length);
+          const char *table =
+              sdk_constants(j->l.source->arena, j->frontend->compiler_root);
+          for (size_t index = sdk_lower_bound(table, prefix);
+               index < sdk_count(table) &&
+               !strncmp(sdk_name(table, index), prefix, length);
                index++) {
-            declare(j, &j->static_imports, sdk_name(index) + length, simple, 1);
+            declare(j, &j->static_imports, sdk_name(table, index) + length, simple, 1);
           }
           break;
         }

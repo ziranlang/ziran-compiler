@@ -104,7 +104,8 @@ static const char *speech_key(Java *j, const char *field, size_t length) {
     }
     key[n++] = c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
   }
-  const char *literal = java_sdk_constant(key);
+  const char *literal =
+      java_sdk_constant(j->l.source->arena, j->frontend->compiler_root, key);
   if (!literal) {
     error(j, "missing TtsSpan argument key");
   }
@@ -330,7 +331,8 @@ static void emit_speech(Java *j) {
     }
     const SpeechBuilder *spec = speech_builders + i;
     const char *type =
-        java_sdk_constant(format(j, "%s#TYPE_%s", tts_owner, spec->type));
+        java_sdk_constant(j->l.source->arena, j->frontend->compiler_root,
+                          format(j, "%s#TYPE_%s", tts_owner, spec->type));
     if (!type) {
       error(j, "unknown TtsSpan builder type");
     }

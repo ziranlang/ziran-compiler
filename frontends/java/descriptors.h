@@ -213,6 +213,7 @@ static Name *android_block(Java *j, const char *key) {
     id = !strcmp(name, "NO_BLOCK")
              ? "0"
              : java_sdk_constant(
+                   j->l.source->arena, j->frontend->compiler_root,
                    format(j, "android.icu.lang.UCharacter.UnicodeBlock#%s_ID", name));
     if (!id) {
       return NULL;
