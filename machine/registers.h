@@ -14,6 +14,9 @@ enum {
   NO_REGISTER = 255
 };
 
+/* System V ABI 3.2.1: what a function has to preserve: rbx, rbp and r12 to r15 */
+#define KEPT_REGISTERS 0xf028u
+
 typedef struct {
   uint32_t start, end, next; /* positions, without END, and the next range or V_NONE */
 } Range;
@@ -94,6 +97,48 @@ static inline uint32_t lowest_bit(uint64_t bits) {
   return n;
 }
 
+/* The bits of a map from START to END, one word at a time. */
+static inline uint64_t bits_of(uint32_t word, uint32_t start, uint32_t end) {
+  uint64_t bits = ~UINT64_C(0);
+  if (word == start / 64) {
+    bits &= ~UINT64_C(0) << start % 64;
+  }
+  if (word == (end - 1) / 64) {
+    bits &= ~UINT64_C(0) >> (63 - (end - 1) % 64);
+  }
+  return bits;
+}
+
+static inline int is_free(const Registers *r, const uint64_t *used, const Value *v) {
+  for (uint32_t n = v->first; n != V_NONE; n = r->ranges[n].next) {
+    const Range *range = r->ranges + n;
+    for (uint32_t word = range->start / 64; word <= (range->end - 1) / 64; word++) {
+      if (used[word] & bits_of(word, range->start, range->end)) {
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+static inline void take(const Registers *r, uint64_t *used, const Value *v) {
+  for (uint32_t n = v->first; n != V_NONE; n = r->ranges[n].next) {
+    const Range *range = r->ranges + n;
+    for (uint32_t word = range->start / 64; word <= (range->end - 1) / 64; word++) {
+      used[word] |= bits_of(word, range->start, range->end);
+    }
+  }
+}
+
+static inline void give_back(const Registers *r, uint64_t *used, const Value *v) {
+  for (uint32_t n = v->first; n != V_NONE; n = r->ranges[n].next) {
+    const Range *range = r->ranges + n;
+    for (uint32_t word = range->start / 64; word <= (range->end - 1) / 64; word++) {
+      used[word] &= ~bits_of(word, range->start, range->end);
+    }
+  }
+}
+
 /* A new value of the same type, and a piece of the same home, as LIKE. */
 uint32_t machine_piece(MachineWork *, uint32_t like);
 
@@ -103,6 +148,9 @@ void machine_use_copies(Registers *);
 /* Gives the independent parts of each value their own names. Returns whether there are
  * more values now. */
 int machine_webs(Registers *);
+
+/* Moves values that gain from it to rax, rcx and rdx, in this order. */
+void machine_spare(Registers *, const uint32_t *values, size_t count);
 
 int machine_ends_block(const MachineStep *);
 

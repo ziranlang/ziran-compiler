@@ -13,7 +13,7 @@ typedef struct {
   uint32_t frame;       /* the register with its address */
 } Items;
 
-enum { RAX = 0, RSP = 4, RBP = 5 };
+enum { RSP = 4, RBP = 5 };
 
 /* ---------- words ---------- */
 
@@ -127,19 +127,21 @@ static int is_needed(const Copy *copies, uint32_t count, const Copy *c) {
   return 0;
 }
 
-/* A register that no copy uses. */
-static uint32_t unused_register(const Copy *copies, uint32_t count, int floating) {
+/* A register that a function need not preserve and that none of these copies uses:
+ * those from WAITING on are done. What lives on after a call or a return is not in one.
+ */
+static uint32_t unused_register(const Copy *copies, uint32_t count, uint32_t waiting,
+                                int floating) {
+  static const unsigned char order[] = {0, 10, 11, 1, 2, 8, 9, 6, 7};
   uint32_t used = 0;
-  if (!floating) {
-    return RAX;
-  }
   for (uint32_t k = 0; k < count; k++) {
-    if (is_floating(copies + k)) {
+    if (is_floating(copies + k) == floating) {
       used |= is_register(copies[k].to) ? 1u << copies[k].to : 0;
-      used |= is_register(copies[k].from) ? 1u << copies[k].from : 0;
+      used |= k < waiting && is_register(copies[k].from) ? 1u << copies[k].from : 0;
     }
   }
-  for (uint32_t reg = 0; reg < 16; reg++) {
+  for (uint32_t k = 0; k < (floating ? 16 : sizeof order); k++) {
+    uint32_t reg = floating ? k : order[k];
     if (!(used >> reg & 1)) {
       return reg;
     }
@@ -182,7 +184,7 @@ static void put_copies(Items *g, Copy *copies, uint32_t count) {
     }
     /* Registers that change places */
     Copy saved = copies[0];
-    saved.to = unused_register(copies, left, is_floating(&saved));
+    saved.to = unused_register(copies, left, waiting, is_floating(&saved));
     for (uint32_t n = 0; n < waiting; n++) {
       if (copies[n].from == saved.from && copies[n].type > saved.type &&
           is_floating(copies + n) == is_floating(&saved)) {

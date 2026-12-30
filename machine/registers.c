@@ -6,13 +6,13 @@
  * needs it. The values with the most uses for their length choose first. */
 #include "registers.h"
 
-/* System V ABI 3.2.1: a function keeps rbx, rbp and r12 to r15. rax, rcx, rdx and xmm0
+/* First those that no parameter comes in. rax, rcx and rdx are up to spare.c, and xmm0
  * to xmm2 belong to the rules. */
-#define KEPT_REGISTERS 0xf028u
-/* First those that no parameter comes in. */
 static const unsigned char integer_order[] = {10, 11, 9, 8, 6, 7, 3, 5, 12, 13, 14, 15};
 static const unsigned char float_order[] = {8,  9, 10, 11, 12, 13, 14,
                                             15, 7, 6,  5,  4,  3};
+
+enum { RAX, RCX, RDX };
 
 static int class_of(const Registers *r, uint32_t value) {
   return r->w->f->types[value] >= MT_F32 ? CLASS_FLOAT : CLASS_INTEGER;
@@ -408,9 +408,19 @@ static void find_wishes(Registers *r) {
       case K_FLOAT:
       case K_CONVERT:
         want_same(r, p->to, p->x, b->weight);
+        if (p->kind == K_SHIFT) {
+          want(r, p->y, RCX, b->weight);
+        } else if (IS_FIXED(p->x) && !class_of(r, p->to)) {
+          want(r, p->to, p->x - V_FIXED, b->weight);
+        }
+        break;
+      case K_DIVIDE:
+        want(r, p->x, RAX, b->weight);
+        want(r, p->to, p->detail & 1 ? RDX : RAX, b->weight);
         break;
       case K_CALL_SYMBOL:
       case K_CALL_VALUE:
+      case K_RETURN:
       case S_PARAMETERS:
         for (uint32_t n = 0; n < w->groups[p->other].count; n++) {
           const MachineMove *move = w->moves + w->groups[p->other].first + n;
@@ -425,39 +435,6 @@ static void find_wishes(Registers *r) {
 }
 
 /* ---------- giving out registers ---------- */
-
-/* The bits of a map from START to END, one word at a time. */
-static uint64_t bits_of(uint32_t word, uint32_t start, uint32_t end) {
-  uint64_t bits = ~UINT64_C(0);
-  if (word == start / 64) {
-    bits &= ~UINT64_C(0) << start % 64;
-  }
-  if (word == (end - 1) / 64) {
-    bits &= ~UINT64_C(0) >> (63 - (end - 1) % 64);
-  }
-  return bits;
-}
-
-static int is_free(const Registers *r, const uint64_t *used, const Value *v) {
-  for (uint32_t n = v->first; n != V_NONE; n = r->ranges[n].next) {
-    const Range *range = r->ranges + n;
-    for (uint32_t word = range->start / 64; word <= (range->end - 1) / 64; word++) {
-      if (used[word] & bits_of(word, range->start, range->end)) {
-        return 0;
-      }
-    }
-  }
-  return 1;
-}
-
-static void take(const Registers *r, uint64_t *used, const Value *v) {
-  for (uint32_t n = v->first; n != V_NONE; n = r->ranges[n].next) {
-    const Range *range = r->ranges + n;
-    for (uint32_t word = range->start / 64; word <= (range->end - 1) / 64; word++) {
-      used[word] |= bits_of(word, range->start, range->end);
-    }
-  }
-}
 
 static void give_slot(Registers *r, uint32_t value) {
   Value *v = r->values + value;
@@ -522,20 +499,36 @@ static void share_home(Registers *r, uint32_t piece) {
   from->same = home;
 }
 
+/* The first to choose are those that found a register before, the last are the homes.
+ */
+enum { TURN_OF_HOMES = 255 };
+
+typedef struct {
+  uint32_t value, turn;
+  uint64_t rank;
+} Turn;
+
+static int by_rank(const void *a, const void *b) {
+  const Turn *x = a, *y = b;
+  if (x->turn != y->turn) {
+    return x->turn < y->turn ? -1 : 1;
+  }
+  if (x->rank != y->rank) {
+    return x->rank < y->rank ? 1 : -1;
+  }
+  return (x->value > y->value) - (x->value < y->value);
+}
+
 static int try_register(Registers *r, int class, uint32_t reg, const Value *v) {
   return is_free(r, r->used[class][reg], v);
 }
 
-static void give_place(Registers *r, uint32_t value) {
+static int find_register(Registers *r, uint32_t value) {
   Value *v = r->values + value;
   int class = class_of(r, value);
   const unsigned char *order = class ? float_order : integer_order;
   uint32_t count = class ? sizeof float_order : sizeof integer_order,
            found = NO_REGISTER;
-  if (v->pinned || r->w->pieces[value].is_home) {
-    give_slot(r, value);
-    return;
-  }
   uint32_t allowed = class ? 0xfff8u : r->w->allocates ? 0xffc8u : 0xffe8u;
   if (!is_free(r, r->calls, v)) {
     allowed &= class ? 0 : KEPT_REGISTERS;
@@ -571,38 +564,50 @@ static void give_place(Registers *r, uint32_t value) {
     }
   }
   if (found == NO_REGISTER) {
-    if (r->w->pieces[value].home != V_NONE) {
-      share_home(r, value);
-    } else {
-      give_slot(r, value);
-    }
-    return;
+    return 0;
   }
   take(r, r->used[class][found], v);
   if (!class) {
     r->w->saved |= (1u << found) & KEPT_REGISTERS;
   }
   r->w->places[value] = found;
+  return 1;
 }
 
-/* The first to choose are those that found a register before, the last are the homes.
- */
-enum { TURN_OF_HOMES = 255 };
-
-typedef struct {
-  uint32_t value, turn;
-  uint64_t rank;
-} Turn;
-
-static int by_rank(const void *a, const void *b) {
-  const Turn *x = a, *y = b;
-  if (x->turn != y->turn) {
-    return x->turn < y->turn ? -1 : 1;
+static void give_place(Registers *r, uint32_t value) {
+  int is_home = r->w->pieces[value].is_home;
+  if (!is_home && !r->values[value].pinned && find_register(r, value)) {
+    return;
   }
-  if (x->rank != y->rank) {
-    return x->rank < y->rank ? 1 : -1;
+  if (r->w->pieces[value].home != V_NONE) {
+    share_home(r, value);
+  } else {
+    give_slot(r, value);
   }
-  return (x->value > y->value) - (x->value < y->value);
+}
+
+/* Lets values have rax, rcx and rdx, and then those in the frame what that set free. */
+static void use_spare_registers(Registers *r, const Turn *turns, size_t count) {
+  MachineWork *w = r->w;
+  uint32_t *values = NEW(r->m, uint32_t, count + 1);
+  for (size_t k = 0; k < count; k++) {
+    values[k] = turns[k].value;
+  }
+  machine_spare(r, values, count);
+  w->saved = w->allocates ? 1u << 5 : 0;
+  for (size_t k = 0; k < count; k++) {
+    uint32_t v = values[k];
+    if (r->values[v].same == v && w->places[v] < LARGEST && !class_of(r, v)) {
+      w->saved |= (1u << w->places[v]) & KEPT_REGISTERS;
+    }
+  }
+  for (size_t k = 0; k < count; k++) {
+    uint32_t v = values[k];
+    if (r->values[v].same == v && w->places[v] >= AT_FRAME && !r->values[v].pinned &&
+        !w->pieces[v].is_home) {
+      find_register(r, v);
+    }
+  }
 }
 
 /* ---------- the frame ---------- */
@@ -624,9 +629,15 @@ static void lay_out_frame(Registers *r) {
   MachineWork *w = r->w;
   MachineFunction *f = w->f;
   uint64_t bytes = (w->out_bytes + 15u) & ~15u;
+  unsigned char *has_value = NEW(r->m, unsigned char, r->slot_count + (size_t)1);
+  for (uint32_t v = 0; v < r->count; v++) {
+    if (w->places[v] != AT_NONE && w->places[v] >= AT_FRAME) {
+      has_value[w->places[v] - AT_FRAME] = 1;
+    }
+  }
   for (uint32_t k = 0; k < r->slot_count; k++) {
     r->slots[k].offset = (uint32_t)bytes;
-    bytes += r->slots[k].bytes;
+    bytes += has_value[k] ? r->slots[k].bytes : 0;
   }
   for (uint32_t v = 0; v < r->count; v++) {
     if (w->places[v] != AT_NONE && w->places[v] >= AT_FRAME) {
@@ -681,10 +692,11 @@ static int give_places(MachineWork *w, int first, int last) {
   Registers r = {.w = w, .m = w->memory, .count = w->f->register_count};
   find_blocks(&r);
   find_alive(&r);
-  if (first && !w->twice) {
+  int quick = !w->level;
+  if (first && !quick && !w->twice) {
     machine_use_copies(&r);
   }
-  if (!w->twice && machine_webs(&r)) {
+  if (!quick && !w->twice && machine_webs(&r)) {
     r.count = w->f->register_count;
     find_alive(&r);
   }
@@ -738,7 +750,10 @@ static int give_places(MachineWork *w, int first, int last) {
   for (size_t k = 0; k < count; k++) {
     give_place(&r, turns[k].value);
   }
-  if (!last && machine_split(&r)) {
+  if (!quick) {
+    use_spare_registers(&r, turns, count);
+  }
+  if (!quick && !last && machine_split(&r)) {
     return 1;
   }
   lay_out_frame(&r);

@@ -15,6 +15,7 @@
  *   registers.c where every value lives
  *   webs.c      gives the independent parts of a value their own names
  *   split.c     cuts those that found no register into pieces
+ *   spare.c     lets values have rax, rcx and rdx where no step needs them
  *   items.c     steps to items
  *   rules.c     runs the rules on the processor
  *   object.c    the object file
@@ -189,6 +190,7 @@ typedef struct {
   int leaf;               /* It calls nothing. */
   int allocates;          /* It has MO_ALLOCATE, so its frame is at rbp. */
   int twice;              /* It calls setjmp or the like. */
+  int level;              /* MachineOptions */
 } MachineWork;
 
 /* Whether the address of a symbol is a fixed distance away. */
