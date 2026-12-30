@@ -76,11 +76,12 @@ def main():
                 program.unlink()
             return source, answers
 
-        def random(seed):
-            source, answers = results(f"random{seed}", ("random", seed, options.size))
+        def random(program):
+            seed, size = program
+            source, answers = results(f"random{seed}", ("random", seed, size))
             ways = [" ".join(command) for command in commands]
             for number, passes in enumerate(PASSES):
-                changed, more = results(f"random{seed}p{number}", ("random", seed, options.size, *passes),
+                changed, more = results(f"random{seed}p{number}", ("random", seed, size, *passes),
                                         commands[:1])
                 answers += more
                 ways.append(" ".join(map(str, passes)))
@@ -89,7 +90,7 @@ def main():
                 if options.keep:
                     options.keep.mkdir(parents=True, exist_ok=True)
                     shutil.copy(source, options.keep)
-                return f"seed {seed}: " + "; ".join(f"{way} {code} {hash(text) & 0xffff:04x}"
+                return f"seed {seed} size {size}: " + "; ".join(f"{way} {code} {hash(text) & 0xffff:04x}"
                                                     for way, (code, text) in zip(ways, answers))
             source.unlink()
             return None
@@ -99,8 +100,10 @@ def main():
             operations += [(f"level {level}", pool.submit(results, f"operations{level}",
                                                           ("operations", "code", level), commands[:1]))
                            for level in (0, 2)]
-            seeds = range(options.first, options.first + options.count)
-            wrong = [text for text in pool.map(random, seeds) if text]
+            # One in five is large, because some mistakes need several loops in each other.
+            programs = [(options.first + k, options.size * (4 if k % 5 == 4 else 1))
+                        for k in range(options.count)]
+            wrong = [text for text in pool.map(random, programs) if text]
             for name, made in operations:
                 for way, (code, text) in enumerate(made.result()[1]):
                     if code or len(text.split()) != 1:
