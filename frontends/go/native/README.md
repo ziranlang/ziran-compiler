@@ -24,8 +24,7 @@ go build -o gonative .
   `runtime`, `sync`, `reflect`, `os` and `syscall`.
 
 ZX uses a nonmoving mark-and-sweep heap on hosts that provide live roots.
-The host C comparison builds do not collect. `os` covers standard streams, arguments and the
-environment. Networking, calls through reflection, finalizers and call stack
+The host C comparison builds do not collect. `os` covers standard streams, arguments, the environment and basic file operations through the C99 descriptor API. Networking, calls through reflection, finalizers and call stack
 information are missing.
 
 ```sh

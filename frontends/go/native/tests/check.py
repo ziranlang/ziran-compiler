@@ -19,9 +19,9 @@ COLLECT = False
 HOST = ['clang', '-std=gnu99', '-w', '-fno-strict-aliasing', '-fwrapv']
 
 
-def run(command, limit=60):
+def run(command, limit=60, cwd=None):
     try:
-        done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
+        done = subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
     except subprocess.TimeoutExpired:
         return -1, b'timed out'
     return done.returncode, done.stdout
@@ -44,9 +44,16 @@ def compiled(tool, source, folder, level):
 def compare(tool, source, folder, zx):
     command, text = compiled(tool, source, folder, None if zx else '-O1')
     if command:
-        got = run(command, 100)
+        # Keep file tests in separate empty directories for each executable.
+        def execute(args, name):
+            cwd = None
+            if source.stem == 'files':
+                cwd = folder / name
+                cwd.mkdir()
+            return run(args, 100, cwd=cwd)
+        got = execute(command, 'files-ziran')
         code, text = run(['go', 'build', '-o', folder / (source.stem + '.go.bin'), source])
-        want = run([folder / (source.stem + '.go.bin')])
+        want = execute([folder / (source.stem + '.go.bin')], 'files-go')
         # Timings go to standard error in the speed program.
         if source.stem == 'library_speed':
             got, want = [(code, [l for l in out.splitlines() if b' ms' not in l]) for code, out in (got, want)]

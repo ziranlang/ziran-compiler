@@ -1,4 +1,4 @@
-// Package os covers standard streams, arguments and the environment.
+// Package os covers files, standard streams, arguments and the environment.
 package os
 
 import (
@@ -51,8 +51,16 @@ func arguments() []string {
 }
 
 func (f *File) Name() string { return f.name }
-func (f *File) Fd() uintptr  { return uintptr(f.fd) }
+func (f *File) Fd() uintptr {
+	if f == nil {
+		return ^uintptr(0)
+	}
+	return uintptr(f.fd)
+}
 func (f *File) Read(b []byte) (int, error) {
+	if err := f.check("read"); err != nil {
+		return 0, err
+	}
 	if len(b) == 0 {
 		return 0, nil
 	}
@@ -66,18 +74,23 @@ func (f *File) Read(b []byte) (int, error) {
 	return n, nil
 }
 func (f *File) Write(b []byte) (int, error) {
+	if err := f.check("write"); err != nil {
+		return 0, err
+	}
 	done := 0
 	for done < len(b) {
 		n, err := syscall.Write(f.fd, b[done:])
 		if err != nil {
 			return done, &PathError{Op: "write", Path: f.name, Err: err}
 		}
+		if n == 0 {
+			return done, io.ErrShortWrite
+		}
 		done += n
 	}
 	return done, nil
 }
 func (f *File) WriteString(s string) (int, error) { return f.Write([]byte(s)) }
-func (f *File) Sync() error                       { return nil }
 
 func Exit(code int)                        { exit(code) }
 func Getenv(name string) string            { s, _ := LookupEnv(name); return s }

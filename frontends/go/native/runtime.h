@@ -1289,7 +1289,17 @@ static int64_t go_read_file(int64_t fd, uint8_t *p, int64_t n) {
 #define gort_syscall_write(fd, b) go_write_file(fd, (b).p, (b).n)
 #define gort_syscall_open(path, mode, perm)                                            \
   go_or_error(open(go_c_path(path), (int)(mode) | O_CLOEXEC, (mode_t)(perm)))
-#define gort_syscall_closeFile(fd) go_or_error(close((int)(fd)))
+
+static int64_t gort_syscall_closeFile(int64_t fd) {
+  go_flush();
+  return go_or_error(close((int)fd));
+}
+
+static int64_t gort_syscall_syncFile(int64_t fd) {
+  go_flush();
+  return go_or_error(fsync((int)fd));
+}
+
 #define gort_syscall_seek(fd, offset, whence)                                          \
   go_or_error(lseek((int)(fd), offset, (int)(whence)))
 
