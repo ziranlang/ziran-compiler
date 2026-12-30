@@ -208,7 +208,15 @@ func (p *program) check(path string) (*types.Package, error) {
 	if item.Name == "main" {
 		name = "main"
 	}
-	checked, _ := conf.Check(name, p.fset, item.files, item.info)
+	sources := item.files
+	if item.Standard && path == "syscall" {
+		var err error
+		sources, err = p.syscallSignatures(item)
+		if err != nil {
+			return nil, err
+		}
+	}
+	checked, _ := conf.Check(name, p.fset, sources, item.info)
 	if first != nil {
 		return nil, first
 	}
