@@ -1,6 +1,6 @@
-/* Stands in for the C frontend in a compiler made without C (tools/bootstrap.py). A
- * program that needs a library written in C needs C too, until libraries are compiled
- * in advance. */
+/* Source operations are unavailable in a compiler made without C. The linker
+ * can still look up names in a precompiled library's local function table. */
+#include <string.h>
 #include "../frontends/c99/c99.h"
 
 static _Noreturn void refuse(const C99 *c) {
@@ -50,13 +50,20 @@ void c99_lower(C99 *c) {
 }
 
 int c99_function_index(void *c, const char *name) {
-  (void)name;
-  refuse(c);
+  const C99 *unit = c;
+  for (const CFn *fn = unit ? unit->functions : NULL; fn; fn = fn->next) {
+    if (!strcmp(fn->name, name)) {
+      return fn->index;
+    }
+  }
+  return -1;
 }
 
 int c99_only_reads(void *c, const char *name) {
+  /* No parsed body is available to prove a call free of side effects. */
+  (void)c;
   (void)name;
-  refuse(c);
+  return 0;
 }
 
 Type *c99_host_type(Frontend *f, CType *t) {

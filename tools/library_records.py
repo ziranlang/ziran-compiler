@@ -1,0 +1,33 @@
+"""Generate compiler-private SDK records by lowering ordinary programs before link."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+HOST = ROOT / 'build/ziran-compile'
+DEFAULT = ROOT / 'build/library-records'
+PROBES = {
+    'operands.ts': (ROOT / 'examples/lua-total/main.ts').read_text(),
+    'console.ts': 'function plus(a: any,b: any){return a+b} console.log(plus("3",4), +"2.3e4", (plus("3",4) & 7), [1,2].join("-"));',
+    'simple.ts': 'function show(a: any){console.log(a)} show({x: 1});',
+}
+
+
+def generate(output):
+    output.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_PRELINK_WRITE=str(output.resolve()))
+    env.pop('ZIRAN_PRELINK_READ', None)
+    with tempfile.TemporaryDirectory(prefix='library-probes-') as directory:
+        for name, text in PROBES.items():
+            source = Path(directory) / name
+            source.write_text(text + '\n')
+            subprocess.run([HOST, 'build', source, '--target', 'zx', '-o', source.with_suffix('.zx')],
+                           env=env, check=True, stdout=subprocess.DEVNULL)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('-o', '--output', type=Path, default=DEFAULT)
+    generate(parser.parse_args().output)

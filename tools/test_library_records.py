@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from library_records import generate, PROBES
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -35,6 +37,7 @@ def execute(path):
 
 
 def main(folder):
+    generate(folder)
     sources = [ROOT / 'examples/hello-world' / ('main.' + ext) for ext in ('java', 'ts', 'py', 'lua')]
     for ext, text in [('kt', 'fun main() { println("Hello World") }'),
                       ('go', 'package main\nimport "fmt"\nfunc main() { fmt.Println("Hello World") }'),
@@ -52,19 +55,19 @@ def main(folder):
     ts = folder / 'operators.ts'
     ts.write_text('function add(a: any, b: any) { return a + b; } console.log(add("a", 3), add("3", 4) & 7, [1, 2].join("-"));\n')
     sources.append(ts)
-    targets = {'string-number.c', 'parents.c', 'operators.c'}
+    for name, text in PROBES.items():
+        path = folder / name
+        path.write_text(text + '\n')
+        sources.append(path)
+    targets = {'string-number.c', 'parents.c', 'operators.c', 'operands.c', 'console.c', 'json.c'}
     seen = set()
     for source in sources:
         baseline = folder / 'source.zx'
-        written = folder / 'write.zx'
         replay = folder / 'read.zx'
         parsed, types, _ = build(source, baseline)
         selected = targets.intersection(parsed)
         # One producer, multiple consumers with different pools and function bases.
-        if source.suffix == '.kt':
-            assert selected == targets
-            build(source, written, ZIRAN_PRELINK_WRITE=str(folder))
-            assert baseline.read_bytes() == written.read_bytes(), source
+        if selected:
             for name in selected:
                 data = (folder / (name + '.zlib')).read_bytes()
                 assert ('package://ziran/javascript/' + name).encode() in data

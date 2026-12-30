@@ -18,7 +18,7 @@ struct LibraryRecord {
   uint32_t original, base, count, module;
   LibraryName *names, *tentative;
   uint32_t initializer;
-  uint32_t number_module;
+  uint32_t number_module, json_module;
   SourceModule *number;
   int uses_value_api;
 };
@@ -61,17 +61,28 @@ static char *record_name(LibraryRecord *r, const char *name) {
 
 static const char *record_path(Frontend *f, SourceModule *m, const char *option) {
   const char *dir = getenv(option);
+#ifdef ZIRAN_WITHOUT_C99
+  if ((!dir || !*dir) && f->compiler_root && !strcmp(option, "ZIRAN_PRELINK_READ")) {
+    dir = package_path(&f->arena, f->compiler_root, "build/library-records");
+  }
+#endif
   if (!dir || !*dir || !m->next || f->package_entry || f->module_lines || f->overlays ||
       (f->c_defines && *f->c_defines)) {
     return NULL;
   }
   const char *id = module_id(f, m->path);
   if (strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
+      strcmp(id, PACKAGE_ID "ziran/javascript/operands.c") &&
+      strcmp(id, PACKAGE_ID "ziran/javascript/console.c") &&
+      strcmp(id, PACKAGE_ID "ziran/javascript/json.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/operators.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/parents.c")) {
     return NULL;
   }
   const char *leaf = strrchr(m->path, '/') + 1;
+  if (f->console_without_json && !strcmp(leaf, "console.c")) {
+    leaf = "console-no-json.c";
+  }
   char *path = source_alloc(&f->arena, strlen(dir) + strlen(leaf) + 8);
   sprintf(path, "%s/%s.zlib", dir, leaf);
   return path;
@@ -82,9 +93,9 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   C99 *c = m->c99;
   char source_digest[65];
   zx_sha256_hex(m->source.text, m->source.length, source_digest);
-  if (record_word(r, 0x5a4c5201) != 0x5a4c5201 ||
+  if (record_word(r, 0x5a4c5202) != 0x5a4c5202 ||
       strcmp(record_name(r, source_digest), source_digest) ||
-      strcmp(record_name(r, m->path), m->path) ||
+      strcmp(record_name(r, strrchr(m->path, '/') + 1), strrchr(m->path, '/') + 1) ||
       strcmp(record_name(r, module_id(f, m->path)), module_id(f, m->path))) {
     zx_error("different library identity");
   }
@@ -101,6 +112,13 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       record_word(r, r->number ? (uint32_t)r->number->index : UINT32_MAX);
   if (r->reading && r->number_module != UINT32_MAX) {
     r->number = frontend_import(f, m, "./string-number.c");
+  }
+  r->json_module = record_word(
+      r, m->javascript_json ? (uint32_t)m->javascript_json->index : UINT32_MAX);
+  if (r->reading && r->json_module != UINT32_MAX) {
+    m->needs_javascript_json = 1;
+    require_javascript_library(f, m, f->builtins, &m->javascript_json,
+                               "javascript/json");
   }
   if (c && (c->type_source || c->declared_public)) {
     zx_error("unsupported library declarations");
@@ -392,6 +410,10 @@ static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
       uint32_t *index = op->args + (op->op == ZX_OP_GLOBAL_GET);
       if (r->number && *index == r->number_module) {
         *index = r->number->index;
+        continue;
+      }
+      if (m->javascript_json && *index == r->json_module) {
+        *index = m->javascript_json->index;
         continue;
       }
       if (*index != r->module) {
