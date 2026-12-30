@@ -5,12 +5,13 @@ import "unsafe"
 type flag uint8
 
 const (
-	canAddress flag = 1 << iota
-	hidden          // Reached through an unexported field.
+	canAddress    flag = 1 << iota
+	hidden             // Reached through an unexported field.
+	directPointer      // p holds a pointer value, not the address of a variable.
 )
 
-// A Value refers to its data in memory, except that the data of a pointer
-// taken out of an interface is copied to memory first.
+// An addressable Value always refers to its storage. A pointer obtained
+// from an interface, Addr or NewAt can live directly in p.
 type Value struct {
 	t *rtype
 	p unsafe.Pointer
@@ -38,9 +39,7 @@ func ValueOf(i any) Value {
 	}
 	p := dataOf(i)
 	if t.kind == 7 {
-		held := new(unsafe.Pointer)
-		*held = p
-		p = unsafe.Pointer(held)
+		return Value{t, p, directPointer}
 	}
 	return Value{t, p, 0}
 }
@@ -61,7 +60,30 @@ func (v Value) Type() Type {
 	return v.t
 }
 
-func (v Value) word() unsafe.Pointer { return *(*unsafe.Pointer)(v.p) }
+func (v Value) word() unsafe.Pointer {
+	if v.f&directPointer != 0 {
+		return v.p
+	}
+	return *(*unsafe.Pointer)(v.p)
+}
+
+// Map keys are passed to the runtime by address.
+func (v Value) keyData() unsafe.Pointer {
+	if v.f&directPointer != 0 {
+		held := new(unsafe.Pointer)
+		*held = v.p
+		return unsafe.Pointer(held)
+	}
+	return v.p
+}
+
+func (v Value) store(dst unsafe.Pointer) {
+	if v.f&directPointer != 0 {
+		*(*unsafe.Pointer)(dst) = v.p
+		return
+	}
+	move(dst, v.p, v.t.size)
+}
 
 func (v Value) CanInterface() bool { return v.f&hidden == 0 }
 func (v Value) CanAddr() bool      { return v.f&canAddress != 0 }
@@ -93,9 +115,7 @@ func (v Value) Addr() Value {
 	if v.f&canAddress == 0 {
 		panic("reflect.Value.Addr of unaddressable value")
 	}
-	held := new(unsafe.Pointer)
-	*held = v.p
-	return Value{v.t.pointerTo(), unsafe.Pointer(held), v.f & hidden}
+	return Value{v.t.pointerTo(), v.p, directPointer | v.f&hidden}
 }
 
 func (v Value) UnsafeAddr() uintptr { return uintptr(v.p) }
@@ -380,7 +400,7 @@ func (v Value) assigned(t *rtype, method string) Value {
 
 func (v Value) Set(x Value) {
 	v.mustSet("Set")
-	move(v.p, x.assigned(v.t, "Set").p, v.t.size)
+	x.assigned(v.t, "Set").store(v.p)
 }
 
 func (v Value) SetZero() {
@@ -528,9 +548,7 @@ func New(t Type) Value {
 }
 
 func NewAt(t Type, p unsafe.Pointer) Value {
-	held := new(unsafe.Pointer)
-	*held = p
-	return Value{t.common().pointerTo(), unsafe.Pointer(held), 0}
+	return Value{t.common().pointerTo(), p, directPointer}
 }
 
 func MakeSlice(t Type, n, c int) Value {
@@ -594,7 +612,7 @@ func (v Value) MapIndex(key Value) Value {
 	if v.Kind() != Map {
 		v.wrong("MapIndex")
 	}
-	p := mapFind(v.word(), key.assigned(v.t.key, "Value.MapIndex").p)
+	p := mapFind(v.word(), key.assigned(v.t.key, "Value.MapIndex").keyData())
 	if p == nil {
 		return Value{}
 	}
@@ -612,11 +630,11 @@ func (v Value) MapKeys() []Value {
 func (v Value) SetMapIndex(key, elem Value) {
 	key = key.assigned(v.t.key, "Value.SetMapIndex")
 	if elem.t == nil {
-		mapDelete(v.word(), key.p)
+		mapDelete(v.word(), key.keyData())
 		return
 	}
 	elem = elem.assigned(v.t.elem, "Value.SetMapIndex")
-	move(mapPut(v.word(), key.p), elem.p, v.t.elem.size)
+	elem.store(mapPut(v.word(), key.keyData()))
 }
 
 func (v Value) Clear() {
@@ -668,7 +686,7 @@ func (v Value) Convert(t Type) Value {
 	case to.kind == 13 && v.t.Implements(t):
 		*(*any)(out.p) = v.boxed()
 	case alike(v.t, to):
-		move(out.p, v.p, to.size)
+		v.store(out.p)
 	case numeric(a) && numeric(b):
 		switch {
 		case b >= Float32 && a >= Float32:
@@ -725,7 +743,13 @@ func (v Value) Equal(u Value) bool {
 	if v.t == nil || u.t == nil {
 		return v.t == u.t
 	}
-	return v.t == u.t && equal(unsafe.Pointer(v.t), v.p, u.p)
+	if v.t != u.t {
+		return false
+	}
+	if v.t.kind == 7 {
+		return v.word() == u.word()
+	}
+	return equal(unsafe.Pointer(v.t), v.p, u.p)
 }
 
 // Swapper returns a function that exchanges two elements of a slice.
