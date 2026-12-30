@@ -48,7 +48,7 @@ def sources(languages=LANGUAGES):
     # differs from guest C, where size_t is 32 bits and pointers are 64 bits.
     # Keep every frontend and the shared ZX backend in the portable build.
     rule = ('bootstrap-inputs: ; @printf "%s\\n" src/compiler/driver/portable.c '
-            '$(filter-out src/compiler/driver/% src/compiler/codegen/native/% src/compiler/gpu/%,'
+            '$(filter-out src/compiler/driver/% src/compiler/codegen/native/% src/compiler/gpu/% src/compiler/machine/%,'
             '$(addprefix src/compiler/,$(file <$(COMPILER_LIST)))) '
             'src/compiler/driver/packages/packages.c src/compiler/driver/web/html.c src/compiler/driver/web/website.c '
             '$(HTML_DOCUMENT_SRCS) $(HOST_COMMON) $(ZX_JSON_HOST) '
