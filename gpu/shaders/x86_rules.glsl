@@ -302,11 +302,17 @@ uint kept_at(uint x) {
 
 void call_runtime(uint which) { put_call(CODE_STUBS + STUB_BYTES * which); }
 
+/* The last two words in a numeric frame match TypedSite in compiled.c. Each
+ * activation keeps its incoming chain and fills the caller fields before a
+ * direct call. Only the runtime error path materializes full ZX frames. */
+uint trace_site() { return FACT(item_of, FACT_FRAME) - 16u; }
+
 /* Reports error CODE at the line of this item and does not return. */
 void put_trap(uint code_number) {
-  put_number(RSI, code_number, 0u);
-  put_number(RDX, ITEM(ITEM_LINE), 0u);
-  put_number(RCX, FUNCTION_FIELD(item_of, FUNCTION_ID), 0u);
+  put_stack(PLAIN, 1u, 0x8bu, RSI, trace_site());
+  put_number(RDX, code_number, 0u);
+  put_number(RCX, ITEM(ITEM_LINE), 0u);
+  put_number(R8, FUNCTION_FIELD(item_of, FUNCTION_ID), 0u);
   put_copy(1u, RDI, RBX);
   call_runtime(CALL_TYPED_TRAP);
 }
@@ -898,6 +904,15 @@ void item_pass() {
 
 void item_call() {
   keep_registers(1u);
+  if (ITEM(ITEM_LINE) != 0u) {
+    put_stack(PLAIN, 0u, 0xc7u, 0u, trace_site() + 8u);
+    with_number(4u, FUNCTION_FIELD(item_of, FUNCTION_ID));
+    put_stack(PLAIN, 0u, 0xc7u, 0u, trace_site() + 12u);
+    with_number(4u, ITEM(ITEM_LINE));
+    put_stack(PLAIN, 1u, 0x8du, RSI, trace_site());
+  } else {
+    put_stack(PLAIN, 1u, 0x8bu, RSI, trace_site());
+  }
   put_call(code_base + sizes[ITEM(ITEM_Z)]);
   keep_registers(0u);
   if (RESULT_OF(item_at) != TYPE_VOID) {
@@ -946,6 +961,7 @@ void count_calls(uint op) {
 
 void item_head() {
   put_with(1u, 5u, RSP, FACT(item_of, FACT_FRAME));
+  put_stack(PLAIN, 1u, 0x89u, RSI, trace_site());
   count_calls(5u);
   if (FUNCTION_FIELD(item_of, FUNCTION_CALLS) != 0u) {
     trap_when(CC_S, 0u, 0u);
@@ -1017,6 +1033,7 @@ void item_take() {
 /* The result goes to the first register, and its number is the value returned. */
 void item_entered() {
   uint type = TYPE_OF(item_at);
+  put_number(RSI, 0u, 0u); /* No direct caller at the runtime boundary. */
   put_call(code_base + sizes[item_at + 1u]);
   if (type == TYPE_BOOL || type == TYPE_I32 || type == TYPE_VOID) {
     put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
@@ -1398,7 +1415,7 @@ void x86_home(uint f) {
   FACT(f, FACT_KEPT) = 8u * words;
   words += COUNT_BITS(kept) + COUNT_BITS(floats);
   FACT(f, FACT_OWN) = 8u * words;
-  words += own;
+  words += own + 2u; /* TypedSite */
   /* A call leaves the stack eight bytes off a multiple of sixteen. */
   FACT(f, FACT_FRAME) = 8u * (words | 1u);
 }
