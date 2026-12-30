@@ -1,0 +1,13 @@
+{
+  "date": "2026-12-30",
+  "device": "AMD Radeon RX 570 Series (RADV POLARIS10)",
+  "source": "examples/python-libs/main.c",
+  "command": "PKG_CONFIG_PATH=$HOME/.local/lib/pkgconfig python3 -B src/compiler/benchmarks/gpu_package.py --runs 1",
+  "scope": "Source to Linux package, AOT cache disabled, existing host and provider caches, shared machine under load",
+  "seconds": {"gpu": [8.093], "llvm": [203.020]},
+  "speedup": 25.09,
+  "gpu_functions": 6623,
+  "total_functions": 6623,
+  "checks_passed_per_package": 96,
+  "identical_image_and_output": true
+}
