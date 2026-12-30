@@ -8,10 +8,17 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def build(source, output, **options):
-    env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='1',ZIRAN_DUMP_TYPES='1', **options)
+def build(source, output, *, error=None, **options):
+    env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='1',
+               ZIRAN_DUMP_TYPES='1')
+    for key in ('ZIRAN_PRELINK_WRITE', 'ZIRAN_PRELINK_READ'):
+        env.pop(key, None)
+    env.update(options)
     run = subprocess.run([ROOT / 'build/ziran-compile', 'build', source, '--target', 'zx',
                           '-o', output], env=env, text=True, capture_output=True)
+    if error:
+        assert run.returncode and error in run.stderr, run.stderr[:240]
+        return
     assert run.returncode == 0, run.stderr[:240]
     diagnostics = [line for line in run.stderr.splitlines() if not line.startswith('{"compiler_profile":')]
     report = next(json.loads(line) for line in run.stderr.splitlines()
@@ -21,6 +28,10 @@ def build(source, output, **options):
     libraries = [r for r in records if '/modules/' in r['module'] and r['phase'].startswith('c99.')]
     parsed = [Path(r['module']).name for r in libraries if r['phase'] == 'c99.parse']
     return parsed, diagnostics, {r['phase']: r['count'] for r in records if r['phase'].startswith('library.')}
+
+
+def execute(path):
+    return subprocess.run([ROOT / 'build/ziran-run', path], check=True, capture_output=True).stdout
 
 
 def main(folder):
@@ -38,6 +49,9 @@ def main(folder):
     java = folder / "Main.java"
     java.write_text('class Main { public static void main(String[] args) { int x = 3; System.out.println("x=" + x); } }\n')
     sources.append(java)
+    ts = folder / 'operators.ts'
+    ts.write_text('function add(a: any, b: any) { return a + b; } console.log(add("a", 3), add("3", 4) & 7, [1, 2].join("-"));\n')
+    sources.append(ts)
     targets = {'string-number.c', 'parents.c', 'operators.c'}
     seen = set()
     for source in sources:
@@ -46,7 +60,9 @@ def main(folder):
         replay = folder / 'read.zx'
         parsed, types, _ = build(source, baseline)
         selected = targets.intersection(parsed)
-        if selected and not seen:
+        # One producer, multiple consumers with different pools and function bases.
+        if source.suffix == '.kt':
+            assert selected == targets
             build(source, written, ZIRAN_PRELINK_WRITE=str(folder))
             assert baseline.read_bytes() == written.read_bytes(), source
             for name in selected:
@@ -67,13 +83,18 @@ def main(folder):
         assert types == restored, source
         assert baseline.read_bytes() == replay.read_bytes(), source
         if source.suffix in (".kt", ".js"):
-            def execute(path):
-                return subprocess.run([ROOT / "build/ziran-run", path], check=True, capture_output=True).stdout
             actual = execute(replay)
-            assert execute(baseline) == actual and actual, actual
+            expected = b"Hello World\n" if source.suffix == ".kt" else b"34 23000 2 1-2\n"
+            assert execute(baseline) == actual == expected, actual
             print(actual)
         print(source.suffix, baseline.stat().st_size, parsed, '->', remaining, counts)
     assert seen == targets
+    record = folder / 'string-number.c.zlib'
+    producer = folder / 'main.kt'
+    record.write_bytes((folder / 'parents.c.zlib').read_bytes())
+    build(producer, replay, error='different library identity', ZIRAN_PRELINK_READ=str(folder))
+    record.write_bytes(record.read_bytes()[:-1])
+    build(producer, replay, error='damaged library record', ZIRAN_PRELINK_READ=str(folder))
 
 
 if __name__ == '__main__':

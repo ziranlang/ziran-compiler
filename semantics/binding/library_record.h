@@ -80,7 +80,11 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
 static void library_declarations(LibraryRecord *r, SourceModule *m) {
   Frontend *f = r->frontend;
   C99 *c = m->c99;
-  if (record_word(r, 1) != 1 || strcmp(record_name(r, m->path), m->path) ||
+  char source_digest[65];
+  zx_sha256_hex(m->source.text, m->source.length, source_digest);
+  if (record_word(r, 0x5a4c5201) != 0x5a4c5201 ||
+      strcmp(record_name(r, source_digest), source_digest) ||
+      strcmp(record_name(r, m->path), m->path) ||
       strcmp(record_name(r, module_id(f, m->path)), module_id(f, m->path))) {
     zx_error("different library identity");
   }

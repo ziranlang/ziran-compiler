@@ -760,6 +760,7 @@ struct FrontendStringPool {
   uint32_t *slots;
   size_t capacity;
   uint32_t indexed;
+
   /* During library recording only, remember when lowering first reuses
    * a string that another module had already added to the program. */
   struct LibraryStrings {
