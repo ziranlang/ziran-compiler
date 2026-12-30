@@ -1,0 +1,208 @@
+#ifndef ZIRAN_MACHINE_PLAN_H
+#define ZIRAN_MACHINE_PLAN_H
+#include "machine.h"
+#include <stdlib.h>
+#include <string.h>
+
+/* How the functions of a unit become the items that the rules in
+ * gpu/shaders/machine_rules.glsl turn into machine code:
+ *
+ *   flow.c      blocks, which is reached from which, loops
+ *   fold.c      known values, repeated and unused operations, division by constants
+ *   select.c    operations to steps of the processor, with addresses and conditions
+ *   registers.c where every value lives
+ *   items.c     steps to items
+ *   rules.c     runs the rules on the processor
+ *   object.c    the object file
+ *   machine.c   all of it for the units of a program */
+
+_Noreturn void zx_error(const char *format, ...);
+
+/* Memory for the work on one function. */
+typedef struct MachinePage MachinePage;
+
+typedef struct {
+  MachinePage *pages;
+  size_t used;
+} MachineMemory;
+
+/* Zeroed. */
+void *machine_new(MachineMemory *, size_t count, size_t size);
+/* Forgets everything, but keeps the memory. */
+void machine_reset(MachineMemory *);
+void machine_release(MachineMemory *);
+
+#define NEW(memory, type, count) ((type *)machine_new(memory, count, sizeof(type)))
+
+/* Operations without a jump in or out between the first and the last. */
+typedef struct {
+  uint32_t first, end;       /* its operations, or its steps after select.c */
+  uint32_t next, next_count; /* where it goes to, in MachineFlow.edges */
+  uint32_t before, before_count;
+  uint32_t order; /* its place in reverse postorder plus one, or 0 if unreachable */
+  uint32_t dominator;
+  uint32_t enter, leave; /* The blocks it dominates have ENTER within these. */
+  uint32_t depth;        /* loops around it */
+} MachineBlock;
+
+typedef struct {
+  MachineBlock *blocks;
+  uint32_t count;
+  uint32_t *edges;
+  uint32_t *label_block; /* the block that each label begins */
+} MachineFlow;
+
+void machine_flow(MachineMemory *, const MachineFunction *, MachineFlow *);
+
+static inline int machine_dominates(const MachineFlow *flow, uint32_t a, uint32_t b) {
+  const MachineBlock *x = flow->blocks + a, *y = flow->blocks + b;
+  return x->enter <= y->enter && y->enter <= x->leave;
+}
+
+/* Whether nothing but a label leads to what follows an operation. */
+int machine_ends(const MachineFunction *, const MachineOp *);
+
+/* The registers that an operation reads, up to all arguments of a call. */
+typedef void MachineVisit(void *, uint32_t *reg);
+void machine_reads(MachineFunction *, MachineOp *, MachineVisit *, void *);
+
+/* Simplifies the operations of F and leaves only blocks that something reaches. */
+void machine_fold(MachineMemory *, const MachineUnit *, MachineFunction *);
+
+/* ---------- steps ---------- */
+
+/* An operand of a step is a register of the function or one of these. */
+#define V_NONE UINT32_MAX
+#define V_NUMBER 0xfffffffeu /* the number in `value` */
+#define V_MEMORY 0xfffffffdu /* the memory at the address of the step */
+#define V_STACK 0xfffffffcu  /* the address of stack object `symbol` */
+#define V_SYMBOL 0xfffffffbu /* the address of a symbol */
+#define V_OUT 0xfffffffau    /* the place for an argument on the stack at `offset` */
+#define V_IN 0xfffffff9u     /* and for one that came that way */
+#define V_FIXED 0xffffff00u  /* plus the number of a processor register */
+#define IS_FIXED(v) ((v) >= V_FIXED && (v) < V_FIXED + 16)
+#define IS_VALUE(v) ((v) < V_FIXED)
+
+/* What becomes one item, mostly. K_ kinds are in gpu/shaders/machine_layout.glsl. */
+typedef struct {
+  unsigned char kind, type, result, detail, scale, flags;
+  unsigned char stays; /* also if nobody reads the result */
+  uint32_t to, to2;
+  uint32_t x, y, base, index;
+  uint32_t symbol;      /* of an address, or its stack object */
+  uint32_t other;       /* a second stack object, a second label, a group or a table */
+  uint32_t target;      /* a label */
+  int32_t offset, from; /* FROM: that of X in K_COPY */
+  int64_t value;
+  uint32_t line;
+} MachineStep;
+
+/* Kinds of steps that are no items. */
+enum {
+  S_LABEL = 64, /* `target` is here. Labels of the function come first. */
+  S_PARAMETERS  /* takes the group `other` out of processor registers */
+};
+
+/* Relocations of the System V ABI for x86-64 */
+enum { R_64 = 1, R_PC32 = 2, R_PLT32 = 4, R_TPOFF32 = 23, R_REX_GOTPCRELX = 42 };
+
+/* The address of a symbol comes from the table that the linker makes. */
+#define STEP_FAR 2
+/* What K_CALL_SYMBOL and K_CALL_VALUE have as flags. */
+#define STEP_TWICE 1
+#define STEP_NEVER 2
+
+/* A value that a call takes in a processor register, or a parameter that comes in one.
+ * All moves of a group happen at once. */
+typedef struct {
+  uint32_t value; /* a register of the function, or V_NUMBER */
+  uint32_t fixed; /* a processor register. A parameter: or V_IN with OFFSET. */
+  unsigned char type;
+  int32_t number;
+  int32_t offset;
+} MachineMove;
+
+typedef struct {
+  uint32_t first, count;
+} MachineMoves;
+
+/* One function on its way. */
+typedef struct {
+  MachineMemory *memory;
+  MachineUnit *unit;
+  MachineFunction *f;
+  MachineFlow flow;
+  MachineStep *steps;
+  size_t step_count, step_capacity;
+  MachineMove *moves;
+  size_t move_count, move_capacity;
+  MachineMoves *groups;
+  size_t group_count, group_capacity;
+  uint32_t *table_labels; /* where the tables of K_TABLE go to */
+  size_t table_count, table_capacity;
+  MachineMoves *tables;
+  size_t tables_count, tables_capacity;
+  uint32_t label_count;       /* of the steps */
+  uint32_t *parameter_object; /* a struct that comes in registers, or V_NONE */
+  uint32_t out_bytes;         /* for arguments on the stack */
+  uint32_t *places;           /* where each register of the function lives: an AT_ */
+  uint32_t *object_place;     /* the offset of each stack object in the frame */
+  uint32_t saved;             /* the processor registers that it has to preserve */
+  uint32_t frame;             /* bytes below the saved registers */
+  int leaf;                   /* It calls nothing. */
+  int allocates;              /* It has MO_ALLOCATE, so its frame is at rbp. */
+  int twice;                  /* It calls setjmp or the like. */
+} MachineWork;
+
+/* Whether the address of a symbol is a fixed distance away. */
+int machine_is_direct(const MachineUnit *, uint32_t symbol);
+/* The symbol of a function of libc that the code generator calls itself. */
+uint32_t machine_library(MachineUnit *, const char *name);
+
+/* Gives the structs among the parameters their place, before machine_fold. */
+void machine_parameters(MachineWork *);
+void machine_select(MachineWork *);
+/* The operands of a step, and what it writes. Those of the moves of its group too. */
+typedef void MachineOperand(void *, uint32_t reg);
+void machine_step_reads(const MachineWork *, const MachineStep *, MachineOperand *,
+                        void *);
+void machine_step_writes(const MachineWork *, const MachineStep *, MachineOperand *,
+                         void *);
+void machine_registers(MachineWork *);
+
+/* ---------- items ---------- */
+
+/* A place in the code that the linker fills in. */
+typedef struct {
+  uint32_t symbol;
+  uint32_t type; /* R_X86_64_ */
+  int64_t addend;
+} MachineRelocation;
+
+/* The items of a unit, MI_WORDS words each. */
+typedef struct {
+  uint32_t *words;
+  size_t count, capacity;
+  MachineRelocation *relocations;
+  size_t relocation_count, relocation_capacity;
+  uint32_t *function_item; /* the first item of each function */
+} MachineItems;
+
+void machine_items(const MachineWork *, MachineItems *);
+/* What machine_items cannot know before all functions are there. */
+void machine_finish_items(MachineItems *);
+
+/* What the rules make of the items of a unit. */
+typedef struct {
+  unsigned char *code;
+  size_t size;
+  uint32_t *sizes;  /* where each item begins, and the end */
+  uint32_t *places; /* RELOCATION_WORDS for each relocation */
+} MachineCode;
+
+void machine_rules(const MachineItems *, MachineCode *);
+/* Takes the code out of the MachineCode. */
+void machine_object_file(const MachineUnit *, const MachineItems *, MachineCode *,
+                         ziran_elf_object *);
+
+#endif

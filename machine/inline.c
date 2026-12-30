@@ -66,7 +66,9 @@ static void measure(const MachineFunction *f, Facts *facts) {
     switch (op->op) {
     case MO_VA_START:
     case MO_FRAME_ADDRESS:
+    case MO_SAVED_REGISTERS:
     case MO_SWITCH_STACK:
+    case MO_ALLOCATE: /* In a loop of the caller, it would take more and more. */
       facts->fits = 0;
       break;
     case MO_CALL:

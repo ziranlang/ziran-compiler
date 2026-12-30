@@ -141,6 +141,14 @@ enum {
    * pushes rbp, rbx, r12, r13, r14 and r15, stores rsp at `save`, continues with `load`
    * as rsp, pops the six registers and returns there. */
   MO_SWITCH_STACK,
+  /* Stores rbx, rbp, r12, r13, r14 and r15, 8 bytes each, at address a. A garbage
+   * collector finds there what only lives in a register that calls keep. */
+  MO_SAVED_REGISTERS,
+  /* to = the address of a bytes on the stack, a multiple of 16. a is an i64. The bytes
+   * are right below those at the address b, which an earlier MO_ALLOCATE of the
+   * function gave, or below the frame if b is MACHINE_NONE. Everything below is gone.
+   */
+  MO_ALLOCATE,
   /* Vectors of 128 bits: KIND is MX_, and `value` its constant if it has one. */
   MO_VECTOR,
   MO_OPERATIONS
@@ -266,6 +274,8 @@ typedef struct {
   unsigned char binding; /* MB_LOCAL, MB_GLOBAL or MB_WEAK */
   unsigned char place;   /* MD_. An undefined symbol is a function if is_function. */
   unsigned char is_function, is_thread_local, hidden;
+  unsigned char
+      is_near;       /* Another unit of the program defines it. machine.c says so. */
   uint32_t function; /* MD_CODE: its index */
   uint32_t alignment;
   uint64_t size;

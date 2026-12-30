@@ -78,3 +78,11 @@ core/arena.c
 core/languages.c
 machine/unit.c
 machine/inline.c
+machine/flow.c
+machine/fold.c
+machine/select.c
+machine/registers.c
+machine/items.c
+machine/rules.c
+machine/object.c
+machine/machine.c

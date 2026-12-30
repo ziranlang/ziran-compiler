@@ -1,0 +1,519 @@
+/* Turns the steps of a function into items: every operand gets its place, the values of
+ * a call move to their registers, and jumps go straight to where they end up. */
+#include "../gpu/shaders/machine_layout.glsl"
+#include "plan.h"
+
+typedef struct {
+  const MachineWork *w;
+  MachineItems *out;
+  size_t first;         /* item of this function */
+  uint32_t *label_step; /* where each label stands */
+  uint32_t *label_item; /* and the item there */
+  uint32_t entry;       /* from the frame to the first argument on the stack */
+  uint32_t frame;       /* the register with its address */
+} Items;
+
+enum { RAX = 0, RSP = 4, RBP = 5 };
+
+/* ---------- words ---------- */
+
+static void *grown(void *list, size_t count, size_t *capacity, size_t size) {
+  if (count < *capacity) {
+    return list;
+  }
+  size_t next = *capacity ? 2 * *capacity : 1024;
+  list = realloc(list, next * size);
+  if (!list) {
+    zx_error("out of memory");
+  }
+  *capacity = next;
+  return list;
+}
+
+static uint32_t *item(Items *g, unsigned kind, unsigned type, unsigned result,
+                      unsigned detail) {
+  MachineItems *out = g->out;
+  out->words =
+      grown(out->words, out->count, &out->capacity, MI_WORDS * sizeof *out->words);
+  uint32_t *made = out->words + MI_WORDS * out->count++;
+  made[MI_KIND] = kind | type << MI_TYPE_SHIFT | result << MI_RESULT_SHIFT |
+                  detail << MI_DETAIL_SHIFT |
+                  (g->w->allocates ? FLAG_RBP << MI_FLAG_SHIFT : 0);
+  made[MI_TO] = made[MI_X] = made[MI_Y] = made[MI_BASE] = made[MI_INDEX] = AT_NONE;
+  made[MI_OFFSET] = made[MI_VALUE] = 0;
+  return made;
+}
+
+static uint32_t relocation(Items *g, uint32_t symbol, uint32_t type, int64_t addend) {
+  MachineItems *out = g->out;
+  out->relocations = grown(out->relocations, out->relocation_count,
+                           &out->relocation_capacity, sizeof *out->relocations);
+  out->relocations[out->relocation_count] = (MachineRelocation){symbol, type, addend};
+  return (uint32_t)out->relocation_count++;
+}
+
+static uint32_t place_of(const Items *g, uint32_t value) {
+  if (IS_VALUE(value)) {
+    return g->w->places[value];
+  }
+  return value == V_NUMBER   ? AT_NUMBER
+         : value == V_MEMORY ? AT_MEMORY
+         : IS_FIXED(value)   ? value - V_FIXED
+                             : AT_NONE;
+}
+
+static void set_address(Items *g, uint32_t *made, const MachineStep *p) {
+  uint32_t offset = (uint32_t)p->offset;
+  if (p->base == V_NONE) {
+    return;
+  }
+  made[MI_KIND] |= (uint32_t)p->scale << MI_SCALE_SHIFT;
+  made[MI_BASE] = p->base == V_OUT ? RSP : g->frame;
+  if (p->base == V_SYMBOL) {
+    int far = p->kind == K_LOAD && (p->flags & STEP_FAR);
+    made[MI_BASE] = AT_SYMBOL;
+    made[MI_INDEX] = relocation(g, p->symbol, far ? R_REX_GOTPCRELX : R_PC32,
+                                (int64_t)p->offset - 4);
+    return;
+  }
+  if (p->base == V_STACK) {
+    offset += g->w->object_place[p->symbol];
+  } else if (p->base == V_IN) {
+    offset += g->entry;
+  } else if (p->base != V_OUT) {
+    made[MI_BASE] = place_of(g, p->base);
+  }
+  made[MI_INDEX] = place_of(g, p->index);
+  made[MI_OFFSET] = offset;
+}
+
+/* ---------- moves that happen at once ---------- */
+
+typedef struct {
+  uint32_t to, from;
+  unsigned char type;
+  uint32_t number;
+} Copy;
+
+static int is_floating(const Copy *c) {
+  return c->type >= MT_F32;
+}
+
+static int is_register(uint32_t place) {
+  return place < 16;
+}
+
+static void put_copy(Items *g, const Copy *c) {
+  if (c->to == c->from) {
+    return;
+  }
+  uint32_t *made = item(g, K_MOVE, c->type, c->type, 0);
+  made[MI_TO] = c->to;
+  made[MI_X] = c->from;
+  made[MI_VALUE] = c->number;
+}
+
+/* Whether another copy still has to read the register that C writes. */
+static int is_needed(const Copy *copies, uint32_t count, const Copy *c) {
+  for (uint32_t k = 0; k < count; k++) {
+    if (copies + k != c && copies[k].from == c->to &&
+        is_floating(copies + k) == is_floating(c)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* A register that no copy uses. */
+static uint32_t unused_register(const Copy *copies, uint32_t count, int floating) {
+  uint32_t used = 0;
+  if (!floating) {
+    return RAX;
+  }
+  for (uint32_t k = 0; k < count; k++) {
+    if (is_floating(copies + k)) {
+      used |= is_register(copies[k].to) ? 1u << copies[k].to : 0;
+      used |= is_register(copies[k].from) ? 1u << copies[k].from : 0;
+    }
+  }
+  for (uint32_t reg = 0; reg < 16; reg++) {
+    if (!(used >> reg & 1)) {
+      return reg;
+    }
+  }
+  zx_error("no register is left for the arguments of a call");
+}
+
+static void put_copies(Items *g, Copy *copies, uint32_t count) {
+  uint32_t left = count;
+  /* What goes to memory needs no register and leaves some. */
+  for (uint32_t k = 0; k < left;) {
+    if (!is_register(copies[k].to) && is_register(copies[k].from)) {
+      put_copy(g, copies + k);
+      copies[k] = copies[--left];
+    } else {
+      k++;
+    }
+  }
+  /* What comes from memory or is a number goes last. */
+  uint32_t registers = 0;
+  for (uint32_t k = 0; k < left; k++) {
+    if (is_register(copies[k].from)) {
+      Copy c = copies[k];
+      copies[k] = copies[registers];
+      copies[registers++] = c;
+    }
+  }
+  uint32_t waiting = registers;
+  while (waiting) {
+    uint32_t k = 0;
+    while (k < waiting && is_needed(copies, waiting, copies + k)) {
+      k++;
+    }
+    if (k < waiting) {
+      put_copy(g, copies + k);
+      Copy c = copies[--waiting];
+      copies[waiting] = copies[k];
+      copies[k] = c;
+      continue;
+    }
+    /* Registers that change places */
+    Copy saved = copies[0];
+    saved.to = unused_register(copies, left, is_floating(&saved));
+    for (uint32_t n = 0; n < waiting; n++) {
+      if (copies[n].from == saved.from && copies[n].type > saved.type &&
+          is_floating(copies + n) == is_floating(&saved)) {
+        saved.type = copies[n].type;
+      }
+    }
+    put_copy(g, &saved);
+    for (uint32_t n = 0; n < waiting; n++) {
+      if (copies[n].from == saved.from &&
+          is_floating(copies + n) == is_floating(&saved)) {
+        copies[n].from = saved.to;
+      }
+    }
+  }
+  for (uint32_t k = registers; k < left; k++) {
+    if (!is_register(copies[k].to)) {
+      put_copy(g, copies + k);
+    }
+  }
+  for (uint32_t k = registers; k < left; k++) {
+    if (is_register(copies[k].to)) {
+      put_copy(g, copies + k);
+    }
+  }
+}
+
+static void put_group(Items *g, uint32_t which, int incoming) {
+  const MachineWork *w = g->w;
+  MachineMoves group = w->groups[which];
+  Copy *copies = NEW(w->memory, Copy, group.count + (size_t)1);
+  uint32_t count = 0;
+  for (uint32_t k = 0; k < group.count; k++) {
+    const MachineMove *move = w->moves + group.first + k;
+    uint32_t value = place_of(g, move->value);
+    uint32_t fixed = move->fixed == V_IN ? AT_FRAME + g->entry + (uint32_t)move->offset
+                                         : move->fixed;
+    Copy c = {.to = incoming ? value : fixed,
+              .from = incoming ? fixed : value,
+              .type = move->type,
+              .number = (uint32_t)move->number};
+    if (c.to != AT_NONE) {
+      copies[count++] = c;
+    }
+  }
+  put_copies(g, copies, count);
+}
+
+/* ---------- jumps ---------- */
+
+/* The step that a label leads to. */
+static uint32_t step_at(const Items *g, uint32_t label) {
+  uint32_t i = g->label_step[label];
+  while (i < g->w->step_count && g->w->steps[i].kind == S_LABEL) {
+    i++;
+  }
+  return i;
+}
+
+/* Where a jump to LABEL ends up. */
+static uint32_t end_of(const Items *g, uint32_t label) {
+  for (int n = 0; n < 8; n++) {
+    uint32_t i = step_at(g, label);
+    if (i >= g->w->step_count || g->w->steps[i].kind != K_JUMP ||
+        g->w->steps[i].target == label) {
+      break;
+    }
+    label = g->w->steps[i].target;
+  }
+  return label;
+}
+
+/* Whether LABEL stands right behind step I. */
+static int is_next(const Items *g, uint32_t label, uint32_t i) {
+  uint32_t at = g->label_step[label];
+  if (at <= i) {
+    return 0;
+  }
+  for (i++; i < at; i++) {
+    if (g->w->steps[i].kind != S_LABEL) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static void put_jump(Items *g, uint32_t label, uint32_t i) {
+  if (!is_next(g, label, i)) {
+    item(g, K_JUMP, 0, 0, 0)[MI_TO] = label;
+  }
+}
+
+/* The branch P in the place of step I. */
+static void put_branch(Items *g, const MachineStep *p, uint32_t i) {
+  static const unsigned char opposite[MC_KINDS] = {
+      MC_NE, MC_EQ, MC_GE, MC_GT, MC_LE, MC_LT, MC_UGE, MC_UGT, MC_ULE, MC_ULT};
+  uint32_t yes = end_of(g, p->target), no = end_of(g, p->other);
+  unsigned detail = p->detail, flags = p->flags;
+  if (yes == no) {
+    put_jump(g, yes, i);
+    return;
+  }
+  if (is_next(g, yes, i)) {
+    uint32_t label = yes;
+    yes = no;
+    no = label;
+    if (p->type < MT_F32 || detail <= MC_NE) {
+      detail = opposite[detail];
+    } else {
+      flags |= FLAG_NOT;
+    }
+  }
+  uint32_t *made = item(g, K_BRANCH, p->type, 0, detail);
+  made[MI_KIND] |= flags << MI_FLAG_SHIFT;
+  made[MI_TO] = yes;
+  made[MI_X] = place_of(g, p->x);
+  made[MI_Y] = place_of(g, p->y);
+  made[MI_VALUE] = (uint32_t)p->value;
+  set_address(g, made, p);
+  put_jump(g, no, i);
+}
+
+static void put_table(Items *g, const MachineStep *p) {
+  MachineMoves table = g->w->tables[p->other];
+  uint32_t *made = item(g, K_TABLE, p->type, 0, 0), first = (uint32_t)g->out->count;
+  made[MI_X] = place_of(g, p->x);
+  made[MI_TO] = first;
+  for (uint32_t k = 0; k < table.count; k++) {
+    made = item(g, K_WORD, 0, 0, 0);
+    made[MI_TO] = end_of(g, g->w->table_labels[table.first + k]);
+    made[MI_X] = first;
+  }
+}
+
+/* ---------- steps ---------- */
+
+static void put_step(Items *g, const MachineStep *p, uint32_t i);
+
+static int goes_on(const MachineStep *p) {
+  return !(p->kind == K_JUMP || p->kind == K_BRANCH || p->kind == K_TABLE ||
+           p->kind == K_RETURN || p->kind == K_TRAP || p->kind == K_SWITCH_STACK ||
+           ((p->kind == K_CALL_SYMBOL || p->kind == K_CALL_VALUE) &&
+            (p->flags & STEP_NEVER)));
+}
+
+/* A jump back to a loop that begins with a test: the test instead of the jump. */
+static int put_loop_test(Items *g, uint32_t label, uint32_t i) {
+  enum { MOST = 5 };
+
+  uint32_t at = step_at(g, label), end = at;
+  if (at >= i) {
+    return 0;
+  }
+  while (end < at + MOST && end < i && goes_on(g->w->steps + end) &&
+         g->w->steps[end].kind < K_JUMP) {
+    end++;
+  }
+  if (end >= at + MOST || end >= i || g->w->steps[end].kind != K_BRANCH) {
+    return 0;
+  }
+  for (; at <= end; at++) {
+    put_step(g, g->w->steps + at, i);
+  }
+  return 1;
+}
+
+/* Step P in the place of step I. */
+static void put_step(Items *g, const MachineStep *p, uint32_t i) {
+  const MachineWork *w = g->w;
+  uint32_t *made;
+  switch (p->kind) {
+  case S_LABEL:
+    g->label_item[p->target] = (uint32_t)g->out->count;
+    return;
+  case S_PARAMETERS:
+    put_group(g, p->other, 1);
+    return;
+  case K_JUMP: {
+    uint32_t label = end_of(g, p->target);
+    if (!is_next(g, label, i) && !put_loop_test(g, label, i)) {
+      put_jump(g, label, i);
+    }
+    return;
+  }
+  case K_BRANCH:
+    put_branch(g, p, i);
+    return;
+  case K_TABLE:
+    put_table(g, p);
+    return;
+  case K_RETURN:
+    put_group(g, p->other, 0);
+    made = item(g, K_RETURN, 0, 0, 0);
+    made[MI_X] = w->saved;
+    made[MI_VALUE] = w->frame;
+    return;
+  case K_CALL_VALUE:
+    put_group(g, p->other, 0);
+    item(g, K_CALL_VALUE, MT_I64, 0, 0)[MI_X] = place_of(g, p->x);
+    return;
+  case K_CALL_SYMBOL: {
+    const MachineSymbol *symbol = w->unit->symbols + p->symbol;
+    put_group(g, p->other, 0);
+    if (symbol->place == MD_CODE && symbol->binding != MB_WEAK) {
+      item(g, K_CALL, 0, 0, 0)[MI_TO] = symbol->function;
+    } else {
+      uint32_t to = relocation(g, p->symbol, R_PLT32, -4);
+      item(g, K_CALL_SYMBOL, 0, 0, 0)[MI_INDEX] = to;
+    }
+    return;
+  }
+  case K_MOVE: {
+    Copy c = {.type = p->type,
+              .to =
+                  p->to == V_OUT ? AT_FRAME + (uint32_t)p->offset : place_of(g, p->to),
+              .from = place_of(g, p->x),
+              .number = (uint32_t)p->value};
+    put_copy(g, &c);
+    return;
+  }
+  case K_NUMBER:
+    made = item(g, K_NUMBER, p->type, p->type, 0);
+    made[MI_TO] = place_of(g, p->to);
+    made[MI_X] = (uint32_t)p->value;
+    made[MI_Y] = p->type == MT_I64 || p->type == MT_F64
+                     ? (uint32_t)((uint64_t)p->value >> 32)
+                     : 0;
+    return;
+  case K_SELECT:
+  case K_VECTOR:
+    made = item(g, p->kind, p->type, p->result, p->detail);
+    made[MI_KIND] |= (uint32_t)p->flags << MI_FLAG_SHIFT;
+    made[MI_TO] = place_of(g, p->to);
+    made[MI_X] = place_of(g, p->x);
+    made[MI_Y] = place_of(g, p->y);
+    made[MI_BASE] = place_of(g, p->base);
+    made[MI_INDEX] = place_of(g, p->index);
+    made[MI_VALUE] = (uint32_t)p->value;
+    return;
+  case K_OVERFLOW:
+    made = item(g, p->kind, p->type, p->result, p->detail);
+    made[MI_TO] = place_of(g, p->to);
+    made[MI_BASE] = place_of(g, p->to2);
+    made[MI_X] = place_of(g, p->x);
+    made[MI_Y] = place_of(g, p->y);
+    made[MI_VALUE] = (uint32_t)p->value;
+    return;
+  case K_COPY:
+    made = item(g, p->kind, p->type, p->result, 0);
+    set_address(g, made, p);
+    made[MI_VALUE] = (uint32_t)p->value;
+    made[MI_X] = p->x == V_STACK ? g->frame : place_of(g, p->x);
+    made[MI_Y] = (uint32_t)p->from;
+    if (p->x == V_STACK) {
+      made[MI_Y] += w->object_place[p->other];
+    }
+    return;
+  case K_THREAD:
+    made = item(g, p->kind, p->type, p->result, 0);
+    made[MI_TO] = place_of(g, p->to);
+    made[MI_INDEX] = relocation(g, p->symbol, R_TPOFF32, 0);
+    return;
+  case K_ALLOCATE:
+    made = item(g, p->kind, p->type, p->result, 0);
+    made[MI_TO] = place_of(g, p->to);
+    made[MI_X] = place_of(g, p->x);
+    made[MI_Y] = place_of(g, p->y);
+    made[MI_VALUE] = (w->out_bytes + 15) & ~15u;
+    return;
+  default:
+    made = item(g, p->kind, p->type, p->result, p->detail);
+    made[MI_KIND] |= (uint32_t)(p->kind == K_LOAD ? 0 : p->flags) << MI_FLAG_SHIFT;
+    made[MI_TO] = place_of(g, p->to);
+    made[MI_X] = place_of(g, p->x);
+    made[MI_Y] = place_of(g, p->y);
+    made[MI_VALUE] = (uint32_t)p->value;
+    set_address(g, made, p);
+    return;
+  }
+}
+
+void machine_items(const MachineWork *w, MachineItems *out) {
+  Items g = {.w = w, .out = out, .first = out->count};
+  g.label_step = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
+  g.label_item = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
+  g.entry = w->frame + 8;
+  g.frame = w->allocates ? RBP : RSP;
+  for (uint32_t reg = 0; reg < 16; reg++) {
+    g.entry += 8 * (w->saved >> reg & 1);
+  }
+  unsigned char *used = NEW(w->memory, unsigned char, w->label_count + (size_t)1);
+  for (uint32_t i = 0; i < w->step_count; i++) {
+    if (w->steps[i].kind == S_LABEL) {
+      g.label_step[w->steps[i].target] = i;
+    }
+  }
+  for (uint32_t i = 0; i < w->step_count; i++) {
+    const MachineStep *p = w->steps + i;
+    if (p->kind == K_JUMP || p->kind == K_BRANCH) {
+      used[end_of(&g, p->target)] = 1;
+      if (p->kind == K_BRANCH) {
+        used[end_of(&g, p->other)] = 1;
+      }
+    }
+  }
+  for (size_t k = 0; k < w->table_count; k++) {
+    used[end_of(&g, w->table_labels[k])] = 1;
+  }
+  uint32_t *made = item(&g, K_HEAD, 0, 0, 0);
+  made[MI_X] = w->saved;
+  made[MI_VALUE] = w->frame;
+  int reached = 1;
+  for (uint32_t i = 0; i < w->step_count; i++) {
+    const MachineStep *p = w->steps + i;
+    if (p->kind == S_LABEL) {
+      reached |= used[p->target];
+    }
+    if (reached || p->kind == S_LABEL) {
+      put_step(&g, p, i);
+      reached = reached && goes_on(p);
+    }
+  }
+  for (size_t k = g.first; k < out->count; k++) {
+    uint32_t *words = out->words + MI_WORDS * k, kind = words[MI_KIND] & 255;
+    if (kind == K_JUMP || kind == K_BRANCH || kind == K_WORD) {
+      words[MI_TO] = g.label_item[words[MI_TO]];
+    }
+  }
+}
+
+void machine_finish_items(MachineItems *out) {
+  for (size_t k = 0; k < out->count; k++) {
+    uint32_t *words = out->words + MI_WORDS * k;
+    if ((words[MI_KIND] & 255) == K_CALL) {
+      words[MI_TO] = out->function_item[words[MI_TO]];
+    }
+  }
+}

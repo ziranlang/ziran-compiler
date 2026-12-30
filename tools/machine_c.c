@@ -718,6 +718,27 @@ static void write_operation(const Writer *w, const MachineOp *op) {
   case MO_TRAP:
     fprintf(out, "__builtin_trap();\n");
     break;
+  case MO_SAVED_REGISTERS: {
+    static const char *const saved[] = {"rbx", "rbp", "r12", "r13", "r14", "r15"};
+    for (int k = 0; k < 6; k++) {
+      fprintf(
+          out,
+          "%s__asm__ volatile(\"movq %%%%%s, %%0\" : \"=m\"(((u64_at *)r%u)[%d]));\n",
+          k ? "  " : "", saved[k], op->a, k);
+    }
+    break;
+  }
+  case MO_ALLOCATE:
+    /* 16 bytes below each allocation hold the stack pointer that belongs to it. */
+    if (op->b == MACHINE_NONE) {
+      fprintf(out, "__builtin_stack_restore(stack);\n");
+    } else {
+      fprintf(out, "__builtin_stack_restore(*(void **)(r%u - 16));\n", op->b);
+    }
+    fprintf(out, "  r%u = (u64)__builtin_alloca_with_align(r%u + 16, 128) + 16;\n",
+            op->to, op->a);
+    fprintf(out, "  *(void **)(r%u - 16) = __builtin_stack_save();\n", op->to);
+    break;
   case MO_VA_START:
     fprintf(out, "__builtin_va_start(*(__builtin_va_list *)r%u, p%u);\n", op->a,
             f->parameter_count - 1);
@@ -733,6 +754,15 @@ static int needs_more_vectors(const MachineFunction *f) {
     unsigned kind = f->code[i].kind;
     if (f->code[i].op == MO_VECTOR &&
         (kind == MX_SHUFFLE_8 || kind == MX_ALIGN_8 || kind >= MX_SHA_ROUNDS)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int has_operation(const MachineFunction *f, unsigned op) {
+  for (size_t i = 0; i < f->count; i++) {
+    if (f->code[i].op == op) {
       return 1;
     }
   }
@@ -771,7 +801,7 @@ static void write_function(FILE *out, const MachineUnit *u, const MachineFunctio
     abort();
   }
   fprintf(out, "\n");
-  if (f->count == 1 && f->code[0].op == MO_SWITCH_STACK) {
+  if (has_operation(f, MO_SWITCH_STACK)) {
     fprintf(out, "__attribute__((naked)) ");
     function_head(out, u, f);
     fprintf(
@@ -792,6 +822,9 @@ static void write_function(FILE *out, const MachineUnit *u, const MachineFunctio
       fprintf(out, f->types[k] == MT_V128 ? " = {0}" : " = 0");
     }
     fprintf(out, ";\n");
+  }
+  if (has_operation(f, MO_ALLOCATE)) {
+    fprintf(out, "  void *stack = __builtin_stack_save();\n");
   }
   for (size_t k = 0; k < f->object_count; k++) {
     fprintf(out, "  u8 o%zu[%llu] __attribute__((aligned(%u)));\n", k,

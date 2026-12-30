@@ -1,0 +1,1100 @@
+/* Simplifies the operations of a function: known values, repeated work, copies, results
+ * that nobody uses, and multiplication and division by a constant. */
+#include "facts.h"
+
+typedef struct {
+  MachineMemory *m;
+  const MachineUnit *u;
+  MachineFunction *f;
+  MachineFacts facts;
+  uint32_t count, capacity; /* of facts.out */
+  uint32_t registers;       /* room in the lists of facts */
+  uint32_t stored;          /* one more than the last write to memory in this block */
+  uint32_t *table; /* operations by what they calculate: their number plus one */
+  uint32_t mask;
+} Fold;
+
+/* ---------- what is known about a register ---------- */
+
+static const MachineOp *known(const Fold *f, uint32_t r) {
+  uint32_t d = r == MACHINE_NONE ? V_NONE : definition(&f->facts, r);
+  return d == V_NONE ? NULL : f->facts.out + d;
+}
+
+/* The upper bits of R that are certainly clear start at this one. */
+static unsigned width_of(const Fold *f, uint32_t r, int depth) {
+  const MachineOp *op = known(f, r);
+  unsigned most = f->f->types[r] == MT_I64 ? 64 : 32;
+  if (!op) {
+    return most;
+  }
+  int64_t value;
+  switch (op->op) {
+  case MO_LOAD:
+    return op->kind == ML_U8 ? 8 : op->kind == ML_U16 ? 16 : most;
+  case MO_COMPARE:
+    return 1;
+  case MO_CONST: {
+    uint64_t bits = op->type == MT_I32 ? (uint32_t)op->value : (uint64_t)op->value;
+    unsigned n = 0;
+    while (bits) {
+      bits >>= 1;
+      n++;
+    }
+    return n;
+  }
+  case MO_AND: {
+    unsigned left = depth ? width_of(f, op->a, depth - 1) : most;
+    unsigned right = depth ? width_of(f, op->b, depth - 1) : most;
+    return left < right ? left : right;
+  }
+  case MO_OR:
+  case MO_XOR: {
+    unsigned left = depth ? width_of(f, op->a, depth - 1) : most;
+    unsigned right = depth ? width_of(f, op->b, depth - 1) : most;
+    return left > right ? left : right;
+  }
+  case MO_SHR:
+    if (is_number(&f->facts, op->b, &value)) {
+      unsigned width = depth ? width_of(f, op->a, depth - 1) : most;
+      unsigned count = (unsigned)value & (most - 1);
+      return width > count ? width - count : 0;
+    }
+    return most;
+  case MO_CONVERT:
+    if (op->kind == MV_ZERO) {
+      unsigned width = depth ? width_of(f, op->a, depth - 1) : 32;
+      return width < 32 ? width : 32;
+    }
+    return most;
+  case MO_CLZ:
+  case MO_CTZ:
+  case MO_POPCOUNT:
+    return 7;
+  default:
+    return most;
+  }
+}
+
+/* ---------- writing ---------- */
+
+static void more_registers(Fold *f, uint32_t count) {
+  if (count <= f->registers) {
+    return;
+  }
+  uint32_t next = 2 * count + 16;
+  uint32_t **lists[] = {&f->facts.writes, &f->facts.def, &f->facts.def_block};
+  for (int k = 0; k < 3; k++) {
+    uint32_t *made = NEW(f->m, uint32_t, next);
+    if (f->registers) {
+      memcpy(made, *lists[k], f->registers * sizeof *made);
+    }
+    if (k == 1) {
+      memset(made + f->registers, 0xff, (next - f->registers) * sizeof *made);
+    }
+    *lists[k] = made;
+  }
+  f->registers = next;
+}
+
+/* A register that one operation of this pass writes. */
+static uint32_t fresh(Fold *f, unsigned type) {
+  uint32_t r = machine_register(f->f, type);
+  more_registers(f, r + 1);
+  f->facts.writes[r] = 1;
+  return r;
+}
+
+static MachineOp *write(Fold *f, MachineOp op) {
+  if (f->count == f->capacity) {
+    MachineOp *made = NEW(f->m, MachineOp, 2 * (size_t)f->capacity);
+    memcpy(made, f->facts.out, f->count * sizeof *made);
+    f->facts.out = made;
+    f->capacity *= 2;
+  }
+  if (op.to != MACHINE_NONE) {
+    now_writes(&f->facts, op.to, f->count);
+  }
+  if (op.op == MO_OVERFLOW) {
+    now_writes(&f->facts, op.c, f->count);
+  }
+  f->facts.out[f->count] = op;
+  return f->facts.out + f->count++;
+}
+
+static void write_copy(Fold *f, const MachineOp *op, uint32_t from) {
+  if (from != op->to) {
+    unsigned type = f->f->types[op->to];
+    write(f, (MachineOp){.op = MO_COPY,
+                         .type = (unsigned char)type,
+                         .line = op->line,
+                         .to = op->to,
+                         .a = from,
+                         .b = MACHINE_NONE,
+                         .c = MACHINE_NONE});
+  }
+}
+
+static void write_number(Fold *f, const MachineOp *op, int64_t value) {
+  unsigned type = f->f->types[op->to];
+  write(f, (MachineOp){.op = MO_CONST,
+                       .type = (unsigned char)type,
+                       .line = op->line,
+                       .to = op->to,
+                       .a = MACHINE_NONE,
+                       .b = MACHINE_NONE,
+                       .c = MACHINE_NONE,
+                       .value = type == MT_I32 ? (int32_t)value : value});
+}
+
+static uint32_t number(Fold *f, uint32_t line, unsigned type, int64_t value) {
+  MachineOp op = {.line = line, .to = fresh(f, type)};
+  write_number(f, &op, value);
+  return op.to;
+}
+
+/* ---------- repeated work ---------- */
+
+static uint32_t hash_of(const MachineOp *op) {
+  uint64_t h = (uint64_t)op->op | (uint64_t)op->type << 8 | (uint64_t)op->kind << 16 |
+               (uint64_t)op->result << 24 | (uint64_t)op->a << 32;
+  h = (h ^ (uint64_t)op->b * UINT64_C(0x9e3779b97f4a7c15)) *
+      UINT64_C(0xbf58476d1ce4e5b9);
+  h ^= h >> 29;
+  h = (h ^ (uint64_t)op->value ^ (uint64_t)op->c << 17) * UINT64_C(0x94d049bb133111eb);
+  return (uint32_t)(h >> 32);
+}
+
+static int repeats(const MachineOp *op) {
+  switch (op->op) {
+  case MO_ADD:
+  case MO_SUB:
+  case MO_MUL:
+  case MO_DIV:
+  case MO_UDIV:
+  case MO_REM:
+  case MO_UREM:
+  case MO_AND:
+  case MO_OR:
+  case MO_XOR:
+  case MO_SHL:
+  case MO_SHR:
+  case MO_SAR:
+  case MO_NEG:
+  case MO_NOT:
+  case MO_COMPARE:
+  case MO_CONVERT:
+  case MO_SELECT:
+  case MO_SQRT:
+  case MO_ABS:
+  case MO_COPYSIGN:
+  case MO_CLZ:
+  case MO_CTZ:
+  case MO_POPCOUNT:
+  case MO_BSWAP:
+  case MO_HIGH:
+  case MO_UHIGH:
+    return 1;
+  case MO_LOAD:
+    return !op->is_volatile;
+  default:
+    return 0;
+  }
+}
+
+/* Slow enough to keep the result for other blocks. */
+static int is_slow(const MachineOp *op) {
+  return op->op == MO_MUL || (op->op >= MO_DIV && op->op <= MO_UREM) ||
+         op->op == MO_HIGH || op->op == MO_UHIGH || op->op == MO_POPCOUNT ||
+         op->op == MO_SQRT;
+}
+
+/* An earlier operation in OUT with the same result, or V_NONE. */
+static uint32_t find_same(const Fold *f, const MachineOp *op, uint32_t slot) {
+  uint32_t at = f->table[slot];
+  if (!at--) {
+    return V_NONE;
+  }
+  const MachineOp *old = f->facts.out + at;
+  if (old->op != op->op || old->type != op->type || old->kind != op->kind ||
+      old->result != op->result || old->a != op->a || old->b != op->b ||
+      old->c != op->c || old->value != op->value || old->to == MACHINE_NONE ||
+      definition(&f->facts, old->to) != at) {
+    return V_NONE;
+  }
+  if (at < f->facts.block_start && !is_slow(op)) {
+    return V_NONE;
+  }
+  if (op->op == MO_LOAD && at < f->stored) {
+    return V_NONE;
+  }
+  uint32_t reads[3] = {old->a, old->b, old->c};
+  for (int k = 0; k < 3; k++) {
+    if (reads[k] != MACHINE_NONE && !unchanged(&f->facts, reads[k], at)) {
+      return V_NONE;
+    }
+  }
+  return at;
+}
+
+/* Writes OP, or a copy of the result if the same is there already. */
+static void write_once(Fold *f, MachineOp op) {
+  if (!repeats(&op)) {
+    write(f, op);
+    return;
+  }
+  uint32_t slot = hash_of(&op) & f->mask, same = find_same(f, &op, slot);
+  if (same != V_NONE) {
+    write_copy(f, &op, f->facts.out[same].to);
+    return;
+  }
+  write(f, op);
+  f->table[slot] = f->count;
+}
+
+static uint32_t made(Fold *f, uint32_t line, unsigned op, unsigned type, unsigned kind,
+                     unsigned result, uint32_t a, uint32_t b) {
+  uint32_t to = fresh(f, result);
+  write_once(f, (MachineOp){.op = (unsigned char)op,
+                            .type = (unsigned char)type,
+                            .kind = (unsigned char)kind,
+                            .result = (unsigned char)(op == MO_CONVERT ? result : 0),
+                            .line = line,
+                            .to = to,
+                            .a = a,
+                            .b = b,
+                            .c = MACHINE_NONE});
+  return to;
+}
+
+/* ---------- calculating ---------- */
+
+static int64_t wrapped(unsigned type, uint64_t value) {
+  return type == MT_I32 ? (int32_t)(uint32_t)value : (int64_t)value;
+}
+
+static int compare(unsigned kind, unsigned type, int64_t x, int64_t y) {
+  uint64_t left = type == MT_I32 ? (uint32_t)x : (uint64_t)x;
+  uint64_t right = type == MT_I32 ? (uint32_t)y : (uint64_t)y;
+  switch (kind) {
+  case MC_EQ:
+    return x == y;
+  case MC_NE:
+    return x != y;
+  case MC_LT:
+    return x < y;
+  case MC_LE:
+    return x <= y;
+  case MC_GT:
+    return x > y;
+  case MC_GE:
+    return x >= y;
+  case MC_ULT:
+    return left < right;
+  case MC_ULE:
+    return left <= right;
+  case MC_UGT:
+    return left > right;
+  default:
+    return left >= right;
+  }
+}
+
+/* X OP Y for integers. Returns 0 if that has no value. */
+static int calculate(unsigned op, unsigned type, int64_t x, int64_t y, int64_t *out) {
+  uint64_t a = type == MT_I32 ? (uint32_t)x : (uint64_t)x;
+  uint64_t b = type == MT_I32 ? (uint32_t)y : (uint64_t)y, value;
+  unsigned count = (unsigned)y & (type == MT_I32 ? 31 : 63);
+  int64_t least = type == MT_I32 ? INT32_MIN : INT64_MIN;
+  switch (op) {
+  case MO_ADD:
+    value = a + b;
+    break;
+  case MO_SUB:
+    value = a - b;
+    break;
+  case MO_MUL:
+    value = a * b;
+    break;
+  case MO_DIV:
+  case MO_REM:
+    if (!y || (y == -1 && x == least)) {
+      return 0;
+    }
+    value = (uint64_t)(op == MO_DIV ? x / y : x % y);
+    break;
+  case MO_UDIV:
+  case MO_UREM:
+    if (!b) {
+      return 0;
+    }
+    value = op == MO_UDIV ? a / b : a % b;
+    break;
+  case MO_AND:
+    value = a & b;
+    break;
+  case MO_OR:
+    value = a | b;
+    break;
+  case MO_XOR:
+    value = a ^ b;
+    break;
+  case MO_SHL:
+    value = a << count;
+    break;
+  case MO_SHR:
+    value = a >> count;
+    break;
+  case MO_SAR:
+    value = (uint64_t)(x >= 0 ? x >> count : ~(~x >> count));
+    break;
+  default:
+    return 0;
+  }
+  *out = wrapped(type, value);
+  return 1;
+}
+
+static int power_of(uint64_t value) {
+  int n = 0;
+  if (!value || (value & (value - 1))) {
+    return -1;
+  }
+  while (value >>= 1) {
+    n++;
+  }
+  return n;
+}
+
+/* The upper 64 bits of 2^128 / D, rounded up, and more: Warren, Hacker's Delight, 10-1
+ * and 10-10. Multiplying by MAGIC, taking the upper half, perhaps adding the number,
+ * and shifting divides by D. */
+typedef struct {
+  uint64_t magic;
+  unsigned shift;
+  int add;
+} Magic;
+
+static Magic signed_magic(int64_t d) {
+  const uint64_t two63 = UINT64_C(1) << 63;
+  uint64_t size = d < 0 ? 0 - (uint64_t)d : (uint64_t)d,
+           t = two63 + ((uint64_t)d >> 63);
+  uint64_t most = t - 1 - t % size, q1 = two63 / most, r1 = two63 - q1 * most;
+  uint64_t q2 = two63 / size, r2 = two63 - q2 * size, delta;
+  unsigned p = 63;
+  do {
+    p++;
+    q1 *= 2;
+    r1 *= 2;
+    if (r1 >= most) {
+      q1++;
+      r1 -= most;
+    }
+    q2 *= 2;
+    r2 *= 2;
+    if (r2 >= size) {
+      q2++;
+      r2 -= size;
+    }
+    delta = size - r2;
+  } while (q1 < delta || (q1 == delta && !r1));
+  return (Magic){d < 0 ? 0 - (q2 + 1) : q2 + 1, p - 64, 0};
+}
+
+static Magic unsigned_magic(uint64_t d) {
+  const uint64_t two63 = UINT64_C(1) << 63;
+  Magic m = {0};
+  uint64_t most = UINT64_MAX - (0 - d) % d, q1 = two63 / most, r1 = two63 - q1 * most;
+  uint64_t q2 = (two63 - 1) / d, r2 = (two63 - 1) - q2 * d, delta;
+  unsigned p = 63;
+  do {
+    p++;
+    if (r1 >= most - r1) {
+      q1 = 2 * q1 + 1;
+      r1 = 2 * r1 - most;
+    } else {
+      q1 *= 2;
+      r1 *= 2;
+    }
+    if (r2 + 1 >= d - r2) {
+      m.add |= q2 >= two63 - 1;
+      q2 = 2 * q2 + 1;
+      r2 = 2 * r2 + 1 - d;
+    } else {
+      m.add |= q2 >= two63;
+      q2 *= 2;
+      r2 = 2 * r2 + 1;
+    }
+    delta = d - 1 - r2;
+  } while (p < 128 && (q1 < delta || (q1 == delta && !r1)));
+  m.magic = q2 + 1;
+  m.shift = p - 64;
+  return m;
+}
+
+/* X / D, or its remainder, without a division. Returns 0 if D has no such way. */
+static int divide(Fold *f, MachineOp *op, int64_t d) {
+  unsigned type = op->type, line = op->line, bits = type == MT_I32 ? 32 : 64;
+  int rest = op->op == MO_REM || op->op == MO_UREM;
+  int is_unsigned = op->op == MO_UDIV || op->op == MO_UREM;
+  uint32_t x = op->a, quotient;
+  uint64_t size = type == MT_I32 ? (uint32_t)d : (uint64_t)d;
+  if (!d) {
+    return 0;
+  }
+  if (is_unsigned) {
+    int power = power_of(size);
+    if (power >= 0) {
+      MachineOp made_op = *op;
+      made_op.op = rest ? MO_AND : MO_SHR;
+      made_op.b =
+          number(f, line, rest ? type : MT_I32, rest ? (int64_t)size - 1 : power);
+      write_once(f, made_op);
+      return 1;
+    }
+    if (type == MT_I32) {
+      /* Lemire, Kaser and Kurz, Faster Remainder by Direct Computation: 64 bits of the
+       * reciprocal divide any number of 32 bits. */
+      uint32_t wide = made(f, line, MO_CONVERT, MT_I32, MV_ZERO, MT_I64, x, V_NONE);
+      uint32_t by = number(f, line, MT_I64, (int64_t)(UINT64_MAX / size + 1));
+      wide = made(f, line, MO_UHIGH, MT_I64, 0, MT_I64, wide, by);
+      quotient = made(f, line, MO_CONVERT, MT_I64, MV_WRAP, MT_I32, wide, V_NONE);
+    } else {
+      Magic m = unsigned_magic(size);
+      uint32_t by = number(f, line, MT_I64, (int64_t)m.magic);
+      quotient = made(f, line, MO_UHIGH, MT_I64, 0, MT_I64, x, by);
+      if (m.add) {
+        uint32_t left = made(f, line, MO_SUB, MT_I64, 0, MT_I64, x, quotient);
+        left =
+            made(f, line, MO_SHR, MT_I64, 0, MT_I64, left, number(f, line, MT_I32, 1));
+        quotient = made(f, line, MO_ADD, MT_I64, 0, MT_I64, left, quotient);
+        m.shift--;
+      }
+      if (m.shift) {
+        quotient = made(f, line, MO_SHR, MT_I64, 0, MT_I64, quotient,
+                        number(f, line, MT_I32, m.shift));
+      }
+    }
+  } else {
+    int64_t least = type == MT_I32 ? INT32_MIN : INT64_MIN;
+    if (d == 1 || d == -1 || d == least) {
+      return 0;
+    }
+    uint64_t positive = d < 0 ? 0 - (uint64_t)d : (uint64_t)d;
+    int power = power_of(positive);
+    if (power > 0) {
+      /* A negative number gets D - 1 more, so that the shift rounds toward zero. */
+      uint32_t bias =
+          made(f, line, MO_SAR, type, 0, type, x, number(f, line, MT_I32, bits - 1));
+      bias = made(f, line, MO_SHR, type, 0, type, bias,
+                  number(f, line, MT_I32, (int)bits - power));
+      uint32_t sum = made(f, line, MO_ADD, type, 0, type, x, bias);
+      quotient =
+          made(f, line, MO_SAR, type, 0, type, sum, number(f, line, MT_I32, power));
+    } else if (type == MT_I32) {
+      uint32_t wide = made(f, line, MO_CONVERT, MT_I32, MV_SIGN, MT_I64, x, V_NONE);
+      uint32_t by = number(f, line, MT_I64, (int64_t)(UINT64_MAX / positive + 1));
+      wide = made(f, line, MO_HIGH, MT_I64, 0, MT_I64, wide, by);
+      quotient = made(f, line, MO_CONVERT, MT_I64, MV_WRAP, MT_I32, wide, V_NONE);
+      uint32_t sign =
+          made(f, line, MO_SHR, MT_I32, 0, MT_I32, x, number(f, line, MT_I32, 31));
+      quotient = made(f, line, MO_ADD, MT_I32, 0, MT_I32, quotient, sign);
+    } else {
+      Magic m = signed_magic((int64_t)positive);
+      uint32_t by = number(f, line, MT_I64, (int64_t)m.magic);
+      quotient = made(f, line, MO_HIGH, MT_I64, 0, MT_I64, x, by);
+      if ((int64_t)m.magic < 0) {
+        quotient = made(f, line, MO_ADD, MT_I64, 0, MT_I64, quotient, x);
+      }
+      if (m.shift) {
+        quotient = made(f, line, MO_SAR, MT_I64, 0, MT_I64, quotient,
+                        number(f, line, MT_I32, m.shift));
+      }
+      uint32_t sign =
+          made(f, line, MO_SHR, MT_I64, 0, MT_I64, x, number(f, line, MT_I32, 63));
+      quotient = made(f, line, MO_ADD, MT_I64, 0, MT_I64, quotient, sign);
+    }
+    if (d < 0) {
+      quotient = made(f, line, MO_NEG, type, 0, type, quotient, V_NONE);
+    }
+  }
+  if (rest) {
+    uint32_t whole =
+        made(f, line, MO_MUL, type, 0, type, quotient, number(f, line, type, d));
+    MachineOp left = *op;
+    left.op = MO_SUB;
+    left.b = whole;
+    write_once(f, left);
+  } else {
+    write_copy(f, op, quotient);
+  }
+  return 1;
+}
+
+static int calculate_float(MachineOp *op, int64_t x, int64_t y, int64_t *out) {
+  if (op->type == MT_F64) {
+    double a, b, value;
+    memcpy(&a, &x, sizeof a);
+    memcpy(&b, &y, sizeof b);
+    value = op->op == MO_ADD   ? a + b
+            : op->op == MO_SUB ? a - b
+            : op->op == MO_MUL ? a * b
+                               : a / b;
+    if (value != value) {
+      return 0;
+    }
+    memcpy(out, &value, sizeof value);
+    return 1;
+  }
+  return 0;
+}
+
+static unsigned mirrored(unsigned kind) {
+  static const unsigned char other[MC_KINDS] = {MC_EQ, MC_NE,  MC_GT,  MC_GE,  MC_LT,
+                                                MC_LE, MC_UGT, MC_UGE, MC_ULT, MC_ULE};
+  return other[kind];
+}
+
+static unsigned inverted(unsigned kind) {
+  static const unsigned char other[MC_KINDS] = {MC_NE, MC_EQ,  MC_GE,  MC_GT,  MC_LE,
+                                                MC_LT, MC_UGE, MC_UGT, MC_ULE, MC_ULT};
+  return other[kind];
+}
+
+/* ---------- each operation ---------- */
+
+/* Operations on two operands of one type. */
+static void fold_pair(Fold *f, MachineOp op) {
+  int64_t x = 0, y = 0, value;
+  int floats = op.type >= MT_F32;
+  int left = is_number(&f->facts, op.a, &x), right = is_number(&f->facts, op.b, &y);
+  if (left && right &&
+      (floats ? op.op <= MO_DIV && calculate_float(&op, x, y, &value)
+              : calculate(op.op, op.type, x, y, &value))) {
+    write_number(f, &op, value);
+    return;
+  }
+  if (floats) {
+    write_once(f, op);
+    return;
+  }
+  int commutes = op.op == MO_ADD || op.op == MO_MUL || op.op == MO_AND ||
+                 op.op == MO_OR || op.op == MO_XOR;
+  if (commutes && left) {
+    uint32_t r = op.a;
+    op.a = op.b;
+    op.b = r;
+    right = 1;
+    y = x;
+    left = 0;
+  } else if (commutes && !right && op.a > op.b) {
+    uint32_t r = op.a;
+    op.a = op.b;
+    op.b = r;
+  }
+  if (op.a == op.b) {
+    if (op.op == MO_SUB || op.op == MO_XOR) {
+      write_number(f, &op, 0);
+      return;
+    }
+    if (op.op == MO_AND || op.op == MO_OR) {
+      write_copy(f, &op, op.a);
+      return;
+    }
+  }
+  if (op.op == MO_SUB && left && !x) {
+    op.op = MO_NEG;
+    op.a = op.b;
+    op.b = MACHINE_NONE;
+    write_once(f, op);
+    return;
+  }
+  if (!right) {
+    write_once(f, op);
+    return;
+  }
+  if (op.op == MO_SUB) {
+    op.op = MO_ADD;
+    y = wrapped(op.type, 0 - (uint64_t)y);
+    op.b = number(f, op.line, op.type, y);
+  }
+  unsigned shift_type = op.op == MO_SHL || op.op == MO_SHR || op.op == MO_SAR;
+  if (shift_type) {
+    y &= op.type == MT_I32 ? 31 : 63;
+  }
+  switch (op.op) {
+  case MO_ADD:
+  case MO_OR:
+  case MO_XOR:
+  case MO_SHL:
+  case MO_SHR:
+  case MO_SAR:
+    if (!y) {
+      write_copy(f, &op, op.a);
+      return;
+    }
+    break;
+  case MO_AND:
+    if (!y) {
+      write_number(f, &op, 0);
+      return;
+    }
+    if (y == -1) {
+      write_copy(f, &op, op.a);
+      return;
+    }
+    if (y > 0 && power_of((uint64_t)y + 1) >= (int)width_of(f, op.a, 2)) {
+      write_copy(f, &op, op.a);
+      return;
+    }
+    break;
+  case MO_MUL: {
+    int power = power_of(op.type == MT_I32 ? (uint32_t)y : (uint64_t)y);
+    if (!y) {
+      write_number(f, &op, 0);
+      return;
+    }
+    if (y == 1) {
+      write_copy(f, &op, op.a);
+      return;
+    }
+    if (power > 0) {
+      op.op = MO_SHL;
+      op.b = number(f, op.line, MT_I32, power);
+      write_once(f, op);
+      return;
+    }
+    break;
+  }
+  case MO_DIV:
+  case MO_REM:
+  case MO_UDIV:
+  case MO_UREM:
+    if (!divide(f, &op, y)) {
+      write_once(f, op);
+    }
+    return;
+  default:
+    break;
+  }
+  /* (x + 1) + 2 and the like */
+  uint32_t d = definition(&f->facts, op.a);
+  if (d != V_NONE && f->facts.out[d].op == op.op && f->facts.out[d].type == op.type &&
+      (op.op == MO_ADD || op.op == MO_AND || op.op == MO_OR || op.op == MO_XOR ||
+       op.op == MO_MUL) &&
+      is_number(&f->facts, f->facts.out[d].b, &x) &&
+      unchanged(&f->facts, f->facts.out[d].a, d)) {
+    uint32_t from = f->facts.out[d].a;
+    calculate(op.op, op.type, x, y, &value);
+    op.a = from;
+    op.b = number(f, op.line, op.type, value);
+    if (op.op == MO_ADD && !value) {
+      write_copy(f, &op, from);
+      return;
+    }
+  }
+  write_once(f, op);
+}
+
+static void fold_compare(Fold *f, MachineOp op) {
+  int64_t x, y;
+  if (op.type >= MT_F32) {
+    write_once(f, op);
+    return;
+  }
+  int left = is_number(&f->facts, op.a, &x), right = is_number(&f->facts, op.b, &y);
+  if (left && right) {
+    write_number(f, &op, compare(op.kind, op.type, x, y));
+    return;
+  }
+  if (op.a == op.b) {
+    write_number(f, &op, compare(op.kind, op.type, 0, 0));
+    return;
+  }
+  if (left) {
+    uint32_t r = op.a;
+    op.a = op.b;
+    op.b = r;
+    op.kind = (unsigned char)mirrored(op.kind);
+    y = x;
+    right = 1;
+  }
+  if (right && !y && (op.kind == MC_EQ || op.kind == MC_NE)) {
+    /* A comparison of a comparison */
+    uint32_t d = definition(&f->facts, op.a);
+    if (d != V_NONE && f->facts.out[d].op == MO_COMPARE) {
+      MachineOp inner = f->facts.out[d];
+      if (op.kind == MC_NE) {
+        write_copy(f, &op, op.a);
+        return;
+      }
+      if (inner.type < MT_F32 && unchanged(&f->facts, inner.a, d) &&
+          unchanged(&f->facts, inner.b, d)) {
+        inner.kind = (unsigned char)inverted(inner.kind);
+        inner.to = op.to;
+        inner.line = op.line;
+        write_once(f, inner);
+        return;
+      }
+    }
+  }
+  if (right && op.type == MT_I64 && y >= 0 && y <= INT32_MAX) {
+    /* Numbers that were only made longer */
+    uint32_t d = definition(&f->facts, op.a);
+    if (d != V_NONE && f->facts.out[d].op == MO_CONVERT &&
+        unchanged(&f->facts, f->facts.out[d].a, d)) {
+      MachineOp inner = f->facts.out[d];
+      if (inner.kind == MV_ZERO || (inner.kind == MV_SIGN && op.kind <= MC_GE)) {
+        if (inner.kind == MV_ZERO && op.kind >= MC_LT && op.kind <= MC_GE) {
+          op.kind = (unsigned char)(op.kind + (MC_ULT - MC_LT));
+        }
+        op.type = MT_I32;
+        op.a = inner.a;
+        op.b = number(f, op.line, MT_I32, y);
+      }
+    }
+  }
+  write_once(f, op);
+}
+
+static void fold_convert(Fold *f, MachineOp op) {
+  int64_t x;
+  uint32_t d = definition(&f->facts, op.a);
+  const MachineOp *inner =
+      d != V_NONE &&
+              unchanged(&f->facts,
+                        f->facts.out[d].a == MACHINE_NONE ? op.a : f->facts.out[d].a, d)
+          ? f->facts.out + d
+          : NULL;
+  if (op.kind <= MV_S32 && is_number(&f->facts, op.a, &x)) {
+    write_number(f, &op,
+                 op.kind == MV_ZERO                        ? (int64_t)(uint32_t)x
+                 : op.kind == MV_S8                        ? (int8_t)x
+                 : op.kind == MV_S16                       ? (int16_t)x
+                 : op.kind == MV_S32 || op.kind == MV_WRAP ? (int32_t)x
+                                                           : x);
+    return;
+  }
+  if (op.kind == MV_WRAP && inner && inner->op == MO_CONVERT &&
+      inner->kind <= MV_ZERO) {
+    write_copy(f, &op, inner->a);
+    return;
+  }
+  if (op.kind == MV_S32 && inner && inner->op == MO_CONVERT && inner->kind == MV_SIGN) {
+    write_copy(f, &op, op.a);
+    return;
+  }
+  if (op.kind == MV_S8 || op.kind == MV_S16) {
+    unsigned bits = op.kind == MV_S8 ? 8 : 16;
+    if (width_of(f, op.a, 2) < bits ||
+        (inner && inner->op == MO_LOAD && inner->kind == ML_S8) ||
+        (inner && inner->op == MO_LOAD && inner->kind == ML_S16 && op.kind == MV_S16)) {
+      write_copy(f, &op, op.a);
+      return;
+    }
+  }
+  if (op.kind == MV_SIGN && width_of(f, op.a, 2) < 32) {
+    op.kind = MV_ZERO;
+  }
+  write_once(f, op);
+}
+
+/* An address as a register and a number. */
+static void shorten_address(Fold *f, MachineOp *op) {
+  for (int n = 0; n < 8; n++) {
+    uint32_t d = definition(&f->facts, op->a);
+    int64_t more;
+    if (d == V_NONE || f->facts.out[d].op != MO_ADD ||
+        !is_number(&f->facts, f->facts.out[d].b, &more) ||
+        !unchanged(&f->facts, f->facts.out[d].a, d)) {
+      return;
+    }
+    int64_t sum = (int64_t)((uint64_t)op->value + (uint64_t)more);
+    if (sum != (int32_t)sum) {
+      return;
+    }
+    op->a = f->facts.out[d].a;
+    op->value = sum;
+  }
+}
+
+/* What the load OP finds if the last write to memory put it there. */
+static uint32_t stored_value(const Fold *f, const MachineOp *op) {
+  static const unsigned char stores[ML_KINDS] = {[ML_I32] = MS_I32 + 1,
+                                                 [ML_I64] = MS_I64 + 1,
+                                                 [ML_F32] = MS_F32 + 1,
+                                                 [ML_F64] = MS_F64 + 1};
+  if (f->stored <= f->facts.block_start || !stores[op->kind]) {
+    return V_NONE;
+  }
+  uint32_t at = f->stored - 1;
+  const MachineOp *old = f->facts.out + at;
+  return old->op == MO_STORE && !old->is_volatile &&
+                 old->kind + 1 == stores[op->kind] && old->a == op->a &&
+                 old->value == op->value && unchanged(&f->facts, old->a, at) &&
+                 unchanged(&f->facts, old->b, at)
+             ? old->b
+             : V_NONE;
+}
+
+static void chase(void *data, uint32_t *reg) {
+  *reg = original(&((Fold *)data)->facts, *reg);
+}
+
+static void fold_operation(Fold *f, MachineOp op) {
+  int64_t value;
+  machine_reads(f->f, &op, chase, f);
+  switch (op.op) {
+  case MO_NOTHING:
+    return;
+  case MO_CONST:
+    write_number(f, &op, op.value);
+    return;
+  case MO_COPY:
+    if (is_number(&f->facts, op.a, &value)) {
+      write_number(f, &op, value);
+    } else {
+      write_copy(f, &op, op.a);
+    }
+    return;
+  case MO_ADD:
+  case MO_SUB:
+  case MO_MUL:
+  case MO_DIV:
+  case MO_UDIV:
+  case MO_REM:
+  case MO_UREM:
+  case MO_AND:
+  case MO_OR:
+  case MO_XOR:
+  case MO_SHL:
+  case MO_SHR:
+  case MO_SAR:
+    fold_pair(f, op);
+    return;
+  case MO_NEG:
+  case MO_NOT:
+    if (op.type < MT_F32 && is_number(&f->facts, op.a, &value)) {
+      write_number(
+          f, &op,
+          wrapped(op.type, op.op == MO_NEG ? 0 - (uint64_t)value : ~(uint64_t)value));
+      return;
+    }
+    write_once(f, op);
+    return;
+  case MO_COMPARE:
+    fold_compare(f, op);
+    return;
+  case MO_CONVERT:
+    fold_convert(f, op);
+    return;
+  case MO_SELECT:
+    if (op.b == op.c || is_number(&f->facts, op.a, &value)) {
+      write_copy(f, &op, op.b == op.c || value ? op.b : op.c);
+      return;
+    }
+    write_once(f, op);
+    return;
+  case MO_BRANCH:
+    if (op.b == op.c || is_number(&f->facts, op.a, &value)) {
+      op.a = op.b == op.c || value ? op.b : op.c;
+      op.op = MO_JUMP;
+      op.type = MT_VOID;
+      op.b = op.c = MACHINE_NONE;
+    }
+    write(f, op);
+    return;
+  case MO_SWITCH:
+    if (is_number(&f->facts, op.a, &value)) {
+      const MachineSwitch *s = f->f->switches + op.b;
+      uint32_t label = s->other;
+      for (uint32_t k = 0; k < s->count; k++) {
+        if (wrapped(op.type, (uint64_t)f->f->cases[s->first + k].value) == value) {
+          label = f->f->cases[s->first + k].label;
+          break;
+        }
+      }
+      op = (MachineOp){.op = MO_JUMP,
+                       .line = op.line,
+                       .to = MACHINE_NONE,
+                       .a = label,
+                       .b = MACHINE_NONE,
+                       .c = MACHINE_NONE};
+    }
+    write(f, op);
+    return;
+  case MO_LOAD: {
+    shorten_address(f, &op);
+    uint32_t from = op.is_volatile ? V_NONE : stored_value(f, &op);
+    if (from != V_NONE) {
+      write_copy(f, &op, from);
+      return;
+    }
+    write_once(f, op);
+    return;
+  }
+  case MO_STORE:
+    shorten_address(f, &op);
+    write(f, op);
+    f->stored = f->count;
+    return;
+  case MO_MOVE:
+    if (!op.value || (op.a == op.b && !op.is_volatile)) {
+      return;
+    }
+    write(f, op);
+    f->stored = f->count;
+    return;
+  case MO_FILL:
+    if (!op.value) {
+      return;
+    }
+    write(f, op);
+    f->stored = f->count;
+    return;
+  case MO_ATOMIC:
+  case MO_FENCE:
+  case MO_CALL:
+  case MO_CALL_VALUE:
+  case MO_VA_START:
+  case MO_SAVED_REGISTERS:
+    write(f, op);
+    f->stored = f->count;
+    if (returns_twice(&f->facts, &op)) {
+      f->facts.block_start = f->count;
+    }
+    return;
+  default:
+    write_once(f, op);
+    return;
+  }
+}
+
+/* ---------- results that nobody uses ---------- */
+
+static int has_effect(const MachineOp *op) {
+  switch (op->op) {
+  case MO_STORE:
+  case MO_MOVE:
+  case MO_FILL:
+  case MO_ATOMIC:
+  case MO_FENCE:
+  case MO_PAUSE:
+  case MO_JUMP:
+  case MO_BRANCH:
+  case MO_SWITCH:
+  case MO_CALL:
+  case MO_CALL_VALUE:
+  case MO_RETURN:
+  case MO_UNREACHABLE:
+  case MO_TRAP:
+  case MO_VA_START:
+  case MO_SWITCH_STACK:
+  case MO_SAVED_REGISTERS:
+  case MO_ALLOCATE:
+    return 1;
+  case MO_LOAD:
+    return op->is_volatile;
+  default:
+    return 0;
+  }
+}
+
+static void count_read(void *data, uint32_t *reg) {
+  ((uint32_t *)data)[*reg]++;
+}
+
+static void forget_read(void *data, uint32_t *reg) {
+  ((uint32_t *)data)[*reg]--;
+}
+
+static void remove_unused(Fold *f, uint32_t *starts) {
+  uint32_t *reads = NEW(f->m, uint32_t, f->f->register_count + (size_t)1);
+  for (uint32_t i = 0; i < f->count; i++) {
+    machine_reads(f->f, f->facts.out + i, count_read, reads);
+  }
+  for (int again = 1; again;) {
+    again = 0;
+    for (uint32_t i = f->count; i-- > 0;) {
+      MachineOp *op = f->facts.out + i;
+      if (op->op != MO_NOTHING && !has_effect(op) && !reads[op->to] &&
+          (op->op != MO_OVERFLOW || !reads[op->c])) {
+        /* An operand that was calculated later is a reason to look again. */
+        machine_reads(f->f, op, forget_read, reads);
+        op->op = MO_NOTHING;
+        again |= f->facts.flow.count > 1;
+      }
+    }
+  }
+  uint32_t kept = 0, block = 0;
+  for (uint32_t i = 0; i <= f->count; i++) {
+    while (block < f->facts.flow.count && starts[block] == i) {
+      starts[block++] = kept;
+    }
+    if (i < f->count && f->facts.out[i].op != MO_NOTHING) {
+      f->facts.out[kept++] = f->facts.out[i];
+    }
+  }
+  f->count = kept;
+}
+
+static void count_write(Fold *f, uint32_t reg) {
+  if (reg != MACHINE_NONE) {
+    f->facts.writes[reg]++;
+  }
+}
+
+void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *function) {
+  Fold f = {.m = m, .u = u, .f = function, .facts = {.function = function}};
+  machine_flow(m, function, &f.facts.flow);
+  f.capacity = (uint32_t)function->count + 16;
+  f.facts.out = NEW(m, MachineOp, f.capacity);
+  more_registers(&f, function->register_count);
+  for (uint32_t k = 0; k < function->parameter_count; k++) {
+    f.facts.writes[k] = 1;
+  }
+  for (size_t i = 0; i < function->count; i++) {
+    count_write(&f, function->code[i].to);
+    if (function->code[i].op == MO_OVERFLOW) {
+      count_write(&f, function->code[i].c);
+    }
+  }
+  uint32_t size = 64;
+  while (size < 2 * function->count) {
+    size *= 2;
+  }
+  f.table = NEW(m, uint32_t, size);
+  f.mask = size - 1;
+  uint32_t *starts = NEW(m, uint32_t, f.facts.flow.count + (size_t)1);
+  for (uint32_t k = 0; k < f.facts.flow.count; k++) {
+    const MachineBlock *b = f.facts.flow.blocks + k;
+    starts[k] = f.count;
+    if (!b->order) {
+      continue;
+    }
+    f.facts.block = k;
+    f.facts.block_start = f.count;
+    f.stored = f.count;
+    for (uint32_t i = b->first; i < b->end; i++) {
+      fold_operation(&f, function->code[i]);
+    }
+    if (!machine_ends(function, function->code + b->end - 1) &&
+        k + 1 < f.facts.flow.count && !f.facts.flow.blocks[k + 1].order) {
+      zx_error("a block that nothing reaches follows one that ends open");
+    }
+  }
+  remove_unused(&f, starts);
+  if (f.count > function->capacity) {
+    function->capacity = f.count;
+    function->code = realloc(function->code, f.count * sizeof *function->code);
+    if (!function->code) {
+      zx_error("out of memory");
+    }
+  }
+  memcpy(function->code, f.facts.out, f.count * sizeof *f.facts.out);
+  function->count = f.count;
+  for (size_t k = 0; k < function->label_count; k++) {
+    uint32_t block = f.facts.flow.label_block[k];
+    function->labels[k] = block == V_NONE ? MACHINE_NONE : starts[block];
+  }
+}

@@ -1,0 +1,81 @@
+#ifndef ZIRAN_MACHINE_FACTS_H
+#define ZIRAN_MACHINE_FACTS_H
+#include "plan.h"
+
+/* What is known about the registers of a function at one place of it, while something
+ * goes through its blocks from the first to the last. */
+typedef struct {
+  const MachineFunction *function;
+  MachineFlow flow;
+  MachineOp *out;      /* the operations so far */
+  uint32_t *writes;    /* how many operations write each register */
+  uint32_t *def;       /* the last of them in OUT, or V_NONE */
+  uint32_t *def_block; /* and its block */
+  uint32_t block;
+  uint32_t block_start; /* or what follows the last call that returns twice */
+} MachineFacts;
+
+/* An operation that gives the same at any time. */
+static inline int is_fixed(const MachineOp *op) {
+  return op->op == MO_CONST || op->op == MO_SYMBOL || op->op == MO_STACK;
+}
+
+/* The operation in OUT whose result R has now, if that is certain. */
+static inline uint32_t definition(const MachineFacts *f, uint32_t r) {
+  uint32_t d = f->def[r];
+  if (d == V_NONE || d >= f->block_start) {
+    return d;
+  }
+  return f->writes[r] == 1 && (is_fixed(f->out + d) ||
+                               machine_dominates(&f->flow, f->def_block[r], f->block))
+             ? d
+             : V_NONE;
+}
+
+/* Whether R still has the value that operation SINCE read. */
+static inline int unchanged(const MachineFacts *f, uint32_t r, uint32_t since) {
+  uint32_t d = f->def[r];
+  if (f->writes[r] == 1) {
+    if (d == V_NONE) {
+      return r < f->function->parameter_count;
+    }
+    return is_fixed(f->out + d) ||
+           (d < since && machine_dominates(&f->flow, f->def_block[r], f->block));
+  }
+  return since >= f->block_start && (d == V_NONE || d < f->block_start || d < since);
+}
+
+/* The register that R is a copy of. */
+static inline uint32_t original(const MachineFacts *f, uint32_t r) {
+  for (int n = 0; n < 16; n++) {
+    uint32_t d = definition(f, r);
+    if (d == V_NONE || f->out[d].op != MO_COPY || !unchanged(f, f->out[d].a, d)) {
+      break;
+    }
+    r = f->out[d].a;
+  }
+  return r;
+}
+
+static inline int is_number(const MachineFacts *f, uint32_t r, int64_t *value) {
+  uint32_t d = r == MACHINE_NONE ? V_NONE : definition(f, r);
+  if (d == V_NONE || f->out[d].op != MO_CONST) {
+    return 0;
+  }
+  *value = f->out[d].type == MT_I32 ? (int32_t)f->out[d].value : f->out[d].value;
+  return 1;
+}
+
+/* A call of setjmp comes back with registers that were written after it. */
+static inline int returns_twice(const MachineFacts *f, const MachineOp *op) {
+  return (op->op == MO_CALL || op->op == MO_CALL_VALUE) &&
+         f->function->calls[op->b].twice;
+}
+
+/* The operation at AT writes register R. */
+static inline void now_writes(MachineFacts *f, uint32_t r, uint32_t at) {
+  f->def[r] = at;
+  f->def_block[r] = f->block;
+}
+
+#endif
