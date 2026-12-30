@@ -1,0 +1,64 @@
+"""Compare complete programs across independent source and prelink builds."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def build(source, output, **options):
+    env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='1',ZIRAN_DUMP_TYPES='1', **options)
+    run = subprocess.run([ROOT / 'build/ziran-compile', 'build', source, '--target', 'zx',
+                          '-o', output], env=env, text=True, capture_output=True)
+    assert run.returncode == 0, run.stderr[:800]
+    diagnostics = [line for line in run.stderr.splitlines() if not line.startswith('{"compiler_profile":')]
+    report = next(json.loads(line) for line in run.stderr.splitlines()
+                  if line.startswith('{"compiler_profile":'))
+    assert not report['incomplete']
+    records = report['records']
+    libraries = [r for r in records if '/modules/' in r['module'] and r['phase'].startswith('c99.')]
+    parsed = [Path(r['module']).name for r in libraries if r['phase'] == 'c99.parse']
+    return parsed, diagnostics, {r['phase']: r['count'] for r in records if r['phase'].startswith('library.')}
+
+
+def main(folder):
+    sources = [ROOT / 'examples/hello-world' / ('main.' + ext) for ext in ('java', 'ts', 'py', 'lua')]
+    for ext, text in [('kt', 'fun main() { println("Hello World") }'),
+                      ('go', 'package main\nimport "fmt"\nfunc main() { fmt.Println("Hello World") }'),
+                      ('js', 'function plus(a,b){return a+b} console.log(plus("3",4), +"2.3e4", [1,2].join("-"))')]:
+        path = folder / ('main.' + ext)
+        path.write_text(text + '\n')
+        sources.append(path)
+    targets = {'string-number.c'}
+    seen = set()
+    for source in sources:
+        baseline = folder / 'source.zx'
+        written = folder / 'write.zx'
+        replay = folder / 'read.zx'
+        parsed, types, _ = build(source, baseline)
+        selected = targets.intersection(parsed)
+        if selected:
+            build(source, written, ZIRAN_PRELINK_WRITE=str(folder))
+            assert baseline.read_bytes() == written.read_bytes(), source
+            for name in selected:
+                data = (folder / (name + '.zlib')).read_bytes()
+                assert ('package://ziran/javascript/' + name).encode() in data
+                if name == 'string-number.c':
+                    assert b'stringNumber' in data and b'string_number' in data
+            seen.update(selected)
+        remaining, restored, counts = build(source, replay, ZIRAN_PRELINK_READ=str(folder))
+        assert remaining == [name for name in parsed if name not in selected], remaining
+        assert counts.get('library.records.read', 0) == len(selected), counts
+        if selected:
+            assert counts['library.functions.restored'] and counts['library.initializers.restored']
+        assert types == restored, source
+        assert baseline.read_bytes() == replay.read_bytes(), source
+        print(source.suffix, baseline.stat().st_size, parsed, '->', remaining, counts)
+    assert seen == targets
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='prelink-') as directory:
+        main(Path(directory))

@@ -419,12 +419,15 @@ typedef struct ResolvedImport {
 
 typedef struct ModuleEntry {
   SourceModule module;
+  uint32_t reserved;
+  struct LibraryRecord *library;
   struct ModuleEntry *next, *next_source;
 } ModuleEntry;
 
 typedef struct ImportCache {
   const char *project;
   int searched_project;
+  int has_records;
   const char *modules;
   PackageSource *packages;
   ResolvedImport *imports[256];
@@ -2555,6 +2558,8 @@ static const char *c_source_name(Frontend *f, const char *input,
 
 static void declare_core(Frontend *f, Scope *scope);
 
+#include "library_record.h"
+
 static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
                                   int runtime, const char *inline_source,
                                   const char **files, size_t count,
@@ -2708,6 +2713,9 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     if (runtime && !strcmp(module_id(f, path), PACKAGE_ID "ziran/lua/lua.c")) {
       /* A module written in C can return Lua tables without any Lua source. */
       f->lua_tables = m;
+    }
+    if (read_library(f, m)) {
+      return m;
     }
     C99 *c = source_alloc(&f->arena, sizeof *c);
     c->frontend = f;
@@ -4158,7 +4166,13 @@ static void link_value_parents(Frontend *f) {
 static void lower_c_module(Frontend *f, SourceModule *m) {
   CompilerProfile phase;
   compiler_profile_enter(&phase, "c99.lower", m->path);
-  c99_lower(m->c99);
+  LibraryRecord *record = ((ModuleEntry *)m)->library;
+  if (record) {
+    library_body(record, m);
+  } else {
+    c99_lower(m->c99);
+    write_library(f, m);
+  }
   ZxModule *zm = &f->runtime->program.modules[m->index];
   for (uint32_t j = 0; j < zm->export_count; j++) {
     char *name =
@@ -4181,7 +4195,7 @@ static void load_value_parents(Frontend *f) {
     if (m->index >= known) {
       CompilerProfile phase;
       compiler_profile_enter(&phase, "c99.prepare", m->path);
-      c99_prepare(m->c99, 0);
+      prepare_library(f, m, 0);
       compiler_profile_leave(&phase);
     }
   }
@@ -4330,7 +4344,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   for (SourceModule *m = f.modules; m; m = m->next) {
     if (m->c99) {
       compiler_profile_enter(&phase, "c99.prepare", m->path);
-      c99_prepare(m->c99, m == early);
+      prepare_library(&f, m, m == early);
       compiler_profile_leave(&phase);
     }
   }
