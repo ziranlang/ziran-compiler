@@ -251,15 +251,23 @@ static int needs_receiver(Function *f, Node *call) {
  * and leave its conversion to a property key until after that lookup. */
 /* GetSuperBase may be null. Property access through it is a TypeError
  * before the strict object operation sees a non-object. */
-static uint32_t super_base(Function *f, Node *member) {
-  uint32_t home = expression(f, member->c);
-  uint32_t prototype = TEMP(f, BUILTIN, ZX_BUILTIN_GET_PROTOTYPE_OF);
-  uint32_t base = TEMP(f, CALL, prototype, home);
+static void require_super(Function *f, uint32_t base) {
   uint32_t missing = is_nothing(f, base);
   uint32_t present = EMIT(f, BRANCH, missing, 0);
   uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
   EMIT(f, THROW, TEMP(f, CALL, error, string(f, "super base is null")));
   output(f)->code[present].args[1] = output(f)->length;
+}
+
+static uint32_t super_parent(Function *f, Node *member) {
+  uint32_t home = expression(f, member->c);
+  uint32_t prototype = TEMP(f, BUILTIN, ZX_BUILTIN_GET_PROTOTYPE_OF);
+  return TEMP(f, CALL, prototype, home);
+}
+
+static uint32_t super_base(Function *f, Node *member) {
+  uint32_t base = super_parent(f, member);
+  require_super(f, base);
   return base;
 }
 
@@ -3403,7 +3411,7 @@ static Reference reference(Function *f, Node *n) {
     if (n->c) {
       ref.receiver = ref.object;
       if (!ref.private_reader) {
-        ref.object = super_base(f, n);
+        ref.object = super_parent(f, n); /* Reads and writes require it. */
       }
     }
     return ref;
@@ -3522,6 +3530,9 @@ static uint32_t read_reference(Function *f, Reference *ref) {
   }
   Reference r = *ref;
   if (r.node->c) {
+    if (!private_lookup(r.node)) {
+      require_super(f, r.object);
+    }
     return accessor_read(f, r.node, r.object, r.key, r.receiver);
   }
   if (r.symbol) {
@@ -3634,9 +3645,16 @@ static void write_reference(Function *f, Reference r, uint32_t value) {
     uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
     EMIT(f, THROW, TEMP(f, CALL, error, string(f, "Cannot assign to private method")));
   } else if (r.node->c) {
+    if (!private_lookup(r.node)) {
+      require_super(f, r.object);
+    }
     uint32_t set = TEMP(f, BUILTIN, ZX_BUILTIN_PROPERTY_SET);
     uint32_t key = member_key(f, r.node, r.key);
     uint32_t ok = TEMP(f, CALL, set, r.object, key, value, r.receiver);
+    if (!private_lookup(r.node) && frontend_javascript(f->module) &&
+        !strict_context(f)) {
+      return;
+    }
     uint32_t failed = TEMP(f, UNARY, 0, ok);
     uint32_t skip = EMIT(f, BRANCH, failed, 0);
     uint32_t error = TEMP(f, BUILTIN, ZX_BUILTIN_TYPE_ERROR);
@@ -4995,7 +5013,7 @@ static uint32_t expression_value(Function *f, Node *n) {
   Node *deletion = n->kind == N_UNARY && !strcmp(n->text, "delete") ? n->a : NULL;
   deletion = frontend_reference(deletion);
   if (deletion && deletion->kind != N_GET && deletion->kind != N_INDEX) {
-    if (deletion->kind == N_NAME) {
+    if (deletion->kind == N_NAME && strcmp(deletion->text, "[[NewTarget]]")) {
       if (!deletion->symbol) {
         find_global(f, deletion);
       }

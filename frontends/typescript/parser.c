@@ -579,7 +579,15 @@ static Node *function(Parser *p, int declaration, int is_async) {
   int outer_this = p->this_type_context;
   p->this_type_context = THIS_TYPE_INVALID;
   n->type_parameters = parse_type_parameters(p);
+  Node *outer_constructor = p->constructor;
+  int outer_unconstructed = p->unconstructed;
+  if (frontend_javascript_source(l->source)) {
+    p->unconstructed = generator || is_async;
+    p->constructor = p->unconstructed ? NULL : n;
+  }
   n->items = function_parameters(p, n, generator);
+  p->constructor = outer_constructor;
+  p->unconstructed = outer_unconstructed;
   if (!declaration && !is_async && !generator && n->items &&
       n->items->a->kind == N_NAME && !strcmp(n->items->a->text, "this")) {
     /* A function that names its receiver can construct one. */
@@ -661,8 +669,6 @@ static Node *function(Parser *p, int declaration, int is_async) {
         l->source, l->token.start,
         "TS1183: An implementation cannot be declared in ambient contexts.");
   }
-  Node *outer_constructor = p->constructor;
-  int outer_unconstructed = p->unconstructed;
   p->unconstructed = generator || is_async;
   p->constructor = p->unconstructed ? NULL : n;
   n->a = function_body(p, n, generator, 0);
@@ -1897,6 +1903,7 @@ static Node *primary(Parser *p) {
     /* Parse literal targets as values. They still evaluate their arguments
      * before construction reports a TypeError. */
     if (l->token.kind != TOK_NAME || token_is(l, "new") || token_is(l, "function") ||
+        (token_is(l, "super") && frontend_javascript_source(l->source)) ||
         token_is(l, "class") || token_is(l, "true") || token_is(l, "false") ||
         token_is(l, "null") || token_is(l, "undefined")) {
       if (++p->depth > 512) {

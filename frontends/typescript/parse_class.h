@@ -1410,6 +1410,33 @@ static void derived_receivers(Node *n, unsigned depth) {
   }
 }
 
+static Node *changed_parent(Node *at, const char *name) {
+  return class_object_call(at, "getPrototypeOf", class_node(at, N_NAME, name));
+}
+
+/* Gives the super() calls in N the parent that the class NAME has before their
+ * arguments run. */
+static void parent_arguments(Node *n, const char *name, unsigned depth) {
+  for (; n && depth <= 512; n = n->next) {
+    if (n->kind == N_FUNCTION && !(n->flags & F_ARROW)) {
+      continue;
+    }
+    if (n->kind == N_CALL && n->a->kind == N_NAME && n->a->text &&
+        !strcmp(n->a->text, "super")) {
+      parent_arguments(n->items, name, depth + 1);
+      Node *parent = changed_parent(n, name);
+      parent->next = n->items;
+      n->items = parent;
+      continue;
+    }
+    parent_arguments(n->a, name, depth + 1);
+    parent_arguments(n->b, name, depth + 1);
+    parent_arguments(n->c, name, depth + 1);
+    parent_arguments(n->d, name, depth + 1);
+    parent_arguments(n->items, name, depth + 1);
+  }
+}
+
 /* A derived constructor may initialize this inside an expression or finally
  * block. Run the base allocation and field initializers at that exact call.
  * The constructor's return completion is handled after its finally blocks. */
@@ -1426,6 +1453,14 @@ static void derived_constructor(Node *factory, Node *receiver, Node *constructor
    * to super(), even when the derived constructor takes different ones. */
   super->d = receiver->a->items;
   super->items = base_parameters(factory);
+  Node *base = receiver->a->items;
+  if (base && base->kind == N_NAME && !strcmp(base->text, "[[Parent]]")) {
+    Node *param = class_node(factory, N_PARAM, NULL);
+    param->a = class_node(factory, N_NAME, "[[Parent]]");
+    param->annotation = class_node(factory, N_TYPE_NAME, "any");
+    param->next = super->items;
+    super->items = param;
+  }
   super->a = class_node(factory, N_BLOCK, NULL);
   Node *end = NULL;
   Node **steps = &super->a->items;
@@ -2824,8 +2859,16 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
                           "TS1368: Class constructor may not be a generator.");
         p->syntax_error = 1;
       }
+      Node *enclosing = p->constructor;
+      int enclosing_unconstructed = p->unconstructed;
+      if (js_class) {
+        p->constructor = is_constructor ? factory : NULL;
+        p->unconstructed = !is_constructor;
+      }
       method->items = is_constructor ? parse_constructor_parameters(p)
                                      : function_parameters(p, method, generator);
+      p->constructor = enclosing;
+      p->unconstructed = enclosing_unconstructed;
       if (js_class && l->js_mode == JS_CHECKED && !accessor) {
         jsdoc_declaration(method, doc, 1);
       }
@@ -3902,10 +3945,11 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       factory->next = statics;
     }
   } else {
-    factory->flags |= F_CLASS;
+    factory->flags |= F_CLASS | (js_class ? F_STRICT_BODY : 0);
     factory->annotation = shape;
     Node *receiver = class_node(factory, N_CAST, "as");
     receiver->annotation = shape;
+    const char *parent_name = NULL;
     if (null_base) {
       /* Keep source returns in the class scope. A null superclass can never
        * allocate this, so executing the implicit allocation always throws,
@@ -3932,6 +3976,15 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
        * Heritage and the class's public prototype retain the original base. */
       if (!constructor && target->kind == N_NAME) {
         factory->d = target;
+      }
+      const char *text = l->source->text;
+      if (name && name->text &&
+          (strstr(text, "setPrototypeOf") || strstr(text, "__proto__"))) {
+        /* super() calls the parent that the class has when it runs. */
+        parent_name = name->text;
+        target = deferred_super && constructor
+                     ? class_node(factory, N_NAME, "[[Parent]]")
+                     : changed_parent(factory, parent_name);
       }
       receiver->a = class_call(factory, "[[Object]]", "construct", target);
       target->next = class_node(factory, N_NAME, "[[BaseArguments]]");
@@ -3992,6 +4045,9 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
     if (deferred_super) {
       if (methods) {
         last_method->next = fields;
+      }
+      if (parent_name) {
+        parent_arguments(constructor, parent_name, 0);
       }
       derived_constructor(factory, receiver, constructor, methods ? methods : fields,
                           &tail);
