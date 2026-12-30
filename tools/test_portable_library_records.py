@@ -53,7 +53,7 @@ def check(image, probes):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path, nargs='?')
-    parser.add_argument('--group', choices=['go', 'jvm', 'lua', 'pascal'], default='go')
+    parser.add_argument('--group', choices=['go', 'jvm', 'lua', 'pascal', 'python'], default='go')
     args = parser.parse_args()
     if args.image:
         check(args.image.resolve(), PROBES)
@@ -63,6 +63,8 @@ if __name__ == '__main__':
             'Main.java': ROOT / 'src/compiler/frontends/java/tests/Main.java',
             'simple.java': OTHER['Main.java'], 'main.kt': OTHER['main.kt'],
         })
+    elif args.group == 'python':
+        selected({'python', 'typescript'}, {'main.py': ROOT / 'src/compiler/frontends/python/tests/main.py'})
     elif args.group == 'lua':
         selected({'lua'}, LUA)
     elif args.group == 'pascal':

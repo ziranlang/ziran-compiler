@@ -47,7 +47,24 @@ LUA_UNITS = ('lua', 'state', 'number_format', 'location', 'number_parse', 'base'
 COMPILER = ROOT / 'src/compiler'
 CALENDAR = COMPILER / 'shared/jvm/calendar.c'
 NUMERIC = COMPILER / 'frontends/java/numeric.c'
+PYTHON = {
+    'python': ('printable', 'floats', 'os', 'builtin_io', 'exceptions', 'exception_registry',
+               'awaiting', 'buffers', 'format', 'dictionary', 'edge', 'special_math',
+               'json_strings', 'json_errors', 'slices', 'strings', 'string_methods', 'system'),
+    'python-pathlib': ('os_path',),
+    'python-codecs': ('codecs',),
+    'python-struct': ('struct',),
+    'json': ('reader',),
+    'javascript': ('object', 'reflect', 'string-number', 'regexp', 'regexp-pattern',
+                   'operands', 'operators', 'parents'),
+}
 EXTRA = {
+    'python': ({'imports.py': ('import importlib, math, sys, os, struct\n'
+                               'async def wait(x): await x\n'
+                               'print(bytearray([1]), [1,2][1:])\n'
+                               'print(__import__("json").dumps([1]))')},
+               {'python-' + name: ROOT / 'modules' / package / (name + '.c')
+                for package, names in PYTHON.items() for name in names}),
     'calendar': ({'calendar.ts': (
         f'import {{ java_epoch }} from "{CALENDAR}"; java_epoch(2024,2,29);'
         'new RegExp("a").test("abc");'
@@ -143,7 +160,7 @@ def ensure(languages, output=DEFAULT):
     if 'lua' in languages:
         snapshots['lua'] = update(output, 'lua', LUA, LUA_UNITS)
     for group, users in [('calendar', {'java', 'kotlin'}), ('numeric', {'java'}),
-                         ('regexp', {'java', 'kotlin', 'python'})]:
+                         ('regexp', {'java', 'kotlin'}), ('python', {'python'})]:
         if languages.intersection(users):
             snapshots[group] = update(output, group, *EXTRA[group])
     # A host rebuild or header edit between groups must not mix SDK revisions.
@@ -153,7 +170,7 @@ def ensure(languages, output=DEFAULT):
 
 
 def generate(output):
-    ensure({'typescript', 'lua', 'java'}, output)
+    ensure({'typescript', 'lua', 'java', 'python'}, output)
 
 
 if __name__ == '__main__':

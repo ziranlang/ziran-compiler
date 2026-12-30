@@ -25,6 +25,7 @@ struct LibraryRecord {
   LibraryName *names, *tentative;
   uint32_t initializer;
   uint32_t json_module;
+  const char *type_source;
   LibraryImport *imports;
   int uses_value_api;
 };
@@ -94,7 +95,23 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   int lua = !strncmp(id, PACKAGE_ID "ziran/lua/", sizeof(PACKAGE_ID "ziran/lua/") - 1);
   int jvm = !strcmp(id, "/src/compiler/shared/jvm/calendar.c") ||
             !strcmp(id, "/src/compiler/frontends/java/numeric.c");
-  if (!lua && !jvm && strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
+  /* Python's standard library owns shared header state before its JavaScript
+   * helpers. Never publish those helpers over the independent JS records. */
+  SourceModule *entry = m;
+  while (entry->next) {
+    entry = entry->next;
+  }
+  int python =
+      ends(entry->path, ".py") &&
+      (!strncmp(id, PACKAGE_ID "ziran/python/", sizeof(PACKAGE_ID "ziran/python/") - 1) ||
+       !strcmp(id, PACKAGE_ID "ziran/python-pathlib/os_path.c") ||
+       !strcmp(id, PACKAGE_ID "ziran/python-codecs/codecs.c") ||
+       !strcmp(id, PACKAGE_ID "ziran/python-struct/struct.c") ||
+       !strcmp(id, PACKAGE_ID "ziran/json/reader.c") ||
+       !strncmp(id, PACKAGE_ID "ziran/javascript/",
+                sizeof(PACKAGE_ID "ziran/javascript/") - 1));
+  if (!lua && !jvm && !python &&
+      strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/regexp.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/regexp-pattern.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/operands.c") &&
@@ -108,7 +125,7 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   if (f->console_without_json && !strcmp(leaf, "console.c")) {
     leaf = "console-no-json.c";
   }
-  const char *prefix = lua ? "lua-" : jvm ? "jvm-" : "";
+  const char *prefix = lua ? "lua-" : jvm ? "jvm-" : python ? "python-" : "";
   /* Calendar includes math.h before the operator libraries and owns their
    * tentative globals. Keep that layout separate from standalone helpers. */
   if (!strcmp(leaf, "operands.c") || !strcmp(leaf, "operators.c") ||
@@ -146,9 +163,18 @@ static void library_imports(LibraryRecord *r, SourceModule *m) {
     const char *leaf = record_name(r, target ? strrchr(target->path, '/') + 1 : NULL);
     const char *id = record_name(r, target ? module_id(f, target->path) : NULL);
     if (r->reading) {
-      char *relative = source_alloc(&f->arena, strlen(leaf) + 3);
-      sprintf(relative, "./%s", leaf);
-      target = frontend_import(f, m, relative);
+      const char *request;
+      const char *from = module_id(f, m->path);
+      const char *slash = strrchr(id, '/');
+      if (slash && !strncmp(id, PACKAGE_ID, sizeof(PACKAGE_ID) - 1) &&
+          strncmp(from, id, (size_t)(slash + 1 - id))) {
+        request = id + sizeof(PACKAGE_ID) - 1;
+      } else {
+        char *relative = source_alloc(&f->arena, strlen(leaf) + 3);
+        sprintf(relative, "./%s", leaf);
+        request = relative;
+      }
+      target = frontend_import(f, m, request);
       if (strcmp(module_id(f, target->path), id)) {
         zx_error("different library import %s", leaf);
       }
@@ -159,10 +185,10 @@ static void library_imports(LibraryRecord *r, SourceModule *m) {
   }
 }
 
-/* Core exports are primitive values, arrays, and dynamic callbacks. */
+/* Inferred exports include records, arrays and function signatures. */
 static Type *library_type(LibraryRecord *r, Type *type, unsigned depth) {
-  if (depth > 16 || (type && (type->properties || type->syntax))) {
-    zx_error("unsupported library type");
+  if (depth > 16 || (type && type->syntax)) {
+    zx_error("unsupported library type at depth %u", depth);
   }
   uint32_t kind = record_word(r, type ? type->kind : 0);
   if (r->reading) {
@@ -184,7 +210,30 @@ static Type *library_type(LibraryRecord *r, Type *type, unsigned depth) {
   if (record_word(r, type->result != NULL)) {
     type->result = library_type(r, type->result, depth + 1);
   }
+  Symbol **field = &type->properties;
+  while (record_word(r, *field != NULL)) {
+    if (r->reading) {
+      *field = source_alloc(&r->frontend->arena, sizeof **field);
+    }
+    (*field)->name = record_name(r, (*field)->name);
+    (*field)->type = library_type(r, (*field)->type, depth + 1);
+    field = &(*field)->next;
+  }
   return type;
+}
+
+static Type *library_declared_type(SourceModule *types, const char *name) {
+  if (!types) {
+    return NULL;
+  }
+  Symbol *s = frontend_find(types->scope, name, 0);
+  if (s && s->scope != types->scope) {
+    s = NULL;
+  }
+  if (!s && types->scope->queries) {
+    s = frontend_find(types->scope->queries, name, 0);
+  }
+  return s ? s->type : NULL;
 }
 
 static void library_declarations(LibraryRecord *r, SourceModule *m) {
@@ -192,7 +241,7 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   C99 *c = m->c99;
   char source_digest[65];
   zx_sha256_hex(m->source.text, m->source.length, source_digest);
-  if (record_word(r, 0x5a4c5204) != 0x5a4c5204 ||
+  if (record_word(r, 0x5a4c5205) != 0x5a4c5205 ||
       strcmp(record_name(r, source_digest), source_digest) ||
       strcmp(record_name(r, strrchr(m->path, '/') + 1), strrchr(m->path, '/') + 1) ||
       strcmp(record_name(r, library_id(f, m->path)), library_id(f, m->path))) {
@@ -206,8 +255,37 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
     require_javascript_library(f, m, f->builtins, &m->javascript_json,
                                "javascript/json");
   }
-  if (c && (c->type_source || c->declared_public)) {
-    zx_error("unsupported library declarations");
+  /* Preserve the public declarations already projected by the C mapper.
+   * Replay the same synthetic type module alongside inferred exports. */
+  SourceModule *types = NULL;
+  if (record_word(r, c && (c->type_source || c->declared_public))) {
+    char *path = source_alloc(&f->arena, strlen(m->path) + sizeof "#types");
+    sprintf(path, "%s#types", m->path);
+    if (c) {
+      for (types = f->modules; types && strcmp(types->path, path); types = types->next) {
+      }
+      if (!types) {
+        zx_error("missing library declarations for %s", m->path);
+      }
+      /* declared_types_text interns public names during discovery, before
+       * appending the synthetic module and before any function lowering. */
+      for (CExport *e = c->declared_public ? c->exports : NULL; e; e = e->next) {
+        if (library_declared_type(types, e->name)) {
+          record_name(r, e->name);
+        }
+      }
+      record_name(r, "");
+      record_name(r, types->source.text);
+    } else {
+      const char *name;
+      while (*(name = record_name(r, NULL))) {
+        frontend_name(f, name);
+      }
+      r->type_source = record_name(r, NULL);
+      types = load_module(f, path, f->builtins, 0, r->type_source);
+      frontend_check(f, types);
+      m->scope->parent = types->scope;
+    }
   }
   r->uses_value_api = record_word(r, c ? c->uses_value_api : 0);
   r->module = record_word(r, m->index);
@@ -259,11 +337,17 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   uint32_t count = record_word(r, z ? z->export_count : 0);
   for (uint32_t i = 0; i < count; i++) {
     if (z) {
-      ZxExport *e = &z->exports[i];
+      /* frontend_declare prepends symbols. Undo frontend_exports traversal
+       * so namespace imports observe the original declaration order. */
+      ZxExport *e = &z->exports[c->exports ? count - 1 - i : i];
       char *name = zx_to_utf8(f->runtime, f->runtime->program.strings[e->name]);
       Type *t = frontend_find(m->scope, name, 0)->type;
       record_name(r, name);
-      library_type(r, t, 0);
+      if (record_word(r, library_declared_type(types, name) != NULL)) {
+        record_word(r, t->takes_arguments);
+      } else {
+        library_type(r, t, 0);
+      }
       record_word(r, e->slot);
       free(name);
     } else {
@@ -272,7 +356,17 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       n->flags = F_EXPORT;
       Symbol *s = frontend_declare(f, m->scope, n->text, n, 0);
       s->module = m;
-      s->type = library_type(r, NULL, 0);
+      if (record_word(r, 0)) {
+        Type *declared = library_declared_type(types, n->text);
+        if (!declared) {
+          zx_error("missing declared library export %s", n->text);
+        }
+        s->type = source_alloc(&f->arena, sizeof *s->type);
+        *s->type = *declared;
+        s->type->takes_arguments = record_word(r, 0);
+      } else {
+        s->type = library_type(r, NULL, 0);
+      }
       s->slot = record_word(r, 0);
     }
   }
@@ -303,6 +397,7 @@ static int read_library(Frontend *f, SourceModule *m) {
   unit->frontend = f;
   unit->module = m;
   unit->uses_value_api = r->uses_value_api;
+  unit->type_source = r->type_source;
   unit->file_scope = source_alloc(&f->arena, sizeof *unit->file_scope);
   append_module(f, m);
   m->state = 2;
