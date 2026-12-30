@@ -40,6 +40,16 @@ with tempfile.TemporaryDirectory() as work:
         text = prefix.ljust((4 << 20) - 1) + body + ' ' * tail
         src.write_text(text)
         assert build(src, False, True) == build(src, True, True)
+    # A possible selector inside a comment triggers lookahead but must not
+    # add class metadata or output redirection to the image. Compare with a
+    # source that bypasses lookahead entirely, independent of CPU/GPU parity.
+    comment = '/* .getClass() .setOut() .gc() */'
+    probe = prefix.ljust(1 << 20) + comment + ' return x; } ' + (
+        'public static void main(String[] args) { System.out.println(f(8)); } }')
+    src.write_text(probe.replace(comment, ' ' * len(comment)))
+    plain = build(src, False, True)
+    src.write_text(probe)
+    assert build(src, False, True) == plain == build(src, True, True)
     # Selector and decimal lookahead, including a false selector in a comment.
     selectors = 'double d = 1.25; /* .setOut() */ System.out.println(String. /* gap */ class.getName());'
     for edge in ((1 << 20) + 1, (2 << 20) - len('String.'), (4 << 20) - 1):
