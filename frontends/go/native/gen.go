@@ -216,6 +216,9 @@ func compile(p *program, main *pkg, header string) []byte {
 		g.reflectDispatch()
 	}
 	g.describe(&described)
+	if exit, ok := p.packages["runtime"].types.Scope().Lookup("Goexit").(*types.Func); ok && len(g.instances[exit]) != 0 {
+		header = "#define GO_HAS_EXIT 1\n" + header
+	}
 	fmt.Fprintf(&out, "/* Generated from Go by gonative. */\n%s\n", header)
 	for _, r := range g.recordOrder {
 		fmt.Fprintf(&out, "typedef struct %s %s;\n", r.name, r.name)

@@ -51,6 +51,8 @@ type errorString string
 func (e errorString) RuntimeError() {}
 func (e errorString) Error() string { return string(e) }
 
+// Goexit runs the calling goroutine's deferred calls and ends that goroutine.
+func Goexit()
 func Gosched()
 func NumGoroutine() int
 

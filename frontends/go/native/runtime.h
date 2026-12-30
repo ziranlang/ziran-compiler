@@ -2049,6 +2049,10 @@ typedef struct GoRoutine {
   GoFrame *frame, *called;
   const void *key; /* What a parked goroutine waits for. */
   bool done;
+#ifdef GO_HAS_EXIT
+  jmp_buf *exit;
+  bool exited;
+#endif
 #ifdef GO_ON_ZX
   int32_t slot;
   uint32_t fiber; /* Its number, once it runs on a host with numbers. */
@@ -2073,8 +2077,42 @@ static void go_ready(GoRoutine *g) {
   go_last = g;
 }
 
+#ifdef GO_HAS_EXIT
+static _Noreturn void gort_runtime_Goexit(void) {
+  /* Exit abandons all active panics. A new panic may still be recovered
+   * by a remaining defer. Continue exiting there instead of returning to
+   * a function whose execution Goexit has already terminated. */
+  jmp_buf resume;
+  go_called = 0;
+  for (GoFrame *f = go_frame; f; f = f->outer) {
+    f->panicking = false;
+    f->jump = &resume;
+  }
+  if (_setjmp(resume) != 0) {
+    go_frame->panicking = false;
+  }
+  while (go_frame) {
+    go_run_deferred(go_frame);
+  }
+  _longjmp(*go_current->exit, 1);
+}
+#endif
+
 static void go_body(GoRoutine *g) {
+#ifdef GO_HAS_EXIT
+  jmp_buf end;
+  g->exit = &end;
+  if (_setjmp(end) != 0) {
+    g->exit = 0;
+    g->exited = true;
+    g->done = true;
+    return;
+  }
+#endif
   go_call_plain(g->start->code, g->start);
+#ifdef GO_HAS_EXIT
+  g->exit = 0;
+#endif
   g->done = true;
 }
 
@@ -2402,6 +2440,15 @@ static void go_schedule(GoFunc *start) {
     if (g->done) {
       go_alive--;
       if (g == first) {
+#ifdef GO_HAS_EXIT
+        if (g->exited) {
+          first = 0;
+          if (!go_alive) {
+            go_fatal("no goroutines (main called runtime.Goexit) - deadlock!");
+          }
+          continue;
+        }
+#endif
         return;
       }
     }

@@ -11,7 +11,6 @@ fixedbugs/bug428.go
 fixedbugs/bug514.go
 fixedbugs/issue10353.go
 fixedbugs/issue10607.go
-fixedbugs/issue11256.go
 fixedbugs/issue14646.go
 fixedbugs/issue15002.go
 fixedbugs/issue15277.go
@@ -72,17 +71,13 @@ fixedbugs/issue58300b.go
 fixedbugs/issue58300.go
 fixedbugs/issue5856.go
 fixedbugs/issue59411.go
-fixedbugs/issue5963.go
 fixedbugs/issue60601.go
 fixedbugs/issue73748a.go
 fixedbugs/issue73748b.go
-fixedbugs/issue73917.go
-fixedbugs/issue73920.go
 fixedbugs/issue7690.go
 fixedbugs/issue79762.go
 fixedbugs/issue79812.go
 fixedbugs/issue79874.go
-fixedbugs/issue8158.go
 fixedbugs/issue8606b.go
 fixedbugs/issue9321.go
 fixedbugs/issue9355.go

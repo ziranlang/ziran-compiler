@@ -32,7 +32,25 @@ func find(want string) (int, error) {
 	return -1, errors.New("none")
 }
 
+func exitWithDefers(done chan string) {
+	defer func() { done <- fmt.Sprint("exit ", recover()) }()
+	defer func() { done <- fmt.Sprint("panic ", recover()) }()
+	defer func() { panic("during exit") }()
+	defer func() { done <- fmt.Sprint("start ", recover()) }()
+	runtime.Goexit()
+	done <- "continued"
+}
+
 func main() {
+	exit := make(chan string)
+	go func() {
+		defer close(exit)
+		exitWithDefers(exit)
+		exit <- "returned"
+	}()
+	for line := range exit {
+		fmt.Println(line)
+	}
 	ready := make(chan struct{})
 	go func() { close(ready) }()
 wait:
