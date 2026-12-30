@@ -509,6 +509,53 @@ static int declares_literal(Type *t) {
                    : t->kind == TYPE_LITERAL && !t->written_value);
 }
 
+/* Branches share suffixes of the flow. Every 64th fact indexes its immutable
+ * suffix by receiver. A collision only shortens the jump. Facts themselves
+ * stay live because joins can still update their assignment flags. */
+enum { FLOW_STRIDE = 64, FLOW_BUCKETS = 64 };
+
+typedef struct {
+  Narrow head;
+  Narrow *older[FLOW_BUCKETS];
+} FlowIndex;
+
+static unsigned flow_bucket(const void *start) {
+  uintptr_t key = (uintptr_t)start >> 3;
+  return (key ^ (key >> 7) ^ (key >> 14)) % FLOW_BUCKETS;
+}
+
+static Narrow *older_fact(Narrow *v, unsigned bucket) {
+  return v->span == FLOW_STRIDE ? ((FlowIndex *)v)->older[bucket] : v->next;
+}
+
+static Narrow *push_fact(Arena *arena, Narrow fact) {
+  Narrow *v = fact.next;
+  fact.span = v && v->span < FLOW_STRIDE ? v->span + 1 : 1;
+  if (fact.span < FLOW_STRIDE) {
+    Narrow *entry = source_alloc(arena, sizeof *entry);
+    *entry = fact;
+    return entry;
+  }
+  FlowIndex *index = source_alloc(arena, sizeof *index);
+  index->head = fact;
+  while (v) {
+    unsigned slot = flow_bucket(v->start);
+    if (!index->older[slot]) {
+      index->older[slot] = v;
+    }
+    if (v->span == FLOW_STRIDE) {
+      for (unsigned i = 0; i < FLOW_BUCKETS; i++) {
+        if (!index->older[i]) {
+          index->older[i] = older_fact(v, i);
+        }
+      }
+      break;
+    }
+    v = v->next;
+  }
+  return &index->head;
+}
+
 void check_remember(Check *c, Node *n, Type *t) {
   if (!n || !t) {
     return;
@@ -524,9 +571,9 @@ void check_remember(Check *c, Node *n, Type *t) {
   uint32_t since = prior && check_doubtful(c, n, prior->since)
                        ? prior->since
                        : ++c->frontend->flow_clock;
-  Narrow *value = source_alloc(&c->frontend->arena, sizeof *value);
-  *value = (Narrow){n, t,     c->flow,      check_assigned(c, n),
-                    0, since, c->execution, place_start(n)};
+  Narrow *value =
+      push_fact(&c->frontend->arena, (Narrow){n, t, c->flow, check_assigned(c, n), 0,
+                                              since, 0, c->execution, place_start(n)});
   note_narrowed(n);
   c->flow = value;
 }
@@ -546,7 +593,8 @@ int check_assigned(Check *c, Node *n) {
     return 0;
   }
   const void *start = place_start(n);
-  for (Narrow *v = c->flow; v; v = v->next) {
+  unsigned bucket = flow_bucket(start);
+  for (Narrow *v = c->flow; v; v = older_fact(v, bucket)) {
     if (v->start == start && same(v->expression, n)) {
       return visible(c, v) && v->assigned;
     }
@@ -591,7 +639,9 @@ Narrow *check_fact(Check *c, Node *n) {
   }
   const void *start = place_start(n);
   int keyed = variable_key(n);
-  for (Narrow *v = c->flow; v; v = v->next) {
+  unsigned bucket = flow_bucket(start);
+  /* A variable index also depends on writes to a different root. */
+  for (Narrow *v = c->flow; v; v = keyed ? v->next : older_fact(v, bucket)) {
     if (v->start != start && !keyed) {
       continue;
     }
@@ -944,6 +994,7 @@ void check_join_flow(Check *c, Check *left, Check *right) {
                             check_assigned(right, v->expression),
                         v->written,
                         UINT32_MAX,
+                        0,
                         c->execution,
                         v->start};
       Check joined = {.frontend = c->frontend, .flow = value};

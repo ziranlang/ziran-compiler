@@ -15,6 +15,7 @@ struct Narrow {
   Narrow *next;
   int assigned, written;
   uint32_t since; /* The flow clock when the value had this type. */
+  uint32_t span;  /* Facts since the last lookup table, including this one. */
   Scope *execution;
   const void *start; /* What the expression starts with: see place_start. */
 };
