@@ -558,12 +558,12 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
        (!window || (strcmp(key, "Temporal") && strcmp(key, "structuredClone") &&
                     strcmp(key, "TextEncoder") && strcmp(key, "TextDecoder") &&
                     strcmp(key, "escape") && strcmp(key, "unescape")))) ||
-      (strcmp(key, "Math") && strcmp(key, "Object") && strcmp(key, "JSON") &&
-       strcmp(key, "console") && strcmp(key, "Reflect") && strcmp(key, "Proxy") &&
-       strcmp(key, "Promise") && strcmp(key, "DisposableStack") &&
-       strcmp(key, "AsyncDisposableStack") && strcmp(key, "Iterator") &&
-       strcmp(key, "Date") && strcmp(key, "Temporal") && strcmp(key, "Intl") &&
-       strcmp(key, "RegExp") && strcmp(key, "structuredClone") &&
+      (strcmp(key, "Map") && strcmp(key, "Math") && strcmp(key, "Object") &&
+       strcmp(key, "JSON") && strcmp(key, "console") && strcmp(key, "Reflect") &&
+       strcmp(key, "Proxy") && strcmp(key, "Promise") &&
+       strcmp(key, "DisposableStack") && strcmp(key, "AsyncDisposableStack") &&
+       strcmp(key, "Iterator") && strcmp(key, "Date") && strcmp(key, "Temporal") &&
+       strcmp(key, "Intl") && strcmp(key, "RegExp") && strcmp(key, "structuredClone") &&
        strcmp(key, "TextEncoder") && strcmp(key, "TextDecoder") &&
        strcmp(key, "escape") && strcmp(key, "unescape") &&
        (strcmp(key, "eval") || !frontend_javascript(m) || m->script))) {
@@ -610,7 +610,8 @@ static void writable_global(Frontend *f, SourceModule *m, Scope *scope, Node *ta
   value->text = target->text;
   value->symbol = original;
   value->scope = f->builtins;
-  if (frontend_builtin(value) < 0 && !member) {
+  if (frontend_builtin(value) < 0 && !member && strcmp(target->text, "Math") &&
+      strcmp(target->text, "JSON")) {
     return;
   }
   Node *decl = source_node(target->source, N_BIND, target->start);
@@ -624,6 +625,23 @@ static void writable_global(Frontend *f, SourceModule *m, Scope *scope, Node *ta
 /* An assignment to a name of a window that Ziran has no value for sets a property of
  * the global object, which need not be a window. */
 static void assigned_global(Frontend *f, SourceModule *m, Scope *scope, Node *target) {
+  /* A write through globalThis belongs to the outer cell even if a local
+   * declaration shadows the bare name. Bind reads through that cell too. */
+  if (frontend_javascript(m) && !m->script &&
+      (literal_member(target, "Map") || literal_member(target, "Date") ||
+       literal_member(target, "Math") || literal_member(target, "JSON"))) {
+    Node *base = frontend_reference(target->a);
+    if (base && base->kind == N_NAME && !strcmp(base->text, "globalThis") &&
+        frontend_find(scope, base->text, 0) ==
+            frontend_find(f->builtins, base->text, 0)) {
+      Node name = {.kind = N_NAME,
+                   .source = target->source,
+                   .start = target->start,
+                   .text = target->kind == N_GET ? target->text : target->b->text};
+      writable_global(f, m, script_globals(f, m), &name);
+      return;
+    }
+  }
   writable_global(f, m, scope, target);
   Symbol *s = target->kind == N_NAME && !m->script && frontend_javascript(m)
                   ? frontend_find(scope, target->text, 0)
