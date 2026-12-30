@@ -1418,6 +1418,104 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #ifndef GO_ON_ZX
 extern int accept4(int, struct sockaddr *, socklen_t *, int);
 #endif
+/* The Go source ABI uses 64-bit lengths and explicit padding. ZX pointers
+ * and size_t are narrower. Translate the message and iovec headers but keep
+ * the original payload buffers, including gather writes and scatter reads. */
+#ifndef GO_ON_ZX
+#define gort_syscall_transferBatch(send, fd, vec, n, flags)                            \
+  go_or_error(syscall((send) ? SYS_sendmmsg : SYS_recvmmsg, (int)(fd), (vec), (n),     \
+                      (int)(flags), NULL))
+#else
+typedef struct {
+  void *base;
+  uint64_t len;
+} GoVector;
+
+typedef struct {
+  void *name;
+  uint32_t namelen;
+  uint8_t pad0[4];
+  GoVector *iov;
+  uint64_t iovlen;
+  void *control;
+  uint64_t controllen;
+  int32_t flags;
+  uint8_t pad1[4];
+} GoMessage;
+
+typedef struct {
+  GoMessage header;
+  uint32_t len;
+  uint8_t pad[4];
+} GoBatchMessage;
+
+static int64_t go_transfer_batch(bool send, int fd, GoBatchMessage *vec, unsigned n,
+                                 int flags) {
+  if (n && !vec) {
+    return -EFAULT;
+  }
+  if (n > IOV_MAX) {
+    if (!send) {
+      return -EINVAL;
+    }
+    n = IOV_MAX;
+  }
+  unsigned total = 0;
+  for (unsigned i = 0; i < n; i++) {
+    GoMessage *h = &vec[i].header;
+    if (h->iovlen > IOV_MAX) {
+      return -EMSGSIZE;
+    }
+    if (h->iovlen && !h->iov) {
+      return -EFAULT;
+    }
+    /* Ancillary records have a separate, size_t-dependent wire layout. */
+    if (h->controllen) {
+      return -ENOTSUP;
+    }
+    total += (unsigned)h->iovlen;
+  }
+  struct mmsghdr *messages = calloc(n ? n : 1, sizeof *messages);
+  struct iovec *iov = calloc(total ? total : 1, sizeof *iov);
+  int result = -ENOMEM;
+  if (messages && iov) {
+    unsigned at = 0;
+    for (unsigned i = 0; i < n; i++) {
+      GoMessage *h = &vec[i].header;
+      struct msghdr *m = &messages[i].msg_hdr;
+      m->msg_name = h->name;
+      m->msg_namelen = h->namelen;
+      m->msg_iov = iov + at;
+      m->msg_iovlen = (size_t)h->iovlen;
+      for (unsigned j = 0; j < m->msg_iovlen; j++) {
+        if (h->iov[j].len > UINT32_MAX) {
+          result = -EMSGSIZE;
+          goto done;
+        }
+        iov[at].iov_base = h->iov[j].base;
+        iov[at++].iov_len = (size_t)h->iov[j].len;
+      }
+    }
+    result = go_or_error(send ? sendmmsg(fd, messages, n, flags)
+                              : recvmmsg(fd, messages, n, flags, NULL));
+    for (int i = 0; i < result; i++) {
+      vec[i].len = messages[i].msg_len;
+      if (!send) {
+        vec[i].header.namelen = messages[i].msg_hdr.msg_namelen;
+        vec[i].header.flags = messages[i].msg_hdr.msg_flags;
+      }
+    }
+  }
+done:
+  free(iov);
+  free(messages);
+  return result;
+}
+
+#define gort_syscall_transferBatch(send, fd, vec, n, flags)                            \
+  go_transfer_batch(send, (int)(fd), (GoBatchMessage *)(vec), n, (int)(flags))
+#endif
+
 #define gort_syscall_receiveFrom(fd, b, flags, addr, len)                              \
   go_or_error(recvfrom((int)(fd), (b).p, (size_t)(b).n, (int)(flags),                  \
                        (struct sockaddr *)(addr), (socklen_t *)(len)))

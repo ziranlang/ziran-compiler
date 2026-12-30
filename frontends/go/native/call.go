@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"strings"
@@ -36,6 +37,31 @@ func (f *fn) call(e *ast.CallExpr, discard bool) string {
 	return f.tmp(f.t(e), value)
 }
 
+// Resolve only the supported constant Linux traps. Other raw syscalls must
+// still produce a compile error, including calls through function values.
+func (f *fn) callTarget(fun ast.Expr, args []ast.Expr) (*types.Func, string) {
+	id, _ := fun.(*ast.Ident)
+	if sel, ok := fun.(*ast.SelectorExpr); ok && f.info.Selections[sel] == nil {
+		id = sel.Sel
+	}
+	if id != nil && id.Name == "Syscall6" && len(args) == 7 {
+		if obj, ok := f.info.Uses[id].(*types.Func); ok && qualified(obj) == "syscall.Syscall6" {
+			scope := obj.Pkg().Scope()
+			trap := f.info.Types[args[0]].Value
+			if trap != nil {
+				for _, name := range []string{"SYS_RECVMMSG", "SYS_SENDMMSG"} {
+					if n, ok := scope.Lookup(name).(*types.Const); ok && constant.Compare(trap, token.EQL, n.Val()) {
+						batch := scope.Lookup("socketBatch").(*types.Func)
+						return batch, f.g.functionAt(batch, nil, id.Pos())
+					}
+				}
+				unsupported(id.Pos(), "unsupported Linux syscall.Syscall6 trap %s", trap)
+			}
+		}
+	}
+	return f.instanceOf(fun)
+}
+
 // callWith evaluates the function and operands of E in f, passes each through
 // KEEP, and returns the call as an expression of INNER.
 func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
@@ -44,7 +70,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 		panic("builtins are lowered by later")
 	}
 	sig := f.sigOf(fun)
-	object, name := f.instanceOf(fun)
+	object, name := f.callTarget(fun, e.Args)
 	if object != nil {
 		if c := direct[object.FullName()]; c != "" {
 			name = c

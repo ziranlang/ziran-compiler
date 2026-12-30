@@ -17,11 +17,15 @@ func TestSystemCallReachability(t *testing.T) {
 		{"if true {} else { pid() }", ""},
 		{"if pid(); false {}", "syscall.Getpgrp has no source"},
 		{"pid()", "syscall.Getpgrp has no source"},
+		{"raw()", "unsupported Linux syscall.Syscall6 trap 123"},
+		{"dynamic(123)", "syscall.Syscall6 has no source"},
 	} {
 		dir := t.TempDir()
 		source := `package main
 import "syscall"
 func pid() int { return syscall.Getpgrp() }
+func raw() { syscall.Syscall6(123, 0, 0, 0, 0, 0, 0) }
+func dynamic(n uintptr) { syscall.Syscall6(n, 0, 0, 0, 0, 0, 0) }
 func main() { ` + test.call + ` }
 `
 		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(source), 0600); err != nil {
@@ -41,8 +45,15 @@ func main() { ` + test.call + ` }
 					t.Fatalf("call %q: got %v, want %q", test.call, problem, test.failure)
 				}
 				pos := p.fset.Position(problem.(failure).pos)
-				if filepath.Base(pos.Filename) != "main.go" || pos.Line != 3 {
-					t.Fatalf("call %q: expected reference in main.go line 3, got %v", test.call, pos)
+				line := 3
+				if test.call == "raw()" {
+					line = 4
+				}
+				if test.call == "dynamic(123)" {
+					line = 5
+				}
+				if filepath.Base(pos.Filename) != "main.go" || pos.Line != line {
+					t.Fatalf("call %q: expected reference in main.go line %d, got %v", test.call, line, pos)
 				}
 			}()
 			compile(p, p.packages["command-line-arguments"], "")

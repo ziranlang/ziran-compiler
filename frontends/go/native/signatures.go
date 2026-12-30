@@ -21,7 +21,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 		"Utsname": true, "IfInfomsg": true, "RtAttr": true, "NetlinkRouteAttr": true,
 		"Credential": true, "SysProcIDMap": true, "ProcAttr": true, "SysProcAttr": true,
 		"Timeval": true, "Rusage": true, "WaitStatus": true,
-		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true, "Dirent": true,
+		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true, "Msghdr": true, "Dirent": true,
 	}
 	for _, suffix := range []string{"", "Inet4", "Inet6", "Unix", "Netlink", "Linklayer"} {
 		records["Sockaddr"+suffix] = true

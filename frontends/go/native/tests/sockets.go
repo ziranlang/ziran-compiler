@@ -1,6 +1,9 @@
 package main
 
-import "syscall"
+import (
+	"syscall"
+	"unsafe"
+)
 
 func must(err error) {
 	if err != nil {
@@ -11,6 +14,7 @@ func must(err error) {
 func main() {
 	listener()
 	datagrams()
+	batch()
 	println(syscall.SOMAXCONN, syscall.IPPROTO_TCP, syscall.TCP_NODELAY, syscall.IP_TTL, syscall.IPV6_V6ONLY)
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	must(err)
@@ -107,4 +111,45 @@ func datagrams() {
 	must(syscall.Sendto(fd[0], nil, 0, addr[1]))
 	n, _, err = syscall.Recvfrom(fd[1], b[:], 0)
 	println(n, err == nil)
+}
+
+type message struct {
+	header syscall.Msghdr
+	n      uint32
+	_      [4]byte
+}
+
+func batch() {
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM|syscall.SOCK_NONBLOCK, 0)
+	must(err)
+	defer syscall.Close(pair[0])
+	defer syscall.Close(pair[1])
+	var messages [3]message
+	var vec [3][2]syscall.Iovec
+	var data [3][5]byte
+	for i := range messages {
+		vec[i][0] = syscall.Iovec{Base: &data[i][0], Len: 2}
+		vec[i][1] = syscall.Iovec{Base: &data[i][2], Len: 3}
+		messages[i].header = syscall.Msghdr{Iov: &vec[i][0], Iovlen: 2}
+	}
+	copy(data[0][:], "hello")
+	copy(data[1][:], "world")
+	// Go omits SYS_SENDMMSG on amd64. Linux numbers the call eight
+	// past recvmmsg on amd64 and mips64le, and 269 on arm64.
+	var n uintptr
+	var code syscall.Errno
+	if syscall.SYS_RECVMMSG == 243 {
+		n, _, code = syscall.Syscall6(269, uintptr(pair[0]), uintptr(unsafe.Pointer(&messages[0])), 2, 0, 0, 0)
+	} else {
+		n, _, code = syscall.Syscall6(syscall.SYS_RECVMMSG+8, uintptr(pair[0]), uintptr(unsafe.Pointer(&messages[0])), 2, 0, 0, 0)
+	}
+	println(n, code == 0, messages[0].n, messages[1].n)
+	data = [3][5]byte{}
+	vec[1][1].Len = 1
+	messages[2].n = 17
+	for range 2 {
+		n, _, code = syscall.Syscall6(syscall.SYS_RECVMMSG, uintptr(pair[1]), uintptr(unsafe.Pointer(&messages[0])), 3, syscall.MSG_DONTWAIT, 0, 0)
+		println(int(n), code == syscall.EAGAIN, messages[0].n, messages[1].n, messages[2].n, messages[1].header.Flags&syscall.MSG_TRUNC != 0)
+	}
+	println(string(data[0][:]), string(data[1][:3]))
 }

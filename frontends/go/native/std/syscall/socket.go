@@ -88,3 +88,23 @@ func sendto(fd int, p []byte, flags int, addr unsafe.Pointer, n _Socklen) error 
 	_, err := check(sendTo(fd, p, flags, addr, n))
 	return err
 }
+
+// Linux mmsghdr adds a result length and alignment padding to msghdr.
+type batchMessage struct {
+	Header Msghdr
+	Len    uint32
+	_      [4]byte
+}
+
+func transferBatch(send bool, fd int, messages *batchMessage, count uint32, flags int) int
+
+func socketBatch(trap, fd, vec, count, flags, timeout, unused uintptr) (uintptr, uintptr, Errno) {
+	if trap == SYS_RECVMMSG && timeout != 0 {
+		return ^uintptr(0), 0, ENOTSUP
+	}
+	n := transferBatch(trap == SYS_SENDMMSG, int(fd), (*batchMessage)(unsafe.Pointer(vec)), uint32(count), int(flags))
+	if n < 0 {
+		return ^uintptr(0), 0, Errno(-n)
+	}
+	return uintptr(n), 0, 0
+}
