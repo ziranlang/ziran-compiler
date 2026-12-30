@@ -1,5 +1,6 @@
 #include "json.h"
 #include "../codegen/native/native_emit.h"
+#include "../gpu/x86.h"
 #include "providers.h"
 #include "windows_details.h"
 #include "windows_objects.h"
@@ -823,7 +824,12 @@ void driver_native(Driver *d, const char *target, const char *output,
   const char *details = d->windows ? driver_windows_details(d, output, scratch) : NULL;
 #ifndef _WIN32
   if (!d->windows) {
-    native_llvm_compile(d, scratch, object, image);
+#ifdef ZIRAN_GPU
+    if (d->gpu) {
+      x86_native(d->gpu, p, image, d->app_root ? d->app_root : "", object);
+    } else
+#endif
+      native_llvm_compile(d, scratch, object, image);
   } else
 #endif
   {
@@ -880,6 +886,10 @@ void driver_native(Driver *d, const char *target, const char *output,
     }
     if (strcmp(counts, "1")) {
       zx_error("ZIRAN_NATIVE_COUNTS must be 1 when set");
+    }
+    if (d->gpu) {
+      zx_error("ZIRAN_NATIVE_COUNTS counts compiled functions alone, and --gpu leaves "
+               "some interpreted");
     }
     driver_argument(d, "-DZIRAN_NATIVE_COUNTS");
   }

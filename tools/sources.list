@@ -49,6 +49,10 @@ driver/web/website.c
 driver/environment.c
 gpu/device.c
 gpu/primitives.c
+gpu/x86.c
+gpu/x86_object.c
+gpu/x86_gpu.c
+gpu/x86_build.c
 gpu/build.c
 frontends/java/parser.c
 frontends/go/parser.c

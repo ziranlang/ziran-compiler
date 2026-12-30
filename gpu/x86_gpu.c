@@ -73,7 +73,7 @@ int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
   if (!function_count) {
     return 1;
   }
-  gpu_stage(gpu, "machine code: prepare");
+  gpu_stage(gpu, "code: prepare");
   GpuProgram *marks = gpu_program(gpu, &gpu_x86_marks_shader, NULL, 0);
   GpuProgram *uses = gpu_program(gpu, &gpu_x86_uses_shader, NULL, 0);
   GpuProgram *homes = gpu_program(gpu, &gpu_x86_homes_shader, NULL, 0);
@@ -98,12 +98,12 @@ int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
   work.buffers[NEW_SIZES] = filled(gpu, 2 * (size_t)item_count, 0);
   work.buffers[CODE] = filled(gpu, 1, 0);
 
-  gpu_stage(gpu, "machine code: registers");
+  gpu_stage(gpu, "code: registers");
   dispatch(&work, marks, item_count);
   gpu_scan(primitives, work.buffers[DEPTHS], (GpuCount){item_count + 1, NULL, 0});
   dispatch(&work, uses, item_count);
   dispatch(&work, homes, function_count);
-  gpu_stage(gpu, "machine code: sizes");
+  gpu_stage(gpu, "code: sizes");
   work.push.mode = MODE_SIZE;
   for (int turn = 0; turn < 2; turn++) {
     dispatch(&work, turn ? shrink : write, item_count);
@@ -125,7 +125,7 @@ int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
       zx_error("out of memory");
     }
     code->bytes = bytes;
-    gpu_stage(gpu, "machine code: write");
+    gpu_stage(gpu, "code: write");
     gpu_release(gpu, work.buffers[CODE]);
     work.buffers[CODE] = filled(gpu, words, 0);
     work.push.mode = MODE_WRITE;

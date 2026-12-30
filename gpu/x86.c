@@ -538,12 +538,12 @@ void x86_report(FILE *out, const X86Plan *plan) {
   X86Skipped skipped[X86_REASONS];
   memcpy(skipped, plan->skipped, sizeof skipped);
   qsort(skipped, plan->reason_count, sizeof *skipped, more_functions);
-  fprintf(out, "GPU: machine code for %u of %u functions\n", done, all);
+  fprintf(out, "gpu: machine code for %u of %u functions\n", done, all);
   if (all > done) {
-    fprintf(out, "GPU: %u functions stay interpreted:\n", all - done);
+    fprintf(out, "gpu: %u functions stay interpreted:\n", all - done);
   }
   for (uint32_t i = 0; i < plan->reason_count; i++) {
-    fprintf(out, "  %6u  %s\n", skipped[i].functions, skipped[i].reason);
+    fprintf(out, "gpu: %6u  %s\n", skipped[i].functions, skipped[i].reason);
   }
 }
 #else
