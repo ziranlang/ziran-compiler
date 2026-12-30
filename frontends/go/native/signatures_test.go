@@ -15,13 +15,13 @@ func TestSystemCallReachability(t *testing.T) {
 		{"", ""},
 		{"if false { pid() }", ""},
 		{"if true {} else { pid() }", ""},
-		{"if pid(); false {}", "syscall.Getpid has no source"},
-		{"pid()", "syscall.Getpid has no source"},
+		{"if pid(); false {}", "syscall.Getpgrp has no source"},
+		{"pid()", "syscall.Getpgrp has no source"},
 	} {
 		dir := t.TempDir()
 		source := `package main
 import "syscall"
-func pid() int { return syscall.Getpid() }
+func pid() int { return syscall.Getpgrp() }
 func main() { ` + test.call + ` }
 `
 		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(source), 0600); err != nil {

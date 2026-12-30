@@ -133,14 +133,6 @@ func NewSyscallError(name string, err error) error {
 	return &SyscallError{name, err}
 }
 
-type Signal interface {
-	String() string
-	Signal()
-}
-
-var Interrupt Signal = syscall.SIGINT
-var Kill Signal = syscall.SIGKILL
-
 func hostname(b []byte) int
 
 func Hostname() (string, error) {

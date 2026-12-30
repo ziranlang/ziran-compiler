@@ -1415,6 +1415,8 @@ static int64_t go_interface_addresses(unsigned index, uint8_t *out, int64_t room
 #define gort_net_interfaceAddresses(index, dst)                                        \
   go_interface_addresses((unsigned)(index), (dst).p, (dst).n)
 
+#define gort_syscall_Getpid() ((int64_t)getpid())
+#define gort_syscall_Getppid() ((int64_t)getppid())
 #define gort_os_hostname(b) go_or_error(gethostname((char *)(b).p, (size_t)(b).n))
 
 static void gort_os_exit(int64_t code) {

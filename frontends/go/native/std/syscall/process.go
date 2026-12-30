@@ -41,3 +41,38 @@ func Environ() []string {
 		result = append(result, *item)
 	}
 }
+
+func Getpid() int
+func Getppid() int
+
+// Linux wait status stores either a signal in the low seven bits, an exit
+// code in the next byte, or a stop marker with a signal in the next byte.
+func (w WaitStatus) Exited() bool { return w&127 == 0 }
+func (w WaitStatus) ExitStatus() int {
+	if !w.Exited() {
+		return -1
+	}
+	return int(w >> 8 & 255)
+}
+func (w WaitStatus) Signaled() bool { return w&127 != 0 && w&127 != 127 }
+func (w WaitStatus) Signal() Signal {
+	if !w.Signaled() {
+		return -1
+	}
+	return Signal(w & 127)
+}
+func (w WaitStatus) Stopped() bool { return w&255 == 127 }
+func (w WaitStatus) StopSignal() Signal {
+	if !w.Stopped() {
+		return -1
+	}
+	return Signal(w >> 8 & 255)
+}
+func (w WaitStatus) TrapCause() int {
+	if w.StopSignal() != SIGTRAP {
+		return -1
+	}
+	return int(w >> 16)
+}
+func (w WaitStatus) CoreDump() bool  { return w.Signaled() && w&128 != 0 }
+func (w WaitStatus) Continued() bool { return w == 65535 }

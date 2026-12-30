@@ -6,6 +6,12 @@ import (
 )
 
 func main() {
+	println(os.Getpid() > 0, os.Getpid() == syscall.Getpid(), os.Getppid() == syscall.Getppid())
+	var state *os.ProcessState
+	println(state.ExitCode(), state.String())
+	for _, w := range []syscall.WaitStatus{0, 7 << 8, 0x8b, 0xffff, 0x3057f} {
+		println(w.Exited(), w.ExitStatus(), w.Signaled(), int(w.Signal()), w.CoreDump(), w.Stopped(), int(w.StopSignal()), w.TrapCause(), w.Continued())
+	}
 	host, err := os.Hostname()
 	println(host != "", err == nil, os.Interrupt == syscall.SIGINT, os.Kill == syscall.SIGKILL)
 	var conn syscall.RawConn

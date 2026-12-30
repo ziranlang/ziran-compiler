@@ -180,7 +180,7 @@ func (p *program) check(path string) (*types.Package, error) {
 				switch name {
 				case "types.go", "types_unix.go", "stat.go", "stat_linux.go",
 					"path.go", "path_unix.go", "root.go", "root_unix.go", "root_openat.go",
-					"root_nonwindows.go", "eloop_other.go", "tempfile.go":
+					"root_nonwindows.go", "eloop_other.go", "tempfile.go", "exec.go", "exec_posix.go":
 				default:
 					continue
 				}

@@ -19,6 +19,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	// own. Use the declarations from the same toolchain as their callers.
 	records := map[string]bool{
 		"Credential": true, "SysProcIDMap": true, "ProcAttr": true, "SysProcAttr": true,
+		"Timeval": true, "Rusage": true, "WaitStatus": true,
 		"Rlimit": true, "Conn": true, "RawConn": true,
 	}
 	known := maps.Clone(records)
