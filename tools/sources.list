@@ -83,6 +83,7 @@ machine/unit.c
 machine/inline.c
 machine/objects.c
 machine/loops.c
+machine/vectors.c
 machine/jumps.c
 machine/flow.c
 machine/fold.c

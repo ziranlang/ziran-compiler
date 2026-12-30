@@ -177,6 +177,19 @@ enum {
   MX_SHA_ROUNDS, /* sha256rnds2 a, b, c */
   MX_SHA_WORDS1, /* sha256msg1 */
   MX_SHA_WORDS2, /* sha256msg2 */
+  MX_ADD_F32,    /* addps and so on: a and b in each lane */
+  MX_SUB_F32,
+  MX_MUL_F32,
+  MX_DIV_F32,
+  MX_ADD_F64,
+  MX_SUB_F64,
+  MX_MUL_F64,
+  MX_DIV_F64,
+  MX_SUB_32,
+  MX_SUB_64,
+  MX_SET1_F32, /* to = a in each lane */
+  MX_SET1_F64,
+  MX_SET1_64,
   MX_KINDS
 };
 

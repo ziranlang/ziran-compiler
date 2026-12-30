@@ -347,6 +347,7 @@ static void find_wishes(Registers *r) {
       case K_INVERT:
       case K_FLOAT:
       case K_CONVERT:
+      case K_VECTOR:
         want_same(r, p->to, p->x, b->weight);
         if (p->kind == K_SHIFT) {
           want(r, p->y, RCX, b->weight);

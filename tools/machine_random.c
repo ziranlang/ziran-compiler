@@ -24,7 +24,7 @@ typedef struct {
   MachineFunction *f;
   uint64_t state;
   uint32_t print, format, fuel, bytes, zeroes, constants, thread, table, sum, jump;
-  uint32_t known, set_jump, long_jump, environment;
+  uint32_t known, set_jump, long_jump, environment, arrays[2];
   Shape shapes[FUNCTIONS];
   unsigned level; /* the index of the function being made; it calls only later ones */
   unsigned calls, depth;
@@ -434,13 +434,45 @@ static void memory_statement(Maker *m) {
 
 static void vector_statement(Maker *m) {
   static const unsigned char pairs[] = {MX_EQUAL_8, MX_OR,     MX_AND,    MX_XOR,
-                                        MX_ADD_32,  MX_ADD_64, MX_LOW_64, MX_HIGH_64};
+                                        MX_ADD_32,  MX_ADD_64, MX_LOW_64, MX_HIGH_64,
+                                        MX_SUB_32,  MX_SUB_64};
   static const unsigned char sizes[ML_V128] = {1, 1, 2, 2, 4, 8, 4, 8};
   int64_t value, from;
   unsigned part;
   uint32_t at, a = any(m, MT_V128), b = any(m, MT_V128), to;
   MachineOp *op;
-  switch (pick(m, 6)) {
+  switch (pick(m, 8)) {
+  case 6: {
+    /* Two lanes from the pool and two others, with no NaN in them */
+    unsigned type = MT_F32 + pick(m, 2), wide = type == MT_F64;
+    for (int k = 0; k < 2; k++) {
+      uint32_t low = new_register(m, MT_V128), high = new_register(m, MT_V128);
+      to = new_register(m, MT_V128);
+      machine_op(m->f, MO_VECTOR, MT_V128, low, any(m, type), MACHINE_NONE)->kind =
+          (unsigned char)(MX_SET1_F32 + wide);
+      machine_op(m->f, MO_VECTOR, MT_V128, high, any(m, type), MACHINE_NONE)->kind =
+          (unsigned char)(MX_SET1_F32 + wide);
+      machine_op(m->f, MO_VECTOR, MT_V128, to, low, high)->kind = MX_LOW_64;
+      a = k ? a : to;
+      b = to;
+    }
+    to = new_register(m, MT_V128);
+    machine_op(m->f, MO_VECTOR, MT_V128, to, a, b)->kind =
+        (unsigned char)((wide ? MX_ADD_F64 : MX_ADD_F32) + pick(m, 4));
+    /* What is equal to itself is no NaN. Two lanes at once would do, but not here. */
+    store(m, MS_V128, address(m, MO_SYMBOL, m->arrays[0], 0), 0, to);
+    for (unsigned k = 0; k < 2; k++) {
+      put(m, type,
+          load(m, ML_F32 + wide, address(m, MO_SYMBOL, m->arrays[0], 0), 8 * k));
+    }
+    break;
+  }
+  case 7:
+    to = new_register(m, MT_V128);
+    machine_op(m->f, MO_VECTOR, MT_V128, to, any(m, MT_I64), MACHINE_NONE)->kind =
+        MX_SET1_64;
+    put(m, MT_V128, to);
+    break;
   case 0:
     at = place(m, 16, &value);
     put(m, MT_V128, load(m, ML_V128, at, value));
@@ -665,6 +697,173 @@ static void loop_statement(Maker *m, unsigned count) {
   machine_place(m->f, end);
 }
 
+/* ---------- loops over arrays ---------- */
+
+enum {
+  ARRAY = 640,   /* bytes, */
+  ELEMENTS = 80, /* that many of 8 bytes */
+  TURNS = 24,    /* of a loop at most */
+  MARGIN = 4     /* elements in front of the first one of a loop */
+};
+
+/* An element without a volatile access, which a loop on vectors must keep. */
+static MachineOp *plain(Maker *m) {
+  MachineOp *op = &m->f->code[m->f->count - 1];
+  op->is_volatile = 0;
+  op->aliases = (unsigned char)pick(m, 2);
+  return op;
+}
+
+/* An array for elements of TYPE with small numbers in it. Often nothing tells the
+ * compiler which one it is. */
+static uint32_t some_array(Maker *m, unsigned type) {
+  uint32_t size = type == MT_I32 || type == MT_F32 ? 4 : 8, which = pick(m, 4);
+  uint32_t base = which < 2 ? address(m, MO_SYMBOL, m->arrays[which], 0)
+                            : address(m, MO_STACK, machine_object(m->f, ARRAY, 16), 0);
+  uint32_t i = constant(m, MT_I32, 0), body = machine_label(m->f),
+           end = machine_label(m->f);
+  jump(m, body);
+  machine_place(m->f, body);
+  uint32_t value =
+      operate(m, MO_MUL, MT_I32, i, constant(m, MT_I32, 2 * pick(m, 99) + 1));
+  if (type >= MT_F32) {
+    value = operate(m, MO_AND, MT_I32,
+                    operate(m, MO_SHR, MT_I32, value, constant(m, MT_I32, 2)),
+                    constant(m, MT_I32, 3));
+    value = operate(m, MO_ADD, MT_I32, value, constant(m, MT_I32, 1));
+    value = convert(m, MV_SIGNED, MT_I32, type, value);
+  } else if (type == MT_I64) {
+    value = operate(m, MO_MUL, MT_I64, convert(m, MV_SIGN, MT_I32, MT_I64, value),
+                    constant(m, MT_I64, 0x1000100010001));
+  }
+  uint32_t at = operate(m, MO_MUL, MT_I64, convert(m, MV_ZERO, MT_I32, MT_I64, i),
+                        constant(m, MT_I64, size));
+  store(m, (unsigned)(MS_I32 + type - MT_I32), operate(m, MO_ADD, MT_I64, base, at), 0,
+        value);
+  machine_op(m->f, MO_ADD, MT_I32, i, i, constant(m, MT_I32, 1));
+  branch(m, compare(m, MC_LT, MT_I32, i, constant(m, MT_I32, ARRAY / size)), body, end);
+  machine_place(m->f, end);
+  return base;
+}
+
+static uint32_t hidden(Maker *m, uint32_t at) {
+  store(m, MS_I64, m->small[SMALL - 1], 0, at);
+  uint32_t to = load(m, ML_I64, m->small[SMALL - 1], 0);
+  m->f->code[m->f->count - 1].is_volatile = 1;
+  /* An address is another one in each program and must not be printed. */
+  store(m, MS_I64, m->small[SMALL - 1], 0, constant(m, MT_I64, 0));
+  return to;
+}
+
+/* The address of an element for the turn I. */
+static uint32_t element(Maker *m, uint32_t base, uint32_t i, int is_unsigned,
+                        uint32_t size) {
+  unsigned type = m->f->types[i];
+  if (pick(m, 2)) {
+    int64_t more = (int64_t)pick(m, 3) - (is_unsigned ? 0 : 1);
+    i = operate(m, MO_ADD, type, i, constant(m, type, (uint64_t)more));
+  }
+  if (type == MT_I32) {
+    i = convert(m, is_unsigned ? MV_ZERO : MV_SIGN, MT_I32, MT_I64, i);
+  }
+  i = pick(m, 2)
+          ? operate(m, MO_MUL, MT_I64, i, constant(m, MT_I64, size))
+          : operate(m, MO_SHL, MT_I64, i, constant(m, MT_I32, size == 4 ? 2 : 3));
+  return operate(m, MO_ADD, MT_I64, base, i);
+}
+
+/* for (i = first; i < last; i++) c[i + 1] = a[i] * b[i] + d; and the like. The arrays
+ * may overlap, by less than a vector too. Floats stay so small that none becomes a NaN.
+ */
+static void array_statement(Maker *m) {
+  static const unsigned char integers[] = {MO_ADD, MO_SUB, MO_AND,
+                                           MO_OR,  MO_XOR, MO_MUL};
+  unsigned type = MT_I32 + pick(m, 4), counter = pick(m, 2) ? MT_I32 : MT_I64;
+  unsigned kind = type - MT_I32;
+  uint32_t size = type == MT_I32 || type == MT_F32 ? 4 : 8;
+  int is_unsigned = !pick(m, 3);
+  uint32_t written = some_array(m, type), read = some_array(m, type);
+  uint32_t bases[4]; /* b is never written, the others are in one array. */
+  uint32_t first = MARGIN + pick(m, ELEMENTS - TURNS - 3 * MARGIN);
+  for (unsigned k = 0; k < 4; k++) {
+    uint32_t start = pick(m, 3) ? first + pick(m, 5)
+                                : MARGIN + pick(m, ELEMENTS - TURNS - 3 * MARGIN);
+    uint32_t base = k == 1 ? read : written;
+    base = operate(m, MO_ADD, MT_I64, base,
+                   constant(m, MT_I64, (uint64_t)(start * size + !pick(m, 9))));
+    bases[k] = pick(m, 2) ? hidden(m, base) : base;
+  }
+  uint32_t same = pick(m, 2) ? load(m, ML_I32 + kind, read, size * pick(m, 9))
+                  : type >= MT_F32
+                      ? convert(m, MV_SIGNED, MT_I32, type, constant(m, MT_I32, 3))
+                      : constant(m, type, bits(m));
+  uint32_t i = new_register(m, counter), last = new_register(m, type);
+  machine_op(m->f, MO_CONST, counter, i, MACHINE_NONE, MACHINE_NONE)->value =
+      pick(m, 3);
+  machine_op(m->f, MO_COPY, type, last, same, MACHINE_NONE);
+  uint32_t bound = constant(m, counter, pick(m, TURNS + 1));
+  if (pick(m, 2)) {
+    bound = operate(m, MO_AND, counter, any(m, counter), constant(m, counter, 15));
+  }
+  /* As the C reader writes a loop: the test comes last. */
+  uint32_t body = machine_label(m->f), next = machine_label(m->f),
+           end = machine_label(m->f);
+  jump(m, pick(m, 3) ? next : body);
+  machine_place(m->f, body);
+  uint32_t value = same;
+  if (pick(m, 6)) {
+    value = load(m, ML_I32 + kind, element(m, bases[0], i, is_unsigned, size), 0);
+    plain(m);
+    for (unsigned k = pick(m, 4); k > 0; k--) {
+      uint32_t with = same;
+      if (pick(m, 2)) {
+        with = load(m, ML_I32 + kind, element(m, bases[1], i, is_unsigned, size), 0);
+        plain(m);
+      }
+      unsigned op = type >= MT_F32 ? MO_ADD + pick(m, 4) : integers[pick(m, 6)];
+      op = type < MT_F32 && op == MO_MUL && pick(m, 6) ? MO_SUB : op;
+      int turned = op != MO_DIV && pick(m, 2);
+      value = operate(m, op, type, turned ? with : value, turned ? value : with);
+    }
+  }
+  store(m, MS_I32 + kind, element(m, bases[2], i, is_unsigned, size), 0, value);
+  plain(m);
+  if (!pick(m, 3)) {
+    store(m, MS_I32 + kind, element(m, bases[3], i, is_unsigned, size), 0,
+          pick(m, 2) ? value : same);
+    plain(m);
+  }
+  if (!pick(m, 3)) {
+    machine_op(m->f, MO_COPY, type, last, value, MACHINE_NONE);
+  }
+  if (!pick(m, 3)) {
+    place_new(m); /* a label that nothing goes to */
+  }
+  machine_op(m->f, MO_ADD, counter, i, i, constant(m, counter, pick(m, 9) ? 1 : 2));
+  machine_place(m->f, next);
+  if (!pick(m, 4)) {
+    bound = operate(m, MO_ADD, counter, bound, constant(m, counter, 0));
+  }
+  int swaps = !pick(m, 3);
+  unsigned less = swaps ? (is_unsigned ? MC_UGT : MC_GT) : is_unsigned ? MC_ULT : MC_LT;
+  branch(m, compare(m, less, counter, swaps ? bound : i, swaps ? i : bound), body, end);
+  machine_place(m->f, end);
+  put(m, counter, i);
+  put(m, type, last);
+  uint32_t sum = constant(m, MT_I64, 0), left = constant(m, MT_I32, ELEMENTS),
+           again = machine_label(m->f), done = machine_label(m->f);
+  uint32_t at = operate(m, MO_ADD, MT_I64, written, constant(m, MT_I64, 0));
+  jump(m, again);
+  machine_place(m->f, again);
+  machine_op(m->f, MO_MUL, MT_I64, sum, sum, constant(m, MT_I64, 0x100000001b3));
+  machine_op(m->f, MO_XOR, MT_I64, sum, sum, load(m, ML_I64, at, 0));
+  machine_op(m->f, MO_ADD, MT_I64, at, at, constant(m, MT_I64, 8));
+  machine_op(m->f, MO_SUB, MT_I32, left, left, constant(m, MT_I32, 1));
+  branch(m, left, again, done);
+  machine_place(m->f, done);
+  put(m, MT_I64, sum);
+}
+
 static void switch_statement(Maker *m, unsigned count) {
   MachineCase cases[8];
   unsigned type = pick(m, 3) ? MT_I32 : MT_I64, used = 1 + pick(m, 7);
@@ -701,8 +900,10 @@ static void statements(Maker *m, unsigned count) {
   m->depth++;
   for (unsigned i = 0; i < count; i++) {
     m->f->line++;
-    unsigned kind = pick(m, 30), inner = 1 + pick(m, count / 2 + 1);
-    if (kind == 29) {
+    unsigned kind = pick(m, 32), inner = 1 + pick(m, count / 2 + 1);
+    if (kind >= 30) {
+      array_statement(m);
+    } else if (kind == 29) {
       allocate_statement(m);
     } else if (kind >= 24) {
       small_statement(m);
@@ -1086,6 +1287,8 @@ static Maker *begin(uint64_t seed) {
   m->fuel = symbol(m, "fuel", MD_DATA, 4, 4, many);
   m->bytes = symbol(m, "bytes", MD_DATA, GLOBAL_SIZE, 16, pattern);
   m->zeroes = symbol(m, "zeroes", MD_ZERO, GLOBAL_SIZE, 32, NULL);
+  m->arrays[0] = symbol(m, "array0", MD_ZERO, ARRAY, 16, NULL);
+  m->arrays[1] = symbol(m, "array1", MD_ZERO, ARRAY, 16, NULL);
   m->thread = symbol(m, "thread", MD_TLS_DATA, OBJECT_SIZE, 16, pattern);
   m->environment = symbol(m, "environment", MD_ZERO, 200, 16, NULL);
   m->table = symbol(m, "table", MD_CONST, sizeof pointers, 8, pointers);

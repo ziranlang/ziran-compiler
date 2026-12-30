@@ -3,11 +3,12 @@
  *
  * The planner in machine/ has chosen the operations and the place of every operand. For
  * each item, machine_item lists its instructions: first only to count the bytes, and at
- * last for good. Between the two, machine_shrink makes jumps short whose target is near.
+ * last for good. Between the two, machine_shrink makes jumps short whose target is
+ * near.
  *
- * rax, rcx, rdx and xmm0 to xmm2 are free within an item and never hold a value from one
- * item to the next, except around calls. rcx and rdx hold the parts of an address that
- * live in the frame. No item leaves flags for another. */
+ * rax, rcx, rdx and xmm0 to xmm2 are free within an item and never hold a value from
+ * one item to the next, except around calls. rcx and rdx hold the parts of an address
+ * that live in the frame. No item leaves flags for another. */
 
 /* GLSL has no use for these two. C keeps the functions and the state to itself. */
 #ifndef RULE
@@ -23,18 +24,24 @@ STATE uint saving;
 
 #define ITEM(field) items[item_first + field]
 
-RULE bool is_float(uint type) { return type >= T_F32; }
+RULE bool is_float(uint type) {
+  return type >= T_F32;
+}
 
-RULE uint wide_of(uint type) { return type == T_I64 ? 1u : 0u; }
+RULE uint wide_of(uint type) {
+  return type == T_I64 ? 1u : 0u;
+}
 
-RULE bool is_register(uint x) { return x < 16u; }
+RULE bool is_register(uint x) {
+  return x < 16u;
+}
 
 /* ---------- operands ---------- */
 
 #define NO_BASE 16u
 
 STATE uint base, index_at, scale, offset; /* where the memory of this item is */
-STATE bool absolute; /* and OFFSET is the relocation of a symbol */
+STATE bool absolute;                      /* and OFFSET is the relocation of a symbol */
 
 /* Brings an address into registers. */
 RULE void find_address() {
@@ -55,8 +62,8 @@ RULE void find_address() {
   if (index_at == AT_NONE) {
     index_at = NO_INDEX;
   } else if (!is_register(index_at)) {
-    put_stack(PLAIN, (ITEM(MI_KIND) >> MI_FLAG_SHIFT & FLAG_NARROW) != 0u ? 0u : 1u, 0x8bu,
-              RDX, index_at & ~AT_FRAME);
+    put_stack(PLAIN, (ITEM(MI_KIND) >> MI_FLAG_SHIFT & FLAG_NARROW) != 0u ? 0u : 1u,
+              0x8bu, RDX, index_at & ~AT_FRAME);
     index_at = RDX;
   }
 }
@@ -105,7 +112,9 @@ RULE uint use(uint x, uint spare, uint wide) {
   return spare;
 }
 
-RULE uint float_prefix(uint type) { return type == T_F64 ? PF2 : PF3; }
+RULE uint float_prefix(uint type) {
+  return type == T_F64 ? PF2 : PF3;
+}
 
 RULE void get_float(uint reg, uint x, uint type) {
   if (x == reg) {
@@ -127,7 +136,9 @@ RULE uint use_float(uint x, uint spare, uint type) {
 }
 
 /* The register to work in for a result at TO. */
-RULE uint work_for(uint to) { return is_register(to) ? to : RAX; }
+RULE uint work_for(uint to) {
+  return is_register(to) ? to : RAX;
+}
 
 /* Puts an integer or float from REG where it belongs. */
 RULE void set(uint to, uint reg, uint type) {
@@ -256,7 +267,8 @@ RULE void item_alu() {
   uint reg = work_for(to);
   if (y == AT_MEMORY) {
     find_address();
-    /* The address must stay whole until it is read. That of a symbol has no registers. */
+    /* The address must stay whole until it is read. That of a symbol has no registers.
+     */
     if (base != AT_SYMBOL && reg != x && (reg == base || reg == index_at)) {
       reg = RAX;
     }
@@ -486,7 +498,9 @@ RULE uint condition_of(uint which, bool floats) {
   }
 }
 
-RULE bool is_test() { return ((ITEM(MI_KIND) >> MI_FLAG_SHIFT) & FLAG_TEST) != 0u; }
+RULE bool is_test() {
+  return ((ITEM(MI_KIND) >> MI_FLAG_SHIFT) & FLAG_TEST) != 0u;
+}
 
 /* Sets the flags for X and Y of this item and returns the condition for its MC_. */
 RULE uint put_compare() {
@@ -542,7 +556,9 @@ RULE uint put_compare() {
 }
 
 /* Equality of floats is in two flags. */
-RULE bool in_two_flags() { return is_float(item_type) && item_detail < 2u; }
+RULE bool in_two_flags() {
+  return is_float(item_type) && item_detail < 2u;
+}
 
 RULE void item_compare() {
   uint to = ITEM(MI_TO), cc = put_compare();
@@ -795,8 +811,11 @@ RULE void item_atomic() {
       put_rm(prefix, wide, 0x1b0u | low, RDX, RCX, NO_INDEX, 0u, 0u);
       with_lock();
     } else {
-      put_rm(PLAIN, wide, size == 0u ? 0x1b6u : size == 1u ? 0x1b7u : 0x8bu, RAX, RCX,
-             NO_INDEX, 0u, 0u);
+      put_rm(PLAIN, wide,
+             size == 0u   ? 0x1b6u
+             : size == 1u ? 0x1b7u
+                          : 0x8bu,
+             RAX, RCX, NO_INDEX, 0u, 0u);
       put_label(0u);
       get(RDX, x, wide);
       put_alu(op == 5u ? A_AND : op == 6u ? A_OR : A_XOR, wide, RDX, RAX);
@@ -824,8 +843,11 @@ RULE void copy_piece(uint size, uint from, uint from_offset, uint done) {
     put_rm(PLAIN, 0u, 0x111u, 0u, base, NO_INDEX, 0u, offset + done);
     return;
   }
-  put_rm(PLAIN, big ? 1u : 0u, size == 1u ? 0x1b6u : size == 2u ? 0x1b7u : 0x8bu, RAX,
-         from, NO_INDEX, 0u, from_offset + done);
+  put_rm(PLAIN, big ? 1u : 0u,
+         size == 1u   ? 0x1b6u
+         : size == 2u ? 0x1b7u
+                      : 0x8bu,
+         RAX, from, NO_INDEX, 0u, from_offset + done);
   put_rm(prefix, big ? 1u : 0u, size == 1u ? 0x88u : 0x89u, RAX, base, NO_INDEX, 0u,
          offset + done);
 }
@@ -880,15 +902,15 @@ RULE void item_clear() {
 RULE void item_vector() {
   uint op = item_detail, to = ITEM(MI_TO), x = ITEM(MI_X), y = ITEM(MI_Y);
   uint value = ITEM(MI_VALUE), made = is_register(to) ? to : 0u;
-  if (op <= 1u) {
-    put_at(P66, 0u, 0x16eu, 0u, x);
+  if (op <= 1u || op == 30u) {
+    put_at(P66, op == 30u ? 1u : 0u, 0x16eu, 0u, x);
     if (op == 0u) {
       put_rr(P66, 0u, 0x160u, 0u, 0u);
       put_rr(PF2, 0u, 0x170u, 0u, 0u);
       with_number(1u, 0u, 0u);
     }
     put_rr(P66, 0u, 0x170u, made, 0u);
-    with_number(1u, 0u, 0u);
+    with_number(1u, op == 30u ? 0x44u : 0u, 0u);
   } else if (op == 2u) {
     put_rr(PLAIN, 0u, 0x157u, made, made);
   } else if (op == 9u) {
@@ -896,32 +918,45 @@ RULE void item_vector() {
     put_rr(P66, 0u, 0x1d7u, reg, use_float(x, 0u, T_V128));
     set(to, reg, T_I32);
     return;
-  } else if (op == 10u) {
-    put_rr(P66, 0u, 0x170u, made, use_float(x, 0u, T_V128));
-    with_number(1u, value, 0u);
+  } else if (op == 10u || op == 28u || op == 29u) {
+    /* A float is the lowest lane of its register. */
+    put_rr(P66, 0u, 0x170u, made,
+           use_float(x, 0u,
+                     op == 10u   ? T_V128
+                     : op == 28u ? T_F32
+                                 : T_F64));
+    with_number(1u, op == 10u ? value : op == 28u ? 0u : 0x44u, 0u);
   } else {
     /* The third operand of sha256rnds2 is always xmm0. */
-    made = 1u;
-    get_float(1u, x, T_V128);
-    uint other = use_float(y, 2u, T_V128);
     if (op == 15u) {
       get_float(0u, ITEM(MI_BASE), T_V128);
     }
-    bool sha = op >= 15u;
-    put_rr(sha ? PLAIN : P66, 0u,
-           op == 3u    ? 0x174u
-           : op == 4u  ? 0x1ebu
-           : op == 5u  ? 0x1dbu
-           : op == 6u  ? 0x1efu
-           : op == 7u  ? 0x1feu
-           : op == 8u  ? 0x1d4u
-           : op == 11u ? 0x200u
-           : op == 12u ? 0x30fu
-           : op == 13u ? 0x16cu
-           : op == 14u ? 0x16du
-           : op == 15u ? 0x2cbu
-           : op == 16u ? 0x2ccu
-                       : 0x2cdu,
+    if (!is_register(to) || (y == to && x != to)) {
+      made = 1u;
+    }
+    get_float(made, x, T_V128);
+    uint other = use_float(y, 2u, T_V128);
+    bool sha = op >= 15u && op <= 17u;
+    put_rr(sha || (op >= 18u && op <= 21u) ? PLAIN : P66, 0u,
+           op == 3u                 ? 0x174u
+           : op == 4u               ? 0x1ebu
+           : op == 5u               ? 0x1dbu
+           : op == 6u               ? 0x1efu
+           : op == 7u               ? 0x1feu
+           : op == 8u               ? 0x1d4u
+           : op == 11u              ? 0x200u
+           : op == 12u              ? 0x30fu
+           : op == 13u              ? 0x16cu
+           : op == 14u              ? 0x16du
+           : op == 15u              ? 0x2cbu
+           : op == 16u              ? 0x2ccu
+           : op == 17u              ? 0x2cdu
+           : op == 26u              ? 0x1fau
+           : op == 27u              ? 0x1fbu
+           : op == 18u || op == 22u ? 0x158u
+           : op == 19u || op == 23u ? 0x15cu
+           : op == 20u || op == 24u ? 0x159u
+                                    : 0x15eu,
            made, other);
     if (op == 12u) {
       with_number(1u, value, 0u);
@@ -1156,7 +1191,8 @@ RULE void machine_shrink(uint i) {
   uint bytes = sizes[i + 1u] - sizes[i], saved = (notes[i] >> NOTE_SAVED_SHIFT) & 255u;
   if (saved != 0u) {
     uint target = items[i * MI_WORDS + MI_TO];
-    uint apart = target > i ? sizes[target] - sizes[i + 1u] : sizes[i + 1u] - sizes[target];
+    uint apart =
+        target > i ? sizes[target] - sizes[i + 1u] : sizes[i + 1u] - sizes[target];
     if ((items[i * MI_WORDS + MI_KIND] & 255u) == K_JUMP && target > i && apart == 0u) {
       atomicOr(notes[i], NOTE_NOTHING);
       bytes = 0u;

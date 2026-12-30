@@ -89,6 +89,10 @@ void machine_reads(MachineFunction *, MachineOp *, MachineVisit *, void *);
 /* Moves what is the same in every turn of a loop in front of it. */
 void machine_loops(MachineMemory *, const MachineUnit *, MachineFunction *);
 
+/* Lets loops over arrays do several turns at once. Returns whether it changed F, so
+ * that machine_fold has to look at it again. */
+int machine_vectors(MachineMemory *, const MachineUnit *, MachineFunction *);
+
 /* Sends the jumps of F straight to where they end up. */
 void machine_jumps(MachineMemory *, MachineFunction *);
 

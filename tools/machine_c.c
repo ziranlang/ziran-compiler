@@ -33,6 +33,10 @@ static const char vectors[] =
     "#include <immintrin.h>\n"
     "typedef __m128i v128;\n"
     "typedef __m128i_u v128_at;\n"
+    "#define FLOATS(f, a, b) "
+    "_mm_castps_si128(f(_mm_castsi128_ps(a), _mm_castsi128_ps(b)))\n"
+    "#define DOUBLES(f, a, b) "
+    "_mm_castpd_si128(f(_mm_castsi128_pd(a), _mm_castsi128_pd(b)))\n"
     "typedef struct __attribute__((packed, may_alias)) { __m128i v; } v128_volatile;\n";
 
 static const char *const types[MT_TYPES] = {"void", "u32", "u64", "f32", "f64", "v128"};
@@ -441,7 +445,20 @@ static void write_vector(const Writer *w, const MachineOp *op) {
       [MX_HIGH_64] = "_mm_unpackhi_epi64(r%u, r%u)",
       [MX_SHA_ROUNDS] = "_mm_sha256rnds2_epu32(r%u, r%u, r%u)",
       [MX_SHA_WORDS1] = "_mm_sha256msg1_epu32(r%u, r%u)",
-      [MX_SHA_WORDS2] = "_mm_sha256msg2_epu32(r%u, r%u)"};
+      [MX_SHA_WORDS2] = "_mm_sha256msg2_epu32(r%u, r%u)",
+      [MX_ADD_F32] = "FLOATS(_mm_add_ps, r%u, r%u)",
+      [MX_SUB_F32] = "FLOATS(_mm_sub_ps, r%u, r%u)",
+      [MX_MUL_F32] = "FLOATS(_mm_mul_ps, r%u, r%u)",
+      [MX_DIV_F32] = "FLOATS(_mm_div_ps, r%u, r%u)",
+      [MX_ADD_F64] = "DOUBLES(_mm_add_pd, r%u, r%u)",
+      [MX_SUB_F64] = "DOUBLES(_mm_sub_pd, r%u, r%u)",
+      [MX_MUL_F64] = "DOUBLES(_mm_mul_pd, r%u, r%u)",
+      [MX_DIV_F64] = "DOUBLES(_mm_div_pd, r%u, r%u)",
+      [MX_SUB_32] = "_mm_sub_epi32(r%u, r%u)",
+      [MX_SUB_64] = "_mm_sub_epi64(r%u, r%u)",
+      [MX_SET1_F32] = "_mm_castps_si128(_mm_set1_ps(r%u))",
+      [MX_SET1_F64] = "_mm_castpd_si128(_mm_set1_pd(r%u))",
+      [MX_SET1_64] = "_mm_set1_epi64x((s64)r%u)"};
   if (op->kind >= MX_KINDS || !calls[op->kind]) {
     fprintf(w->out, "\n#error vector operation %u\n", op->kind);
     return;
@@ -761,7 +778,8 @@ static int needs_more_vectors(const MachineFunction *f) {
   for (size_t i = 0; i < f->count; i++) {
     unsigned kind = f->code[i].kind;
     if (f->code[i].op == MO_VECTOR &&
-        (kind == MX_SHUFFLE_8 || kind == MX_ALIGN_8 || kind >= MX_SHA_ROUNDS)) {
+        (kind == MX_SHUFFLE_8 || kind == MX_ALIGN_8 ||
+         (kind >= MX_SHA_ROUNDS && kind <= MX_SHA_WORDS2))) {
       return 1;
     }
   }
