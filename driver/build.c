@@ -142,7 +142,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
   /* Separate SDK output directories so an explicit prepare always publishes
      the optimized archive next to the selected compiler. */
   const char *build = driver_environment(d, "BUILD_DIR");
-  const char *inputs[] = {"preview-v5",
+  const char *inputs[] = {"preview-v6",
                           d->root,
                           driver_path(d, d->root, build && *build ? build : "build"),
                           services,
@@ -227,7 +227,7 @@ typedef struct {
   size_t length, size;
 } EditorHost;
 
-/* The SDK uses the same stat records and editor plan as the per-user cache.
+/* The SDK stores stat records and raw browser artifacts in a single pack.
    Read it directly on first Play, before starting a JS process or creating a
    second copy of the whole host in the user's cache. */
 static int read_editor_pack(Driver *d, const char *host, EditorHost *editor) {
@@ -270,46 +270,20 @@ static int read_editor_pack(Driver *d, const char *host, EditorHost *editor) {
   if (start < 4 || (size_t)start >= bytes) {
     zx_error("invalid preview SDK record: %s", path);
   }
-  /* Two JSON lines precede the payload. Only Node needs the second one. */
   const char *plan = body + start;
-  const char *end = memchr(plan, '\n', bytes - start);
-  const char *meta = end ? memchr(end + 1, '\n', pack + size - end - 1) : NULL;
+  const char *meta = memchr(plan, '\n', bytes - start);
   if (!meta) {
     zx_error("invalid preview SDK index: %s", path);
   }
   ZxRuntime *r = d->runtime;
-  editor->plan = compiler_json_read(r, zx_utf8_bytes(r, plan, end - plan),
-                                    "compiler driver/build.c");
+  ZxValue index =
+      compiler_json_read(r, zx_utf8_bytes(r, plan, meta - plan), "preview SDK");
+  editor->plan = package_field(r, index, "artifacts");
   editor->rows = body;
   editor->length = start;
   editor->payload = meta + 1;
   editor->size = pack + size - editor->payload;
   return 1;
-}
-
-static void extract_editor_file(const EditorHost *editor, const char *range,
-                                const char *path) {
-  size_t offset, size;
-  int mode, end = 0;
-  if (sscanf(range, "%zu %zu %d%n", &offset, &size, &mode, &end) != 3 || range[end] ||
-      mode < -1 || mode > 0777 || offset > editor->size ||
-      size > editor->size - offset) {
-    zx_error("invalid preview SDK range for %s", path);
-  }
-  FILE *out = host_fopen(path, "wb");
-  if (!out || fwrite(editor->payload + offset, 1, size, out) != size || fclose(out)) {
-    zx_error("cannot write preview artifact %s", path);
-  }
-  if (mode >= 0 && host_mode(path, mode)) {
-    zx_error("cannot set preview artifact mode %s", path);
-  }
-}
-
-/* Copy large runtime artifacts without retaining their contents in the driver arena. */
-static void copy_preview_file(const char *from, const char *to, int preserve_mode) {
-  if (host_copy(from, to, preserve_mode)) {
-    zx_error("cannot copy %s to %s", from, to);
-  }
 }
 
 /* Publish only finished records. A failed copy must leave no reusable record. */
@@ -336,85 +310,7 @@ static void write_web_image(Driver *d, const char *path) {
   }
 }
 
-/* The prepared host contains the editor's final filenames and rewritten text.
-   Copy these bytes directly. Leave changes to the set of owned files to the
-   web publisher, which also handles cleanup for arbitrary output stems. */
-static int publish_editor_host(Driver *d, const char *output, const char *host,
-                               const char *record, int current) {
-  const char *slash = strrchr(output, '/');
-  if (!slash || strcmp(slash + 1, "index") || strstr(output, "/../") ||
-      strstr(output, "/./") || strstr(output, "//") || strchr(output, '\n')) {
-    return 0;
-  }
-  const char *directory = source_text(&d->arena, output, slash - output);
-  ZxRuntime *r = d->runtime;
-  EditorHost editor = {0};
-  if (current) {
-    editor.plan = package_json(r, &d->arena, suffix(d, host, ".editor/files.json"));
-    editor.rows = driver_read(d, suffix(d, host, ".preview"), &editor.length);
-  } else if (!read_editor_pack(d, host, &editor)) {
-    return 0;
-  }
-  ZxValue plan = editor.plan;
-  ZxValue files = package_field(r, plan, "files");
-  const char *manifest =
-      package_string(r, &d->arena, package_field(r, plan, "manifest"), "web artifacts");
-  char key[65];
-  zx_sha256_hex(output, strlen(output), key);
-  const char *cache = source_text(&d->arena, record, strrchr(record, '/') - record);
-  const char *owned = driver_path(d, cache, suffix(d, key, ".json"));
-  if (package_exists(owned) && strcmp(driver_read(d, owned, NULL), manifest)) {
-    return 0;
-  }
-  if (files.type != ZX_OBJECT || !files.heap->length) {
-    zx_error("invalid editor host plan for %s", host);
-  }
-  driver_directory(output);
-  driver_directory(record);
-  size_t length = editor.length;
-  const char *rows = editor.rows;
-  if (length < 4 || memcmp(rows + length - 4, "end\n", 4)) {
-    zx_error("incomplete preview host record for %s", host);
-  }
-  char *contents = NULL;
-  size_t size = 0;
-  FILE *stamps = host_tmpfile();
-  if (!stamps || fwrite(rows, 1, length - 4, stamps) != length - 4) {
-    zx_error("cannot write preview record %s", record);
-  }
-  const char *raw = suffix(d, host, "/");
-  for (size_t i = 0; i < files.heap->length; i++) {
-    const char *name =
-        package_string(r, &d->arena, files.heap->keys[i], "web artifact");
-    const char *source =
-        package_string(r, &d->arena, files.heap->items[i], "host file");
-    if (strncmp(name, "index", 5) || strchr(name, '/') || strchr(name, '\n')) {
-      zx_error("invalid editor artifact name: %s", name);
-    }
-    const char *path = driver_path(d, directory, name);
-    /* The publisher copies the original mode for binaries and creates
-       rewritten text with the current process's permissions. */
-    if (editor.payload) {
-      extract_editor_file(&editor, source, path);
-    } else {
-      copy_preview_file(source, path, !strncmp(source, raw, strlen(raw)));
-    }
-    HostFileInfo st;
-    if (host_stat(path, 1, &st)) {
-      zx_error("cannot inspect editor artifact %s", path);
-    }
-    fprintf(stamps, "%lld %lld %s\n", (long long)st.changed_ns, (long long)st.size,
-            path);
-  }
-  write_web_image(d, suffix(d, output, "-web.zx"));
-  if (fputs("end\n", stamps) == EOF || host_stream_finish(stamps, &contents, &size)) {
-    zx_error("cannot finish preview record %s", record);
-  }
-  write_preview_record(d, owned, manifest, strlen(manifest));
-  write_preview_record(d, record, contents, size);
-  free(contents);
-  return 1;
-}
+#include "web_publish.h"
 
 /* Builds with the same output replace the same files, one after the other. */
 static HostLock *lock_web_output(Driver *d, const char *output) {
@@ -467,6 +363,8 @@ int driver_web(Driver *d, const char *output) {
   int site = program->resource_count &&
              !strcmp(program->resources[program->resource_count - 1].mime,
                      "application/vnd.ziran.site+json");
+  const char *runner = driver_environment(d, "ZIRAN_WEB_RUNNER");
+  site = site && !(runner && !strcmp(runner, "1"));
   const char *host = NULL;
   const char *record =
       site ? NULL : preview_record(d, output, services, natives, &host);
@@ -478,18 +376,28 @@ int driver_web(Driver *d, const char *output) {
   /* Serialize publication and replacement of a given shared host. Other
      previews and builds with current output files need no lock. */
   HostLock *lock = NULL;
-  int current = 0;
+  const char *mode = driver_environment(d, "ZIRAN_WEB_PREVIEW");
+  int prepare = mode && !strcmp(mode, "prepare");
+  EditorHost editor = {0};
+  const char *shared = host ? suffix(d, host, ".preview") : NULL;
   if (host) {
     driver_directory(host);
     lock = host_lock(suffix(d, host, ".lock"), 0, 1);
     if (!lock) {
       zx_error("cannot lock web preview host %s", host);
     }
-    int prepare = !strcmp(driver_environment(d, "ZIRAN_WEB_PREVIEW"), "prepare");
-    /* An explicit SDK build upgrades an on-demand host to optimized Wasm. */
-    current = preview_current(suffix(d, host, ".preview")) &&
-              (!prepare || package_exists(suffix(d, host, ".editor/optimized")));
-    if (prepare ? current : publish_editor_host(d, output, host, record, current)) {
+    int current = preview_current(shared);
+    if (prepare && current && package_exists(suffix(d, host, ".optimized"))) {
+      host_unlock(lock);
+      return 0;
+    }
+    if (!prepare && (current || read_editor_pack(d, host, &editor))) {
+      if (current) {
+        editor.rows = driver_read(d, shared, &editor.length);
+      }
+      HostLock *published = lock_web_output(d, output);
+      publish_web(d, output, host, record, &editor);
+      host_unlock(published);
       host_unlock(lock);
       return 0;
     }
@@ -509,6 +417,7 @@ int driver_web(Driver *d, const char *output) {
   }
   driver_argument(d, "node");
   driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
+  driver_argument(d, "--stage");
   driver_argument(d, scratch);
   driver_argument(d, output);
   driver_argument(d, services);
@@ -516,11 +425,15 @@ int driver_web(Driver *d, const char *output) {
   if (record) {
     driver_argument(d, record);
     driver_argument(d, host);
-    if (current) {
-      driver_argument(d, "current");
-    }
   }
   int status = driver_run_status(d);
+  if (!status && !site && !prepare) {
+    if (shared && preview_current(shared)) {
+      editor.rows = driver_read(d, shared, &editor.length);
+    }
+    publish_web(d, output, editor.rows ? host : scratch, editor.rows ? record : NULL,
+                &editor);
+  }
   host_unlock(published);
   if (lock) {
     host_unlock(lock);
