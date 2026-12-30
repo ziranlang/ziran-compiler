@@ -741,8 +741,8 @@ static void leaf_typed_entry(FILE *out, const NativeCalls *calls, uint32_t id) {
     typed_unboxed(out, ZX01_F64, k);
   }
   /* The caller has room for every call below, and the body uses no memory. */
-  fprintf(out, "  %%v = call %s @zx_t%u(i32 %u, ptr null", typed_ir(result), id,
-          leaf->height);
+  fprintf(out, "  %%v = call %s @zx_t%u(i32 %u, ptr null, ptr null", typed_ir(result),
+          id, leaf->height);
   for (uint32_t k = 0; k < f->arity; k++) {
     fprintf(out, ", double %%a%u", k);
   }

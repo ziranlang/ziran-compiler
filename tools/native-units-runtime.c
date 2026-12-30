@@ -115,7 +115,9 @@ void zx_ir_call_checked(Context *ctx, Value *result, uint32_t id, const Value *a
   abort();
 }
 
-void zx_ir_typed_trap(void *memory, unsigned trap, unsigned line, unsigned id) {
+void zx_ir_typed_failure(void *memory, void *trace, unsigned trap, unsigned line,
+                         unsigned id) {
+  (void)trace;
   (void)id;
   (void)memory;
   (void)trap;

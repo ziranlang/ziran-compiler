@@ -3645,7 +3645,7 @@ static void scalar_entry(FILE *out, const ZxFunction *f, uint32_t id,
     if (leaf_lines > 512) {
       fprintf(out,
               "  %%leaf_value = call double @zx_region_%u_leaf_native("
-              "i32 4096, ptr null",
+              "i32 4096, ptr null, ptr null",
               id);
       for (uint32_t k = 0; k < f->arity; k++) {
         fprintf(out, ", double %%arg%u", k);
@@ -4175,7 +4175,8 @@ static void typed_trap(TypedEmitter *t, uint32_t condition, uint32_t code) {
                condition, t->pc, code, t->pc, code, t->pc, code);
   typed_identity(t->out, t->calls, t->id, reference, id);
   typed_printf(t->out,
-               "  call void @zx_ir_typed_trap(ptr %%mem, i32 %u, i32 %u, i32 %s)\n"
+               "  call void @zx_ir_typed_failure(ptr %%mem, ptr %%trace, i32 %u, i32 "
+               "%u, i32 %s)\n"
                "  unreachable\nok%u_%u:\n",
                code, t->line, id, t->pc, code);
 }
@@ -4802,6 +4803,13 @@ static size_t typed_frame_slots(const ZxFunction *f, const unsigned char *slots,
   return count;
 }
 
+static void typed_site(FILE *out) {
+  fputs("  %site = alloca {ptr, i32, i32}\n"
+        "  %site_id = getelementptr {ptr, i32, i32}, ptr %site, i32 0, i32 1\n"
+        "  %site_line = getelementptr {ptr, i32, i32}, ptr %site, i32 0, i32 2\n",
+        out);
+}
+
 static void typed_regions(FILE *out, const ZxFunction *f, uint32_t id,
                           const TypedText *body, const size_t *boundaries,
                           const size_t *offsets, size_t slot_count,
@@ -4815,8 +4823,9 @@ static void typed_regions(FILE *out, const ZxFunction *f, uint32_t id,
     uint32_t end = plan->end[start];
     fprintf(out,
             "define internal i32 @zx_region_%u_typed_%u(i32 %%left, "
-            "ptr %%mem, ptr %%frame, i32 %%pc) noinline {\nentry:\n",
+            "ptr %%mem, ptr %%trace, ptr %%frame, i32 %%pc) noinline {\nentry:\n",
             id, start);
+    typed_site(out);
     memset(used, 0, f->registers);
     /* Only the slot names referenced in this bounded fragment need GEPs.
      * Scanning our own generated text avoids a regions x registers table. */
@@ -4869,7 +4878,8 @@ static void typed_dispatch(FILE *out, const ZxFunction *f, uint32_t id,
         "  %pc = phi i32 [0, %L0], [%next, %dispatch]\n",
         out);
   region_target(out, f, id, plan, "typed_");
-  fputs("  %next = call i32 %helper(i32 %left, ptr %mem, ptr %frame, i32 %pc)\n"
+  fputs("  %next = call i32 %helper(i32 %left, ptr %mem, ptr %trace, ptr %frame, i32 "
+        "%pc)\n"
         "  %returned = icmp eq i32 %next, -1\n"
         "  br i1 %returned, label %return, label %dispatch\nreturn:\n",
         out);
@@ -5222,6 +5232,17 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       for (uint32_t k = 0; k < callee->arity; k++) {
         args[k] = typed_load(&t, a[k + 2], callee->types[k]);
       }
+      /* Keep a single call site per activation. Materialize full runtime frames
+       * only on a trap, never on the normal path through a scalar call. */
+      if (t.line) {
+        char caller[32];
+        typed_identity(&body, calls, id, typed_temp(&t), caller);
+        typed_printf(&body,
+                     "  store ptr %%trace, ptr %%site\n"
+                     "  store i32 %s, ptr %%site_id\n"
+                     "  store i32 %u, ptr %%site_line\n",
+                     caller, t.line);
+      }
       uint32_t callee_result = callee->types[callee->arity];
       uint32_t v = typed_temp(&t);
       if (callee_result) {
@@ -5230,6 +5251,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       } else {
         typed_printf(&body, "  call void @zx_t%u(i32 %%left, ptr %%mem", a[1]);
       }
+      typed_puts(&body, t.line ? ", ptr %site" : ", ptr %trace");
       for (uint32_t k = 0; k < callee->arity; k++) {
         typed_printf(&body, ", %s %%t%u", typed_ir(callee->types[k]), args[k]);
       }
@@ -5296,7 +5318,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     typed_puts(&body, "  call void @zx_ir_missing_return()\n  unreachable\n");
   }
   int fast = typed_loops_finish(loops, out);
-  fprintf(out, "define %s%s @zx_t%u(i32 %%calls, ptr %%mem",
+  fprintf(out, "define %s%s @zx_t%u(i32 %%calls, ptr %%mem, ptr %%trace",
           calls && calls->unit_bindings ? "hidden " : "internal ",
           typed_ir(result_type), id);
   for (uint32_t k = 0; k < f->arity; k++) {
@@ -5305,6 +5327,9 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   /* A short leaf costs less than its call. */
   fputs(t.leaf && f->length <= 100 ? ") alwaysinline {\nentry:\n" : ") {\nentry:\n",
         out);
+  if (!regions) {
+    typed_site(out);
+  }
   size_t slot_count = regions ? typed_frame_slots(f, slots, offsets) : 0;
   if (regions) {
     size_t frame_count = slot_count + f->arity + 1;
@@ -5348,7 +5373,8 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     fprintf(out,
             "  %%left = sub i32 %%calls, %u\n  %%deep = icmp slt i32 %%left, 0\n"
             "  br i1 %%deep, label %%overflow, label %%L0\noverflow:\n%s"
-            "  call void @zx_ir_typed_trap(ptr %%mem, i32 0, i32 %u, i32 %s)\n"
+            "  call void @zx_ir_typed_failure(ptr %%mem, ptr %%trace, i32 0, i32 %u, "
+            "i32 %s)\n"
             "  unreachable\nL0:\n",
             typed_call_weight(f), named.text ? named.text : "", first_line, identity);
   }
@@ -5472,10 +5498,10 @@ static void typed_result(FILE *out, const ZxFunction *f, uint32_t id, const char
   const unsigned char *types = f->types;
   uint32_t result = types[f->arity];
   if (result) {
-    fprintf(out, "  %%v = call %s @zx_t%u(i32 %%calls, ptr %%mem", typed_ir(result),
-            id);
+    fprintf(out, "  %%v = call %s @zx_t%u(i32 %%calls, ptr %%mem, ptr null",
+            typed_ir(result), id);
   } else {
-    fprintf(out, "  call void @zx_t%u(i32 %%calls, ptr %%mem", id);
+    fprintf(out, "  call void @zx_t%u(i32 %%calls, ptr %%mem, ptr null", id);
   }
   for (uint32_t k = 0; k < f->arity; k++) {
     fprintf(out, ", %s %%a%u", typed_ir(types[k]), k);
@@ -6739,7 +6765,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare hidden i32 @zx_ir_typed_calls(ptr)\n"
         "declare hidden i32 @zx_ir_typed_i32(ptr,i32)\n"
         "declare hidden i64 @zx_ir_typed_i64(ptr,i32)\n"
-        "declare hidden void @zx_ir_typed_trap(ptr,i32,i32,i32) noreturn\n"
+        "declare hidden void @zx_ir_typed_failure(ptr,ptr,i32,i32,i32) noreturn\n"
         "declare hidden i64 @zx_ir_typed_call(ptr,i32,i32,i32,...)\n"
         "declare hidden ptr @zx_ir_typed_memory(ptr)\n"
         "declare hidden ptr @zx_ir_typed_enter(ptr,i32)\n"
