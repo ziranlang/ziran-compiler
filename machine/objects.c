@@ -5,7 +5,7 @@
 
 _Noreturn void zx_error(const char *format, ...);
 
-enum { MOST_PIECES = 8, MOST_BYTES = 64 };
+enum { MOST_PIECES = 12, MOST_BYTES = 128, TEMPORARIES = 32 };
 
 /* Bytes of an object that live in a register of their own. */
 typedef struct {
@@ -34,7 +34,7 @@ typedef struct {
   MachineFunction *f;
   Object *objects;
   Register *registers;
-  uint32_t temporaries[MOST_PIECES * 4][2]; /* object and size */
+  uint32_t temporaries[TEMPORARIES][2]; /* object and size */
   uint32_t temporary_count;
   uint64_t in_use; /* the temporaries of the current call */
   int changed;
