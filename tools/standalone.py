@@ -57,6 +57,37 @@ def archive(repo, revision, output, paths=()):
             source.extractall(output, filter="data")
 
 
+def frontend_pins(revision):
+    """Read gitlinks from the compiler tree, including mixed migration revisions."""
+    entries = subprocess.check_output(
+        ["git", "-C", str(ROOT), "ls-tree", f"{revision}:frontends"], text=True)
+    pins = {}
+    for entry in entries.splitlines():
+        metadata, name = entry.split("\t", 1)
+        mode, kind, oid = metadata.split()
+        if mode == "160000" and kind == "commit":
+            pins[name] = oid
+    return pins
+
+
+def frontend_repo(name):
+    repo = ROOT / "frontends" / name
+    if not (repo / ".git").exists():
+        raise ValueError(f"missing frontend repository at {repo}")
+    return repo
+
+
+def committed_file(revision, path):
+    """Read bytes at a compiler commit, crossing a frontend gitlink when present."""
+    repo = ROOT
+    parts = Path(path).parts
+    if len(parts) >= 3 and parts[0] == "frontends":
+        pin = frontend_pins(revision).get(parts[1])
+        if pin:
+            repo, revision, path = frontend_repo(parts[1]), pin, "/".join(parts[2:])
+    return subprocess.check_output(["git", "-C", str(repo), "show", f"{revision}:{path}"])
+
+
 def load_tools(compiler):
     filename = compiler / "tools/frontend_package.py"
     tools = types.ModuleType("frontend_package")
@@ -75,9 +106,8 @@ def staged_sources(sdk, runtime=None, spec=None, committed=False):
     compiler_revision = subprocess.check_output(
         ["git", "-C", str(ROOT), "rev-parse", "--verify", selected + "^{commit}"],
         text=True).strip()
-    lock = json.loads(subprocess.check_output(
-        ["git", "-C", str(ROOT), "show", compiler_revision + ":sdk.lock.json"],
-        text=True) if committed else (ROOT / "sdk.lock.json").read_text())
+    lock = json.loads(committed_file(compiler_revision, "sdk.lock.json") if committed
+                      else (ROOT / "sdk.lock.json").read_bytes())
     origin = subprocess.check_output(
         ["git", "-C", str(sdk), "remote", "get-url", "origin"], text=True).strip()
     if origin != lock["repository"]:
@@ -94,6 +124,8 @@ def staged_sources(sdk, runtime=None, spec=None, committed=False):
         shutil.rmtree(compiler)
         if committed:
             archive(ROOT, compiler_revision, compiler)
+            for name, pin in frontend_pins(compiler_revision).items():
+                archive(frontend_repo(name), pin, compiler / "frontends" / name)
         else:
             shutil.copytree(ROOT, compiler, ignore=shutil.ignore_patterns(
                 ".git", "build", "__pycache__"))
@@ -192,6 +224,7 @@ def main():
         executable.chmod(0o755)
         result = {"sdk": lock, "compiler_committed": bool(args.committed),
                   "compiler_revision": compiler_revision,
+                  "frontend_pins": frontend_pins(compiler_revision) if args.committed else {},
                   "compiler_sources_sha256": {
                       str(path.relative_to(compiler)): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in sorted(compiler.rglob("*"))

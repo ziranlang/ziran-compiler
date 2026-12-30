@@ -10,6 +10,7 @@ so there is no stable binary ABI and no prebuilt archive is ever reused.
 
 import hashlib
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -64,9 +65,24 @@ def symbols(arguments):
     return subprocess.check_output(["nm", *arguments], text=True).splitlines()
 
 
+def check_contract(package, compiler):
+    header = compiler / "core/language.h"
+    versions = re.findall(r"^#define ZIRAN_FRONTEND_CORE_CONTRACT ([1-9][0-9]*)$",
+                          header.read_text(), re.MULTILINE)
+    if len(versions) != 1:
+        raise ValueError(f"expected one frontend core contract version in {header}")
+    version = int(versions[0])
+    required = getattr(package, "CORE_CONTRACT", None)
+    if type(required) is not int or required != version:
+        raise ValueError(f"{package.NAME} requires core contract {required!r}, "
+                         f"compiler provides {version}")
+    return version
+
+
 def build_archive(package, sdk, output, cache):
     """Compile the package against ``sdk`` and record its exact interface."""
     sdk, output, cache = Path(sdk).resolve(), Path(output).resolve(), Path(cache).resolve()
+    contract = check_contract(package, sdk / "src/compiler")
     output.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     depfile = cache / f"{package.NAME}-headers.d"
@@ -100,6 +116,7 @@ def build_archive(package, sdk, output, cache):
     finally:
         os.utime(shared, ns=(before.st_atime_ns, before.st_mtime_ns))
     return {
+        "core_contract": contract,
         "archive": package.ARCHIVE,
         "archive_sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
         "dependency_sha256": {
@@ -161,7 +178,6 @@ def package_main(root, description):
     import argparse
     import json
 
-    package = load_module(f"{root.name}_frontend", root / "package.py")
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--sdk", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=1)
@@ -185,10 +201,12 @@ def package_main(root, description):
     build = load_module("compiler_build", standalone)
     with build.staged_sources(args.sdk, committed=args.committed) as snapshot:
         stage, compiler, _, lock, revision, cache = snapshot
-        staged = load_module(f"{root.name}_frontend",
-                             compiler / "frontends" / root.name / "package.py")
+        tools = build.load_tools(compiler)
+        staged = tools.load_package(root.name)
         output = args.build_dir.resolve()
-        receipt = build_archive(staged, stage, output, cache / root.name)
+        receipt = tools.build_archive(staged, stage, output, cache / root.name)
+        if args.committed:
+            receipt["frontend_pin"] = build.frontend_pins(revision).get(root.name)
         receipt.update(compiler_revision=revision, compiler_committed=args.committed,
                        sdk=lock)
         (output / "verification.json").write_text(json.dumps(receipt, indent=2) + "\n")
