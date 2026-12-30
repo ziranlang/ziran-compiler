@@ -1899,7 +1899,8 @@ static uint32_t value_intrinsic(Emit *e, CExpr *expr, const char *name) {
   } else if (!strcmp(op, "new_bytes") || !strcmp(op, "new_data_view")) {
     uint32_t constructor = TEMP(e, BUILTIN, ZX_BUILTIN_NUMERIC_ARRAY);
     unsigned kind = !strcmp(op, "new_bytes") ? ZX_TA_U8 : ZX_TA_DATA_VIEW;
-    result = TEMP(e, CALL, constructor, number(e, kind), number(e, ZX_TA_NEW), a);
+    uint32_t type = number(e, kind), create = number(e, ZX_TA_NEW);
+    result = TEMP(e, CALL, constructor, type, create, a);
   } else if (closure_helper(name) >= 0) {
     result = helper_call(e, closure_helper(name), args.data, args.count);
   } else if (!strcmp(op, "json_parse_safe") || !strcmp(op, "json_stringify")) {
@@ -2078,8 +2079,8 @@ static uint32_t typed_convert(Emit *e, uint32_t mode, uint32_t from, uint32_t to
 
 /* A comparison or truth value as the C int 0 or 1. */
 static uint32_t typed_truth(Emit *e, uint32_t condition) {
-  return TEMP(e, TYPED_SELECT, condition, typed_const(e, ZX01_I32, 1),
-              typed_const(e, ZX01_I32, 0));
+  uint32_t one = typed_const(e, ZX01_I32, 1), zero = typed_const(e, ZX01_I32, 0);
+  return TEMP(e, TYPED_SELECT, condition, one, zero);
 }
 
 static uint32_t typed_nonzero(Emit *e, uint32_t v, CType *t) {
@@ -2776,7 +2777,8 @@ static uint32_t linear_load(Emit *e, uint32_t address, CType *t) {
     size_t width = c99_width(part);
     uint32_t x = TEMP(e, TYPED_LOAD, linear_load_kind(e, part), address);
     if (c99_is_imaginary(t)) {
-      return complex_value(e, t, number(e, 0.0), typed_cast(e, x, part, real));
+      uint32_t zero = number(e, 0.0);
+      return complex_value(e, t, zero, typed_cast(e, x, part, real));
     }
     uint32_t y = TEMP(e, TYPED_LOAD, linear_load_kind(e, part),
                       linear_offset(e, address, width));
@@ -3205,9 +3207,8 @@ static uint32_t linear_binary(Emit *e, CExpr *x) {
   }
   if ((x->op == '+' || x->op == '-') && (pa || pb)) {
     CExpr *pointer = pa ? x->a : x->b, *index = pa ? x->b : x->a;
-    uint32_t base = linear_value(e, pointer);
-    uint32_t delta =
-        linear_scale(e, linear_value(e, index), index->type, linear_stride(e, x->type));
+    uint32_t base = linear_value(e, pointer), count = linear_value(e, index);
+    uint32_t delta = linear_scale(e, count, index->type, linear_stride(e, x->type));
     return typed_op(e, ZX01_I32, x->op == '-' ? ZX01_SUB : ZX01_ADD, base, delta);
   }
   linear_unsupported(e, x, "this pointer operation");
@@ -3219,8 +3220,8 @@ static uint32_t linear_combine(Emit *e, CExpr *x, uint32_t old, CType *type) {
     return typed_cast(e, linear_value(e, x->b), x->b->type, type);
   }
   if (linear_address_type(type)) {
-    uint32_t delta =
-        linear_scale(e, linear_value(e, x->b), x->b->type, linear_stride(e, type));
+    uint32_t count = linear_value(e, x->b);
+    uint32_t delta = linear_scale(e, count, x->b->type, linear_stride(e, type));
     return typed_op(e, ZX01_I32, x->op == '-' ? ZX01_SUB : ZX01_ADD, old, delta);
   }
   if (c99_is_nonreal(type) || c99_is_nonreal(x->b->type)) {
@@ -3376,9 +3377,8 @@ static uint32_t linear_string_compare(Emit *e, uint32_t a, uint32_t b, uint32_t 
   EMIT(e, JUMP, top);
   patch(e, differ, 1, here(e));
   uint32_t less = typed_compare(e, ZX01_I32, 6, ca, cb);
-  move(e, result,
-       TEMP(e, TYPED_SELECT, less, linear_word_const(e, UINT32_MAX),
-            linear_word_const(e, 1)));
+  uint32_t below = linear_word_const(e, UINT32_MAX), above = linear_word_const(e, 1);
+  move(e, result, TEMP(e, TYPED_SELECT, less, below, above));
   patch(e, end, 1, here(e));
   if (bounded) {
     patch(e, bounded, 1, here(e));
@@ -3396,8 +3396,8 @@ static uint32_t linear_argument(Emit *e, CExpr *args, size_t index, CType *type)
 
 /* Whether a jump is pending in MODULE, as a branch condition. */
 static uint32_t jumping(Emit *e, uint32_t module) {
-  return typed_compare(e, ZX01_I64, 1, TEMP(e, GLOBAL_GET, module, SLOT_JUMPING),
-                       typed_const(e, ZX01_I64, 0));
+  uint32_t jumping = TEMP(e, GLOBAL_GET, module, SLOT_JUMPING);
+  return typed_compare(e, ZX01_I64, 1, jumping, typed_const(e, ZX01_I64, 0));
 }
 
 static void set_jumping(Emit *e, uint32_t module, uint32_t pending) {
@@ -5861,7 +5861,8 @@ static void emit_order(Emit *e) {
   uint32_t zero = TEMP(e, ARITH, 1, x, x);
   uint32_t infinite = EMIT(e, BRANCH, TEMP(e, ARITH, 6, zero, zero), 0);
   uint32_t exact = TEMP(e, BUILTIN, ZX_BUILTIN_BIGINT);
-  EMIT(e, RETURN, TEMP(e, ARITH, 9, TEMP(e, CALL, exact, a), TEMP(e, CALL, exact, b)));
+  uint32_t left = TEMP(e, CALL, exact, a), right = TEMP(e, CALL, exact, b);
+  EMIT(e, RETURN, TEMP(e, ARITH, 9, left, right));
   patch(e, infinite, 1, here(e));
   uint32_t positive = TEMP(e, ARITH, 10, x, TEMP(e, NUMBER, 0, 0));
   EMIT(e, RETURN, TEMP(e, ARITH, 6, first, positive));
