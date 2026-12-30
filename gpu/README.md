@@ -46,7 +46,7 @@ python3 src/compiler/tools/test_gpu_device.py --device llvmpipe  # without one
 python3 src/compiler/tools/test_gpu_device.py --time             # times of the primitives
 ```
 
-The test compares the primitives with plain C on edge cases and random input, the
+`test_gpu_device.py` compares the primitives with plain C on edge cases and random input, the
 declarations with Vulkan's own header if it is installed, and checks the reasons given
 when there is no usable GPU. `test_gpu_build.py` needs a `ziran-compile` that FTLC did not
 build, and checks that `--gpu` leaves the images as they are.
