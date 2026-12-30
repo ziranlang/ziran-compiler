@@ -317,6 +317,28 @@ static void send_jumps(Jumps *j) {
   }
 }
 
+/* Forgets the labels that nothing goes to, so that they end no block. */
+static void forget_labels(MachineMemory *m, MachineFunction *f) {
+  char *used = NEW(m, char, f->label_count + 1);
+  for (size_t i = 0; i < f->count; i++) {
+    const MachineOp *op = f->code + i;
+    if (op->op == MO_JUMP) {
+      used[op->a] = 1;
+    } else if (op->op == MO_BRANCH) {
+      used[op->b] = used[op->c] = 1;
+    } else if (op->op == MO_SWITCH) {
+      const MachineSwitch *s = f->switches + op->b;
+      for (uint32_t k = 0; k < s->count; k++) {
+        used[f->cases[s->first + k].label] = 1;
+      }
+      used[s->other] = 1;
+    }
+  }
+  for (size_t k = 0; k < f->label_count; k++) {
+    f->labels[k] = used[k] ? f->labels[k] : MACHINE_NONE;
+  }
+}
+
 void machine_jumps(MachineMemory *m, MachineFunction *f) {
   for (int round = 0, changed = 1; round < MOST_ROUNDS && changed; round++) {
     MachineMemory mark = *m;
@@ -326,4 +348,7 @@ void machine_jumps(MachineMemory *m, MachineFunction *f) {
     changed = j.changed;
     machine_back(m, mark);
   }
+  MachineMemory mark = *m;
+  forget_labels(m, f);
+  machine_back(m, mark);
 }
