@@ -731,13 +731,13 @@ static void write_operation(const Writer *w, const MachineOp *op) {
   case MO_ALLOCATE:
     /* 16 bytes below each allocation hold the stack pointer that belongs to it. */
     if (op->b == MACHINE_NONE) {
-      fprintf(out, "__builtin_stack_restore(stack);\n");
+      fprintf(out, "stack_restore(stack);\n");
     } else {
-      fprintf(out, "__builtin_stack_restore(*(void **)(r%u - 16));\n", op->b);
+      fprintf(out, "stack_restore(*(void **)(r%u - 16));\n", op->b);
     }
     fprintf(out, "  r%u = (u64)__builtin_alloca_with_align(r%u + 16, 128) + 16;\n",
             op->to, op->a);
-    fprintf(out, "  *(void **)(r%u - 16) = __builtin_stack_save();\n", op->to);
+    fprintf(out, "  *(void **)(r%u - 16) = stack_save();\n", op->to);
     break;
   case MO_VA_START:
     fprintf(out, "__builtin_va_start(*(__builtin_va_list *)r%u, p%u);\n", op->a,
@@ -759,6 +759,20 @@ static int needs_more_vectors(const MachineFunction *f) {
   }
   return 0;
 }
+
+/* Clang lacks the functions that GCC has for this. With an array of variable length in
+ * the function, both reach everything else without the stack pointer. */
+static const char stack_pointer[] =
+    "#ifdef __clang__\n"
+    "#define stack_save() ({ void *at; __asm__ volatile(\"mov %%rsp, %0\" : "
+    "\"=r\"(at)); "
+    "at; })\n"
+    "#define stack_restore(at) __asm__ volatile(\"mov %0, %%rsp\" : : \"r\"(at) : "
+    "\"memory\")\n"
+    "#else\n"
+    "#define stack_save() __builtin_stack_save()\n"
+    "#define stack_restore(at) __builtin_stack_restore(at)\n"
+    "#endif\n";
 
 static int has_operation(const MachineFunction *f, unsigned op) {
   for (size_t i = 0; i < f->count; i++) {
@@ -824,7 +838,7 @@ static void write_function(FILE *out, const MachineUnit *u, const MachineFunctio
     fprintf(out, ";\n");
   }
   if (has_operation(f, MO_ALLOCATE)) {
-    fprintf(out, "  void *stack = __builtin_stack_save();\n");
+    fprintf(out, "  void *stack = stack_save();\n");
   }
   for (size_t k = 0; k < f->object_count; k++) {
     fprintf(out, "  u8 o%zu[%llu] __attribute__((aligned(%u)));\n", k,
@@ -849,6 +863,12 @@ static void write_function(FILE *out, const MachineUnit *u, const MachineFunctio
 void machine_write_c(const MachineUnit *u, FILE *out) {
   fprintf(out, "/* %s */\n%s%s", u->file ? u->file : "", has_vectors(u) ? vectors : "",
           prelude);
+  for (size_t i = 0; i < u->function_count; i++) {
+    if (has_operation(u->functions[i], MO_ALLOCATE)) {
+      fputs(stack_pointer, out);
+      break;
+    }
+  }
   for (size_t i = 0; i < u->function_count; i++) {
     define_structs(out, u->functions[i]);
   }

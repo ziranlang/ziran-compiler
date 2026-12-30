@@ -1,7 +1,10 @@
-/* Writes test programs as C, for tools/test_machine_c.py.
+/* Writes test programs as C or as an object file, for tools/test_machine_c.py.
  *
- *   machine_test operations | random SEED SIZE  [inline LEVEL] [text] */
+ *   machine_test operations | random SEED SIZE  [inline LEVEL] [objects] [text]
+ *   machine_test operations | random SEED SIZE  code LEVEL */
 #include "../machine/inline.h"
+#include "../machine/machine.h"
+#include "../machine/objects.h"
 #include "machine_c.h"
 #include "machine_random.h"
 #include <stdarg.h>
@@ -17,6 +20,20 @@ _Noreturn void zx_error(const char *format, ...) {
   exit(1);
 }
 
+static void write_code(MachineUnit *u, int level) {
+  ziran_elf_object object;
+  unsigned char *data;
+  size_t size;
+  char error[256];
+  machine_compile(&u, 1, &(MachineOptions){.level = level, .threads = 1}, &object);
+  if (!ziran_elf_write(&object, &data, &size, error, sizeof error)) {
+    zx_error("%s", error);
+  }
+  fwrite(data, 1, size, stdout);
+  free(data);
+  machine_free_object(&object);
+}
+
 int main(int argc, char **argv) {
   MachineUnit *u = NULL;
   if (argc >= 2 && !strcmp(argv[1], "operations")) {
@@ -25,19 +42,26 @@ int main(int argc, char **argv) {
     u = machine_random(strtoull(argv[2], NULL, 10),
                        (unsigned)strtoul(argv[3], NULL, 10));
   } else {
-    zx_error(
-        "usage: machine_test operations | random SEED SIZE  [inline LEVEL] [text]");
+    zx_error("usage: machine_test operations | random SEED SIZE  [inline LEVEL] "
+             "[objects] [text] | code LEVEL");
   }
   for (int i = 2; i + 1 < argc; i++) {
     if (!strcmp(argv[i], "inline")) {
       machine_inline(u, atoi(argv[i + 1]));
     }
   }
+  for (int i = 2; i < argc; i++) {
+    if (!strcmp(argv[i], "objects")) {
+      machine_objects(u);
+    }
+  }
   const char *wrong = machine_check(u);
   if (wrong) {
     zx_error("%s", wrong);
   }
-  if (!strcmp(argv[argc - 1], "text")) {
+  if (!strcmp(argv[argc - 2], "code")) {
+    write_code(u, atoi(argv[argc - 1]));
+  } else if (!strcmp(argv[argc - 1], "text")) {
     machine_print(u, stdout);
   } else {
     machine_write_c(u, stdout);

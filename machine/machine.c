@@ -1,6 +1,7 @@
 /* Compiles the units of a program. See machine.h and plan.h. */
 #include "machine.h"
 #include "inline.h"
+#include "objects.h"
 #include "plan.h"
 #include <pthread.h>
 
@@ -89,6 +90,9 @@ static void compile_unit(MachineUnit *u, const MachineOptions *options,
   MachineItems items = {0};
   MachineCode code;
   machine_inline(u, options->level);
+  if (options->level) {
+    machine_objects(u);
+  }
   items.function_item = calloc(u->function_count + 1, sizeof *items.function_item);
   if (!items.function_item) {
     zx_error("out of memory");

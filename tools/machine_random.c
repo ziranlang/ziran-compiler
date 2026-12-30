@@ -6,6 +6,12 @@
 
 enum { POOL = 6, OBJECTS = 4, OBJECT_SIZE = 64, FUNCTIONS = 9, GLOBAL_SIZE = 128 };
 
+/* Small structs that the program only uses by their fields or as a whole, as most of
+ * the structs in C programs are. The first ones begin with the same 16 bytes. */
+enum { SMALL = 6, PAIRS = 5 };
+
+static const unsigned char small_sizes[SMALL] = {16, 16, 16, 24, 24, 8};
+
 /* What a function of the program takes and gives. */
 typedef struct {
   uint32_t symbol;
@@ -24,6 +30,7 @@ typedef struct {
   unsigned calls, depth;
   uint32_t pool[MT_TYPES][POOL]; /* registers with values that may be printed */
   uint32_t pointers[OBJECTS + 4], pointer_count; /* to OBJECT_SIZE bytes each */
+  uint32_t small[SMALL];                         /* addresses */
 } Maker;
 
 static uint32_t pick(Maker *m, uint32_t below) {
@@ -444,6 +451,76 @@ static uint32_t some_object(Maker *m) {
   return m->pointers[pick(m, m->pointer_count)];
 }
 
+/* A struct of SIZE bytes, often one of the small ones. */
+static uint32_t some_struct(Maker *m, uint32_t size) {
+  uint32_t first = pick(m, SMALL);
+  for (uint32_t k = 0; k < SMALL && pick(m, 8); k++) {
+    uint32_t one = (first + k) % SMALL;
+    if (small_sizes[one] == size) {
+      return m->small[one];
+    }
+  }
+  return some_object(m);
+}
+
+static void small_field(Maker *m, uint32_t k) {
+  static const struct {
+    unsigned char at, loads[2], stores[2], types[2];
+  } fields[] = {{0, {ML_I32, ML_I32}, {MS_I32, MS_I32}, {MT_I32, MT_I32}},
+                {8, {ML_I64, ML_F64}, {MS_I64, MS_F64}, {MT_I64, MT_F64}},
+                {16, {ML_I32, ML_F32}, {MS_I32, MS_F32}, {MT_I32, MT_F32}},
+                {0, {ML_I32, ML_F32}, {MS_I32, MS_F32}, {MT_I32, MT_F32}},
+                {4, {ML_U8, ML_S8}, {MS_I8, MS_I8}, {MT_I32, MT_I32}},
+                {6, {ML_U16, ML_S16}, {MS_I16, MS_I16}, {MT_I32, MT_I32}}};
+
+  uint32_t field = small_sizes[k] == 8 ? 3 + pick(m, 3) : pick(m, small_sizes[k] / 8);
+  uint32_t way = pick(m, 2), at = m->small[k];
+  int64_t place = fields[field].at;
+  if (!pick(m, 4)) {
+    at = operate(m, MO_ADD, MT_I64, at, constant(m, MT_I64, (uint64_t)place));
+    place = 0;
+  }
+  if (pick(m, 2)) {
+    store(m, fields[field].stores[way], at, place, any(m, fields[field].types[way]));
+  } else {
+    uint32_t to = load(m, fields[field].loads[way], at, place);
+    put(m, m->f->types[to], to);
+  }
+}
+
+static void small_statement(Maker *m) {
+  uint32_t k = pick(m, SMALL), other = pick(m, PAIRS);
+  MachineOp *op;
+  switch (pick(m, 8)) {
+  case 0:
+  case 1: {
+    /* All of two structs of one size, or the 16 bytes that they have in common. */
+    uint32_t to = m->small[k % PAIRS], from = m->small[other];
+    int all = small_sizes[k % PAIRS] == small_sizes[other] && pick(m, 2);
+    op = machine_op(m->f, MO_MOVE, 0, MACHINE_NONE, to, from);
+    op->value = all ? small_sizes[other] : 16;
+    op->kind = 3;
+    break;
+  }
+  case 2: {
+    uint32_t object = some_object(m);
+    int out = (int)pick(m, 2);
+    op = machine_op(m->f, MO_MOVE, 0, MACHINE_NONE, out ? object : m->small[k],
+                    out ? m->small[k] : object);
+    op->value = small_sizes[k];
+    op->kind = (unsigned char)pick(m, 4);
+    break;
+  }
+  case 3:
+    op = machine_op(m->f, MO_FILL, 0, MACHINE_NONE, m->small[k], MACHINE_NONE);
+    op->value = small_sizes[k];
+    op->kind = (unsigned char)(pick(m, 2) ? 0 : pick(m, 256));
+    break;
+  default:
+    small_field(m, k);
+  }
+}
+
 static void call_statement(Maker *m) {
   if (m->level + 1 >= FUNCTIONS || m->calls >= 4) {
     integer_statement(m);
@@ -459,7 +536,9 @@ static void call_statement(Maker *m) {
     /* A pointer is a struct's address or a parameter that points to an object. */
     int points = !type || shape->parameters[k].narrow;
     arguments[k].narrow = 0;
-    arguments[k].reg = points ? some_object(m) : any(m, type);
+    arguments[k].reg = !type    ? some_struct(m, arguments[k].size)
+                       : points ? some_object(m)
+                                : any(m, type);
   }
   MachineCall call = {
       .result = shape->result, .count = shape->count, .fixed = shape->count};
@@ -467,7 +546,7 @@ static void call_statement(Maker *m) {
   if (shape->result.type) {
     to = pick(m, 5) ? new_register(m, shape->result.type) : MACHINE_NONE;
   } else if (shape->result.size) {
-    call.result.reg = some_object(m);
+    call.result.reg = some_struct(m, shape->result.size);
   }
   int by_value = !pick(m, 4);
   uint32_t target = MACHINE_NONE;
@@ -484,6 +563,27 @@ static void call_statement(Maker *m) {
 }
 
 static void statements(Maker *m, unsigned count);
+
+static uint32_t allocate(Maker *m, uint32_t below) {
+  uint32_t size = operate(m, MO_AND, MT_I32, any(m, MT_I32), constant(m, MT_I32, 127));
+  size = operate(m, MO_ADD, MT_I32, size, constant(m, MT_I32, 8));
+  uint32_t to = new_register(m, MT_I64);
+  machine_op(m->f, MO_ALLOCATE, 0, to, convert(m, MV_ZERO, MT_I32, MT_I64, size),
+             below);
+  return to;
+}
+
+/* Two arrays with lengths from the program, and a call that uses the stack below. */
+static void allocate_statement(Maker *m) {
+  uint32_t first = allocate(m, MACHINE_NONE);
+  store(m, MS_I64, first, 0, any(m, MT_I64));
+  uint32_t second = allocate(m, pick(m, 4) ? first : MACHINE_NONE);
+  store(m, MS_I64, second, 0, any(m, MT_I64));
+  second = pick(m, 2) ? second : allocate(m, second);
+  store(m, MS_I32, second, 4, any(m, MT_I32));
+  call_statement(m);
+  put(m, MT_I32, load(m, ML_I32, second, 4));
+}
 
 static void branch_statement(Maker *m, unsigned count) {
   uint32_t yes = machine_label(m->f), no = machine_label(m->f),
@@ -555,8 +655,12 @@ static void statements(Maker *m, unsigned count) {
   m->depth++;
   for (unsigned i = 0; i < count; i++) {
     m->f->line++;
-    unsigned kind = pick(m, 24), inner = 1 + pick(m, count / 2 + 1);
-    if (kind < 7) {
+    unsigned kind = pick(m, 30), inner = 1 + pick(m, count / 2 + 1);
+    if (kind == 29) {
+      allocate_statement(m);
+    } else if (kind >= 24) {
+      small_statement(m);
+    } else if (kind < 7) {
       integer_statement(m);
     } else if (kind < 11) {
       memory_statement(m);
@@ -587,7 +691,8 @@ static void statements(Maker *m, unsigned count) {
 /* ---------- functions ---------- */
 
 static MachineValue random_struct(Maker *m) {
-  static const unsigned char sizes[] = {1, 2, 3, 4, 7, 8, 12, 16, 9, 13, 24, 40, 64};
+  static const unsigned char sizes[] = {1,  2,  3,  4,  7,  8,  12, 16, 9,
+                                        13, 24, 40, 64, 16, 16, 16, 24, 8};
   MachineValue v = {.size = sizes[pick(m, sizeof sizes)], .alignment = 1};
   if (v.size > 16) {
     v.halves[0] = MP_MEMORY;
@@ -667,6 +772,14 @@ static uint32_t mix(Maker *m, unsigned every) {
   return sum;
 }
 
+static int is_small(const Maker *m, uint32_t address) {
+  int found = 0;
+  for (unsigned k = 0; k < SMALL; k++) {
+    found |= m->small[k] == address;
+  }
+  return found;
+}
+
 static void give_result(Maker *m, const MachineValue *result) {
   if (!result->type && !result->size) {
     /* Its work shows in the global bytes. */
@@ -674,10 +787,10 @@ static void give_result(Maker *m, const MachineValue *result) {
     machine_op(m->f, MO_RETURN, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE);
     return;
   }
-  uint32_t value = result->type ? any(m, result->type) : some_object(m);
+  uint32_t value = result->type ? any(m, result->type) : some_struct(m, result->size);
   if (result->type == MT_I64) {
     value = mix(m, 1);
-  } else if (!result->type) {
+  } else if (!result->type && !is_small(m, value)) {
     uint32_t object = machine_object(m->f, OBJECT_SIZE, 16);
     uint32_t copy = address(m, MO_STACK, object, 0);
     machine_op(m->f, MO_MOVE, 0, MACHINE_NONE, copy, value)->value = OBJECT_SIZE;
@@ -701,6 +814,12 @@ static void set_up(Maker *m, const MachineValue *values, uint32_t count) {
     op->value = OBJECT_SIZE;
     op->kind = (unsigned char)pick(m, 256);
     m->pointers[m->pointer_count++] = at;
+  }
+  for (unsigned k = 0; k < SMALL; k++) {
+    uint32_t object = machine_object(m->f, small_sizes[k], 8);
+    m->small[k] = address(m, MO_STACK, object, 0);
+    machine_op(m->f, MO_FILL, 0, MACHINE_NONE, m->small[k], MACHINE_NONE)->value =
+        small_sizes[k];
   }
   for (unsigned type = MT_I32; type <= MT_V128; type++) {
     for (unsigned k = 0; k < POOL; k++) {
@@ -731,9 +850,9 @@ static void set_up(Maker *m, const MachineValue *values, uint32_t count) {
         m->pointers[m->pointer_count++] = k;
       }
     } else {
-      /* The bytes of a struct go to one of the objects. */
+      /* The bytes of a struct go to a small one or to one of the objects. */
       MachineOp *op =
-          machine_op(m->f, MO_MOVE, 0, MACHINE_NONE, m->pointers[pick(m, OBJECTS)], k);
+          machine_op(m->f, MO_MOVE, 0, MACHINE_NONE, some_struct(m, values[k].size), k);
       op->value = values[k].size;
     }
   }

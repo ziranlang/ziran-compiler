@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Check tools/machine_c.c and machine/inline.c: units become C that GCC and Clang agree
-about, and that does the same after functions are built into their callers.
+"""Check the machine code generator with programs that GCC and Clang compile too.
 
     python3 src/compiler/tools/test_machine_c.py
     python3 src/compiler/tools/test_machine_c.py --first 100 --count 200 --size 30
 
 One program does every operation and compares with known results. The others are random;
-every compiler, level and amount of inlining must print the same for each. Failing programs stay in --keep.
+tools/machine_c.c writes them as C, and every compiler, level and pass and Ziran's own code
+must print the same. Failing programs stay in --keep.
 """
 
 import argparse
@@ -21,8 +21,9 @@ import tempfile
 
 TOOLS = Path(__file__).resolve().parent
 SOURCES = [TOOLS / name for name in ("machine_test.c", "machine_c.c", "machine_random.c")]
-SOURCES += [TOOLS.parent / "machine" / name for name in ("unit.c", "inline.c")]
-INLINING = (2, 9)
+SOURCES += sorted((TOOLS.parent / "machine").glob("*.c")) + [TOOLS.parents[2] / "modules/elf/ziran_elf.c"]
+# What happens to the unit before it becomes C or an object file.
+PASSES = (("inline", 2), ("objects",), ("inline", 9, "objects"), ("code", 0), ("code", 2), ("code", 9))
 FLAGS = "-fno-strict-aliasing -fwrapv -fno-math-errno -ffp-contract=off -w -fmax-errors=5".split()
 CHECKS = ["-std=gnu11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
           "-fno-sanitize-recover"]
@@ -63,7 +64,7 @@ def main():
         subprocess.run(["gcc", *CHECKS, *SOURCES, "-lm", "-o", tool], check=True)
 
         def results(name, arguments, commands=commands):
-            source = folder / f"{name}.c"
+            source = folder / f"{name}.{'o' if 'code' in arguments else 'c'}"
             with source.open("w") as out:
                 subprocess.run([tool, *map(str, arguments)], stdout=out, check=True)
             answers = []
@@ -77,12 +78,12 @@ def main():
         def random(seed):
             source, answers = results(f"random{seed}", ("random", seed, options.size))
             ways = [" ".join(command) for command in commands]
-            for level in INLINING:
-                arguments = ("random", seed, options.size, "inline", level)
-                inlined, more = results(f"random{seed}i{level}", arguments, [[*commands[0][:-1], "-O1"]])
+            for number, passes in enumerate(PASSES):
+                changed, more = results(f"random{seed}p{number}", ("random", seed, options.size, *passes),
+                                        commands[:1])
                 answers += more
-                ways.append(f"inline {level}")
-                inlined.unlink()
+                ways.append(" ".join(map(str, passes)))
+                changed.unlink()
             if answers.count(answers[0]) != len(answers) or answers[0][0]:
                 if options.keep:
                     options.keep.mkdir(parents=True, exist_ok=True)
@@ -93,17 +94,21 @@ def main():
             return None
 
         with ThreadPoolExecutor(options.jobs) as pool:
-            operations = pool.submit(results, "operations", ("operations",))
+            operations = [("C", pool.submit(results, "operations", ("operations",)))]
+            operations += [(f"level {level}", pool.submit(results, f"operations{level}",
+                                                          ("operations", "code", level), commands[:1]))
+                           for level in (0, 2)]
             seeds = range(options.first, options.first + options.count)
             wrong = [text for text in pool.map(random, seeds) if text]
-            for command, (code, text) in zip(commands, operations.result()[1]):
-                if code or len(text.split()) != 1:
-                    wrong.append(f"operations, {' '.join(command)}: exit {code}, wrong numbers {text[:200]}")
-                checked = int(text.split()[-1], 16)
+            for name, made in operations:
+                for way, (code, text) in enumerate(made.result()[1]):
+                    if code or len(text.split()) != 1:
+                        wrong.append(f"operations, {name} {way}: exit {code}, wrong numbers {text[:200]}")
+                    checked = int(text.split()[-1], 16)
     if wrong:
         sys.exit("\n".join(wrong))
     print(f"PASS {checked} operations and {options.count} random programs, "
-          f"{len(commands)} ways to compile each, inlining {len(INLINING)} ways")
+          f"{len(commands)} ways to compile each, {len(PASSES)} other ways")
 
 
 if __name__ == "__main__":
