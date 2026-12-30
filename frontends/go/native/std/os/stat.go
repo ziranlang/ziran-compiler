@@ -111,3 +111,11 @@ func open(name string, flags int, mode uint32) (int, struct{}, error) {
 	fd, err := syscall.Open(name, flags, mode)
 	return fd, struct{}{}, err
 }
+
+func Readlink(name string) (string, error) {
+	target, err := readlinkat(unix.AT_FDCWD, name)
+	if err != nil {
+		return "", &PathError{Op: "readlink", Path: name, Err: err}
+	}
+	return target, nil
+}

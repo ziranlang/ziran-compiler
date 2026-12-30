@@ -164,3 +164,28 @@ func Uname(buf *Utsname) error {
 	_, err := check(uname(buf))
 	return err
 }
+
+func cwd(b []byte) int
+
+func Getcwd(b []byte) (int, error) {
+	if len(b) == 0 {
+		return -1, ERANGE
+	}
+	return check(cwd(b))
+}
+func Getwd() (string, error) {
+	for size := 128; ; size *= 2 {
+		b := make([]byte, size)
+		n, err := Getcwd(b)
+		if err == ERANGE {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if n < 2 || b[0] != '/' {
+			return "", ENOENT
+		}
+		return string(b[:n-1]), nil
+	}
+}

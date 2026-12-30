@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"os/exec"
 	"syscall"
 )
 
@@ -30,6 +31,9 @@ func pipes() {
 }
 
 func child() {
+	cmd := exec.Command("/bin/sh", "-c", `printf output; printf error >&2; exit 3`)
+	output, cmdErr := cmd.CombinedOutput()
+	println(string(output), cmdErr != nil, cmd.ProcessState.ExitCode())
 	r, w, err := os.Pipe()
 	if err != nil {
 		panic(err)
@@ -74,6 +78,10 @@ func main() {
 	for _, w := range []syscall.WaitStatus{0, 7 << 8, 0x8b, 0xffff, 0x3057f} {
 		println(w.Exited(), w.ExitStatus(), w.Signaled(), int(w.Signal()), w.CoreDump(), w.Stopped(), int(w.StopSignal()), w.TrapCause(), w.Continued())
 	}
+	wd, err := os.Getwd()
+	println(err == nil, len(wd) > 0 && wd[0] == '/')
+	_, err = syscall.Getcwd(make([]byte, 1))
+	println(err == syscall.ERANGE)
 	var uts syscall.Utsname
 	if err := syscall.Uname(&uts); err != nil {
 		panic(err)

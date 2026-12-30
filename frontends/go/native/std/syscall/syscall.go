@@ -92,3 +92,16 @@ func Getenv(name string) (string, bool) {
 }
 
 func (iov *Iovec) SetLen(length int) { iov.Len = uint64(length) }
+
+func accessAt(fd int, path string, mode uint32, flags int) int
+
+func Faccessat(fd int, path string, mode uint32, flags int) error {
+	if containsByte(path, 0) {
+		return EINVAL
+	}
+	_, err := check(accessAt(fd, path, mode, flags))
+	return err
+}
+
+func pread(fd int, b []byte, off int64) int
+func Pread(fd int, b []byte, off int64) (int, error) { return check(pread(fd, b, off)) }

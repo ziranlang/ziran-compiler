@@ -1363,6 +1363,15 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
   go_stat_fields((int)(fd), path, (int)(flags), by_fd, (out).p)
 #define gort_internal_syscall_unix_openAt(fd, path, flags, mode)                       \
   go_or_error(openat((int)(fd), go_c_path(path), (int)(flags), (mode_t)(mode)))
+#ifdef GO_ON_ZX
+#define gort_syscall_pread(fd, b, off)                                                 \
+  go_or_error(pread64((int)(fd), (b).p, (size_t)(b).n, off))
+#else
+#define gort_syscall_pread(fd, b, off)                                                 \
+  go_or_error(pread((int)(fd), (b).p, (size_t)(b).n, off))
+#endif
+#define gort_syscall_accessAt(fd, path, mode, flags)                                   \
+  go_or_error(faccessat((int)(fd), go_c_path(path), (int)(mode), (int)(flags)))
 #define gort_internal_syscall_unix_readlinkAt(fd, path, b)                             \
   go_or_error(readlinkat((int)(fd), go_c_path(path), (char *)(b).p, (size_t)(b).n))
 #define gort_internal_syscall_unix_mkdirAt(fd, path, mode)                             \
@@ -1630,6 +1639,16 @@ static int64_t gort_syscall_waitChild(int64_t pid, int32_t *status, int64_t opti
 #define gort_syscall_kill(pid, sig) go_or_error(kill((pid_t)(pid), (int)(sig)))
 #define gort_syscall_Getpid() ((int64_t)getpid())
 #define gort_syscall_Getppid() ((int64_t)getppid())
+
+static int64_t go_cwd(char *buf, size_t size) {
+  if (!getcwd(buf, size)) {
+    return -errno;
+  }
+  return (int64_t)strlen(buf) + 1;
+}
+
+#define gort_syscall_cwd(b) go_cwd((char *)(b).p, (size_t)(b).n)
+
 /* Linux Utsname contains six consecutive 65-byte character arrays. */
 #define gort_syscall_uname(buf) go_or_error(uname((struct utsname *)(buf)))
 #define gort_os_hostname(b) go_or_error(gethostname((char *)(b).p, (size_t)(b).n))

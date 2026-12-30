@@ -56,3 +56,17 @@ func (p *Process) wait() (*ProcessState, error) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+func Getwd() (string, error) {
+	if path := Getenv("PWD"); len(path) > 0 && path[0] == '/' {
+		dot, err := statNolog(".")
+		if err != nil {
+			return "", err
+		}
+		if dir, err := statNolog(path); err == nil && SameFile(dot, dir) {
+			return path, nil
+		}
+	}
+	path, err := syscall.Getwd()
+	return path, NewSyscallError("getwd", err)
+}

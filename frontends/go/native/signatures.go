@@ -126,7 +126,7 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 			if _, literal := x.Values[0].(*ast.BasicLit); !literal {
 				continue
 			}
-			if strings.HasPrefix(x.Names[0].Name, "SizeofSockaddr") {
+			if x.Names[0].Name == "SOMAXCONN" || strings.HasPrefix(x.Names[0].Name, "SizeofSockaddr") {
 				specs = append(specs, x)
 				continue
 			}

@@ -1,6 +1,7 @@
 package os
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"slices"
@@ -143,4 +144,29 @@ func WriteFile(name string, data []byte, perm FileMode) error {
 		return err
 	}
 	return closeErr
+}
+
+// ReadAt never changes the descriptor's sequential read position.
+func (f *File) ReadAt(b []byte, off int64) (int, error) {
+	if err := f.check("read"); err != nil {
+		return 0, err
+	}
+	if off < 0 {
+		return 0, &PathError{Op: "readat", Path: f.name, Err: errors.New("negative offset")}
+	}
+	n := 0
+	for n < len(b) {
+		count, err := syscall.Pread(f.pfd.fd, b[n:], off+int64(n))
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			return n, &PathError{Op: "read", Path: f.name, Err: err}
+		}
+		if count == 0 {
+			return n, io.EOF
+		}
+		n += count
+	}
+	return n, nil
 }
