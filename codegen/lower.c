@@ -64,6 +64,7 @@ struct Function {
   Locations bindings, captures;
   Loop *loop;
   Symbol *generator;
+  Symbol *realm; /* The global object of the realm that this function makes. */
   int tries;
   SourceModule *lua_library;
   Node *pending; /* First parameter whose default has not been evaluated. */
@@ -3061,7 +3062,13 @@ static int function_mode(Function *f) {
  * arrow reads the receiver. Object preserves identity for object arguments. */
 static uint32_t global_receiver(Function *f, uint32_t value) {
   uint32_t supplied = EMIT(f, BRANCH, is_nothing(f, value), 0);
-  EMIT(f, MOVE, value, window_member(f, "globalThis", 0));
+  Function *realm = f;
+  while (realm && !realm->realm) {
+    realm = realm->parent;
+  }
+  EMIT(f, MOVE, value,
+       realm ? load_symbol(f, realm->realm, f->function)
+             : window_member(f, "globalThis", 0));
   uint32_t done = EMIT(f, JUMP, 0);
   output(f)->code[supplied].args[1] = output(f)->length;
   uint32_t box = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT);
@@ -7171,8 +7178,10 @@ static uint32_t realm_start(Function *f, Node *n, Symbol *global) {
 static uint32_t realm_factory(Function *f, Node *n) {
   Function factory;
   start(&factory, f->frontend, f->module, f, "createRealm", n->start);
-  Symbol *global = source_alloc(&f->frontend->arena, sizeof *global);
+  Symbol *global =
+      n->d ? n->d->symbol : source_alloc(&f->frontend->arena, sizeof *global);
   local(&factory, global);
+  factory.realm = n->d ? global : NULL;
   uint32_t link = TEMP(&factory, BUILTIN, ZX_BUILTIN_PROTOTYPE);
   uint32_t ctor =
       TEMP(&factory, CALL, link, string(&factory, "ShadowRealmConstructor"));

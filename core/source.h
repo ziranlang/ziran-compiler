@@ -765,6 +765,8 @@ struct Frontend {
   int global_names;
   /* Calls with text for a parameter, and calls that compile text of unknown value. */
   struct SourceCall *text_calls, *unknown_sources;
+  /* Calls of values that can be an eval, and calls that give one to a parameter. */
+  struct SourceCall *eval_calls, *eval_gifts;
   int withs;             /* A `with` statement was bound. */
   size_t with_variables; /* How many with_names.h declared. */
   Scope *defaults;       /* The function whose parameter defaults are being bound. */

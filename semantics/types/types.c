@@ -8227,7 +8227,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     t = frontend_undefined(f);
     break;
   case N_NAME: {
-    if (n->a && n->a->symbol && n->a->symbol->name == frontend_script_holder) {
+    if (n->a && n->a->symbol &&
+        (n->a->symbol->name == frontend_script_holder ||
+         n->a->text == frontend_realm_holder)) {
       return n->type = frontend_primitive(f, TYPE_ANY);
     }
     Symbol *s =

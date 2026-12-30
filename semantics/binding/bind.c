@@ -478,7 +478,9 @@ static int global_script(Frontend *f, SourceModule *m, Scope *scope) {
   for (; scope && scope != m->scope; scope = scope->parent) {
     Node *fn = scope->owner;
     if (fn && fn->kind == N_FUNCTION && (fn->flags & F_ARROW) &&
-        (scope->parent == f->builtins || scope->parent == m->scope->parent)) {
+        (scope->parent == f->builtins || scope->parent == m->scope->parent ||
+         (scope->parent != m->scope && scope->parent->owner == m->tree &&
+          scope->parent->parent == f->builtins))) {
       return 1;
     }
   }
@@ -601,6 +603,10 @@ static void assigned_global(Frontend *f, SourceModule *m, Scope *scope, Node *ta
     return;
   }
   Scope *globals = script_globals(f, m);
+  Symbol *old = frontend_find(globals, target->text, 0);
+  if (old && old->scope == globals) {
+    return;
+  }
   Node *decl = source_node(target->source, N_VARIABLES, target->start);
   Node *holder = source_node(target->source, N_NAME, target->start);
   holder->text = "globalThis";
@@ -688,6 +694,7 @@ static Node *eval_reference(Node *target) {
 static Node *literal_target(Node *, Node **);
 
 const char frontend_script_holder[] = "[[global]]";
+const char frontend_realm_holder[] = "[[realm]]";
 
 /* A realm's global object starts with what the runner has. This script adds the rest.
  */
@@ -703,14 +710,14 @@ const char frontend_realm_names[] =
 
 /* The call of eval that compiles LITERAL for a new realm or for the scripts of M. */
 static Node *add_script(Frontend *f, SourceModule *m, Node *call, Node *target,
-                        Node *literal, int isolated) {
+                        Node *literal, int isolated, Scope *realm) {
   Node *body = source_node(call->source, N_CALL, call->start);
   body->a = source_node(call->source, N_NAME, call->start);
   body->a->text = "eval";
   body->items = literal;
   body->text = literal->text;
   body->text_length = literal->text_length;
-  Scope *globals = isolated ? f->builtins : script_globals(f, m);
+  Scope *globals = realm ? realm : isolated ? f->builtins : script_globals(f, m);
   body->scope = globals;
   if (!bind_literal_call(f, m, globals, body, isolated)) {
     source_error(call->source, call->start, "cannot compile indirect eval source");
@@ -732,7 +739,7 @@ static void bind_realm_names(Frontend *f, SourceModule *m, Node *target) {
   Node *names = source_node(target->source, N_STRING, target->start);
   names->text = frontend_realm_names;
   names->text_length = strlen(frontend_realm_names);
-  add_script(f, m, target, target, names, 1);
+  add_script(f, m, target, target, names, 1, NULL);
 }
 
 /* All references, including aliases, see the same factory. Only a use of the
@@ -822,8 +829,45 @@ static Node *script_holder(Frontend *f, SourceModule *m, Node *at) {
   return name;
 }
 
-static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *known) {
-  Node *target = eval_reference(call->a);
+/* The eval that VALUE holds, as far as its first value tells: the name of the program's
+ * own or the member of a realm. */
+static Node *eval_value(Node *value) {
+  for (int depth = 0; value && depth < 8; depth++) {
+    if (literal_member(value, "eval")) {
+      return value;
+    }
+    if (value->kind != N_NAME || !value->symbol) {
+      return NULL;
+    }
+    Symbol *s = frontend_resolve(value->symbol);
+    if (s && s->builtin == FRONTEND_WINDOW_MEMBER) {
+      return !strcmp(s->name, "eval") ? value : NULL;
+    }
+    value = first_value(value, NULL);
+  }
+  return NULL;
+}
+
+/* Keeps CALL if it calls or gives a value that can be an eval. */
+static void keep_eval(Frontend *f, Node *call) {
+  Node *callee = call->a, *text = call->items;
+  Symbol *s = callee->kind == N_NAME ? frontend_resolve(callee->symbol) : NULL;
+  Node *decl = s ? s->declaration : NULL;
+  int variable = decl && (decl->kind == N_BIND || decl->kind == N_PARAM);
+  if (text && !text->next && !eval_reference(callee) &&
+      (variable || literal_member(callee, "eval"))) {
+    keep_call(&f->eval_calls, call);
+  }
+  for (Node *arg = text; arg; arg = arg->next) {
+    if (called_function(call) && eval_value(arg)) {
+      keep_call(&f->eval_gifts, call);
+    }
+  }
+}
+
+static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *known,
+                               Node *passed) {
+  Node *target = passed ? passed : eval_reference(call->a);
   int isolated = 0;
   if (!target && literal_member(call->a, "evaluate")) {
     Node *creation = literal_target(call->a->a, NULL);
@@ -853,7 +897,7 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *k
       return;
     }
   }
-  Node *body = add_script(f, m, call, target, literal, isolated);
+  Node *body = add_script(f, m, call, target, literal, isolated, NULL);
   if (isolated) {
     if (strstr(text, "this") || strstr(text, "This")) {
       bind_realm_names(f, m, target);
@@ -893,6 +937,118 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *k
     s->slot = cell->slot;
     s->lexical_ready = cell->lexical_ready;
   }
+}
+
+/* The names that a script does not declare are properties of HOLDER. */
+static void hold_names(Node *n, Node *holder) {
+  if (!n) {
+    return;
+  }
+  if (n->kind == N_NAME) {
+    if (n->symbol && n->symbol->holder) {
+      n->a = n->symbol->holder;
+      n->symbol = NULL;
+    } else if (!n->symbol && strncmp(n->text, "[[", 2)) {
+      n->a = holder;
+    }
+    return;
+  }
+  hold_names(n->a, holder);
+  hold_names(n->b, holder);
+  hold_names(n->c, holder);
+  hold_names(n->d, holder);
+  for (Node *item = n->items; item; item = item->next) {
+    hold_names(item, holder);
+  }
+}
+
+/* The value that the script of the names gives to the eval of a realm. */
+static Node *realm_eval(Node *n) {
+  if (!n || (n->kind == N_NAME && !strcmp(n->text, "eval"))) {
+    return n;
+  }
+  Node *parts[] = {n->a, n->b, n->c, n->d}, *found = NULL;
+  for (size_t i = 0; i < sizeof parts / sizeof *parts && !found; i++) {
+    found = realm_eval(parts[i]);
+  }
+  for (Node *item = n->items; item && !found; item = item->next) {
+    found = realm_eval(item);
+  }
+  return found;
+}
+
+/* Compiles the text of CALL for EVAL, the eval of a realm whose global object is
+ * HOLDER.
+ */
+static void bind_realm_script(Frontend *f, SourceModule *m, Node *call, Node *known,
+                              Node *eval, Node *holder) {
+  Node *text = guess_script(call->items, known);
+  Node *old = text ? eval->items : NULL;
+  while (old && (old->text_length != text->text_length ||
+                 memcmp(old->text, text->text, text->text_length))) {
+    old = old->next;
+  }
+  if (!text || old) {
+    return;
+  }
+  Node *body = add_script(f, m, call, eval, text, 0, holder->scope);
+  if (body->a->kind != N_FUNCTION) {
+    return; /* A syntax error. */
+  }
+  for (Symbol *s = body->a->scope->symbols; s; s = s->next) {
+    if ((body->a->flags & F_STRICT_BODY) || s->is_type || eval_variable(s) ||
+        !strncmp(s->name, "[[", 2) ||
+        (s->declaration->kind != N_FUNCTION && !(s->declaration->flags & F_VAR))) {
+      continue;
+    }
+    s->holder = holder;
+    s->module = m;
+    s->slot = module_slot(f, m);
+  }
+  hold_names(body->a->a, holder);
+}
+
+/* Compile the texts that calls such as realm.eval("x = 1") can give to the realms that
+ * createRealm makes. Their variables are properties of the global object of the realm.
+ */
+static Node *bind_realm_scripts(Frontend *f, SourceModule *m) {
+  SourceCall *calls = f->eval_calls;
+  f->eval_calls = NULL;
+  Symbol *cell = frontend_find(script_globals(f, m), "[[createRealm]]", 0);
+  if (!calls || !cell) {
+    f->eval_gifts = NULL;
+    return NULL;
+  }
+  Node *factory = cell->declaration->b;
+  Scope *realm = frontend_scope(f, f->builtins, m->tree);
+  /* A variable of the function that makes a realm, which its scripts capture. */
+  Node *holder = source_node(factory->source, N_NAME, factory->start);
+  holder->text = frontend_realm_holder;
+  holder->scope = realm;
+  Node *made = source_node(factory->source, N_BIND, factory->start);
+  made->a = holder;
+  holder->symbol = frontend_declare(f, realm, "globalThis", made, 0);
+  holder->symbol->type = frontend_primitive(f, TYPE_ANY);
+  factory->d = holder;
+  Node *names = factory->items;
+  while (names->text != frontend_realm_names) {
+    names = names->next;
+  }
+  Node *eval = realm_eval(names->a->a);
+  for (SourceCall *at = calls; at; at = at->next) {
+    Node *value = eval_value(at->call->a);
+    if (value && value->kind != N_NAME) {
+      bind_realm_script(f, m, at->call, NULL, eval, holder);
+    }
+    for (SourceCall *gift = value ? NULL : f->eval_gifts; gift; gift = gift->next) {
+      value = eval_value(first_value(at->call->a, gift->call));
+      if (value && value->kind != N_NAME) {
+        bind_realm_script(f, m, at->call, gift->call, eval, holder);
+      }
+    }
+  }
+  f->eval_gifts = NULL;
+  return eval;
 }
 
 /* Follow declaration initializers and forwarding calls, including super(). Limit
@@ -2015,6 +2171,38 @@ static void bind_import_receiver(Frontend *f, SourceModule *m, Node *call) {
 
 static void bind_reference(Frontend *, SourceModule *, Scope *, Node *, Node *, Node *);
 
+/* Writes eval(NAME) as NAME === "text" ? eval("text") : (0, eval)(NAME) for the text
+ * that the variable NAME starts with. Text that declares something in its caller stays
+ * out. */
+static int known_eval(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
+  Node *name = n->items;
+  if (n->a->kind != N_NAME || strcmp(n->a->text, "eval") || !name ||
+      name->kind != N_NAME || name->next || !frontend_javascript(m) || m->script ||
+      (n->flags & F_CONSTRUCT) ||
+      frontend_find(scope, "eval", 0) != frontend_find(f->builtins, "eval", 0)) {
+    return 0;
+  }
+  Node probe = *name;
+  probe.symbol = find_name(scope, name);
+  Node *text = probe.symbol ? guess_script(&probe, NULL) : NULL;
+  if (!text || strlen(text->text) != text->text_length || strstr(text->text, "var") ||
+      strstr(text->text, "function")) {
+    return 0;
+  }
+  Node *copy = annex_node(n, N_NAME, name->text), *known = annex_node(n, N_CALL, NULL);
+  known->a = n->a;
+  known->items = text;
+  Node *other = annex_node(n, N_CALL, NULL);
+  other->a =
+      annex_binary(n, ",", annex_node(n, N_NUMBER, "0"), annex_node(n, N_NAME, "eval"));
+  other->items = name;
+  Node *next = n->next, *test = annex_binary(n, "===", copy, with_text(n, text->text));
+  Node *choice = with_choice(n, test, known, other);
+  *n = *choice;
+  n->next = next;
+  return 1;
+}
+
 static void bind_node(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
   bind_reference(f, m, scope, n, NULL, NULL);
 }
@@ -2325,6 +2513,10 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
         n->items = source;
       }
     }
+    if (known_eval(f, m, scope, n)) {
+      bind_node(f, m, scope, n);
+      return;
+    }
     if (bind_literal_call(f, m, scope, n, 0)) {
       return;
     }
@@ -2591,8 +2783,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       bind_dynamic_constructor(f, m, n);
     } else if (n->kind == N_CALL) {
       bind_import_receiver(f, m, n);
-      bind_indirect_eval(f, m, n, NULL);
+      bind_indirect_eval(f, m, n, NULL, NULL);
       bind_constructor_source(f, m, n, NULL);
+      keep_eval(f, n);
       if (known_text(n)) {
         keep_call(&f->text_calls, n);
       }
@@ -2637,12 +2830,25 @@ static void bind_known_sources(Frontend *f, SourceModule *m) {
     SourceCall *compiled = NULL;
     for (SourceCall *known = f->text_calls; known; known = known->next) {
       if (new_script(&compiled, source, known->call)) {
-        bind_indirect_eval(f, m, source, known->call);
+        bind_indirect_eval(f, m, source, known->call, NULL);
         bind_constructor_source(f, m, source, known->call);
       }
     }
   }
   f->text_calls = NULL;
+  /* A parameter or a variable that holds the program's own eval. */
+  for (SourceCall *at = f->eval_calls; at; at = at->next) {
+    Node *value = eval_value(at->call->a);
+    if (value && value->kind == N_NAME) {
+      bind_indirect_eval(f, m, at->call, NULL, value);
+    }
+    for (SourceCall *gift = value ? NULL : f->eval_gifts; gift; gift = gift->next) {
+      value = eval_value(first_value(at->call->a, gift->call));
+      if (value && value->kind == N_NAME) {
+        bind_indirect_eval(f, m, at->call, gift->call, value);
+      }
+    }
+  }
 }
 
 void frontend_bind(Frontend *f, SourceModule *m) {
@@ -2673,6 +2879,10 @@ void frontend_bind(Frontend *f, SourceModule *m) {
           keep_constructed(m->tree, decl);
         }
       }
+    }
+    Node *realm = bind_realm_scripts(f, m);
+    if (realm) {
+      keep_constructed(m->tree, realm);
     }
   } else {
     block(f, m, m->scope, m->tree, 1);
