@@ -22,6 +22,15 @@ PROBES = {
     'operands.ts': ('function sum(a: number[]) { let n = 0; for (const v of a) n += v; return n } '
                     'console.log("sum: " + sum([2,3,5])); console.log("count: " + ["a","b"].length);'),
     'console.ts': 'function plus(a: any,b: any){return a+b} console.log(plus("3",4), +"2.3e4", (plus("3",4) & 7), [1,2].join("-"));',
+    'dispose.ts': ('function run(d: Disposable) { using r = d; } '
+                   'async function task(d: AsyncDisposable) { await using r = d; }'),
+    'math.ts': 'Math.random();',
+    'iterator.ts': 'class Values extends Iterator<string> { next() { return {done:false as const, value:"a"}; } } new Values();',
+    'proxy.ts': 'new Proxy({}, {});',
+    'promise.ts': 'async function run() { await Promise.resolve(1); } run();',
+    'methods.ts': 'String.prototype.slice.call(42, 0);',
+    'map.ts': 'new Map([["a",1],["b",2]]);',
+    'object.ts': 'class A { constructor(public value = 1) {} } class B extends A {} console.log(new B().value);',
     'simple.ts': 'function show(a: any){console.log(a)} show({x: 1});',
 }
 
@@ -42,7 +51,9 @@ def generate_group(output, probes):
 # number_format.c. Always produce those helpers independently for replay.
 BASE = {'parents.ts': 'let a: any = {}; a.toString();'}
 SHARED = ('parents', 'string-number')
-JS = ('operands', 'operators', 'json', 'console', 'console-no-json')
+JS = ('proxy', 'disposable', 'async-disposable', 'math', 'iterator', 'regexp', 'regexp-pattern', 'promise',
+      'collection-source', 'string-methods', 'array-methods', 'object', 'operands',
+      'operators', 'json', 'console', 'console-no-json')
 LUA_UNITS = ('lua', 'state', 'number_format', 'location', 'number_parse', 'base', 'text',
              'bit', 'coroutine', 'debug', 'ffi', 'io', 'jit', 'os', 'package', 'string', 'table')
 COMPILER = ROOT / 'src/compiler'
@@ -154,6 +165,13 @@ def ensure(languages, output=DEFAULT):
         mixed = ('export function sum(x:number[]){return x[0]+x[1]} '
                  'export function add(a:any,b:any){return a+b}')
         operators = {name: js / (name + '.c') for name in ('operands', 'operators')}
+        groups['object-number'] = (
+            {'class.ts': PROBES['object.ts']},
+            {'object-string-number': js / 'string-number.c'}, (js / 'object.c',))
+        groups['object-first'] = (
+            {'classes.ts': 'class A { constructor(public value = 1) {} } '
+                           'export function sum(x:number[]){return x[0]+new A().value}'},
+            {'object-operands': js / 'operands.c'}, (js / 'object.c',))
         groups['operands-first'] = (
             {'mixed.ts': mixed},
             {'operands-string-number': js / 'string-number.c',
