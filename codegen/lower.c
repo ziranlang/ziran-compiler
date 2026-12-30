@@ -3070,6 +3070,30 @@ static uint32_t global_receiver(Function *f, uint32_t value) {
   return value;
 }
 
+/* Sloppy functions say that they do not know their caller. Every other function
+ * inherits members that throw. */
+static uint32_t sloppy_members(Function *f, Node *node, const char *name,
+                               uint32_t value) {
+  Function inner = {.function = node, .parent = f};
+  if ((node->flags & (F_ARROW | F_CLASS | F_ASYNC | F_GENERATOR)) ||
+      (name && !strncmp(name, "<lambda>", 8)) ||
+      function_mode(&inner) != F_DYNAMIC_FUNCTION) {
+    return value;
+  }
+  static const char *const members[] = {"arguments", "caller"};
+  for (int i = 0; i < 2; i++) {
+    uint32_t no = TEMP(f, BOOLEAN, 0);
+    uint32_t desc =
+        TEMP(f, OBJECT, frontend_name(f->frontend, "value"),
+             temporary(f, ZX_OP_NULL, NULL, 0), frontend_name(f->frontend, "writable"),
+             no, frontend_name(f->frontend, "enumerable"), no,
+             frontend_name(f->frontend, "configurable"), no);
+    TEMP(f, CALL, TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE), value,
+         string(f, members[i]), desc);
+  }
+  return value;
+}
+
 static uint32_t closure(Function *f, Node *node, const char *name) {
   Function child;
   const char *apart = name ? strchr(name, '\x1f') : NULL;
@@ -3093,6 +3117,16 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     uint32_t slot = local(f, child.generator);
     EMIT(f, LOCAL_NEW, slot, undefined(f));
   }
+  Symbol *own =
+      type->takes_arguments ? frontend_find(node->scope, "arguments", 0) : NULL;
+  Symbol *callee = NULL;
+  if (own && own->links &&
+      (own->links->items || needs_arguments_object(f->module, node, own))) {
+    callee = source_alloc(&f->frontend->arena, sizeof *callee);
+    callee->name = "[[callee]]";
+    uint32_t slot = local(f, callee);
+    EMIT(f, LOCAL_NEW, slot, undefined(f));
+  }
   uint32_t arity = 0;
   for (Node *p = node->items; p; p = p->next) {
     if (p->a->kind == N_NAME) {
@@ -3105,8 +3139,8 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   /* An unobserved arguments object need never exist. The wrapper copies the
      rest suffix directly to the final formal parameter, including for methods. */
   int direct_rest = type->rest && !type->takes_arguments;
-  if (type->takes_arguments) {
-    local(&child, frontend_find(node->scope, "arguments", 0));
+  if (own) {
+    local(&child, own);
     arity++;
   }
   ZxFunction *fn = output(&child);
@@ -3146,8 +3180,7 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     EMIT(&child, LOCAL_SET, 0, global_receiver(&child, receiver));
   }
   if (type->takes_arguments) {
-    Symbol *arguments = frontend_find(node->scope, "arguments", 0);
-    if (needs_arguments_object(f->module, node, arguments)) {
+    if (!callee && needs_arguments_object(f->module, node, own)) {
       uint32_t list = TEMP(&child, LOCAL_GET, arity - 1);
       EMIT(&child, LOCAL_SET, arity - 1,
            TEMP(&child, CALL,
@@ -3209,6 +3242,15 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
       bind_pattern(&child, p->a, value, BIND_LOCAL);
     }
   }
+  if (callee) {
+    uint32_t list = TEMP(&child, LOCAL_GET, arity - 1);
+    uint32_t links = expression(&child, own->links);
+    uint32_t object =
+        TEMP(&child, CALL,
+             library_export(&child, f->module->javascript_arguments, "linkedArguments"),
+             list, links, read_symbol(&child, callee, node));
+    EMIT(&child, LOCAL_SET, arity - 1, object);
+  }
   if (type->takes_arguments || type->rest) {
     output(&child)->parameters[arity - 1] = ZX_ARRAY;
   }
@@ -3250,7 +3292,8 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   if (!type->receiver && !type->takes_arguments && !type->rest &&
       (!type->arity ||
        (!frontend_javascript(f->module) && type->required == type->arity))) {
-    return child.generator ? generator_function(f, child.generator, raw, node) : raw;
+    return child.generator ? generator_function(f, child.generator, raw, node)
+                           : sloppy_members(f, node, name, raw);
   }
   size_t length = 0;
   for (Node *p = type->receiver ? node->items->next : node->items;
@@ -3275,8 +3318,13 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
     uint32_t define = TEMP(f, BUILTIN, ZX_BUILTIN_OBJECT_DEFINE);
     TEMP(f, CALL, define, wrapped, key, desc);
   }
-  return child.generator ? generator_function(f, child.generator, wrapped, node)
-                         : wrapped;
+  if (child.generator) {
+    wrapped = generator_function(f, child.generator, wrapped, node);
+  }
+  if (callee) {
+    write_symbol(f, callee, wrapped, node);
+  }
+  return sloppy_members(f, node, name, wrapped);
 }
 
 /* Typed source constructs with a plain call, and its factories need not be
@@ -3892,6 +3940,16 @@ static uint32_t compiled_constructor(Function *f, Node *ctor) {
   uint32_t target = TEMP(&child, LOCAL_GET, 0);
   uint32_t args = TEMP(&child, LOCAL_GET, 1);
   uint32_t length = TEMP(&child, GET, args, string(&child, "length"));
+  /* Every argument becomes a text first, in their order. */
+  uint32_t at = number(&child, 0), one = number(&child, 1);
+  uint32_t top = output(&child)->length;
+  uint32_t more = EMIT(&child, BRANCH, TEMP(&child, ARITH, 8, at, length), 0);
+  EMIT(&child, SET, args, at,
+       TEMP(&child, CALL, TEMP(&child, BUILTIN, ZX_BUILTIN_STRING),
+            TEMP(&child, GET, args, at)));
+  EMIT(&child, MOVE, at, TEMP(&child, ARITH, 0, at, one));
+  EMIT(&child, JUMP, top);
+  output(&child)->code[more].args[1] = output(&child)->length;
   for (Node *entry = ctor->items; entry; entry = entry->next) {
     size_t count = 0;
     for (Node *arg = entry->items; arg; arg = arg->next) {

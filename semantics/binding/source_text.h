@@ -64,6 +64,32 @@ static Node *first_value(Node *name, Node *known) {
   return NULL;
 }
 
+/* The expression that gives the text of the object N, or NULL: the argument of Object
+ * or String, or what the method toString returns. */
+static Node *object_text(Node *n) {
+  if (n->kind == N_CALL && n->a->kind == N_NAME && n->items && !n->items->next &&
+      (!strcmp(n->a->text, "Object") || !strcmp(n->a->text, "String"))) {
+    return n->items;
+  }
+  Node *item = n->kind == N_OBJECT ? n->items : NULL;
+  while (item && (!item->text || strcmp(item->text, "toString"))) {
+    item = item->next;
+  }
+  Node *fn = item ? item->a : NULL;
+  if (!fn || fn->kind != N_FUNCTION || (fn->flags & (F_ASYNC | F_GENERATOR))) {
+    return NULL;
+  }
+  Node *last = fn->a;
+  if (last->kind == N_BLOCK) {
+    last = last->items;
+    while (last && last->next) {
+      last = last->next;
+    }
+    last = last && last->kind == N_RETURN ? last->a : NULL;
+  }
+  return last;
+}
+
 /* Joins string literals. With DEPTH, names stand for their first values, which makes
  * the text a guess. */
 static int script_text(Node *n, char *out, size_t *offset, Node *known, int depth) {
@@ -71,17 +97,34 @@ static int script_text(Node *n, char *out, size_t *offset, Node *known, int dept
     return script_text(n->a, out, offset, known, depth) &&
            script_text(n->b, out, offset, known, depth);
   }
-  if (n->kind == N_NAME && depth) {
-    Node *value = first_value(n, known);
-    return value && script_text(value, out, offset, known, depth - 1);
+  const char *text = n->text;
+  size_t length = n->text_length;
+  if (n->kind != N_STRING) {
+    Node *value = depth && n->kind == N_NAME ? first_value(n, known)
+                  : depth                    ? object_text(n)
+                                             : NULL;
+    if (value) {
+      return script_text(value, out, offset, known, depth - 1);
+    }
+    Symbol *s = n->kind == N_NAME ? frontend_resolve(n->symbol) : NULL;
+    Node *decl = s ? s->declaration : NULL;
+    int empty = decl && decl->kind == N_BIND && !decl->b && (decl->flags & F_VAR);
+    text = !depth                             ? NULL
+           : empty                            ? "undefined"
+           : n->kind == N_OBJECT && !n->items ? "[object Object]"
+                                              : constant_text(n->scope, n);
+    if (!text) {
+      return 0;
+    }
+    length = strlen(text);
   }
-  if (n->kind != N_STRING || n->text_length >= SIZE_MAX - *offset) {
+  if (length >= SIZE_MAX - *offset) {
     return 0;
   }
   if (out) {
-    memcpy(out + *offset, n->text, n->text_length);
+    memcpy(out + *offset, text, length);
   }
-  *offset += n->text_length;
+  *offset += length;
   return 1;
 }
 

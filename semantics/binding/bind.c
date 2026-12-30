@@ -733,6 +733,50 @@ static Symbol *realm_binding(Frontend *f, SourceModule *m, Node *at) {
   return cell;
 }
 
+/* Whether SCOPE belongs to sloppy code. Only the text of a script can have it. */
+static int sloppy_scope(SourceModule *m, Scope *scope) {
+  for (; scope; scope = scope->parent) {
+    if (scope == m->scope || (scope->owner && (scope->owner->flags & F_STRICT_BODY) &&
+                              scope->owner->kind == N_FUNCTION)) {
+      return 0;
+    }
+  }
+  return frontend_javascript(m) && !m->script && !(m->tree->flags & F_WEB_SCRIPT);
+}
+
+/* Lets the arguments object of a sloppy function with plain parameters read and write
+ * them: LINKS of its symbol is a list with [() => a, (v) => { a = v }] for each. */
+static void link_arguments(Frontend *f, SourceModule *m, Scope *scope, Symbol *s) {
+  Node *fn = scope->owner;
+  size_t size = 3;
+  for (Node *p = fn->items; p; p = p->next) {
+    if (p->a->kind != N_NAME || p->b || (p->flags & F_REST)) {
+      return;
+    }
+    size += 2 * strlen(p->a->text) + 32;
+  }
+  char *text = source_alloc(&f->arena, size), *end = text;
+  end += snprintf(end, size, "[");
+  for (Node *p = fn->items; p; p = p->next) {
+    const char *name = p->a->text, *value = strcmp(name, "$") ? "$" : "_";
+    if (strcmp(name, "this") && strncmp(name, "[[", 2)) {
+      end += snprintf(end, size - (size_t)(end - text), "[()=>%s,(%s)=>{%s=%s}],", name,
+                      value, name, value);
+    } else if (strcmp(name, "this")) {
+      end += snprintf(end, size - (size_t)(end - text), "0,");
+    }
+  }
+  snprintf(end, size - (size_t)(end - text), "]");
+  Node *literal = source_node(fn->source, N_STRING, fn->start);
+  literal->text = text;
+  literal->text_length = strlen(text);
+  Node *script = literal_script(literal, literal, 0);
+  if (script) {
+    s->links = script->a->items->a;
+    bind_node(f, m, scope, s->links);
+  }
+}
+
 /* The object that has the variables of scripts. The module makes it first. */
 static Node *script_holder(Frontend *f, SourceModule *m, Node *at) {
   Scope *globals = script_globals(f, m);
@@ -2398,6 +2442,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
           n->symbol = frontend_declare(f, owner, "arguments", owner->owner, 0);
           n->symbol->type = frontend_arguments(f);
           m->needs_javascript_arguments = 1;
+          if (sloppy_scope(m, owner)) {
+            link_arguments(f, m, owner, n->symbol);
+          }
           break;
         }
       }

@@ -122,6 +122,69 @@ static int keep_completions(Node *n, int change) {
 /* Parse the entire script before binding it. A syntax error prevents even
  * statements earlier in the string from running. All partial nodes are owned
  * by the source arena and can be discarded together. */
+/* The text of a constant that is not a string itself, or NULL. */
+static const char *constant_text(Scope *scope, Node *n) {
+  if (n->kind == N_NUMBER && n->number >= 0 && n->number < 1e9 &&
+      n->number == (int)n->number) {
+    char *text = source_alloc(n->source->arena, 12);
+    snprintf(text, 12, "%d", (int)n->number);
+    return text;
+  }
+  if (n->kind == N_NAME && !strcmp(n->text, "undefined")) {
+    Symbol *known = frontend_find(scope, n->text, 0);
+    return !known || known->builtin ? n->text : NULL;
+  }
+  if (n->kind == N_UNARY && !strcmp(n->text, "void")) {
+    return n->a->kind == N_NUMBER ? "undefined" : NULL;
+  }
+  return n->kind == N_NULL        ? "null"
+         : n->kind == N_UNDEFINED ? "undefined"
+         : n->kind == N_BOOL      ? (n->number ? "true" : "false")
+                                  : NULL;
+}
+
+/* Sloppy functions with plain parameters can give a name to several of them, and the
+ * last one has it. Everywhere else that is an error of syntax. */
+static void repeated_parameters(Node *n, int strict, int root, int depth) {
+  for (; n && depth < 512; n = n->next) {
+    int sloppy = !strict;
+    if (n->kind == N_FUNCTION) {
+      sloppy = sloppy && !(n->flags & (F_STRICT_BODY | F_CLASS));
+      const char *text = n->source->text + n->start;
+      int plain = sloppy && !(n->flags & F_ARROW) &&
+                  (root || !strncmp(text, "function", 8) || !strncmp(text, "async", 5));
+      for (Node *p = n->items; p; p = p->next) {
+        plain = plain && p->a->kind == N_NAME && !p->b && !(p->flags & F_REST);
+      }
+      size_t place = 0;
+      for (Node *p = n->items; p; p = p->next, place++) {
+        Node *later = p->a->kind == N_NAME ? p->next : NULL;
+        while (later &&
+               (later->a->kind != N_NAME || strcmp(later->a->text, p->a->text))) {
+          later = later->next;
+        }
+        if (!later) {
+          continue;
+        }
+        if (!plain) {
+          source_syntax_diagnostic(n->source, later->start,
+                                   "TS2300: duplicate binding %s", p->a->text);
+        }
+        char *hidden = source_alloc(n->source->arena, 32);
+        snprintf(hidden, 32, "[[parameter %zu]]", place);
+        p->a->text = hidden;
+      }
+    }
+    Node *const parts[] = {n->a, n->b, n->c, n->d, n->items};
+    for (int i = 0; i < 5; i++) {
+      repeated_parameters(parts[i], !sloppy, 0, depth + 1);
+    }
+    if (root) {
+      return;
+    }
+  }
+}
+
 static Node *literal_script(Node *call, Node *body, unsigned flags) {
   Source *s =
       literal_source(call, body ? body->text : "", body ? body->text_length : 0);
@@ -136,6 +199,7 @@ static Node *literal_script(Node *call, Node *body, unsigned flags) {
   if (flags) {
     Node *parameters = literal_parameters(call, body, flags);
     Node *fn = parse_function_literal(s, parameters, flags);
+    repeated_parameters(fn, 0, 1, 0);
     arena->script_syntax = outer;
     return fn;
   }
@@ -156,6 +220,7 @@ static Node *literal_script(Node *call, Node *body, unsigned flags) {
     }
     parse_append(&fn->a->items, &tail, item);
   }
+  repeated_parameters(fn->a->items, p.strict, 0, 0);
   arena->script_syntax = outer;
   if (p.strict) {
     fn->flags |= F_STRICT_BODY;
@@ -254,8 +319,17 @@ static int bind_literal_call(Frontend *f, SourceModule *m, Scope *scope, Node *c
   }
   Node *body = NULL;
   for (Node *arg = call->items; arg; arg = arg->next) {
-    if (arg->kind != N_STRING) {
+    if (arg->kind != N_STRING && (evaluate || !constant_text(scope, arg))) {
       return 0;
+    }
+  }
+  for (Node *arg = call->items; arg; arg = arg->next) {
+    if (arg->kind != N_STRING) {
+      const char *text = constant_text(scope, arg);
+      arg->kind = N_STRING;
+      arg->text = text;
+      arg->text_length = strlen(text);
+      arg->a = NULL;
     }
     body = arg;
   }
