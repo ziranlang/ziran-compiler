@@ -67,6 +67,7 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   }
   const char *id = module_id(f, m->path);
   if (strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
+      strcmp(id, PACKAGE_ID "ziran/javascript/operators.c") &&
       strcmp(id, PACKAGE_ID "ziran/javascript/parents.c")) {
     return NULL;
   }
@@ -285,9 +286,39 @@ static void prepare_library(Frontend *f, SourceModule *m, int early) {
 
 static uint32_t library_index(LibraryRecord *r, uint32_t index) {
   if (index - r->original >= r->count) {
-    zx_error("external library function");
+    zx_error("external library function %u in %u + %u", index, r->original, r->count);
   }
   return index - r->original + r->base;
+}
+
+/* A reference to a tentative global calls its owner's static base accessor,
+ * the function immediately following that unit's initializer. Its absolute
+ * index is different when other libraries precede this one. */
+static void library_call(LibraryRecord *r, uint32_t *target) {
+  if (*target - r->original < r->count) {
+    if (r->reading) {
+      *target = library_index(r, *target);
+    }
+    return;
+  }
+  Frontend *f = r->frontend;
+  const char *id = r->reading ? record_name(r, NULL) : NULL;
+  for (SourceModule *owner = f->modules; owner; owner = owner->next) {
+    if (!owner->c99 || owner->index < 0) {
+      continue;
+    }
+    uint32_t accessor = f->runtime->program.modules[owner->index].init + 1;
+    if (r->reading) {
+      if (!strcmp(id, module_id(f, owner->path))) {
+        *target = accessor;
+        return;
+      }
+    } else if (*target == accessor) {
+      record_name(r, module_id(f, owner->path));
+      return;
+    }
+  }
+  zx_error("unresolved library static accessor");
 }
 
 static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
@@ -345,14 +376,14 @@ static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
     if (op->op == ZX_OP_RESOURCE) {
       zx_error("unsupported library resource");
     }
+    uint32_t *target = zx_function_operand(op->op, op->args, op->count);
+    if (target) {
+      library_call(r, target);
+    }
     if (!r->reading) {
       continue;
     }
     frontend_link_strings(*op, strings, count, 1);
-    uint32_t *target = zx_function_operand(op->op, op->args, op->count);
-    if (target) {
-      *target = library_index(r, *target);
-    }
     if (op->op == ZX_OP_GLOBAL_GET || op->op == ZX_OP_GLOBAL_SET) {
       uint32_t *index = op->args + (op->op == ZX_OP_GLOBAL_GET);
       if (r->number && *index == r->number_module) {

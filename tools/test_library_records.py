@@ -12,7 +12,7 @@ def build(source, output, **options):
     env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='1',ZIRAN_DUMP_TYPES='1', **options)
     run = subprocess.run([ROOT / 'build/ziran-compile', 'build', source, '--target', 'zx',
                           '-o', output], env=env, text=True, capture_output=True)
-    assert run.returncode == 0, run.stderr[:800]
+    assert run.returncode == 0, run.stderr[:240]
     diagnostics = [line for line in run.stderr.splitlines() if not line.startswith('{"compiler_profile":')]
     report = next(json.loads(line) for line in run.stderr.splitlines()
                   if line.startswith('{"compiler_profile":'))
@@ -27,11 +27,11 @@ def main(folder):
     sources = [ROOT / 'examples/hello-world' / ('main.' + ext) for ext in ('java', 'ts', 'py', 'lua')]
     for ext, text in [('kt', 'fun main() { println("Hello World") }'),
                       ('go', 'package main\nimport "fmt"\nfunc main() { fmt.Println("Hello World") }'),
-                      ('js', 'function plus(a,b){return a+b} console.log(plus("3",4), +"2.3e4", [1,2].join("-"))')]:
+                      ('js', 'function plus(a,b){return a+b} console.log(plus("3",4), +"2.3e4", (plus("3",4) & 7), [1,2].join("-"))')]:
         path = folder / ('main.' + ext)
         path.write_text(text + '\n')
         sources.append(path)
-    targets = {'string-number.c', 'parents.c'}
+    targets = {'string-number.c', 'parents.c', 'operators.c'}
     seen = set()
     for source in sources:
         baseline = folder / 'source.zx'
@@ -49,6 +49,8 @@ def main(folder):
                     assert b'stringNumber' in data and b'string_number' in data
                 if name == 'parents.c':
                     assert b'listParent' in data and b'textParent' in data
+                if name == 'operators.c':
+                    assert b'bit_and' in data and b'bitAnd' in data
             seen.update(selected)
         remaining, restored, counts = build(source, replay, ZIRAN_PRELINK_READ=str(folder))
         assert remaining == [name for name in parsed if name not in selected], remaining
