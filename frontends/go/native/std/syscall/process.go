@@ -98,3 +98,69 @@ func Pipe2(p []int, flags int) error {
 	p[0], p[1] = int(r), int(w)
 	return nil
 }
+
+const WNOHANG = 1
+
+func spawn(path string, argv []string, dir string, env []string, files []uintptr) int
+func waitChild(pid int, status *int32, options int, usage *int64) int
+
+func StartProcess(path string, argv []string, attr *ProcAttr) (int, uintptr, error) {
+	if attr == nil {
+		attr = &ProcAttr{}
+	}
+	if attr.Sys != nil {
+		return 0, 0, ENOTSUP
+	}
+	if containsByte(path, 0) || containsByte(attr.Dir, 0) {
+		return 0, 0, EINVAL
+	}
+	for _, arg := range argv {
+		if containsByte(arg, 0) {
+			return 0, 0, EINVAL
+		}
+	}
+	for _, val := range attr.Env {
+		if containsByte(val, 0) {
+			return 0, 0, EINVAL
+		}
+	}
+	pid, err := check(spawn(path, argv, attr.Dir, attr.Env, attr.Files))
+	if err != nil {
+		return 0, 0, err
+	}
+	return pid, 0, nil
+}
+
+func Wait4(pid int, status *WaitStatus, options int, usage *Rusage) (int, error) {
+	var word int32
+	var fields [18]int64
+	var dst *int64
+	if usage != nil {
+		dst = &fields[0]
+	}
+	n, err := check(waitChild(pid, &word, options, dst))
+	if status != nil {
+		*status = WaitStatus(word)
+	}
+	if n > 0 && usage != nil {
+		*usage = Rusage{
+			Utime:  Timeval{Sec: fields[0], Usec: fields[1]},
+			Stime:  Timeval{Sec: fields[2], Usec: fields[3]},
+			Maxrss: fields[4], Ixrss: fields[5], Idrss: fields[6], Isrss: fields[7],
+			Minflt: fields[8], Majflt: fields[9], Nswap: fields[10],
+			Inblock: fields[11], Oublock: fields[12], Msgsnd: fields[13], Msgrcv: fields[14],
+			Nsignals: fields[15], Nvcsw: fields[16], Nivcsw: fields[17],
+		}
+	}
+	return n, err
+}
+
+func uname(buf *Utsname) int
+
+func Uname(buf *Utsname) error {
+	if buf == nil {
+		return EFAULT
+	}
+	_, err := check(uname(buf))
+	return err
+}

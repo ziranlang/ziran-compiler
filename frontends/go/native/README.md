@@ -31,7 +31,10 @@ API. The ZX file space is memory-backed and local to the image. The `net` packag
 uses `getifaddrs` and `SIOCGIFMTU` to read addresses and look up interfaces by
 name or index. The `syscall` package supports
 Unix socket pairs and abstract Unix listeners, including nonblocking accept,
-address queries, reads, writes, options and half-close. Internet sockets,
+address queries, reads, writes, options and half-close. On Linux, `os.StartProcess`
+uses `posix_spawn` with arguments, environment, working directory and descriptor
+actions. `Process.Wait` returns the exit status and resource usage from `wait4`.
+Non-nil `SysProcAttr` values are rejected with `ENOTSUP`. Internet sockets,
 calls through reflection, finalizers and call stack information are missing.
 
 ```sh

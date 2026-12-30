@@ -29,7 +29,34 @@ func pipes() {
 	println(syscall.Pipe2(make([]int, 1), 0) == syscall.EINVAL)
 }
 
+func child() {
+	r, w, err := os.Pipe()
+	if err != nil {
+		panic(err)
+	}
+	attr := &os.ProcAttr{Dir: "/", Env: []string{"VALUE=exact"}, Files: []*os.File{nil, w, os.Stderr}}
+	p, err := os.StartProcess("/bin/sh", []string{"child", "-c", `printf '%s' "$VALUE:$PWD:$1"; exit 37`, "name", "arg"}, attr)
+	if err != nil {
+		panic(err)
+	}
+	w.Close()
+	state, err := p.Wait()
+	if err != nil {
+		panic(err)
+	}
+	data, err := io.ReadAll(r)
+	println(string(data), err == nil, r.Close() == nil, state.Pid() == p.Pid, state.ExitCode(), state.Success(), state.Exited())
+	println(state.SysUsage().(*syscall.Rusage).Minflt > 0, state.UserTime() >= 0, state.SystemTime() >= 0)
+	_, err = p.Wait()
+	println(err != nil, p.Signal(syscall.Signal(0)) == os.ErrProcessDone)
+	_, err = os.StartProcess("/missing-ziran-test-process", []string{"none"}, &os.ProcAttr{})
+	println(os.IsNotExist(err))
+	_, err = os.StartProcess("/bin/true", []string{"bad\x00arg"}, &os.ProcAttr{})
+	println(err != nil)
+}
+
 func main() {
+	child()
 	pipes()
 	println(os.Getpid() > 0, os.Getpid() == syscall.Getpid(), os.Getppid() == syscall.Getppid())
 	p, err := os.FindProcess(os.Getpid())
@@ -47,6 +74,11 @@ func main() {
 	for _, w := range []syscall.WaitStatus{0, 7 << 8, 0x8b, 0xffff, 0x3057f} {
 		println(w.Exited(), w.ExitStatus(), w.Signaled(), int(w.Signal()), w.CoreDump(), w.Stopped(), int(w.StopSignal()), w.TrapCause(), w.Continued())
 	}
+	var uts syscall.Utsname
+	if err := syscall.Uname(&uts); err != nil {
+		panic(err)
+	}
+	println(uts.Sysname[0] == 'L', uts.Release[0] >= '0', uts.Machine[0] != 0, syscall.Uname(nil) == syscall.EFAULT)
 	host, err := os.Hostname()
 	println(host != "", err == nil, os.Interrupt == syscall.SIGINT, os.Kill == syscall.SIGKILL)
 	data := []byte("abc")

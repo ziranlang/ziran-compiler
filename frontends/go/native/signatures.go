@@ -18,7 +18,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	// These records and interfaces have no platform implementation of their
 	// own. Use the declarations from the same toolchain as their callers.
 	records := map[string]bool{
-		"IfInfomsg": true, "RtAttr": true, "NetlinkRouteAttr": true,
+		"Utsname": true, "IfInfomsg": true, "RtAttr": true, "NetlinkRouteAttr": true,
 		"Credential": true, "SysProcIDMap": true, "ProcAttr": true, "SysProcAttr": true,
 		"Timeval": true, "Rusage": true, "WaitStatus": true,
 		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true, "Dirent": true,

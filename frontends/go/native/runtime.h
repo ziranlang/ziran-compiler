@@ -1540,9 +1540,98 @@ static int64_t go_interface_addresses(unsigned index, uint8_t *out, int64_t room
 #define gort_net_interfaceAddresses(index, dst)                                        \
   go_interface_addresses((unsigned)(index), (dst).p, (dst).n)
 
+#include <spawn.h>
+#include <sys/resource.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#ifndef GO_ON_ZX
+extern int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *,
+                                                const char *);
+#endif
+
+static char **go_spawn_words(GoString *src, int64_t n) {
+  char **words = go_new((n + 1) * (int64_t)sizeof *words);
+  for (int64_t i = 0; i < n; i++) {
+    words[i] = go_c_path(src[i]);
+  }
+  return words;
+}
+
+static int64_t go_spawn(GoString path, GoString *argv, int64_t argc, GoString dir,
+                        GoString *env, int64_t envc, uint64_t *files, int64_t count) {
+  go_flush();
+  posix_spawn_file_actions_t actions;
+  int error = posix_spawn_file_actions_init(&actions);
+  if (error) {
+    return -error;
+  }
+  if (dir.n) {
+    error = posix_spawn_file_actions_addchdir_np(&actions, go_c_path(dir));
+  }
+  /* Stage descriptors above all destinations so a swap or a shared source
+   * survives earlier file actions. The staging copies close on exec. */
+  int limit = count > 3 ? (int)count : 3;
+  int *copies = go_new_plain(count * (int64_t)sizeof *copies);
+  int used = 0;
+  for (int i = 0; !error && i < limit; i++) {
+    if (i >= count || files[i] == UINT64_MAX) {
+      error = posix_spawn_file_actions_addclose(&actions, i);
+    } else if (files[i] > INT32_MAX) {
+      error = EBADF;
+    } else {
+      int tmp = fcntl((int)files[i], F_DUPFD_CLOEXEC, limit);
+      if (tmp < 0) {
+        error = errno;
+        break;
+      }
+      copies[used++] = tmp;
+      error = posix_spawn_file_actions_adddup2(&actions, tmp, i);
+    }
+  }
+  pid_t pid = 0;
+  if (!error) {
+    char **args = go_spawn_words(argv, argc);
+    char **vars = go_spawn_words(env, envc);
+    error = posix_spawn(&pid, go_c_path(path), &actions, NULL, args, vars);
+  }
+  while (used) {
+    close(copies[--used]);
+  }
+  posix_spawn_file_actions_destroy(&actions);
+  return error ? -error : pid;
+}
+
+#define gort_syscall_spawn(path, argv, dir, env, files)                                \
+  go_spawn(path, (argv).p, (argv).n, dir, (env).p, (env).n, (files).p, (files).n)
+
+static int64_t gort_syscall_waitChild(int64_t pid, int32_t *status, int64_t options,
+                                      int64_t *out) {
+  struct rusage u;
+  int word;
+  pid_t result = wait4((pid_t)pid, &word, (int)options, out ? &u : NULL);
+  if (result < 0) {
+    return -errno;
+  }
+  if (result > 0) {
+    *status = word;
+    if (out) {
+      int64_t fields[] = {u.ru_utime.tv_sec,  u.ru_utime.tv_usec, u.ru_stime.tv_sec,
+                          u.ru_stime.tv_usec, u.ru_maxrss,        u.ru_ixrss,
+                          u.ru_idrss,         u.ru_isrss,         u.ru_minflt,
+                          u.ru_majflt,        u.ru_nswap,         u.ru_inblock,
+                          u.ru_oublock,       u.ru_msgsnd,        u.ru_msgrcv,
+                          u.ru_nsignals,      u.ru_nvcsw,         u.ru_nivcsw};
+      memcpy(out, fields, sizeof fields);
+    }
+  }
+  return result;
+}
+
 #define gort_syscall_kill(pid, sig) go_or_error(kill((pid_t)(pid), (int)(sig)))
 #define gort_syscall_Getpid() ((int64_t)getpid())
 #define gort_syscall_Getppid() ((int64_t)getppid())
+/* Linux Utsname contains six consecutive 65-byte character arrays. */
+#define gort_syscall_uname(buf) go_or_error(uname((struct utsname *)(buf)))
 #define gort_os_hostname(b) go_or_error(gethostname((char *)(b).p, (size_t)(b).n))
 
 static void gort_os_exit(int64_t code) {

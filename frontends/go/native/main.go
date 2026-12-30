@@ -205,7 +205,13 @@ func (p *program) check(path string) (*types.Package, error) {
 		if item.Standard && path == "os" && filepath.Base(name) == "exec_unix.go" {
 			file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
 				fn, ok := d.(*ast.FuncDecl)
-				return ok && (fn.Name.Name == "findProcess" || fn.Name.Name == "signal")
+				return ok && (fn.Name.Name == "findProcess" || fn.Name.Name == "signal" || fn.Name.Name == "wait")
+			})
+		}
+		if item.Standard && path == "os" && filepath.Base(name) == "exec_posix.go" {
+			file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
+				fn, ok := d.(*ast.FuncDecl)
+				return ok && fn.Name.Name == "startProcess"
 			})
 		}
 		// The C99 host exposes getifaddrs, not Linux netlink messages.
