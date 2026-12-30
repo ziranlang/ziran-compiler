@@ -112,6 +112,21 @@ static int expected(const char *a, const char *b) {
   return (unsigned char)*a - (unsigned char)*b;
 }
 static int sign(int x) { return (x > 0) - (x < 0); }
+/* The result is tested for 0 and its sign counts too. */
+__attribute__((noinline)) static int both_ways(const char *a, const char *b) {
+  int order = strcmp(a, b);
+  if (!order) return 5;
+  return order < 0 ? 1 : 2;
+}
+/* It lives on into the next turns, also when there is no call in them. */
+__attribute__((noinline)) static int last_difference(const char **texts, const char *text) {
+  int differs = 0, found = 0;
+  for (int i = 0; i < 10; i++) {
+    if (differs) found += i;
+    if (i % 3 != 1) differs = strcmp(texts[i], text);
+  }
+  return differs != 0 ? found : -found;
+}
 int main(void) {
   static const char *texts[] = {"", "a", "ab", "b", "abc", "\\x7f", "\\x80", "\\xff", "\\xff\\x80", "a\\xff"};
   int (*volatile call)(const char *, const char *) = strcmp;
@@ -122,7 +137,15 @@ int main(void) {
       wrong += sign(call(texts[i], texts[k])) != sign(expected(texts[i], texts[k]));
       equal += !strcmp(texts[i], texts[k]);
       if (strcmp(texts[i], "ab") == 0 && i != 2) wrong++;
+      int order = expected(texts[i], texts[k]);
+      wrong += both_ways(texts[i], texts[k]) != (!order ? 5 : order < 0 ? 1 : 2);
     }
+    int found = 0, differs = 0;
+    for (int k = 0; k < 10; k++) {
+      if (differs) found += k;
+      if (k % 3 != 1) differs = expected(texts[k], texts[i]) != 0;
+    }
+    wrong += last_difference(texts, texts[i]) != (differs ? found : -found);
   }
   return wrong ? 1 : equal == 10 ? 0 : 2;
 }

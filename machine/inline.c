@@ -5,6 +5,7 @@
  * parameters become copies of the arguments, and each return a copy of the result and a
  * jump behind the call. At the end, a call of strcmp gets a part of it in front. */
 #include "inline.h"
+#include "plan.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -548,8 +549,44 @@ static uint32_t first_byte(MachineFunction *f, uint32_t address) {
   return to;
 }
 
+/* What the operations do with each register. */
+typedef struct {
+  const MachineOp *op;
+  char *is_zero; /* 1: it is always 0, 2: it gets something else */
+  char *counts;  /* More matters than whether it is 0. */
+} Tests;
+
+static void note_test(void *data, uint32_t *reg) {
+  Tests *t = data;
+  const MachineOp *op = t->op;
+  int is_test = op->op == MO_BRANCH || (op->op == MO_SELECT && reg == &op->a) ||
+                (op->op == MO_COMPARE && (op->kind == MC_EQ || op->kind == MC_NE) &&
+                 op->type == MT_I32 && t->is_zero[reg == &op->a ? op->b : op->a] == 1);
+  t->counts[*reg] |= !is_test;
+}
+
+static Tests find_tests(MachineFunction *f) {
+  Tests t = {.is_zero = zeroed(f->register_count, 1),
+             .counts = zeroed(f->register_count, 1)};
+  for (size_t i = 0; i < f->count; i++) {
+    const MachineOp *op = f->code + i;
+    if (op->to != MACHINE_NONE) {
+      int is_zero = op->op == MO_CONST && op->type == MT_I32 && !machine_number(op);
+      t.is_zero[op->to] |= is_zero ? 1 : 2;
+    }
+    if (op->op == MO_OVERFLOW) {
+      t.is_zero[op->c] = 2;
+    }
+  }
+  for (size_t i = 0; i < f->count; i++) {
+    t.op = f->code + i;
+    machine_reads(f, f->code + i, note_test, &t);
+  }
+  return t;
+}
+
 /* Compares the first bytes in front of each strcmp, which usually are different. Then
- * their difference is the result, and there is no call. */
+ * there is no call. The result is their difference, or 1 if only 0 matters. */
 static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
   size_t count = f->count, label_count = f->label_count, calls = 0;
   for (size_t i = 0; i < count && !calls; i++) {
@@ -558,6 +595,7 @@ static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
   if (!calls || f->cold) {
     return;
   }
+  Tests tests = find_tests(f);
   MachineOp *old = f->code;
   uint32_t *new_place = zeroed(count + 1, sizeof *new_place);
   f->code = NULL;
@@ -573,8 +611,17 @@ static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
       f->line = op.line;
       uint32_t a = first_byte(f, arguments[0].reg);
       uint32_t b = first_byte(f, arguments[1].reg);
-      machine_op(f, MO_SUB, MT_I32, op.to, a, b);
-      machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, op.to, end)->c = same;
+      if (tests.counts[op.to]) {
+        machine_op(f, MO_SUB, MT_I32, op.to, a, b);
+        machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, op.to, end)->c = same;
+      } else {
+        uint32_t differ = machine_register(f, MT_I32), other = machine_label(f);
+        machine_op(f, MO_COMPARE, MT_I32, differ, a, b)->kind = MC_NE;
+        machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, differ, other)->c = same;
+        machine_place(f, other);
+        machine_op(f, MO_CONST, MT_I32, op.to, MACHINE_NONE, MACHINE_NONE)->value = 1;
+        machine_op(f, MO_JUMP, 0, MACHINE_NONE, end, MACHINE_NONE);
+      }
       machine_place(f, same);
     }
     *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
@@ -589,6 +636,8 @@ static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
   }
   free(new_place);
   free(old);
+  free(tests.is_zero);
+  free(tests.counts);
 }
 
 void machine_inline(MachineUnit *u, int level) {
