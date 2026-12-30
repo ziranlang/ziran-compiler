@@ -212,7 +212,7 @@ func (p *program) check(path string) (*types.Package, error) {
 		if item.Standard && path == "net" && filepath.Base(name) == "interface_linux.go" {
 			file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
 				fn, ok := d.(*ast.FuncDecl)
-				return ok && fn.Recv == nil && fn.Name.Name == "interfaceAddrTable"
+				return ok && fn.Recv == nil && (fn.Name.Name == "interfaceAddrTable" || fn.Name.Name == "interfaceTable")
 			})
 		}
 		item.files = append(item.files, file)

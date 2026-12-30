@@ -1382,6 +1382,8 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <netpacket/packet.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 
 #ifndef GO_ON_ZX
@@ -1441,6 +1443,66 @@ static int64_t gort_syscall_getOption(int64_t fd, int64_t level, int64_t option,
   socklen_t size = sizeof *value;
   return go_or_error(getsockopt((int)fd, (int)level, (int)option, value, &size));
 }
+
+/* Pass fixed-width fields, never host pointers or struct padding. Each record
+ * holds index, flags, MTU, hardware type, address length, then name and address. */
+static int64_t go_interface_links(unsigned index, uint8_t *out, int64_t room) {
+  struct ifaddrs *list = NULL;
+  if (getifaddrs(&list) < 0) {
+    return -errno;
+  }
+  int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  int64_t used = fd < 0 ? -errno : 0;
+  for (struct ifaddrs *item = list; fd >= 0 && item; item = item->ifa_next) {
+    /* Linux reports a link with no hardware address as a null ifa_addr.
+     * Its index and flags are still part of the interface table. */
+    if (item->ifa_addr && item->ifa_addr->sa_family != AF_PACKET) {
+      continue;
+    }
+    struct sockaddr_ll *link = (struct sockaddr_ll *)item->ifa_addr;
+    unsigned id = link ? (unsigned)link->sll_ifindex : if_nametoindex(item->ifa_name);
+    if (!id) {
+      used = -errno;
+      break;
+    }
+    if (index && id != index) {
+      continue;
+    }
+    if ((link && link->sll_halen > sizeof link->sll_addr) ||
+        strlen(item->ifa_name) >= IFNAMSIZ) {
+      used = -EOVERFLOW;
+      break;
+    }
+    if (used + 40 <= room) {
+      struct ifreq request = {0};
+      strcpy(request.ifr_name, item->ifa_name);
+      if (ioctl(fd, SIOCGIFMTU, &request) < 0) {
+        used = -errno;
+        break;
+      }
+      uint8_t *record = out + used;
+      memcpy(record, &id, 4);
+      memcpy(record + 4, &item->ifa_flags, 4);
+      memcpy(record + 8, &request.ifr_mtu, 4);
+      if (link) {
+        memcpy(record + 12, &link->sll_hatype, 2);
+        record[14] = link->sll_halen;
+        memcpy(record + 32, link->sll_addr, link->sll_halen);
+      }
+      record[15] = (uint8_t)strlen(item->ifa_name);
+      memcpy(record + 16, request.ifr_name, record[15] + 1);
+    }
+    used += 40;
+  }
+  if (fd >= 0) {
+    close(fd);
+  }
+  freeifaddrs(list);
+  return used;
+}
+
+#define gort_net_interfaceLinks(index, dst)                                            \
+  go_interface_links((unsigned)(index), (dst).p, (dst).n)
 
 static int64_t go_interface_addresses(unsigned index, uint8_t *out, int64_t room) {
   struct ifaddrs *list = NULL;

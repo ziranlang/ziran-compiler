@@ -2,8 +2,10 @@
 #define ZIRAN_SYS_IOCTL_H
 
 #include <fcntl.h>
+#include <net/if.h>
 #include <stdarg.h>
 
+#define SIOCGIFMTU 0x8921
 #define TIOCSCTTY 0x540e
 #define TIOCGWINSZ 0x5413
 #define TIOCSWINSZ 0x5414
@@ -76,6 +78,23 @@ static inline int __ioctl(int fd, unsigned long op, void *arg) {
     int flags = *value ? d->flags | O_NONBLOCK : d->flags & ~O_NONBLOCK;
     return fcntl(fd, F_SETFL, flags);
   }
+  if (op == SIOCGIFMTU && d->endpoint && d->endpoint->kind == __C_SOCKET) {
+    struct ifreq *request = arg;
+    if (!request) {
+      return __c_path_error(EFAULT);
+    }
+    unsigned n = 0;
+    while (n < IFNAMSIZ - 1 && request->ifr_name[n]) {
+      n++;
+    }
+    zx_value result = zxv_call2(zxv_native("host.interfaces"), zxv_number(4),
+                                zxv_bytes_from(request->ifr_name, n));
+    if (__c_info_status(result) < 0) {
+      return -1;
+    }
+    request->ifr_mtu = (int)__c_info_field(result, 1);
+    return 0;
+  }
   if (d->terminal && op == TIOCSCTTY) {
     return __c_port_op(d->terminal, 17, arg != NULL);
   }
@@ -95,11 +114,13 @@ static inline int __ioctl(int fd, unsigned long op, void *arg) {
 static inline int ioctl(int fd, int op, ...) {
   void *arg = NULL;
   if (op == TIOCSCTTY || op == FIONREAD || op == FIONBIO || op == TIOCGWINSZ ||
-      op == TIOCSWINSZ) {
+      op == TIOCSWINSZ || op == SIOCGIFMTU) {
     va_list args;
     va_start(args, op);
     if (op == TIOCSCTTY) {
       arg = (void *)(intptr_t)va_arg(args, int);
+    } else if (op == SIOCGIFMTU) {
+      arg = va_arg(args, struct ifreq *);
     } else if (op == FIONREAD || op == FIONBIO) {
       arg = va_arg(args, int *);
     } else {

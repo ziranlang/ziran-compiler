@@ -18,6 +18,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	// These records and interfaces have no platform implementation of their
 	// own. Use the declarations from the same toolchain as their callers.
 	records := map[string]bool{
+		"IfInfomsg": true, "RtAttr": true, "NetlinkRouteAttr": true,
 		"Credential": true, "SysProcIDMap": true, "ProcAttr": true, "SysProcAttr": true,
 		"Timeval": true, "Rusage": true, "WaitStatus": true,
 		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true, "Dirent": true,
@@ -134,7 +135,7 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 				continue
 			}
 			switch prefix {
-			case "SYS", "MSG", "AF", "DT", "IPPROTO", "IPV6", "IP", "TCP":
+			case "SYS", "MSG", "AF", "DT", "IPPROTO", "IPV6", "IP", "TCP", "IFF", "IFLA":
 				specs = append(specs, x)
 			}
 		}

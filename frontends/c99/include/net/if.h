@@ -21,6 +21,18 @@
 #define IFF_AUTOMEDIA 16384
 #define IFF_DYNAMIC 32768
 
+/* Linux ifreq reserves a union after the name. The image has 32-bit pointers. */
+struct ifreq {
+  char ifr_name[IFNAMSIZ];
+
+  union {
+    int mtu;
+    unsigned char storage[16];
+  } ifr_ifru;
+};
+
+#define ifr_mtu ifr_ifru.mtu
+
 struct if_nameindex {
   unsigned int if_index;
   char *if_name;
