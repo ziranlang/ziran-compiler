@@ -186,6 +186,10 @@ typedef struct {
   unsigned char op, type, result, kind;
   unsigned char size;
   unsigned char is_volatile; /* of a load, store, move or fill */
+  unsigned char aliases;     /* A load or store that may touch what one of another type
+                                does: through a union, a char pointer or may_alias, or all
+                                of them with -fno-strict-aliasing. Without this, those of
+                                different sizes, or of an integer and a float, do not. */
   uint32_t line;
   uint32_t to; /* the register it writes, or MACHINE_NONE */
   uint32_t a, b, c;
