@@ -404,7 +404,8 @@ static const char *logical_lines(C99 *c, const char *text, size_t *length) {
     do {
       size_t at = first;
       char ch = text[first++];
-      if (ch == '?' && *length - at >= 3 && text[first] == '?' && text[first + 1]) {
+      if (ch == '?' && c->linux_c != 1 && *length - at >= 3 && text[first] == '?' &&
+          text[first + 1]) {
         const char *code = strchr(codes, text[first + 1]);
         if (code) {
           ch = replacements[code - codes];

@@ -22,6 +22,16 @@ typedef struct CFn CFn;
 typedef struct C99 C99;
 typedef struct CHide CHide;
 
+/* What attributes and specifiers say about a declaration of C for Linux. */
+typedef struct {
+  size_t align;          /* at least this many bytes, or 0 */
+  const char *link_name; /* from __asm__("name") */
+  unsigned char packed, weak, hidden, used, thread_local_object;
+  unsigned char is_inline, always_inline, never_inline, cold;
+  unsigned char never_returns, returns_twice;
+  unsigned char vector_bytes;
+} CAttributes;
+
 struct CMember {
   const char *name;
   CType *type;
@@ -29,6 +39,8 @@ struct CMember {
   int bit_field;
   unsigned bit_width, bit_offset;
   size_t line;
+  size_t align; /* from an attribute, or 0 */
+  unsigned char packed;
   CMember *next;
 };
 
@@ -37,6 +49,8 @@ struct CRecord {
   int is_union;
   int complete;
   size_t size, align;
+  unsigned char packed; /* attributes of C for Linux */
+  size_t least_align;
   CMember *members;
   CMember *fields; /* Named members, including promoted anonymous fields. */
   CRecord *next;
@@ -84,10 +98,12 @@ enum {
   C_FUNCTION,
   C_RECORD,
   C_ENUM,
-  C_VALUE
+  C_VALUE,
+  C_LONG_DOUBLE, /* only for C for Linux, and only to lay out memory */
+  C_VECTOR       /* 16 bytes, only for C for Linux */
 };
 
-enum { C_QUAL_CONST = 1, C_QUAL_VOLATILE = 2, C_QUAL_RESTRICT = 4 };
+enum { C_QUAL_CONST = 1, C_QUAL_VOLATILE = 2, C_QUAL_RESTRICT = 4, C_QUAL_ATOMIC = 8 };
 
 struct CType {
   int kind;
@@ -101,6 +117,10 @@ struct CType {
   size_t param_count;
   CRecord *record;
   CEnum *enumeration;
+  size_t align;    /* from an attribute, or 0 */
+  int unspecified; /* a function type with () instead of its parameters, or an array
+                      that says [0] */
+  struct CExpr *length; /* of an array whose length the program calculates */
 };
 
 /* Token kinds: punctuation is its literal character code; keywords start at
@@ -238,7 +258,35 @@ enum {
   CX_ATOMIC_FETCH,
   CX_ATOMIC_UPDATE,
   CX_ATOMIC_EXCHANGE,
-  CX_ATOMIC_COMPARE
+  CX_ATOMIC_COMPARE,
+  /* Only in C for Linux */
+  CX_STATEMENTS, /* ({ ... }), whose value is that of the last statement */
+  CX_BUILTIN     /* `op` is a CB_ */
+};
+
+enum {
+  CB_VA_START,
+  CB_VA_END,
+  CB_VA_COPY,
+  CB_CLZ,
+  CB_UNREACHABLE,
+  CB_TRAP,
+  CB_PAUSE,
+  CB_FENCE, /* `integer` is 0 for the processor and 1 for the compiler only */
+  CB_SWITCH_STACK,
+  CB_SAVED_REGISTERS, /* (void **save, void *load) */
+  CB_OVERFLOW,        /* `integer` is '+', '-' or '*'. The third argument points to the
+                         result, whose type is `cast`. */
+  CB_SQRT,
+  CB_ABS,
+  CB_COPYSIGN,
+  CB_IS_NAN,
+  CB_IS_INFINITE,
+  CB_IS_FINITE,
+  CB_SIGN_BIT,
+  CB_VECTOR, /* `integer` is the MX_ operation, `length` the number of registers */
+  CB_LOAD_VECTOR,
+  CB_STORE_VECTOR
 };
 
 struct CExpr {
@@ -286,6 +334,7 @@ struct CStmt {
   CStmt *list; /* block statements, declaration variables, for clauses */
   CStmt *next;
   uint64_t case_value;
+  uint64_t last_value; /* of GNU's case A ... B, with an `expr` */
   const char *text;
   size_t line;
   const char *file;
@@ -314,6 +363,8 @@ struct CVar {
   uint32_t pointer_slot; /* typed module slot of a promoted static, or zero */
   uint32_t reg;          /* register or address register for automatic storage */
   struct CFn *function;  /* set when the declaration names a defined function */
+  CAttributes attributes;
+  unsigned char external; /* a declaration without `inline`, or with `extern` */
   CVar *next;
 };
 
@@ -424,6 +475,14 @@ struct C99 {
   int uses_value_api;       /* Dynamic values may need shared prototype makers. */
   int data_startup; /* closed executable with only data initialization in this unit */
   int measure_names;
+  /* C for Linux on x86-64 instead of ZX: real addresses, a size_t of 64 bits, the
+     system's headers and GNU's extensions. See machine.h. 2: as in strict ISO C, where
+     ??( in a text means [. */
+  int linux_c;
+  CAttributes attributes; /* of the declaration that is being read */
+  unsigned anonymous_count;
+  unsigned char pending_packed; /* attributes between `struct` and its tag */
+  size_t pending_align;
   uint64_t name_lookups, name_probes;
 };
 
@@ -472,6 +531,8 @@ int c99_is_scalar(CType *t);
 size_t c99_width(CType *t);
 size_t c99_align(CType *t);
 size_t c99_sizeof(C99 *c, CType *t);
+CType *c99_size_type(C99 *c);
+CType *c99_difference_type(C99 *c);
 void c99_complete_record(C99 *c, CRecord *record);
 CType *c99_promote(C99 *c, CType *t);
 CType *c99_usual(C99 *c, CType *a, CType *b);

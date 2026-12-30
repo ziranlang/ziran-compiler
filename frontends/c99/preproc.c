@@ -301,10 +301,23 @@ static int parameter_token(int kind) {
 static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
   CTok *tokens = c->tokens;
   size_t i = *at;
+  if (c->linux_c && i < end && tokens[i].kind != C_TOK_NAME &&
+      parameter_token(tokens[i].kind)) {
+    /* A header may define a word like inline or restrict as itself. */
+    if (i + 2 == end && !strcmp(tokens[i].text, tokens[i + 1].text)) {
+      return;
+    }
+  }
   if (i >= end || tokens[i].kind != C_TOK_NAME) {
     c99_error(c, tokens[i].line, tokens[i].file, "#define needs a name");
   }
+  if (c->linux_c && !strcmp(tokens[i].text, "__attribute__")) {
+    /* The C library removes attributes for compilers other than GCC, also those that
+     * change the layout of its structs. */
+    return;
+  }
   CMacro *m = source_alloc(p->scratch, sizeof *m);
+  const char *rest = NULL; /* GNU's name for __VA_ARGS__ */
   m->name = tokens[i].text;
   m->hash = macro_hash(m->name);
   i++;
@@ -328,6 +341,10 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
         } else if (!parameter_token(tokens[i].kind)) {
           c99_error(c, tokens[i].line, tokens[i].file,
                     "macro parameters must be names");
+        } else if (i + 1 < end && tokens[i + 1].kind == C_TOK_ELLIPSIS) {
+          m->variadic = 1;
+          rest = tokens[i].text;
+          i += 2;
         } else {
           m->params[m->param_count++] = tokens[i].text;
           i++;
@@ -348,6 +365,13 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
   if (m->body_count) {
     size_t bytes = m->body_count * sizeof *m->body;
     m->body = memcpy(source_alloc(p->scratch, bytes), tokens + i, bytes);
+    for (size_t k = 0; rest && k < m->body_count; k++) {
+      if (parameter_token(m->body[k].kind) && !strcmp(m->body[k].text, rest)) {
+        m->body[k].kind = C_TOK_NAME;
+        m->body[k].text = "__VA_ARGS__";
+        m->body[k].length = strlen("__VA_ARGS__");
+      }
+    }
   }
   i = end;
   CMacro *existing = macro_find(p, m->name);
@@ -367,13 +391,20 @@ static void define_macro(C99 *c, CPreproc *p, size_t *at, size_t end) {
 /* Give every translation unit its own command-line macro state. Lex each
  * replacement separately so a directive cannot consume tokens from the file. */
 static void command_defines(C99 *c, CPreproc *p) {
-  C99 option = {.frontend = c->frontend, .module = c->module};
+  C99 option = {.frontend = c->frontend, .module = c->module, .linux_c = c->linux_c};
   for (const char *const *arg = c->frontend->c_defines; *arg; arg++) {
     if (!strcmp(*arg, "-I") || !strcmp(*arg, "-include")) {
       if (!arg[1]) {
         zx_error("missing argument for %s", *arg);
       }
       arg++;
+      continue;
+    }
+    if (c->linux_c && !strcmp(*arg, "-U")) {
+      if (!arg[1]) {
+        zx_error("missing argument for %s", *arg);
+      }
+      macro_remove(p, *++arg);
       continue;
     }
     const char *equal = strchr(*arg, '=');
@@ -407,7 +438,7 @@ typedef struct {
   const char *file;
 } CEval;
 
-static long long eval_binary(CEval *e, int min_precedence, int *is_unsigned);
+static long long eval_choice(CEval *e, int *is_unsigned);
 
 static void eval_expect(CEval *e, int kind) {
   if (e->at >= e->count || e->tokens[e->at].kind != kind) {
@@ -423,7 +454,7 @@ static long long eval_unary(CEval *e, int *is_unsigned) {
   CTok *t = &e->tokens[e->at];
   if (t->kind == '(') {
     e->at++;
-    long long value = eval_binary(e, 0, is_unsigned);
+    long long value = eval_choice(e, is_unsigned);
     eval_expect(e, ')');
     return value;
   }
@@ -462,6 +493,9 @@ static long long eval_unary(CEval *e, int *is_unsigned) {
     /* In #if, all integer types have the width of intmax_t or uintmax_t. */
     *is_unsigned = t->kind == C_TOK_INT && (t->value.integer > INT64_MAX ||
                                             (t->text && strpbrk(t->text, "uU")));
+    if (e->c->linux_c && t->kind == C_TOK_CHAR && t->literal_kind == C_CHAR) {
+      return (signed char)c99_token_integer(t);
+    }
     return (long long)c99_token_integer(t);
   }
   if (t->kind == C_TOK_NAME) {
@@ -627,16 +661,32 @@ static long long eval_binary(CEval *e, int min_precedence, int *is_unsigned) {
   return left;
 }
 
+/* A whole expression, with `? :`. */
+static long long eval_choice(CEval *e, int *is_unsigned) {
+  long long value = eval_binary(e, 0, is_unsigned);
+  if (e->at < e->count && e->tokens[e->at].kind == '?') {
+    int yes_unsigned = 0, no_unsigned = 0;
+    e->at++;
+    long long yes = eval_choice(e, &yes_unsigned);
+    eval_expect(e, ':');
+    long long no = eval_choice(e, &no_unsigned);
+    *is_unsigned = yes_unsigned || no_unsigned;
+    value = value ? yes : no;
+  }
+  return value;
+}
+
 static long long eval_condition(C99 *c, CTok *tokens, size_t count, size_t line,
                                 const char *file) {
   CEval e = {tokens, count, 0, c, line, file};
   int unused = 0;
-  long long value = eval_binary(&e, 0, &unused);
-  return value;
+  return eval_choice(&e, &unused);
 }
 
 /* Expands `defined X` / `defined(X)` on one directive line, then macro-expands
  * the remaining tokens for evaluation. */
+static long long linux_question(C99 *c, CTok *tokens, size_t *at, size_t end);
+
 static long long condition_value(C99 *c, CPreproc *p, size_t start, size_t end) {
   CTok *tokens = c->tokens;
   CTok *work = malloc((end - start + 4) * sizeof *work);
@@ -653,7 +703,7 @@ static long long condition_value(C99 *c, CPreproc *p, size_t start, size_t end) 
         parenthesized = 1;
         i++;
       }
-      if (i >= end || tokens[i].kind != C_TOK_NAME) {
+      if (i >= end || !parameter_token(tokens[i].kind)) {
         c99_error(c, t.line, t.file, "defined needs a name");
       }
       memset(&t, 0, sizeof t);
@@ -671,6 +721,16 @@ static long long condition_value(C99 *c, CPreproc *p, size_t start, size_t end) 
       }
       work[count++] = t;
       i--; /* compensate the loop increment */
+      continue;
+    }
+    if (c->linux_c && t.kind == C_TOK_NAME && !strncmp(t.text, "__has_", 6)) {
+      CTok answer = {.kind = C_TOK_INT,
+                     .literal_kind = C_INT,
+                     .line = t.line,
+                     .file = t.file,
+                     .text = "0"};
+      answer.value.integer = (unsigned long long)linux_question(c, tokens, &i, end);
+      work[count++] = answer;
       continue;
     }
     work[count++] = t;
@@ -851,6 +911,14 @@ static void invoke_macro(C99 *c, CPreproc *p, CMacro *m, const CTok *name_token,
       CTok right = m->body[i + 1];
       CTok left = result[result_count - 1];
       const char *right_text = right.text;
+      if (m->variadic && left.kind == ',' && !strcmp(right_text, "__VA_ARGS__")) {
+        /* GNU's way to leave out the comma before arguments that are not there. */
+        if (argc <= m->param_count ||
+            (argc == m->param_count + 1 && !args[m->param_count].raw_count)) {
+          result_count--;
+        }
+        continue;
+      }
       CTok *tail = NULL;
       size_t rest = 0;
       if (parameter_token(right.kind)) {
@@ -1239,11 +1307,20 @@ static char *collapse_include(Arena *arena, const char *dir, const char *spellin
   return path;
 }
 
+#include "linux_headers.h"
+
 /* Reads and lexes an included file, appending its tokens to the scan source. */
 static char *include_source(C99 *c, const char *spelling, size_t line, const char *from,
                             int angle, const char **resolved) {
   Arena *arena = &c->frontend->arena;
   const char *root = c->frontend->compiler_root;
+  if (c->linux_c) {
+    char *found = linux_include(c, spelling, from, angle, 0, resolved);
+    if (!found) {
+      c99_error(c, line, from, "cannot find included file %s", spelling);
+    }
+    return found;
+  }
   if (!angle) {
     const char *relative = collapse_include(arena, directory_of(c, from), spelling);
     char *text = read_file(c, relative);
@@ -1371,7 +1448,7 @@ static CTok *header_tokens(C99 *c, const char *path, char *text, size_t length,
   }
   compiler_profile_count("c99.header.lex.misses", 1);
   compiler_profile_count("c99.header.lex.bytes_read", length);
-  C99 nested = {.frontend = f};
+  C99 nested = {.frontend = f, .linux_c = c->linux_c};
   c99_lex(&nested, path, text, length);
   struct C99HeaderTokens *h = source_alloc(&f->arena, sizeof *h);
   h->next = f->c99_headers;
@@ -1454,7 +1531,7 @@ void c99_preprocess(C99 *c) {
 
   CTok constants[predefined_count] = {0};
   CMacro predefined[predefined_count] = {0};
-  for (int n = 0; n < predefined_count; n++) {
+  for (int n = 0; n < predefined_count && !c->linux_c; n++) {
     constants[n].text = definitions[n].value;
     constants[n].length = strlen(constants[n].text);
     c99_number_token(&constants[n]);
@@ -1463,6 +1540,9 @@ void c99_preprocess(C99 *c) {
     predefined[n].body = &constants[n];
     predefined[n].body_count = 1;
     macro_insert(&p, &predefined[n]);
+  }
+  if (c->linux_c) {
+    linux_macros(c, &p);
   }
   if (c->frontend->c_defines) {
     command_defines(c, &p);
@@ -1486,7 +1566,7 @@ void c99_preprocess(C99 *c) {
    * a quoted include, each can include siblings and sees every -D option. */
   Input **tail = &parent;
   for (const char *const *arg = c->frontend->c_defines; arg && *arg; arg++) {
-    if (!strcmp(*arg, "-I")) {
+    if (!strcmp(*arg, "-I") || (c->linux_c && !strcmp(*arg, "-U"))) {
       arg++;
     } else if (!strcmp(*arg, "-include")) {
       const char *path = *++arg;
@@ -1658,12 +1738,17 @@ void c99_preprocess(C99 *c) {
         i = end;
         continue;
       }
+      if (c->linux_c && word_is_word && !strcmp(word_text, "pragma")) {
+        linux_pragma(c, &p, tokens + i, end - i);
+      }
       if (!word || (word_is_word &&
                     (!strcmp(word_text, "warning") || !strcmp(word_text, "pragma")))) {
         i = end;
         continue;
       }
-      if (word_is_word && !strcmp(word_text, "include")) {
+      int include_next =
+          c->linux_c && word_is_word && !strcmp(word_text, "include_next");
+      if (word_is_word && (!strcmp(word_text, "include") || include_next)) {
         if (i + 2 >= end) {
           c99_error(c, t.line, t.file, "#include needs a file");
         }
@@ -1718,7 +1803,17 @@ void c99_preprocess(C99 *c) {
           free(sub.out);
         }
         const char *resolved = NULL;
-        char *text = include_source(c, spelling, t.line, t.file, angle, &resolved);
+        char *text =
+            include_next
+                ? linux_include(c, spelling, t.file, angle, 1, &resolved)
+                : include_source(c, spelling, t.line, t.file, angle, &resolved);
+        if (!text) {
+          c99_error(c, t.line, t.file, "cannot find included file %s", spelling);
+        }
+        if (c->linux_c && macro_find(&p, resolved)) {
+          i = end; /* #pragma once */
+          continue;
+        }
         size_t count;
         const char *guard = NULL;
         CTok *included = header_tokens(c, resolved, text, strlen(text), &count, &guard);

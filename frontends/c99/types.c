@@ -28,7 +28,10 @@ CType *c99_int_type(int kind) {
       [C_FLOAT_COMPLEX] = {.kind = C_FLOAT_COMPLEX},
       [C_DOUBLE_COMPLEX] = {.kind = C_DOUBLE_COMPLEX},
   };
-  return (unsigned)kind <= C_DOUBLE_COMPLEX ? &types[kind] : NULL;
+  static CType long_double = {.kind = C_LONG_DOUBLE};
+  return (unsigned)kind <= C_DOUBLE_COMPLEX ? &types[kind]
+         : kind == C_LONG_DOUBLE            ? &long_double
+                                            : NULL;
 }
 
 CType *c99_new_type(C99 *c, int kind) {
@@ -47,7 +50,8 @@ int c99_is_integer(CType *t) {
 }
 
 int c99_is_arithmetic(CType *t) {
-  return (unsigned)t->kind - C_BOOL <= C_DOUBLE_COMPLEX - C_BOOL || t->kind == C_ENUM;
+  return (unsigned)t->kind - C_BOOL <= C_DOUBLE_COMPLEX - C_BOOL || t->kind == C_ENUM ||
+         t->kind == C_LONG_DOUBLE;
 }
 
 int c99_is_wide_integer(CType *t) {
@@ -70,9 +74,10 @@ size_t c99_width(CType *t) {
     return 2;
   case C_INT:
   case C_UINT:
-  case C_ENUM:
   case C_VALUE:
     return 4;
+  case C_ENUM:
+    return t->count == 8 ? 8 : 4; /* 8 only in C for Linux */
   case C_LONG:
   case C_ULONG:
   case C_LLONG:
@@ -86,6 +91,8 @@ size_t c99_width(CType *t) {
   case C_FLOAT_COMPLEX:
     return 8;
   case C_DOUBLE_COMPLEX:
+  case C_LONG_DOUBLE:
+  case C_VECTOR:
     return 16;
   case C_POINTER:
   case C_FUNCTION:
@@ -96,6 +103,9 @@ size_t c99_width(CType *t) {
 }
 
 size_t c99_align(CType *t) {
+  if (t->align) {
+    return t->align;
+  }
   if (c99_is_nonreal(t)) {
     return c99_width(c99_component_type(t));
   }
@@ -109,9 +119,68 @@ size_t c99_align(CType *t) {
   }
 }
 
+/* The layout of System V for x86-64, with GNU's `packed` and `aligned`. */
+static void linux_record(C99 *c, CRecord *record) {
+  uint64_t bits = 0, size = 0; /* bits: where the next member of a struct can begin */
+  size_t align = 1;
+  for (CMember *m = record->members; m; m = m->next) {
+    int packed = record->packed || m->packed;
+    size_t natural = packed ? 1 : c99_align(m->type);
+    size_t member_align = m->align > natural ? m->align : natural;
+    int flexible = m->type->kind == C_ARRAY && !m->type->count;
+    if (m->type->kind == C_RECORD && !m->type->record->complete) {
+      c99_error(c, m->line, c->file, "member %s has an incomplete type", m->name);
+    }
+    uint64_t bytes = flexible ? 0 : c99_sizeof(c, m->type);
+    if (record->is_union) {
+      bits = 0;
+    }
+    if (m->bit_field) {
+      if (packed || m->align) {
+        c99_error(c, m->line, c->file,
+                  "a packed or aligned bit-field is not supported");
+      }
+      uint64_t unit = bytes * 8;
+      if (!m->bit_width) {
+        bits = (bits + unit - 1) / unit * unit;
+        continue;
+      }
+      if (bits / unit != (bits + m->bit_width - 1) / unit) {
+        bits = (bits + unit - 1) / unit * unit;
+      }
+      m->offset = (size_t)(bits / unit * bytes);
+      m->bit_offset = (unsigned)(bits % unit);
+      bits += m->bit_width;
+      if (m->name && member_align > align) {
+        align = member_align;
+      }
+    } else {
+      uint64_t at = (bits + 7) / 8;
+      at = (at + member_align - 1) / member_align * member_align;
+      m->offset = (size_t)at;
+      bits = (at + bytes) * 8;
+      if (member_align > align) {
+        align = member_align;
+      }
+    }
+    if ((bits + 7) / 8 > size) {
+      size = (bits + 7) / 8;
+    }
+  }
+  if (record->least_align > align) {
+    align = record->least_align;
+  }
+  record->size = (size_t)((size + align - 1) / align * align);
+  record->align = align;
+  record->complete = 1;
+}
+
 void c99_complete_record(C99 *c, CRecord *record) {
-  (void)c;
   if (record->complete) {
+    return;
+  }
+  if (c->linux_c) {
+    linux_record(c, record);
     return;
   }
   size_t offset = 0, align = 1;
@@ -178,7 +247,7 @@ size_t c99_sizeof(C99 *c, CType *t) {
   case C_VOID:
     c99_error(c, c->line, c->file, "sizeof(void) is not defined");
   case C_ARRAY: {
-    if (!t->count) {
+    if (!t->count && !t->unspecified) {
       c99_error(c, c->line, c->file, "array size is not known");
     }
     size_t element = c99_sizeof(c, t->base);
@@ -189,9 +258,18 @@ size_t c99_sizeof(C99 *c, CType *t) {
   }
   case C_RECORD:
     if (!t->record->complete) {
+      if (c->linux_c) {
+        c99_error(c, c->line, c->file, "the size of %s %s is not known",
+                  t->record->is_union ? "union" : "struct", t->record->tag);
+      }
       c99_complete_record(c, t->record);
     }
     return t->record->size;
+  case C_FUNCTION:
+    if (c->linux_c) {
+      return 1;
+    }
+    /* fall through */
   default:
     return c99_width(t);
   }
@@ -208,11 +286,23 @@ CType *c99_promote(C99 *c, CType *t) {
   case C_SHORT:
   case C_USHORT:
     return c99_int_type(C_INT);
-  case C_ENUM:
     return c99_int_type(C_INT);
+  case C_ENUM:
+    /* In C for Linux an enum can be unsigned, or wider than an int. */
+    return c99_int_type(t->count == 8    ? t->is_unsigned ? C_ULONG : C_LONG
+                        : t->is_unsigned ? C_UINT
+                                         : C_INT);
   default:
     return t;
   }
+}
+
+CType *c99_size_type(C99 *c) {
+  return c99_int_type(c->linux_c ? C_ULONG : C_UINT);
+}
+
+CType *c99_difference_type(C99 *c) {
+  return c99_int_type(c->linux_c ? C_LONG : C_INT);
 }
 
 static int integer_rank(CType *t) {
@@ -242,6 +332,9 @@ CType *c99_usual(C99 *c, CType *a, CType *b) {
       return c99_int_type(full ? C_DOUBLE_IMAGINARY : C_FLOAT_IMAGINARY);
     }
     return c99_int_type(full ? C_DOUBLE_COMPLEX : C_FLOAT_COMPLEX);
+  }
+  if (a->kind == C_LONG_DOUBLE || b->kind == C_LONG_DOUBLE) {
+    return a->kind == C_LONG_DOUBLE ? a : b;
   }
   if (a->kind == C_DOUBLE || b->kind == C_DOUBLE) {
     return c99_int_type(C_DOUBLE);

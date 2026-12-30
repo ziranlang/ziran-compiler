@@ -1,6 +1,7 @@
 #include "c99.h"
 #include "scope_lookup.h"
 #include "../../core/profile.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,14 @@ static void declaration(C99 *c, CStmt *block);
 static CExpr *constant_expression(C99 *c);
 static void declarator(C99 *c, CType *base, const char **name, CType **out);
 static int storage_of(int keyword);
+static CExpr *primary_expression(C99 *c);
+static CStmt *compound_statement(C99 *c);
+static CType *decay(C99 *c, CExpr *e);
+static CExpr *cast_expr(C99 *c, CExpr *e, CType *target);
+static void linux_attributes(C99 *c);
+static int linux_specifier(C99 *c, CType **type, unsigned *qualifiers);
+static int linux_type_start(const char *name);
+static int known_number(C99 *c, CExpr *e);
 
 /* The preprocessor appends one end token. Look ahead by one only after
  * matching a real token. No production consumes C_TOK_END. */
@@ -200,6 +209,10 @@ static int attribute_start(C99 *c) {
 /* These two host compiler hints have no effect on ZX layout or linkage.
  * Never discard arbitrary attributes, especially those changing the ABI. */
 static void declaration_hints(C99 *c) {
+  if (c->linux_c) {
+    linux_attributes(c);
+    return;
+  }
   while (attribute_start(c)) {
     consume(c);
     expect(c, '(', "'('");
@@ -238,7 +251,8 @@ static int is_type_kind(C99 *c) {
   int kind = CURRENT_KIND(c);
   if (kind == C_TOK_NAME) {
     CVar *v = lookup(c, c->at[0]->text);
-    return (v && v->storage == 3) || attribute_start(c);
+    return (v && v->storage == 3) || attribute_start(c) ||
+           (c->linux_c && linux_type_start(c->at[0]->text));
   }
   unsigned index = (unsigned)kind - C_KW_AUTO;
   return index < sizeof specifier && specifier[index];
@@ -259,8 +273,12 @@ static uint64_t const_integer_bits(uint64_t value, CType *type) {
     return (uint64_t)(int16_t)value;
   case C_USHORT:
     return (uint16_t)value;
-  case C_INT:
   case C_ENUM:
+    if (type->count == 8 || type->is_unsigned) {
+      return type->count == 8 ? value : (uint32_t)value;
+    }
+    /* fall through */
+  case C_INT:
     return (uint64_t)(int32_t)value;
   case C_UINT:
     return (uint32_t)value;
@@ -335,6 +353,11 @@ static uint64_t const_eval(C99 *c, CExpr *e) {
   case CX_INT:
     return const_integer_bits(e->integer, e->type);
   case CX_CAST:
+    if (c->linux_c && e->a->kind == CX_CAST && e->a->type->kind == C_POINTER &&
+        c99_is_integer(e->a->a->type)) {
+      /* An integer on its way through a pointer, as offsetof does it by hand. */
+      return const_integer_bits(const_eval(c, e->a->a), e->type);
+    }
     if (e->a->kind == CX_FLOAT && e->type->kind == C_BOOL) {
       return e->a->number != 0;
     }
@@ -423,6 +446,13 @@ static int static_assertion(C99 *c) {
   consume(c);
   expect(c, '(', "'('");
   CExpr *test = constant_expression(c);
+  if (c->linux_c && accept(c, ')')) {
+    expect(c, ';', "';'");
+    if (!const_int(c, test)) {
+      c99_error(c, start->line, start->file, "static assertion failed");
+    }
+    return 1;
+  }
   expect(c, ',', "','");
   const CTok *message = c->at[0];
   expect(c, C_TOK_STRING, "static assertion message");
@@ -537,6 +567,14 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
   CRecord *record = NULL;
   if (tag) {
     record = lookup_record(c, tag);
+    if (record && c->linux_c && (CURRENT_KIND(c) == '{' || CURRENT_KIND(c) == ';')) {
+      /* A definition in a block hides an outer one. */
+      CRecord *own = c->scope->records;
+      while (own && own != record) {
+        own = own->next;
+      }
+      record = own;
+    }
     if (!record) {
       record = node_memory(c, sizeof *record);
       *record = (CRecord){.tag = tag, .is_union = is_union, .unit = c};
@@ -549,7 +587,8 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
   } else {
     static int anonymous_count = 0;
     char tag_buffer[32];
-    snprintf(tag_buffer, sizeof tag_buffer, "<anonymous.%d>", anonymous_count++);
+    snprintf(tag_buffer, sizeof tag_buffer, "<anonymous.%d>",
+             c->linux_c ? (int)c->anonymous_count++ : anonymous_count++);
     size_t length = strlen(tag_buffer);
     char *name = node_memory(c, length + 1);
     memcpy(name, tag_buffer, length + 1);
@@ -557,6 +596,14 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
     *record = (CRecord){.tag = name, .is_union = is_union, .unit = c};
     record->next = c->scope->records;
     c->scope->records = record;
+  }
+  if (c->linux_c) {
+    record->packed |= c->pending_packed;
+    if (c->pending_align > record->least_align) {
+      record->least_align = c->pending_align;
+    }
+    c->pending_packed = 0;
+    c->pending_align = 0;
   }
   if (accept(c, '{')) {
     if (record->complete) {
@@ -566,10 +613,13 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
     CMember **tail = &record->members;
     size_t count = 0;
     int promote = 0;
+    const CAttributes outside = c->attributes;
+    c->attributes = (CAttributes){0};
     while (!accept(c, '}')) {
       if (static_assertion(c)) {
         continue;
       }
+      c->attributes = (CAttributes){0};
       /* Record declarations carry line annotations, so a member's line must
        * be the line its own tokens start on, not the previous token's. */
       size_t member_line = CURRENT_KIND(c) == C_TOK_END ? c->line : c->at[0]->line;
@@ -580,22 +630,25 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
       if (!base) {
         c99_error(c, c->line, c->file, "member type expected");
       }
+      const CAttributes specified = c->attributes;
       for (;;) {
         CType *member_type = NULL;
         const char *member_name = NULL;
+        c->attributes = specified;
         declarator(c, base, &member_name, &member_type);
         int bit_field = accept(c, ':');
         unsigned bit_width = 0;
         if (bit_field) {
           long long width = const_int(c, constant_expression(c));
           size_t bits = c99_width(member_type) * 8;
-          if (!c99_is_integer(member_type) || bits > 32 || width < 0 ||
+          if (!c99_is_integer(member_type) || (bits > 32 && !c->linux_c) || width < 0 ||
               (unsigned long long)width > bits ||
               (member_type->kind == C_BOOL && width > 1) || (member_name && !width)) {
             c99_error(c, c->line, c->file, "invalid bit-field width or type");
           }
           bit_width = (unsigned)width;
         } else if (!member_name) {
+          anonymous |= c->linux_c && base->kind == C_RECORD;
           if (!anonymous || member_type != base || CURRENT_KIND(c) != ';') {
             c99_error(c, c->line, c->file, "struct member needs a name");
           }
@@ -605,12 +658,17 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
           }
         }
         count++;
+        if (c->linux_c) {
+          linux_attributes(c);
+        }
         CMember *m = node_memory(c, sizeof *m);
         *m = (CMember){.name = member_name,
                        .type = member_type,
                        .bit_field = bit_field,
                        .bit_width = bit_width,
-                       .line = member_line};
+                       .line = member_line,
+                       .align = c->attributes.align,
+                       .packed = c->attributes.packed};
         *tail = m;
         tail = &m->next;
         if (accept(c, ',')) {
@@ -620,6 +678,16 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
         break;
       }
     }
+    if (c->linux_c) {
+      /* What stands behind the brace says something about the type. */
+      c->attributes = (CAttributes){0};
+      linux_attributes(c);
+      record->packed |= c->attributes.packed;
+      if (c->attributes.align > record->least_align) {
+        record->least_align = c->attributes.align;
+      }
+    }
+    c->attributes = outside;
     c99_complete_record(c, record);
     record_fields(c, record, count, promote);
   }
@@ -629,6 +697,9 @@ static CRecord *record_specifier(C99 *c, int is_union, const char *tag) {
 static CType *enum_specifier(C99 *c) {
   CType *type = c99_new_type(c, C_ENUM);
   const char *tag = NULL;
+  if (c->linux_c && attribute_start(c)) {
+    c99_error(c, c->line, c->file, "attributes of an enum are not supported");
+  }
   if (CURRENT_KIND(c) == C_TOK_NAME) {
     tag = (*c->at++)->text;
   }
@@ -647,6 +718,7 @@ static CType *enum_specifier(C99 *c) {
       c->scope->enums = entry;
     }
     long long value = 0;
+    int negative = 0, wide = 0;
     while (!accept(c, '}')) {
       if (CURRENT_KIND(c) != C_TOK_NAME) {
         c99_error(c, c->line, c->file, "enumerator name expected");
@@ -654,10 +726,27 @@ static CType *enum_specifier(C99 *c) {
       const char *name = c->at[0]->text;
       size_t line = c->at[0]->line;
       c->at++;
-      if (accept(c, '=')) {
-        value = const_int(c, constant_expression(c));
+      if (c->linux_c) {
+        linux_attributes(c);
       }
-      CVar *constant = declare(c, name, c99_int_type(C_INT), 4);
+      CType *kind = c99_int_type(C_INT);
+      if (accept(c, '=')) {
+        CExpr *given = constant_expression(c);
+        value = const_int(c, given);
+        if (c->linux_c && value > UINT32_MAX && !given->type->is_unsigned) {
+          kind = c99_int_type(C_LONG);
+        } else if (c->linux_c && (value < 0 || value > UINT32_MAX) &&
+                   given->type->is_unsigned) {
+          kind = c99_int_type(C_ULONG);
+        }
+      }
+      if (c->linux_c && kind->kind == C_INT &&
+          (value < INT32_MIN || value > INT32_MAX)) {
+        kind = c99_int_type(value > 0 && value <= UINT32_MAX ? C_UINT : C_LONG);
+      }
+      wide |= c99_width(kind) == 8;
+      negative |= value < 0 && !kind->is_unsigned;
+      CVar *constant = declare(c, name, kind, 4);
       constant->enum_value = value;
       CEnumerator *member = node_memory(c, sizeof *member);
       *member = (CEnumerator){name, value, enumeration->members, line};
@@ -668,6 +757,11 @@ static CType *enum_specifier(C99 *c) {
         expect(c, '}', "'}' or ','");
         break;
       }
+    }
+    if (c->linux_c) {
+      /* As in GCC: unsigned without a negative value, and as wide as its values. */
+      type->is_unsigned = !negative;
+      type->count = wide ? 8 : 0;
     }
   } else if (tag) {
     for (CScope *scope = c->scope; scope; scope = scope->parent) {
@@ -722,6 +816,15 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
   CType *enum_type = NULL;
   for (;;) {
     int k = CURRENT_KIND(c);
+    if (c->linux_c) {
+      CType *named = NULL;
+      if (linux_specifier(c, &named, &qualifiers)) {
+        from_typedef = named ? named : from_typedef;
+        continue;
+      }
+      c->attributes.is_inline |= k == C_KW_INLINE;
+      c->attributes.never_returns |= k == C_KW_NORETURN;
+    }
     if (thread_local_object && k == C_TOK_NAME &&
         !strcmp(c->at[0]->text, "_Thread_local")) {
       /* A single-threaded image has one instance of each file-scope object. */
@@ -813,11 +916,22 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
     if (k == C_KW_STRUCT || k == C_KW_UNION) {
       c->at++;
       const char *tag = NULL;
+      const CAttributes outside = c->attributes;
+      if (c->linux_c) {
+        c->attributes = (CAttributes){0};
+        linux_attributes(c);
+      }
+      const CAttributes before = c->attributes;
+      c->attributes = outside;
       if (CURRENT_KIND(c) == C_TOK_NAME) {
         tag = c->at[0]->text;
         c->at++;
       }
       record_type = c99_new_type(c, C_RECORD);
+      if (before.packed || before.align) {
+        c->pending_packed = before.packed;
+        c->pending_align = before.align;
+      }
       record_type->record = record_specifier(c, k == C_KW_UNION, tag);
       continue;
     }
@@ -848,6 +962,8 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
     saw_int = 0;
   }
   /* The portable ABI represents long double with binary64. */
+  int long_double =
+      c->linux_c && saw_double && longs == 1 && !saw_unsigned && !saw_signed;
   if (saw_double && longs == 1 && !saw_unsigned && !saw_signed) {
     longs = 0;
   }
@@ -882,9 +998,10 @@ static CType *declaration_specifiers(C99 *c, int *thread_local_object) {
                   : saw_complex ? C_FLOAT_COMPLEX
                                 : C_FLOAT;
     } else if (saw_double) {
-      primitive = saw_imaginary ? C_DOUBLE_IMAGINARY
-                  : saw_complex ? C_DOUBLE_COMPLEX
-                                : C_DOUBLE;
+      primitive = long_double     ? C_LONG_DOUBLE
+                  : saw_imaginary ? C_DOUBLE_IMAGINARY
+                  : saw_complex   ? C_DOUBLE_COMPLEX
+                                  : C_DOUBLE;
     } else if (saw_int || saw_signed || saw_unsigned) {
       primitive = saw_unsigned ? C_UINT : C_INT;
     } else {
@@ -962,6 +1079,7 @@ static void identifier_parameters(C99 *c, CType *fn) {
 /* Parameter list shared by function declarators. */
 static void parameter_list(C99 *c, CType *fn) {
   if (accept(c, ')')) {
+    fn->unspecified = c->linux_c;
     return;
   }
   if (CURRENT_KIND(c) == C_KW_VOID && c->at[1]->kind == ')') {
@@ -985,12 +1103,15 @@ static void parameter_list(C99 *c, CType *fn) {
       fn->variadic = 1;
       /* The named signature stays unchanged. C callers supply one additional
        * argument pointing to the promoted values in declaration order. */
-      declare(c, "__c_va_base", pointer_to(c, c99_int_type(C_UCHAR)), 0);
+      if (!c->linux_c) {
+        declare(c, "__c_va_base", pointer_to(c, c99_int_type(C_UCHAR)), 0);
+      }
       break;
     }
     /* Same rule as members: the parameter's own first token carries its line
      * for line annotations. Keep one annotated parameter per line. */
     size_t param_line = CURRENT_KIND(c) == C_TOK_END ? c->line : c->at[0]->line;
+    const CAttributes outside = c->attributes;
     CType *param_base = parse_type_name(c);
     if (!param_base) {
       c99_error(c, c->line, c->file, "parameter type expected");
@@ -998,6 +1119,10 @@ static void parameter_list(C99 *c, CType *fn) {
     const char *param_name = NULL;
     CType *param_type = NULL;
     declarator(c, param_base, &param_name, &param_type);
+    if (c->linux_c) {
+      linux_attributes(c);
+      c->attributes = outside;
+    }
     if (!param_type) {
       c99_error(c, c->line, c->file, "parameter needs a type");
     }
@@ -1034,9 +1159,24 @@ static void parameter_list(C99 *c, CType *fn) {
 static CType *type_suffix(C99 *c, CType *base) {
   if (accept(c, '[')) {
     size_t count = 0;
+    int empty = 0;
+    CExpr *length = NULL;
+    while (c->linux_c &&
+           (CURRENT_KIND(c) == C_KW_STATIC || qualifier_token(CURRENT_KIND(c)))) {
+      consume(c); /* of a parameter, which is a pointer anyway */
+    }
     if (CURRENT_KIND(c) != ']') {
-      long long bound = const_int(c, constant_expression(c));
-      if (bound <= 0) {
+      CExpr *given = constant_expression(c);
+      long long bound = 0;
+      if (c->linux_c && c->function_name && !known_number(c, given)) {
+        length = given;
+      } else {
+        bound = const_int(c, given);
+        empty = c->linux_c && !bound;
+      }
+      if (length) {
+        /* known when the program gets here */
+      } else if (bound <= 0 && !empty) {
         c99_error(c, c->line, c->file, "array size must be positive");
       }
       if ((unsigned long long)bound > SIZE_MAX) {
@@ -1046,7 +1186,10 @@ static CType *type_suffix(C99 *c, CType *base) {
     }
     expect(c, ']', "']'");
     CType *inner = type_suffix(c, base);
-    return array_of(c, inner, count);
+    CType *array = array_of(c, inner, count);
+    array->unspecified = empty; /* GNU's array without elements */
+    array->length = length;
+    return array;
   }
   if (accept(c, '(')) {
     CType *fn = function_type(c, base);
@@ -1056,8 +1199,19 @@ static CType *type_suffix(C99 *c, CType *base) {
   return base;
 }
 
+/* Whether the bracket that comes next holds the parameters of a function type. */
+static int inside_is_type(C99 *c) {
+  c->at++;
+  int found = !attribute_start(c) && is_type_kind(c);
+  c->at--;
+  return found;
+}
+
 static void declarator(C99 *c, CType *base, const char **name, CType **out) {
   CType *type = base;
+  if (c->linux_c) {
+    linux_attributes(c);
+  }
   while (accept(c, '*')) {
     type = pointer_to(c, type);
     unsigned qualifier;
@@ -1065,6 +1219,14 @@ static void declarator(C99 *c, CType *base, const char **name, CType **out) {
       type->qualifiers |= qualifier;
       c->at++;
     }
+    if (c->linux_c) {
+      linux_attributes(c);
+    }
+  }
+  if (CURRENT_KIND(c) == '(' && c->linux_c && inside_is_type(c)) {
+    /* An abstract function, as in a cast to int (*)(int): no name comes. */
+    *out = type_suffix(c, type);
+    return;
   }
   if (CURRENT_KIND(c) == '(' && !is_type_kind(c) && c->at[1]->kind != ')') {
     /* Nested declarator: suffixes after the group apply inside the inner
@@ -1097,6 +1259,17 @@ static void declarator(C99 *c, CType *base, const char **name, CType **out) {
 }
 
 /* Expressions */
+
+#include "linux_syntax.h"
+
+/* The type of a member as a value. In C for Linux a bit-field narrower than an int is
+ * an int, also if its type is unsigned. */
+static CType *member_type(C99 *c, CMember *m) {
+  if (c->linux_c && m->bit_field && m->type->kind != C_BOOL && m->bit_width < 32) {
+    return c99_int_type(C_INT);
+  }
+  return m->type;
+}
 
 static CExpr *cast_expr(C99 *c, CExpr *e, CType *target) {
   if (e->type == target) {
@@ -1257,6 +1430,9 @@ static CExpr *primary_expression(C99 *c) {
   int k = CURRENT_KIND(c);
   if (k == '(') {
     c->at++;
+    if (c->linux_c && CURRENT_KIND(c) == '{') {
+      return statement_expression(c);
+    }
     CExpr *e = expression(c);
     expect(c, ')', "')'");
     return e;
@@ -1265,6 +1441,9 @@ static CExpr *primary_expression(C99 *c) {
     const CTok *t = *c->at++;
     CExpr *e = new_expr(c, CX_INT);
     e->integer = c99_token_integer(t);
+    if (c->linux_c && k == C_TOK_CHAR && t->literal_kind == C_CHAR) {
+      e->integer = (unsigned long long)(signed char)e->integer; /* of a char */
+    }
     e->type = c99_int_type(k == C_TOK_CHAR ? C_INT : t->literal_kind);
     return e;
   }
@@ -1378,6 +1557,12 @@ static CExpr *primary_expression(C99 *c) {
       frame->type = pointer_to(c, c99_int_type(C_VOID));
       return frame;
     }
+    if (c->linux_c && name[0] == '_') {
+      CExpr *own = linux_primary(c, name, location);
+      if (own) {
+        return own;
+      }
+    }
     if (!strncmp(name, "__zxv_", 6) || !strcmp(name, "zx_service")) {
       c->uses_value_api = 1;
     }
@@ -1445,7 +1630,7 @@ static CExpr *primary_expression(C99 *c) {
     if (v->storage == 4) {
       CExpr *e = new_expr(c, CX_INT);
       e->integer = (unsigned long long)v->enum_value;
-      e->type = c99_int_type(C_INT);
+      e->type = v->type;
       return e;
     }
     if (v->storage == 3) {
@@ -1463,8 +1648,8 @@ static CExpr *primary_expression(C99 *c) {
   c99_error(c, c->line, c->file, "expected expression");
 }
 
-static CExpr *postfix_expression(C99 *c) {
-  CExpr *e = primary_expression(c);
+/* E and what follows it: [i], (arguments), .member, ->member, ++ and --. */
+static CExpr *postfix(C99 *c, CExpr *e) {
   for (;;) {
     int k = CURRENT_KIND(c);
     if (k == '[') {
@@ -1491,6 +1676,11 @@ static CExpr *postfix_expression(C99 *c) {
       CExpr *call = new_expr(c, CX_CALL);
       call->a = e;
       call->type = fn->base;
+      if (c->linux_c) {
+        linux_arguments(c, call, fn);
+        e = call;
+        continue;
+      }
       CExpr **tail = &call->args;
       size_t position = 0;
       if (!accept(c, ')')) {
@@ -1594,7 +1784,7 @@ static CExpr *postfix_expression(C99 *c) {
       access->a = e;
       access->text = member;
       access->b = (CExpr *)m;
-      access->type = m->type;
+      access->type = member_type(c, m);
       e = access;
       continue;
     }
@@ -1624,7 +1814,7 @@ static CExpr *postfix_expression(C99 *c) {
       access->a = e;
       access->text = member;
       access->b = (CExpr *)m;
-      access->type = m->type;
+      access->type = member_type(c, m);
       e = access;
       continue;
     }
@@ -1643,6 +1833,10 @@ static CExpr *postfix_expression(C99 *c) {
     break;
   }
   return e;
+}
+
+static CExpr *postfix_expression(C99 *c) {
+  return postfix(c, primary_expression(c));
 }
 
 static CExpr *unary_expression(C99 *c) {
@@ -1668,6 +1862,9 @@ static CExpr *unary_expression(C99 *c) {
     }
     if (operand->type->kind == C_FUNCTION) {
       /* Function address decays to the function pointer. */
+      if (c->linux_c) {
+        decay(c, operand);
+      }
       return operand;
     }
     CExpr *e = new_expr(c, CX_UNARY);
@@ -1723,7 +1920,7 @@ static CExpr *unary_expression(C99 *c) {
   if (k == C_KW_SIZEOF || alignment) {
     c->at++;
     CExpr *e = new_expr(c, CX_INT);
-    e->type = c99_int_type(C_UINT); /* portable size_t */
+    e->type = c99_size_type(c);
     int type_operand = 0;
     if (CURRENT_KIND(c) == '(') {
       c->at++;
@@ -1754,6 +1951,8 @@ static CExpr *unary_expression(C99 *c) {
       } else {
         e->integer = (unsigned long long)c99_sizeof(c, abstract);
       }
+    } else if (alignment && c->linux_c) {
+      e->integer = c99_align(unary_expression(c)->type);
     } else if (alignment) {
       c99_error(c, e->line, e->file, "_Alignof requires a parenthesized type name");
     } else {
@@ -1833,12 +2032,19 @@ static CExpr *cast_expression(C99 *c) {
                       "array size cannot be determined from the initializer");
           }
         }
-        return e;
+        return postfix(c, e);
       }
       CExpr *operand = cast_expression(c);
       CExpr *e = new_expr(c, CX_CAST);
       e->cast = target;
       e->type = target;
+      if (c->linux_c) {
+        if (target->kind != C_VOID) {
+          linux_convert(c, operand, target);
+        }
+        e->a = operand;
+        return e;
+      }
       CType *source = operand->type;
       if (c99_is_arithmetic(target) && c99_is_arithmetic(source)) {
         e->a = operand;
@@ -1982,6 +2188,10 @@ static CExpr *binary_expression(C99 *c, int min_precedence) {
         right = cast_expr(c, right, usual);
       } else if (lt->kind == C_POINTER && rt->kind == C_POINTER) {
         /* Pointer comparison including null literals. */
+      } else if (c->linux_c && lt->kind == C_POINTER && c99_is_integer(rt)) {
+        right = cast_expr(c, right, lt);
+      } else if (c->linux_c && rt->kind == C_POINTER && c99_is_integer(lt)) {
+        left = cast_expr(c, left, rt);
       } else if (lt->kind == C_POINTER && c99_is_integer(rt) && right->kind == CX_INT &&
                  right->integer == 0) {
         right = cast_expr(c, right, lt);
@@ -2030,7 +2240,7 @@ static CExpr *binary_expression(C99 *c, int min_precedence) {
         if (lt->base->kind != rt->base->kind) {
           c99_error(c, left->line, left->file, "incompatible pointer subtraction");
         }
-        result = c99_int_type(C_INT); /* portable ptrdiff_t */
+        result = c99_difference_type(c);
       } else {
         c99_error(c, left->line, left->file, "invalid operands to binary operator");
       }
@@ -2061,7 +2271,8 @@ static CExpr *conditional_expression(C99 *c) {
     return cond;
   }
   c->at++;
-  CExpr *then_branch = expression(c);
+  int same = c->linux_c && CURRENT_KIND(c) == ':'; /* GNU's a ?: b */
+  CExpr *then_branch = same ? cond : expression(c);
   expect(c, ':', "':'");
   CExpr *else_branch = conditional_expression(c);
   CType *cond_type = decay(c, cond);
@@ -2093,10 +2304,15 @@ static CExpr *conditional_expression(C99 *c) {
     result = left;
   } else if (left->kind == C_VOID && right->kind == C_VOID) {
     result = c99_int_type(C_VOID);
+  } else if (c->linux_c && (left->kind == C_VOID || right->kind == C_VOID)) {
+    result = c99_int_type(C_VOID);
+  } else if (left->kind == C_VECTOR && right->kind == C_VECTOR) {
+    result = left;
   } else {
     c99_error(c, then_branch->line, then_branch->file, "incompatible ?: branches");
   }
   CExpr *e = new_expr(c, CX_CONDITIONAL);
+  e->op = same;
   e->a = cond;
   e->b = then_branch;
   e->c = else_branch;
@@ -2172,7 +2388,9 @@ static CExpr *assignment_expression(C99 *c) {
   }
   if (!compound) {
     CType *source = decay(c, right);
-    if (target->kind == C_VALUE && source->kind == C_VALUE) {
+    if (c->linux_c) {
+      right = linux_convert(c, right, target);
+    } else if (target->kind == C_VALUE && source->kind == C_VALUE) {
       /* Opaque ZX values preserve their runtime representation. */
     } else if (target->kind == C_RECORD && source->kind == C_RECORD &&
                target->record == source->record) {
@@ -2323,6 +2541,9 @@ static CExpr *initializer_list(C99 *c, CType *type, int implicit) {
 }
 
 static CExpr *initializer(C99 *c, CType *type) {
+  if (c->linux_c) {
+    return linux_initializer(c, type);
+  }
   if (!accept(c, '{')) {
     return assignment_expression(c);
   }
@@ -2417,7 +2638,13 @@ static int has_control_transfer(CStmt *s) {
 
 static CStmt *statement(C99 *c) {
   begin_statement(c);
+  if (c->linux_c && attribute_statement(c)) {
+    linux_attributes(c);
+  }
   int k = CURRENT_KIND(c);
+  if (c->linux_c && name_is(c, "__asm__")) {
+    return assembler_statement(c);
+  }
   if (k == '{') {
     return compound_statement(c);
   }
@@ -2529,6 +2756,10 @@ static CStmt *statement(C99 *c) {
     CStmt *s = new_stmt(c, CS_CASE);
     CExpr *value = constant_expression(c);
     s->case_value = const_eval(c, value);
+    if (c->linux_c && accept(c, C_TOK_ELLIPSIS)) {
+      s->expr = constant_expression(c); /* the last value of a range */
+      s->last_value = const_eval(c, s->expr);
+    }
     expect(c, ':', "':'");
     return s;
   }
@@ -2572,6 +2803,9 @@ static CStmt *statement(C99 *c) {
     CStmt *s = new_stmt(c, CS_LABEL);
     s->text = c->at[0]->text;
     c->at += 2;
+    if (c->linux_c) {
+      linux_attributes(c);
+    }
     return s;
   }
   if (k == ';') {
@@ -2593,7 +2827,7 @@ static CStmt *compound_statement(C99 *c) {
     if (static_assertion(c)) {
       continue;
     }
-    if (is_type_kind(c)) {
+    if (is_type_kind(c) && !(c->linux_c && attribute_statement(c))) {
       /* Type keyword, storage class or typedef name: a declaration. */
       begin_statement(c);
       CStmt *decl = new_stmt(c, CS_DECL);
@@ -2616,10 +2850,12 @@ static CStmt *compound_statement(C99 *c) {
 static void declaration(C99 *c, CStmt *block) {
   size_t line = c->line;
   const char *file = c->file;
+  c->attributes = (CAttributes){0};
   CType *base = parse_type_name(c);
   if (!base) {
     c99_error(c, line, file, "type name expected in declaration");
   }
+  const CAttributes specified = c->attributes;
   /* parse_type_name consumed the storage class and recorded it. */
   int storage = c->storage_hint;
   c->storage_hint = 0;
@@ -2629,8 +2865,16 @@ static void declaration(C99 *c, CStmt *block) {
   for (;;) {
     const char *name = NULL;
     CType *type = NULL;
+    c->attributes = specified;
     declarator(c, base, &name, &type);
     declaration_hints(c);
+    if (c->linux_c && type && (storage == 3 || c->attributes.vector_bytes)) {
+      type = attributed_type(c, type);
+    }
+    const CAttributes attributes = c->attributes;
+    if (c->linux_c && storage == 0 && type && type->kind == C_FUNCTION) {
+      storage = 2; /* a function that is declared in a block */
+    }
     if (!type) {
       c99_error(c, line, file, "declarator expected");
     }
@@ -2638,7 +2882,16 @@ static void declaration(C99 *c, CStmt *block) {
       c99_error(c, line, file, "declaration name expected");
     }
     CVar *visible = storage == 2 ? lookup(c, name) : NULL;
+    if (c->linux_c && storage == 2) {
+      CVar *here = scope_var(c, c->scope, name);
+      if (here && here->storage == 2) {
+        goto next; /* declared again in the same block */
+      }
+    }
     CVar *var = declare(c, name, type, storage);
+    var->attributes = attributes;
+    var->line = c->linux_c ? line : var->line;
+    var->unit = c->linux_c ? c : var->unit;
     var->is_global = c->scope->parent == NULL;
     if (visible && visible->is_global) {
       if (!c99_compatible_type(visible->type, type, 1) || CURRENT_KIND(c) == '=') {
@@ -2668,7 +2921,7 @@ static void declaration(C99 *c, CStmt *block) {
         c99_error(c, line, file, "scalar initialized with a brace list");
       }
       if (var->init->kind != CX_INITIALIZER && type->kind != C_ARRAY &&
-          type->kind != C_RECORD) {
+          type->kind != C_RECORD && !c->linux_c) {
         if (type->kind == C_VALUE && var->init->type->kind == C_VALUE) {
           /* Opaque ZX value initializer. */
         } else if (c99_is_arithmetic(type) && c99_is_arithmetic(var->init->type)) {
@@ -2710,6 +2963,7 @@ static void declaration(C99 *c, CStmt *block) {
       }
       last->next = entry;
     }
+  next:
     if (accept(c, ',')) {
       continue;
     }
@@ -2828,11 +3082,17 @@ static void external_declaration(C99 *c) {
   const char *file = c->at[0]->file;
   CScope *scope = c->scope;
   int thread_local_object = 0;
+  if (c->linux_c && accept(c, ';')) {
+    return;
+  }
+  c->attributes = (CAttributes){0};
   CType *base = declaration_specifiers(c, &thread_local_object);
+  const CAttributes specified = c->attributes;
   if (!base) {
     c99_error(c, line, file, "type name expected at file scope");
   }
   int storage = c->storage_hint;
+  int specified_extern = storage == 2;
   c->storage_hint = 0;
   if (accept(c, ';')) {
     return;
@@ -2840,8 +3100,13 @@ static void external_declaration(C99 *c) {
   do {
     const char *name = NULL;
     CType *type = NULL;
+    c->attributes = specified;
     declarator(c, base, &name, &type);
     declaration_hints(c);
+    if (c->linux_c && type && (storage == 3 || c->attributes.vector_bytes)) {
+      type = attributed_type(c, type);
+    }
+    const CAttributes attributes = c->attributes;
     if (!name) {
       c99_error(c, line, file, "declaration name expected");
     }
@@ -2852,6 +3117,10 @@ static void external_declaration(C99 *c) {
       /* typedef: no initializer and no runtime object. Keep the declaring
          line and unit so the declared-type pass can tell the module's own
          typedefs from an included unit's. */
+      CVar *known = c->linux_c ? scope_var(c, scope, name) : NULL;
+      if (known && known->storage == 3 && c99_compatible_type(known->type, type, 1)) {
+        continue;
+      }
       CVar *var = declare_in(c, scope, name, type, storage);
       var->line = line;
       var->file = file;
@@ -2864,6 +3133,14 @@ static void external_declaration(C99 *c) {
       *type = *base;
     }
     CVar *var = file_declare(c, scope, name, type, storage, line, file);
+    if (c->linux_c) {
+      int plain = !attributes.is_inline || specified_extern;
+      join_attributes(&var->attributes, &attributes);
+      var->external |= type->kind == C_FUNCTION && plain;
+      if (type->kind == C_FUNCTION && !type->unspecified) {
+        var->type = type; /* its parameters are known now */
+      }
+    }
     if (type->kind == C_FUNCTION) {
       if (CURRENT_KIND(c) == '{') {
         /* A definition supplies the parameters omitted by an earlier f(). */
@@ -3092,12 +3369,17 @@ void c99_parse(C99 *c) {
   c->name_lookups = c->name_probes = 0;
   push_scope(c);
   c->file_scope = c->scope;
+  if (c->linux_c) {
+    linux_names(c);
+  }
   while (CURRENT_KIND(c) != C_TOK_END) {
     external_declaration(c);
   }
-  adapt_main(c);
+  if (!c->linux_c) {
+    adapt_main(c);
+  }
   for (CFn *fn = c->functions; fn; fn = fn->next) {
-    if (fn->defined && !strcmp(fn->name, "zx_module_init")) {
+    if (!c->linux_c && fn->defined && !strcmp(fn->name, "zx_module_init")) {
       module_bindings(c, fn);
     }
   }

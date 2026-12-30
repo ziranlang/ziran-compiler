@@ -74,6 +74,7 @@ frontends/c99/preproc.c
 frontends/c99/parser.c
 frontends/c99/types.c
 frontends/c99/lower.c
+frontends/c99/machine.c
 core/arena.c
 core/languages.c
 machine/unit.c
