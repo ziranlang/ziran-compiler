@@ -92,5 +92,6 @@ machine/split.c
 machine/spare.c
 machine/items.c
 machine/rules.c
+machine/rules_gpu.c
 machine/object.c
 machine/machine.c

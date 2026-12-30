@@ -5,10 +5,16 @@
 
 /* Machine code for x86-64 Linux from the C files of a program. */
 
+/* A GPU whose shaders for this are ready. The device has to stay open. */
+struct GpuDevice;
+typedef struct MachineGpu MachineGpu;
+MachineGpu *machine_gpu(struct GpuDevice *);
+void machine_gpu_free(MachineGpu *);
+
 typedef struct {
   int level;        /* 0 to 3: how much to optimize */
   unsigned threads; /* at least 1 */
-  int gpu;          /* The rules run on the GPU. */
+  MachineGpu *gpu;  /* runs the rules, or NULL: the processor does */
 } MachineOptions;
 
 /* Compiles all UNITS of a program and gives the object file of each one. The objects do

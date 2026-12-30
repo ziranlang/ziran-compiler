@@ -300,7 +300,7 @@ static void usage(void) {
        "       ziran build|check|encode MAIN.kt [SAME_PACKAGE.kt ...]\n"
        "       ziran build|check|encode MAIN.c [UNIT.c ...] [-DNAME[=VALUE] ...]\n"
        "       ziran bindings MODULE.c\n"
-       "       ziran cc FILE.c|FILE.o ... [-O2] [-c] [-lNAME ...] [-o OUTPUT]\n"
+       "       ziran cc FILE.c|FILE.o ... [-O2] [-c] [-lNAME ...] [-o OUTPUT] [--gpu]\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
        "       ziran build IMAGE.zx --target aot -o FILE.so\n"
@@ -680,7 +680,7 @@ int main(int argc, char **argv) {
   }
   /* Before compiling, so that a missing GPU stops the build at once. */
   if (gpu) {
-    d.gpu = gpu_build_open();
+    d.gpu = gpu_build_open(1);
   }
   int source_input =
       !strcmp(command, "source") || (strcmp(input, "-") && !ends(input, ".zx"));

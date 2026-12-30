@@ -1,0 +1,14 @@
+#version 460
+/* Counts or writes the machine code of each item. */
+#extension GL_GOOGLE_include_directive : require
+#include "machine.glsl"
+
+void main() {
+  if (gl_GlobalInvocationID.x < push.count) {
+    uint i = push.first + gl_GlobalInvocationID.x;
+    machine_item(i);
+    if ((notes[i] & NOTE_ERROR) != 0u) {
+      atomicMin(wrong, i);
+    }
+  }
+}

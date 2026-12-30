@@ -6,13 +6,15 @@
 #ifdef ZIRAN_GPU
 #include "c99_tokens.h"
 
-GpuDevice *gpu_build_open(void) {
+GpuDevice *gpu_build_open(int splits_c) {
   char reason[GPU_REASON];
   GpuDevice *gpu = gpu_open(NULL, reason);
   if (!gpu) {
     zx_error("--gpu cannot be used: %s", reason);
   }
-  c99_gpu_start(gpu);
+  if (splits_c) {
+    c99_gpu_start(gpu);
+  }
   return gpu;
 }
 
@@ -64,7 +66,8 @@ void gpu_build_finish(GpuDevice *gpu) {
   gpu_close(gpu);
 }
 #else
-GpuDevice *gpu_build_open(void) {
+GpuDevice *gpu_build_open(int splits_c) {
+  (void)splits_c;
 #ifdef __FTLC__
   zx_error(
       "--gpu cannot be used: FTLC built this ziran-compile, and its programs cannot "

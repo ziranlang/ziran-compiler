@@ -7,8 +7,8 @@ compute shaders, so AMD, Intel and NVIDIA cards work alike.
   loads `libvulkan.so.1` at run time. Building Ziran needs no Vulkan headers:
   [vulkan.h](vulkan.h) declares the few parts it uses.
 - [primitives.h](primitives.h) offers prefix sum, compaction and a stable radix sort.
-- [build.h](build.h) opens the GPU for `ziran build --gpu`, stops the build if it fails and
-  reports its stages. The option is described in the SDK's
+- [build.h](build.h) opens the GPU for `ziran build --gpu` and `ziran cc --gpu`, stops the
+  build if it fails and reports its stages. The option is described in the SDK's
   [command line guide](https://git.waozi.xyz/ziran/ziran/src/branch/master/docs/cli.md).
 - [c99_tokens.h](c99_tokens.h) splits C into the same tokens as
   [the C reader](../frontends/c99/lexer.c) and pairs brackets, which nothing uses yet. A
@@ -17,8 +17,11 @@ compute shaders, so AMD, Intel and NVIDIA cards work alike.
   their names repeat, and lose when most of them are different strings.
 - [x86.h](x86.h) writes the x86-64 machine code of a program's functions for
   `ziran build --target native --gpu`, in the place of LLVM.
-- [shaders](shaders/) holds the GLSL sources and what they compile to. The processor runs
-  `machine_rules.glsl` too: [`ziran cc`](../machine/plan.h) makes its machine code with it.
+- [machine/rules_gpu.c](../machine/rules_gpu.c) writes the machine code of
+  [`ziran cc --gpu`](../machine/plan.h) with `machine_rules.glsl`. Without `--gpu` the
+  processor runs the same file and writes the same bytes. This is the last of many steps, so
+  `--gpu` does not make `ziran cc` faster.
+- [shaders](shaders/) holds the GLSL sources and what they compile to.
 
 A software device such as Mesa's llvmpipe counts as no GPU unless `ZIRAN_GPU` names it. The
 same variable picks one of several GPUs by a part of its name.
@@ -51,6 +54,7 @@ never let one workgroup wait for another: Vulkan promises neither.
 python3 src/compiler/tools/test_gpu_build.py --compiler PATH     # ziran build --gpu
 python3 src/compiler/tools/test_gpu_c99_tokens.py                # C tokens, --time for times
 python3 src/compiler/tools/test_gpu_x86.py --compiler PATH       # machine code, --random 200
+python3 src/compiler/tools/test_gpu_machine.py --compiler PATH   # ziran cc --gpu
 python3 src/compiler/tools/test_gpu_device.py                    # this computer's GPU
 python3 src/compiler/tools/test_gpu_device.py --device llvmpipe  # without one
 python3 src/compiler/tools/test_gpu_device.py --time             # times of the primitives

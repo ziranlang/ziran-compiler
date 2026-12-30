@@ -88,11 +88,9 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
   machine_items(&w, items);
 }
 
-static void compile_unit(MachineUnit *u, const MachineOptions *options,
-                         ziran_elf_object *object) {
+static MachineItems plan_unit(MachineUnit *u, const MachineOptions *options) {
   MachineMemory memory = {0};
   MachineItems items = {0};
-  MachineCode code;
   machine_inline(u, options->level);
   if (options->level) {
     machine_objects(u);
@@ -106,23 +104,50 @@ static void compile_unit(MachineUnit *u, const MachineOptions *options,
   }
   machine_release(&memory);
   machine_finish_items(&items);
-  machine_rules(&items, &code);
-  machine_object_file(u, &items, &code, object);
-  free(items.words);
-  free(items.relocations);
-  free(items.function_item);
-  free(code.code);
-  free(code.sizes);
-  free(code.places);
+  return items;
 }
 
+static void write_unit(const MachineUnit *u, MachineItems *items, MachineCode *code,
+                       ziran_elf_object *object) {
+  machine_object_file(u, items, code, object);
+  free(items->words);
+  free(items->relocations);
+  free(items->function_item);
+  free(code->code);
+  free(code->sizes);
+  free(code->places);
+}
+
+/* ---------- threads ---------- */
+
+/* What the threads do with each unit. The GPU gets all units at once, in between. */
+typedef enum { COMPILE, PLAN, WRITE } Part;
+
 typedef struct {
+  Part part;
   MachineUnit **units;
   size_t count, next;
   const MachineOptions *options;
+  MachineItems *items; /* between PLAN and WRITE */
+  MachineCode *codes;
   ziran_elf_object *objects;
   pthread_mutex_t lock;
 } Queue;
+
+static void work_on(const Queue *q, size_t k) {
+  if (q->part == WRITE) {
+    write_unit(q->units[k], q->items + k, q->codes + k, q->objects + k);
+    return;
+  }
+  MachineItems items = plan_unit(q->units[k], q->options);
+  if (q->part == PLAN) {
+    q->items[k] = items;
+    return;
+  }
+  MachineCode code;
+  machine_rules(&items, &code);
+  write_unit(q->units[k], &items, &code, q->objects + k);
+}
 
 static void *work(void *data) {
   Queue *q = data;
@@ -133,26 +158,46 @@ static void *work(void *data) {
     if (k >= q->count) {
       return NULL;
     }
-    compile_unit(q->units[k], q->options, q->objects + k);
+    work_on(q, k);
+  }
+}
+
+static void run(Queue *q, Part part) {
+  enum { MOST_THREADS = 64 };
+
+  pthread_t threads[MOST_THREADS];
+  size_t wanted = q->options->threads < q->count ? q->options->threads : q->count;
+  size_t running = 0;
+  q->part = part;
+  q->next = 0;
+  while (running + 1 < wanted && running < MOST_THREADS &&
+         !pthread_create(threads + running, NULL, work, q)) {
+    running++;
+  }
+  work(q);
+  while (running) {
+    pthread_join(threads[--running], NULL);
   }
 }
 
 void machine_compile(MachineUnit **units, size_t count, const MachineOptions *options,
                      ziran_elf_object *objects) {
-  enum { MOST_THREADS = 64 };
-
   Queue q = {.units = units, .count = count, .options = options, .objects = objects};
-  pthread_t threads[MOST_THREADS];
-  size_t wanted = options->threads < count ? options->threads : count, running = 0;
   join_units(units, count);
   pthread_mutex_init(&q.lock, NULL);
-  while (running + 1 < wanted && running < MOST_THREADS &&
-         !pthread_create(threads + running, NULL, work, &q)) {
-    running++;
-  }
-  work(&q);
-  while (running) {
-    pthread_join(threads[--running], NULL);
+  if (options->gpu) {
+    q.items = calloc(count + 1, sizeof *q.items);
+    q.codes = calloc(count + 1, sizeof *q.codes);
+    if (!q.items || !q.codes) {
+      zx_error("out of memory");
+    }
+    run(&q, PLAN);
+    machine_rules_gpu(options->gpu, q.items, count, q.codes);
+    run(&q, WRITE);
+    free(q.items);
+    free(q.codes);
+  } else {
+    run(&q, COMPILE);
   }
   pthread_mutex_destroy(&q.lock);
 }

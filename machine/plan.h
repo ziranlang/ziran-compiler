@@ -18,6 +18,7 @@
  *   spare.c     lets values have rax, rcx and rdx where no step needs them
  *   items.c     steps to items
  *   rules.c     runs the rules on the processor
+ *   rules_gpu.c runs them on the GPU
  *   object.c    the object file
  *   machine.c   all of it for the units of a program */
 
@@ -240,6 +241,8 @@ typedef struct {
 } MachineCode;
 
 void machine_rules(const MachineItems *, MachineCode *);
+/* The same for COUNT units at once. */
+void machine_rules_gpu(MachineGpu *, const MachineItems *, size_t count, MachineCode *);
 /* Takes the code out of the MachineCode. */
 void machine_object_file(const MachineUnit *, const MachineItems *, MachineCode *,
                          ziran_elf_object *);

@@ -1,0 +1,10 @@
+#version 460
+/* Makes jumps short whose target is near. */
+#extension GL_GOOGLE_include_directive : require
+#include "machine.glsl"
+
+void main() {
+  if (gl_GlobalInvocationID.x < push.count) {
+    machine_shrink(push.first + gl_GlobalInvocationID.x);
+  }
+}

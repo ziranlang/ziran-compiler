@@ -9,6 +9,7 @@
 #include "../../../modules/elf/ziran_elf_read.h"
 #include "../../platform/environment.h"
 #include "../frontends/c99/machine.h"
+#include "../gpu/build.h"
 #include "../machine/machine.h"
 #include <errno.h>
 #include <pthread.h>
@@ -35,6 +36,8 @@ typedef struct {
   int objects_only, fixed, stripped;
   int level; /* of optimization, 0 to 3 */
   size_t jobs;
+  int uses_gpu;
+  MachineGpu *gpu;
   Unit *units;
   size_t next; /* the unit that a thread reads next */
   pthread_mutex_t lock;
@@ -119,6 +122,8 @@ static void read_options(Build *b, int argc, char **argv) {
       b->objects_only = 1;
     } else if (!strcmp(option, "-s")) {
       b->stripped = 1;
+    } else if (!strcmp(option, "--gpu")) {
+      b->uses_gpu = 1;
     } else if (!strcmp(option, "-pie") || !strcmp(option, "-no-pie")) {
       b->fixed = option[1] == 'n';
     } else if (!strcmp(option, "-include")) {
@@ -165,7 +170,8 @@ static void read_options(Build *b, int argc, char **argv) {
     }
   }
   if (!b->inputs.count) {
-    zx_error("usage: ziran cc [OPTION...] FILE.c|FILE.o ... [-lNAME ...] [-o OUTPUT]");
+    zx_error("usage: ziran cc [--gpu] [OPTION...] FILE.c|FILE.o ... [-lNAME ...] [-o "
+             "OUTPUT]");
   }
   if (b->objects_only && b->output && b->inputs.count > 1) {
     zx_error("-c with -o takes one C file");
@@ -198,6 +204,14 @@ static void *read_files(void *build) {
   }
 }
 
+/* Opens the GPU, which takes about as long as reading the files does. */
+static void *open_gpu(void *data) {
+  Build *b = data;
+  b->d.gpu = gpu_build_open(0);
+  b->gpu = machine_gpu(b->d.gpu);
+  return NULL;
+}
+
 static void compile(Build *b) {
   size_t count = 0, threads = 0;
   MachineUnit **units =
@@ -216,7 +230,8 @@ static void compile(Build *b) {
                 : processors > 0 ? (size_t)processors
                                  : 1;
   jobs = jobs < count ? jobs : count;
-  pthread_t *running = source_alloc(&b->d.arena, jobs * sizeof *running);
+  pthread_t *running = source_alloc(&b->d.arena, jobs * sizeof *running), gpu;
+  int opening = b->uses_gpu && !pthread_create(&gpu, NULL, open_gpu, b);
   add(b, &b->options, NULL);
   pthread_mutex_init(&b->lock, NULL);
   while (threads + 1 < jobs &&
@@ -228,15 +243,23 @@ static void compile(Build *b) {
     pthread_join(running[i], NULL);
   }
   pthread_mutex_destroy(&b->lock);
+  if (opening) {
+    pthread_join(gpu, NULL);
+  } else if (b->uses_gpu) {
+    open_gpu(b);
+  }
   count = 0;
   for (size_t i = 0; i < b->inputs.count; i++) {
     if (is_c(&b->units[i])) {
       units[count++] = b->units[i].unit;
     }
   }
-  machine_compile(units, count,
-                  &(MachineOptions){.level = b->level, .threads = (unsigned)jobs},
-                  objects);
+  machine_compile(
+      units, count,
+      &(MachineOptions){.level = b->level, .threads = (unsigned)jobs, .gpu = b->gpu},
+      objects);
+  machine_gpu_free(b->gpu);
+  gpu_build_finish(b->d.gpu);
   count = 0;
   for (size_t i = 0; i < b->inputs.count; i++) {
     if (is_c(&b->units[i])) {
