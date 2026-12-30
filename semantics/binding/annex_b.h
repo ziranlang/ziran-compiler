@@ -509,7 +509,7 @@ static void eval_declarations(Frontend *f, SourceModule *m, Scope *scope, Node *
       continue;
     }
     if (n->kind == N_CALL && n->a->kind == N_NAME && !strcmp(n->a->text, "eval") &&
-        !(n->flags & (F_STRICT_EVAL | F_CONSTRUCT)) && n->items && !n->items->next) {
+        !(n->flags & (F_STRICT_EVAL | F_CONSTRUCT)) && one_text(n)) {
       Node *literal = n->items->kind == N_BINARY ? constant_script(n->items) : n->items;
       Node *script = literal && literal->kind == N_STRING && !literal->c
                          ? literal_script(n, literal, 0)
@@ -544,8 +544,25 @@ static void eval_parameters(Frontend *f, SourceModule *m, Scope *scope, Node *bo
   }
 }
 
-/* Makes a direct eval in an expression at the top of a script an indirect one: both
- * have the names and the variables of the script. */
+/* Whether the block N has no names of its own. */
+static int nameless_block(const Node *n) {
+  for (const Node *s = n->items; s; s = s->next) {
+    if (s->kind == N_VARIABLES) {
+      for (const Node *item = s->items; item; item = item->next) {
+        if (!(item->flags & F_VAR)) {
+          return 0;
+        }
+      }
+    } else if (s->kind != N_EXPR && s->kind != N_IF && s->kind != N_TRY &&
+               s->kind != N_BLOCK && s->kind != N_THROW) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* Makes a direct eval outside the functions and the named blocks of a script an
+ * indirect one: both have the names and the variables of the script. */
 static void eval_globally(Node *n) {
   if (!n) {
     return;
@@ -556,6 +573,19 @@ static void eval_globally(Node *n) {
         !(n->flags & (F_STRICT_EVAL | F_CONSTRUCT | F_OPTIONAL))) {
       n->a = annex_binary(n, ",", annex_node(n, N_NUMBER, "0"), n->a);
     }
+    break;
+  case N_BLOCK:
+    if (!nameless_block(n)) {
+      return;
+    }
+    break;
+  case N_TRY:
+    eval_globally(n->a);
+    eval_globally(n->b ? NULL : n->c);
+    eval_globally(n->d);
+    return;
+  case N_IF:
+    eval_globally(n->c);
     break;
   case N_VARIABLES:
   case N_BIND:

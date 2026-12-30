@@ -4136,10 +4136,11 @@ static uint32_t own_descriptor(Function *f, uint32_t object, const char *name) {
 static void declare_script(Function *f, Symbol *symbols) {
   for (int create = 0; create < 2; create++) {
     for (Symbol *s = symbols; s; s = s->next) {
-      if (!s->holder || (create && s->declaration->kind == N_FUNCTION)) {
+      Node *holder = s->holder || create ? s->holder : s->judge;
+      if (!holder || (create && s->declaration->kind == N_FUNCTION)) {
         continue; /* A function comes with its value. */
       }
-      uint32_t object = expression(f, s->holder);
+      uint32_t object = expression(f, holder);
       uint32_t own = own_descriptor(f, object, s->name);
       uint32_t missing = TEMP(f, ARITH, binary_id("==="), own, undefined(f));
       uint32_t there = EMIT(f, BRANCH, missing, 0);
@@ -5918,7 +5919,8 @@ static uint32_t expression_value(Function *f, Node *n) {
         uint32_t check = TEMP(f, BUILTIN, ZX_BUILTIN_BOXED_IS);
         return TEMP(f, CALL, check, value, number(f, id));
       }
-      if (ZX_ERROR_CONSTRUCTOR(id)) {
+      /* Any object can have the parent of errors in JavaScript. */
+      if (ZX_ERROR_CONSTRUCTOR(id) && !frontend_javascript(f->module)) {
         uint32_t check = TEMP(f, BUILTIN, ZX_BUILTIN_IS_ERROR),
                  target = TEMP(f, BUILTIN, id);
         return TEMP(f, CALL, check, value, target);

@@ -975,6 +975,9 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call, Node *k
       }
     }
     s->holder = cell->holder;
+    if (!s->holder) {
+      s->judge = script_holder(f, m, call);
+    }
     s->permanent = script;
     s->module = m;
     s->slot = cell->slot;
@@ -2243,34 +2246,238 @@ static void bind_import_receiver(Frontend *f, SourceModule *m, Node *call) {
 
 static void bind_reference(Frontend *, SourceModule *, Scope *, Node *, Node *, Node *);
 
-/* Writes eval(NAME) as NAME === "text" ? eval("text") : (0, eval)(NAME) for the text
- * that the variable NAME starts with. Text that declares something in its caller stays
+/* The texts that a direct eval can have, as far as the program shows them. */
+typedef struct {
+  Node *texts, *tail;
+  Node *names; /* The names in the argument of eval. */
+  const Symbol *given;
+  Node *value; /* What GIVEN holds in place of its first value. */
+  Node *source;
+  int count, own; /* OWN: whether its variables stay in the text. */
+} EvalTexts;
+
+enum { EVAL_TEXTS = 32 };
+
+/* A copy of the text N with the value of GIVEN in its place. */
+static Node *text_given(Scope *scope, const EvalTexts *known, Node *n) {
+  Node *copy = annex_node(n, n->kind, n->text);
+  *copy = *n;
+  copy->next = NULL;
+  if (n->kind == N_NAME) {
+    copy->symbol = find_name(scope, n);
+    copy->scope = scope;
+    if (copy->symbol && copy->symbol == known->given) {
+      return known->value;
+    }
+  } else if (n->kind == N_BINARY) {
+    copy->a = text_given(scope, known, n->a);
+    copy->b = text_given(scope, known, n->b);
+  }
+  return copy;
+}
+
+/* Keeps the text of eval's argument. Text that declares something in its caller stays
  * out. */
+static void keep_text(Scope *scope, EvalTexts *known) {
+  Node *text = known->count < EVAL_TEXTS
+                   ? guess_script(text_given(scope, known, known->source), NULL)
+                   : NULL;
+  if (!text || strlen(text->text) != text->text_length ||
+      (!known->own && (strstr(text->text, "var") || strstr(text->text, "function")))) {
+    return;
+  }
+  for (Node *old = known->texts; old; old = old->next) {
+    if (!strcmp(old->text, text->text)) {
+      return;
+    }
+  }
+  known->count++;
+  parse_append(&known->texts, &known->tail, text);
+}
+
+/* Keeps the texts that the literals below N give the parameter at PLACE of the function
+ * NAME, or without one the variable GIVEN, which has the name NAME. */
+static void given_texts(Scope *scope, EvalTexts *known, Node *n, const char *name,
+                        int place, int depth) {
+  for (; n && depth < 512; n = n->next) {
+    Node *value = NULL;
+    if (place >= 0 && n->kind == N_CALL && n->a->kind == N_NAME &&
+        !strcmp(n->a->text, name)) {
+      value = n->items;
+      for (int i = 0; value && i < place; i++) {
+        value = value->flags & F_SPREAD ? NULL : value->next;
+      }
+    } else if (place < 0 && n->kind == N_BINARY && n->a->kind == N_NAME &&
+               !strcmp(n->a->text, name) && !strcmp(n->text, "=")) {
+      value = n->b;
+    }
+    if (value && !(value->flags & F_SPREAD) && literal_text(value)) {
+      known->value = value;
+      keep_text(scope, known);
+    }
+    Node *const parts[] = {n->a, n->b, n->c, n->d, n->items};
+    for (int i = 0; i < 5; i++) {
+      given_texts(scope, known, parts[i], name, place, depth + 1);
+    }
+  }
+}
+
+/* The name of the function FN, which TREE declares or keeps in a variable. */
+static const char *function_name(const Node *tree, const Node *fn, int depth) {
+  const char *name = fn->text;
+  for (const Node *n = name ? NULL : tree; n && !name && depth < 512; n = n->next) {
+    if (n->kind == N_BIND && n->b == fn) {
+      return n->a && n->a->kind == N_NAME ? n->a->text : NULL;
+    }
+    const Node *const parts[] = {n->a, n->b, n->c, n->d, n->items};
+    for (int i = 0; i < 5 && !name; i++) {
+      name = function_name(parts[i], fn, depth + 1);
+    }
+  }
+  return name;
+}
+
+/* The script or the module that has the code of SCOPE. */
+static Node *program_of(SourceModule *m, Scope *scope) {
+  Node *program = m->tree;
+  for (; scope; scope = scope->parent) {
+    if (scope->owner && scope->owner->kind == N_FUNCTION &&
+        scope->owner->source->evaluated) {
+      program = scope->owner;
+    }
+  }
+  return program;
+}
+
+static void name_texts(SourceModule *m, Scope *scope, EvalTexts *known, Node *n) {
+  if (n->kind == N_BINARY) {
+    name_texts(m, scope, known, n->a);
+    name_texts(m, scope, known, n->b);
+  }
+  Symbol *s = n->kind == N_NAME ? find_name(scope, n) : NULL;
+  Node *decl = s ? s->declaration : NULL, *program = program_of(m, scope);
+  known->given = s;
+  if (decl && decl->kind == N_BIND) {
+    given_texts(scope, known, program, n->text, -1, 0);
+  } else if (decl && decl->kind == N_PARAM && s->scope->owner &&
+             s->scope->owner->kind == N_FUNCTION) {
+    int place = 0;
+    Node *fn = s->scope->owner, *p = fn->items;
+    for (; p && p != decl; p = p->next) {
+      place++;
+    }
+    const char *name = p ? function_name(program, fn, 0) : NULL;
+    if (name) {
+      given_texts(scope, known, program, name, place, 0);
+    }
+  }
+}
+
+/* The text that N starts or ends with, or an empty one. */
+static const char *edge_text(const Node *n, int last) {
+  while (n->kind == N_BINARY && !strcmp(n->text, "+")) {
+    n = last ? n->b : n->a;
+  }
+  return n->kind == N_STRING && strlen(n->text) == n->text_length ? n->text : "";
+}
+
+/* A pattern between slashes needs no compiler: eval("/" + text + "/g") makes a RegExp
+ * when the program runs, if the text is one pattern to its end. */
+static int eval_pattern(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
+  static const char text[] =
+      "(t) => /^\\/(?![*/])(?:[^\\\\/[\\n\\r\\u2028\\u2029]|"
+      "\\\\[^\\n\\r\\u2028\\u2029]|\\[(?:[^\\]\\\\\\n\\r\\u2028\\u2029]|"
+      "\\\\[^\\n\\r\\u2028\\u2029])*\\])+\\/\\w*$/.test(t) ? "
+      "new RegExp(t.slice(1, t.lastIndexOf('/')), t.slice(t.lastIndexOf('/') + 1)) : "
+      "(0, eval)(t)";
+  Node *source = n->items, *name = n->a;
+  if (name->kind == N_BINARY && !strcmp(name->text, ",") && name->a->kind == N_NUMBER) {
+    name = name->b;
+  }
+  if (name->kind != N_NAME || strcmp(name->text, "eval") || !source || source->next ||
+      source->kind != N_BINARY || edge_text(source, 0)[0] != '/' ||
+      !strchr(edge_text(source, 1), '/') || !frontend_javascript(m) || m->script ||
+      (n->flags & F_CONSTRUCT)) {
+    return 0;
+  }
+  for (int i = 0; i < 2; i++) {
+    const char *needed = i ? "RegExp" : "eval";
+    if (frontend_find(scope, needed, 0) != frontend_find(f->builtins, needed, 0)) {
+      return 0;
+    }
+  }
+  Node *script = literal_script(n, with_text(n, text), 0);
+  if (!script) {
+    return 0;
+  }
+  n->a = script->a->items->a;
+  return 1;
+}
+
+/* Compiles for an indirect eval the texts that it can have beside the first values. */
+static void bind_given_texts(Frontend *f, SourceModule *m, Scope *scope, Node *call) {
+  Node *source = call->items;
+  if (!source || (source->kind != N_NAME && source->kind != N_BINARY) ||
+      !eval_reference(call->a)) {
+    return;
+  }
+  EvalTexts known = {.source = source, .own = 1};
+  name_texts(m, scope, &known, source);
+  for (Node *text = known.texts, *after; text; text = after) {
+    after = text->next;
+    text->next = NULL;
+    Node *given = annex_node(call, N_CALL, NULL);
+    given->a = call->a;
+    given->items = text;
+    bind_indirect_eval(f, m, given, NULL, NULL);
+  }
+}
+
+/* Writes eval(NAME) as NAME === "text" ? eval("text") : (0, eval)(NAME) for the texts
+ * that the variables in it can have. Any other argument becomes a parameter. */
 static int known_eval(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
-  Node *name = n->items;
-  if (n->a->kind != N_NAME || strcmp(n->a->text, "eval") || !name ||
-      name->kind != N_NAME || name->next || !frontend_javascript(m) || m->script ||
-      (n->flags & F_CONSTRUCT) ||
+  Node *source = n->items;
+  if (n->a->kind != N_NAME || strcmp(n->a->text, "eval") || !one_text(n) ||
+      (source->kind != N_NAME && source->kind != N_BINARY) || !frontend_javascript(m) ||
+      m->script || (n->flags & F_CONSTRUCT) ||
       frontend_find(scope, "eval", 0) != frontend_find(f->builtins, "eval", 0)) {
     return 0;
   }
-  Node probe = *name;
-  probe.symbol = find_name(scope, name);
-  Node *text = probe.symbol ? guess_script(&probe, NULL) : NULL;
-  if (!text || strlen(text->text) != text->text_length || strstr(text->text, "var") ||
-      strstr(text->text, "function")) {
+  source->next = NULL;
+  EvalTexts known = {.source = source, .own = (n->flags & F_STRICT_EVAL) != 0};
+  keep_text(scope, &known);
+  name_texts(m, scope, &known, source);
+  if (!known.texts) {
     return 0;
   }
-  Node *copy = annex_node(n, N_NAME, name->text), *known = annex_node(n, N_CALL, NULL);
-  known->a = n->a;
-  known->items = text;
+  const char *name = source->kind == N_NAME ? source->text : "[[text]]";
   Node *other = annex_node(n, N_CALL, NULL);
   other->a =
       annex_binary(n, ",", annex_node(n, N_NUMBER, "0"), annex_node(n, N_NAME, "eval"));
-  other->items = name;
-  Node *next = n->next, *test = annex_binary(n, "===", copy, with_text(n, text->text));
-  Node *choice = with_choice(n, test, known, other);
-  *n = *choice;
+  other->items = source->kind == N_NAME ? source : annex_node(n, N_NAME, name);
+  for (Node *text = known.texts, *after; text; text = after) {
+    after = text->next;
+    text->next = NULL;
+    Node *call = annex_node(n, N_CALL, NULL);
+    call->a = annex_node(n, N_NAME, "eval");
+    call->flags = n->flags & F_STRICT_EVAL;
+    call->items = text;
+    Node *test =
+        annex_binary(n, "===", annex_node(n, N_NAME, name), with_text(n, text->text));
+    other = with_choice(n, test, call, other);
+  }
+  if (source->kind != N_NAME) {
+    Node *fn = annex_node(n, N_FUNCTION, NULL), *made = annex_node(n, N_CALL, NULL);
+    fn->flags = F_ARROW;
+    fn->items = annex_node(n, N_PARAM, NULL);
+    fn->items->a = annex_node(n, N_NAME, name);
+    fn->a = other;
+    made->a = fn;
+    made->items = source;
+    other = made;
+  }
+  Node *next = n->next;
+  *n = *other;
   n->next = next;
   return 1;
 }
@@ -2591,7 +2798,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       f->computed_defer = 1;
     }
     if (n->a->kind == N_NAME && !strcmp(n->a->text, "eval") && n->items &&
-        n->items->kind == N_BINARY && !n->items->next && frontend_javascript(m) &&
+        n->items->kind == N_BINARY && one_text(n) && frontend_javascript(m) &&
         !m->script &&
         frontend_find(scope, "eval", 0) == frontend_find(f->builtins, "eval", 0)) {
       Node *source = constant_script(n->items);
@@ -2599,6 +2806,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
         n->items = source;
       }
     }
+    eval_pattern(f, m, scope, n);
     if (known_eval(f, m, scope, n)) {
       bind_node(f, m, scope, n);
       return;
@@ -2865,6 +3073,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     } else if (n->kind == N_CALL) {
       bind_import_receiver(f, m, n);
       bind_indirect_eval(f, m, n, NULL, NULL);
+      bind_given_texts(f, m, scope, n);
       bind_constructor_source(f, m, n, NULL);
       keep_eval(f, n);
       if (known_text(n)) {
@@ -3019,14 +3228,22 @@ static void bind_language_values(Frontend *f, SourceModule *m) {
   if (m->script || (m->tree->flags & F_WEB_SCRIPT) || !named_values(m->tree, named)) {
     return;
   }
-  size_t size = 1;
+  size_t size = 32, none = size;
   for (int i = 0; i < LANGUAGE_NAMES; i++) {
-    size += named[i] ? 2 * strlen(language_names[i]) + 32 : 0;
+    size += named[i] ? 3 * strlen(language_names[i]) + 40 : 0;
   }
-  if (size == 1) {
+  if (size == none) {
     return;
   }
+  /* Without a name it lists them. */
   char *text = source_alloc(&f->arena, size), *end = text;
+  end += snprintf(end, size, "if (!name) return [");
+  for (int i = 0; i < LANGUAGE_NAMES; i++) {
+    if (named[i]) {
+      end += snprintf(end, size - (size_t)(end - text), "\"%s\",", language_names[i]);
+    }
+  }
+  end += snprintf(end, size - (size_t)(end - text), "];\n");
   for (int i = 0; i < LANGUAGE_NAMES; i++) {
     if (named[i]) {
       end += snprintf(end, size - (size_t)(end - text),

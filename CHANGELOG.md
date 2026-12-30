@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- `eval` follows variables that get their text later, joined strings, texts from the callers of a function and extra arguments, and a pattern between slashes needs no compiler. `instanceof` with an error class follows the prototype chain in JavaScript.
 - Sloppy text of `eval` and `Function` can use old octal numbers and escapes, `let` with an escape, `yield` as the name of a function in a generator and calls as assignment targets, which throw when they run; strict text refuses them. `with` objects can replace `eval`. A direct `eval` in a block of evaluated text shares the variables of that text. `runScript` from `"ziran"` runs a known text as a script of its own: its variables, also those of strict code, become permanent properties of the global object.
 - An async generator answers its requests one after another, also those that its own body makes; such a generator overflowed the stack. `for await` closes an ordinary iterator when one of its values rejects.
 - `ziran cc` compiles C files to Linux programs without another compiler, assembler or linker. It reads the system's headers, knows the GNU features that Ziran's own C uses and stops at what it cannot compile, such as assembler. In every C program, `#if` accepts `? :`, and macros accept named variable arguments and `, ## __VA_ARGS__`.

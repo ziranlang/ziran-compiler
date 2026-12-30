@@ -330,6 +330,22 @@ static int eval_declaration_conflict(Scope *caller, Scope *script) {
   return 0;
 }
 
+/* Whether N is made of literals alone. */
+static int literal_text(const Node *n) {
+  return n->kind == N_STRING || n->kind == N_NUMBER ||
+         (n->kind == N_BINARY && !strcmp(n->text, "+") && literal_text(n->a) &&
+          literal_text(n->b));
+}
+
+/* Whether CALL has a text for eval. It ignores what follows, which must do nothing. */
+static int one_text(const Node *call) {
+  const Node *arg = call->items;
+  while (arg && arg->next && literal_text(arg->next)) {
+    arg = arg->next;
+  }
+  return arg && !arg->next;
+}
+
 static int bind_literal_call(Frontend *f, SourceModule *m, Scope *scope, Node *call,
                              int isolated) {
   if (call->a->kind != N_NAME || (m->tree->flags & F_WEB_SCRIPT)) {
@@ -345,8 +361,11 @@ static int bind_literal_call(Frontend *f, SourceModule *m, Scope *scope, Node *c
                                               : FRONTEND_WINDOW_CONSTRUCTOR)) {
     return 0;
   }
-  if (evaluate && ((call->flags & F_CONSTRUCT) || !call->items || call->items->next)) {
+  if (evaluate && ((call->flags & F_CONSTRUCT) || !one_text(call))) {
     return 0;
+  }
+  if (evaluate) {
+    call->items->next = NULL;
   }
   Node *body = NULL;
   for (Node *arg = call->items; arg; arg = arg->next) {

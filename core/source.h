@@ -424,6 +424,7 @@ struct Symbol {
   uint32_t lexical_ready; /* Standalone JS cycles read this before a lexical slot. */
   uint32_t script_initializer; /* Separate from assignment for script let/const. */
   Node *holder;  /* The object that has this variable of a script as a property. */
+  Node *judge;   /* The object that only decides whether a script can declare it. */
   int permanent; /* Of a script and not of an eval: nothing can delete it. */
   Node *links;   /* What reads and writes each parameter, for `arguments`. */
 };
