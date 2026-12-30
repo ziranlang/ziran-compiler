@@ -74,6 +74,14 @@ def sources(languages=LANGUAGES):
     return paths
 
 
+def portable_options(languages=LANGUAGES):
+    """What the sources need to become an image."""
+    return ['-DZX_PORTABLE', '-D_GNU_SOURCE', '-DZX_NO_INTERPRETER', '-DZX_NO_ASYNC', '-Isrc',
+            '-include', 'src/compiler/frontends/c99/include/zx/runtime.h',
+            '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX',
+            *(f'-DZIRAN_WITHOUT_{name.upper()}' for name in OPTIONAL if name not in languages)]
+
+
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -128,11 +136,7 @@ def main():
     if args.sources:
         print(*inputs, sep='\n')
         return
-    options = [*inputs, '-DZX_PORTABLE', '-D_GNU_SOURCE', '-DZX_NO_INTERPRETER',
-               '-DZX_NO_ASYNC', '-Isrc', '-include',
-               'src/compiler/frontends/c99/include/zx/runtime.h',
-               '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX',
-               *(f'-DZIRAN_WITHOUT_{name.upper()}' for name in OPTIONAL if name not in languages)]
+    options = [*inputs, *portable_options(languages)]
     env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='0')
     if args.check:
         subprocess.run([HOST, 'check', *options], cwd=ROOT, env=env, check=True)
