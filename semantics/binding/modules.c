@@ -7,6 +7,7 @@
 #include "../../core/frontend.h"
 #include "../../core/profile.h"
 #include "../../core/methods.h"
+#include "../../codegen/encode.h"
 #include "../../codegen/parents.h"
 #include "../../driver/web/resource_mime.h"
 #include "../../core/language.h"
@@ -1409,6 +1410,8 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
       free(value.signature);
     } else {
       p->functions[functions[i]] = value;
+      /* The debug tables moved along. All others stay with the image. */
+      q->functions[i].debug_info = q->functions[i].debug_scope = NULL;
     }
   }
   if (q->resource_count) {
@@ -1445,7 +1448,7 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
     s->module = m;
   }
   if (!given) {
-    zx_dispose(input);
+    compiler_dispose(input);
   }
 }
 
@@ -2659,7 +2662,7 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     if (runtime) {
       binary_module(f, m, input);
     }
-    zx_dispose(input);
+    compiler_dispose(input);
     free(input);
     m->state = 2;
     return m;
@@ -4557,7 +4560,7 @@ void compiler_source(ZxRuntime *runtime, const char *input, const char *compiler
   /* Few packages give Python dictionaries, and the support code for them is large. */
   if (!compile_source(runtime, input, compiler_root, bindings, overlays, flags, script,
                       0, NULL, 0, NULL)) {
-    zx_dispose(runtime);
+    compiler_dispose(runtime);
     *runtime = (ZxRuntime){0};
     compiler_profile_count("source.attempts", 1);
     compile_source(runtime, input, compiler_root, bindings, overlays, flags, script, 1,
