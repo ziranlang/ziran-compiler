@@ -5630,7 +5630,9 @@ static Node *print_entry(Source *source, Lexer tokens) {
 }
 
 const char *java_calendar_source(Source *source, const char *root) {
-  Java j = {.l = {.source = source}, .calendar = 1};
+  /* Kotlin uses the same SDK enum metadata as Java calendar expressions. */
+  Frontend frontend = {.compiler_root = root};
+  Java j = {.l = {.source = source}, .frontend = &frontend, .calendar = 1};
   if (!root || !*root) {
     source_error(source, 0, "calendar conversions require the compiler root");
   }
