@@ -67,6 +67,14 @@ Each package declares a core interface version, host units and exports.
 lists the frontends its portable compiler needs, including readers for library
 sources. The bootstrap follows those dependencies starting at the requested
 packages. A build without C99 prepares the required precompiled library records.
+`USES_TREE` selects checking and lowering independently of the TypeScript
+parser. `USES_JVM` selects shared Java and Kotlin support. `SOURCE_ENDINGS`
+and `DISPLAY_NAME` drive both the compiler registry and the portable launcher.
+The first ending can accept additional files when `MULTI_FILE` is true.
+Run `python3 -B tools/language_registry.py --write` after changing recognition
+rules and commit both generated tables. This lets a partial checkout diagnose
+an omitted language without reading its package at build time.
+
 The SDK and standalone compiler link the resulting archives. The
 standalone checks validate symbol and header boundaries, compile fixtures and
 compare saved-image execution with the expected output. A committed build reads

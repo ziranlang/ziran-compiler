@@ -1,15 +1,33 @@
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import bootstrap
+import language_registry
 
 from test_scope import affected
 
 
 class Selection(unittest.TestCase):
+    def test_registry(self):
+        for path, text in language_registry.registry().items():
+            self.assertEqual(path.read_text(), text)
+        for name in bootstrap.LANGUAGES:
+            package = bootstrap.TOOLS['load_package'](name)
+            for suffix in package.SOURCE_ENDINGS or ('.tsx', '.html', ''):
+                for ending in {suffix, suffix.upper()}:
+                    actual = subprocess.check_output(
+                        ['sh', '-ec', 'source=$1; . "$2"; printf %s "$language"', 'check',
+                         'folder.test/file' + ending, language_registry.SHELL], text=True)
+                    matches = suffix == ending or getattr(package, 'CASE_INSENSITIVE_ENDINGS', False)
+                    self.assertEqual(actual, name if matches else 'typescript')
+        go = bootstrap.TOOLS['load_package']('go')
+        with self.assertRaisesRegex(ValueError, 'duplicate ending'):
+            language_registry.generate([go, go])
+
     def test_pipeline(self):
         inventory = ['src/compiler/' + path for path in
                      (bootstrap.COMPILER / 'tools/sources.list').read_text().splitlines()]
