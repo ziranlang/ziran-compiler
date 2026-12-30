@@ -12,8 +12,10 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -141,14 +143,36 @@ def check_publish(compiler, fixture, work, env):
             raise SystemExit('portable compiler changed an existing output or source')
 
 
+def check_gpu(image, options, work, env):
+    """Run the same compiler image as GPU-generated native machine code."""
+    native = work / 'compiler-native'
+    # Force a fresh native build so a cached executable cannot satisfy this check.
+    result = subprocess.run([HOST, 'build', image, '--target', 'native', '--gpu', '-o', native],
+                            cwd=ROOT, env=dict(env, XDG_CACHE_HOME=str(work / 'cache')),
+                            stderr=subprocess.PIPE, text=True)
+    print(result.stderr, end='', file=sys.stderr)
+    result.check_returncode()
+    if not re.search(r'^gpu: machine code for [1-9][0-9]* of ', result.stderr, re.M):
+        raise SystemExit('no compiler functions were compiled on the GPU')
+    rebuilt = work / 'compiler-gpu.zx'
+    subprocess.run([native, 'build', *options, '--target', 'zx', '-o', rebuilt],
+                   cwd=ROOT, env=env, check=True)
+    subprocess.run([READER, rebuilt], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    return digest(rebuilt)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--sources', action='store_true')
     mode.add_argument('--check', action='store_true')
+    mode.add_argument('--gpu', action='store_true',
+                      help='also rebuild with the GPU-generated native compiler')
     parser.add_argument('--languages', metavar='NAMES', help='separated by commas')
     parser.add_argument('-o', '--output', type=Path)
     args = parser.parse_args()
+    if args.gpu and args.output:
+        parser.error('--gpu requires the full bootstrap without -o')
     languages = select(LANGUAGES if args.languages is None else args.languages.split(','))
     inputs = sources(languages)
     if args.sources:
@@ -184,6 +208,12 @@ def main():
             compiler = [HOST, 'run', image, '--']
         if len(set(hashes)) != 1:
             raise SystemExit('compiler images differ between bootstrap stages')
+        if args.gpu:
+            gpu_hash = check_gpu(image, options, work, env)
+            check_inputs(inputs, initial)
+            if gpu_hash != hashes[0]:
+                raise SystemExit('GPU-generated compiler produced a different compiler image')
+            print(f'GPU native rebuild  {gpu_hash}', flush=True)
         # A compiler that merely reproduces its own image cannot pass this check.
         fixture = work / 'main.c'
         fixture.write_text('volatile double limit = 1.7976931348623157e308;\n'
