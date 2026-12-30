@@ -127,3 +127,27 @@ func NewSyscallError(name string, err error) error {
 	}
 	return &SyscallError{name, err}
 }
+
+type Signal interface {
+	String() string
+	Signal()
+}
+
+var Interrupt Signal = syscall.SIGINT
+var Kill Signal = syscall.SIGKILL
+
+func hostname(b []byte) int
+
+func Hostname() (string, error) {
+	// Leave space for the terminating NUL even at the Linux name limit.
+	var buf [256]byte
+	if n := hostname(buf[:]); n < 0 {
+		return "", NewSyscallError("gethostname", syscall.Errno(-n))
+	}
+	for i, c := range buf {
+		if c == 0 {
+			return string(buf[:i]), nil
+		}
+	}
+	return "", NewSyscallError("gethostname", syscall.ENAMETOOLONG)
+}

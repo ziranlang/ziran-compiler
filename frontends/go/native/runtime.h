@@ -1303,6 +1303,8 @@ static int64_t gort_syscall_syncFile(int64_t fd) {
 #define gort_syscall_seek(fd, offset, whence)                                          \
   go_or_error(lseek((int)(fd), offset, (int)(whence)))
 
+#define gort_os_hostname(b) go_or_error(gethostname((char *)(b).p, (size_t)(b).n))
+
 static void gort_os_exit(int64_t code) {
   go_flush();
   exit((int)code);

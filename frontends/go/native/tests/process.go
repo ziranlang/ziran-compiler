@@ -6,6 +6,8 @@ import (
 )
 
 func main() {
+	host, err := os.Hostname()
+	println(host != "", err == nil, os.Interrupt == syscall.SIGINT, os.Kill == syscall.SIGKILL)
 	var conn syscall.RawConn
 	println(conn == nil, syscall.AF_INET != syscall.AF_INET6, syscall.MSG_PEEK != 0)
 	p := syscall.ProcAttr{Sys: &syscall.SysProcAttr{
