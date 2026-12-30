@@ -73,7 +73,8 @@ static int browser_builtin(uint32_t id) {
    Match the host choices made in tools/web/build.ts before reusing its output.
    Service adapters and async validation still go through the full web builder. */
 static const char *preview_record(Driver *d, const char *output, const char *services,
-                                  const char *natives, const char **host) {
+                                  const char *natives, const char **host,
+                                  const char **pack_key) {
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
   if (!preview || (strcmp(preview, "1") && strcmp(preview, "prepare")) ||
       !host_absolute(output) || driver_environment(d, "ZIRAN_WEB_ASSETS") ||
@@ -142,23 +143,25 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
   /* Separate SDK output directories so an explicit prepare always publishes
      the optimized archive next to the selected compiler. */
   const char *build = driver_environment(d, "BUILD_DIR");
-  const char *inputs[] = {"preview-v6",
+  /* A prepared SDK needs the same provider contract and explicit build
+     options, even on a machine where the build tools aren't on PATH. */
+  const char *inputs[] = {"preview-v7",
                           d->root,
                           driver_path(d, d->root, build && *build ? build : "build"),
                           services,
                           natives,
                           p->view >= 0 ? "view" : "command",
-                          preview_executable(d, "node"),
-                          compiler ? compiler : emcc,
+                          emcc,
                           driver_environment(d, "EMCC_CFLAGS"),
                           driver_environment(d, "EM_CONFIG"),
-                          driver_environment(d, "EM_CACHE"),
-                          home};
+                          driver_environment(d, "CPATH"),
+                          driver_environment(d, "C_INCLUDE_PATH"),
+                          driver_environment(d, "ZIRAN_WEB_WAITS"),
+                          driver_environment(d, "ZIRAN_WEB_AOT")};
   for (size_t i = 0; i < sizeof inputs / sizeof *inputs; i++) {
     const char *value = inputs[i] ? inputs[i] : "";
     zx_sha256_update(&hash, value, strlen(value) + 1);
   }
-  free(home);
   if (engine) {
     zx_sha256_update(&hash, "engine", sizeof "engine");
   }
@@ -172,6 +175,16 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     }
   }
   char digest[65];
+  zx_sha256_finish(hash, digest);
+  *pack_key = suffix(d, digest, ".pack");
+  /* Locally compiled hosts still track the selected toolchain. */
+  const char *tools[] = {preview_executable(d, "node"), compiler,
+                         driver_environment(d, "EM_CACHE"), home};
+  for (size_t i = 0; i < sizeof tools / sizeof *tools; i++) {
+    const char *value = tools[i] ? tools[i] : "";
+    zx_sha256_update(&hash, value, strlen(value) + 1);
+  }
+  free(home);
   zx_sha256_finish(hash, digest);
   const char *sdk = package_project_cache(&d->arena, d->root);
   *host =
@@ -230,7 +243,7 @@ typedef struct {
 /* The SDK stores stat records and raw browser artifacts in a single pack.
    Read it directly on first Play, before starting a JS process or creating a
    second copy of the whole host in the user's cache. */
-static int read_editor_pack(Driver *d, const char *host, EditorHost *editor) {
+static int read_editor_pack(Driver *d, const char *key, EditorHost *editor) {
   const char *build = driver_environment(d, "BUILD_DIR");
   const char *directory = driver_path(d, d->root, build && *build ? build : "build");
   const char *path = driver_path(d, directory, "ziran-preview.pack");
@@ -238,7 +251,6 @@ static int read_editor_pack(Driver *d, const char *host, EditorHost *editor) {
     return 0;
   }
   size_t size;
-  const char *key = strrchr(host, '/') + 1;
   size_t length = strlen(key);
   char *pack = driver_read(d, path, &size);
   if (size < length || memcmp(pack, key, length)) {
@@ -365,9 +377,9 @@ int driver_web(Driver *d, const char *output) {
                      "application/vnd.ziran.site+json");
   const char *runner = driver_environment(d, "ZIRAN_WEB_RUNNER");
   site = site && !(runner && !strcmp(runner, "1"));
-  const char *host = NULL;
+  const char *host = NULL, *pack_key = NULL;
   const char *record =
-      site ? NULL : preview_record(d, output, services, natives, &host);
+      site ? NULL : preview_record(d, output, services, natives, &host, &pack_key);
   if (record && !strcmp(driver_environment(d, "ZIRAN_WEB_PREVIEW"), "1") &&
       preview_current(record)) {
     write_web_image(d, suffix(d, output, "-web.zx"));
@@ -391,7 +403,7 @@ int driver_web(Driver *d, const char *output) {
       host_unlock(lock);
       return 0;
     }
-    if (!prepare && (current || read_editor_pack(d, host, &editor))) {
+    if (!prepare && (current || read_editor_pack(d, pack_key, &editor))) {
       if (current) {
         editor.rows = driver_read(d, shared, &editor.length);
       }
@@ -425,6 +437,7 @@ int driver_web(Driver *d, const char *output) {
   if (record) {
     driver_argument(d, record);
     driver_argument(d, host);
+    driver_argument(d, pack_key);
   }
   int status = driver_run_status(d);
   if (!status && !site && !prepare) {
