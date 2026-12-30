@@ -122,7 +122,9 @@ void machine_fold(MachineMemory *, const MachineUnit *, MachineFunction *);
 /* What becomes one item, mostly. K_ kinds are in gpu/shaders/machine_layout.glsl. */
 typedef struct {
   unsigned char kind, type, result, detail, scale, flags;
-  unsigned char stays; /* also if nobody reads the result */
+  unsigned char stays;    /* also if nobody reads the result */
+  unsigned char absolute; /* The address of `symbol` is added to that in BASE and INDEX,
+                             one or both of which may be V_NONE. */
   uint32_t to, to2;
   uint32_t x, y, base, index;
   uint32_t symbol;      /* of an address, or its stack object */
@@ -140,7 +142,14 @@ enum {
 };
 
 /* Relocations of the System V ABI for x86-64 */
-enum { R_64 = 1, R_PC32 = 2, R_PLT32 = 4, R_TPOFF32 = 23, R_REX_GOTPCRELX = 42 };
+enum {
+  R_64 = 1,
+  R_PC32 = 2,
+  R_PLT32 = 4,
+  R_32S = 11,
+  R_TPOFF32 = 23,
+  R_REX_GOTPCRELX = 42
+};
 
 /* The address of a symbol comes from the table that the linker makes. */
 #define STEP_FAR 2
@@ -212,7 +221,7 @@ typedef struct {
   int leaf;               /* It calls nothing. */
   int allocates;          /* It has MO_ALLOCATE, so its frame is at rbp. */
   int twice;              /* It calls setjmp or the like. */
-  int level;              /* MachineOptions */
+  int level, fixed;       /* MachineOptions */
 } MachineWork;
 
 /* Whether the address of a symbol is a fixed distance away. */
@@ -235,8 +244,8 @@ void machine_registers(MachineWork *);
 
 /* A place in the code that the linker fills in. */
 typedef struct {
-  uint32_t symbol;
-  uint32_t type; /* R_X86_64_ */
+  uint32_t symbol; /* or V_NONE for the item ADDEND of the unit */
+  uint32_t type;   /* R_X86_64_ */
   int64_t addend;
 } MachineRelocation;
 

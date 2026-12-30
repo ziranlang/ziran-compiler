@@ -2,8 +2,9 @@
  *
  *   machine_test operations | random SEED SIZE  [inline LEVEL] [objects] [loops]
  *                                                [part N] [text]
- *   machine_test operations | random SEED SIZE  [part N] code | gpu LEVEL
+ *   machine_test operations | random SEED SIZE  [part N] [fixed] code | gpu LEVEL
  *
+ * "fixed" is for a program that the linker gives a fixed address (-no-pie).
  * Part 0 has every second function and the data, part 1 the other functions. Linked
  * together they are the program, whoever compiled each. */
 #include "../gpu/device.h"
@@ -130,7 +131,9 @@ int main(int argc, char **argv) {
     zx_error("%s", wrong);
   }
   if (!strcmp(argv[argc - 2], "code")) {
-    write_code(u, &(MachineOptions){.level = atoi(argv[argc - 1]), .threads = 1});
+    write_code(u, &(MachineOptions){.level = atoi(argv[argc - 1]),
+                                    .threads = 1,
+                                    .fixed = !strcmp(argv[argc - 3], "fixed")});
   } else if (!strcmp(argv[argc - 2], "gpu")) {
     write_code_there(u, atoi(argv[argc - 1]));
   } else if (!strcmp(argv[argc - 1], "text")) {

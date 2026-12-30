@@ -148,6 +148,7 @@ static void add_shape(const MachineWork *work, const MachineStep *p) {
     return; /* no address in the memory here */
   }
   s.step.line = s.step.target = s.step.symbol = s.step.other = s.step.stays = 0;
+  s.step.absolute = 0;
   s.step.from = p->from ? 32 : 0;
   s.step.offset = p->base == V_NONE || !p->offset        ? 0
                   : p->offset >= -128 && p->offset < 128 ? 16
@@ -156,6 +157,19 @@ static void add_shape(const MachineWork *work, const MachineStep *p) {
   add(&s);
   if ((s.types[BASE] || p->base == V_STACK) && has_address(p)) {
     /* The random programs hardly calculate with a symbol's memory. */
+    s.step.absolute = s.types[BASE] != 0;
+    if (s.types[BASE]) {
+      add(&s);
+    }
+    if (s.types[INDEX]) {
+      Shape bare = s;
+      bare.step.absolute = 1;
+      bare.step.base = V_NONE;
+      bare.types[BASE] = 0;
+      bare.same[BASE] = BASE;
+      add(&bare);
+    }
+    s.step.absolute = 0;
     s.step.base = V_SYMBOL;
     s.step.index = V_NONE;
     s.step.scale = s.types[BASE] = s.types[INDEX] = 0;
@@ -341,7 +355,8 @@ static void make_input(const Shape *s, Input *in) {
     in->values[INDEX][0] =
         s->types[INDEX] == MT_I64 && next() % 2 ? (uint64_t)-3 : next() % 8;
     if (s->types[BASE]) {
-      in->values[BASE][0] = at - (uint64_t)(int64_t)p->offset;
+      in->values[BASE][0] =
+          at - (uint64_t)(int64_t)p->offset - (p->absolute ? (uint64_t)area : 0);
     }
   }
   /* Operands that are the same value. An address decides. */
@@ -456,8 +471,13 @@ static void put_code(const Built *b, const Shape *s) {
   for (size_t k = b->first_relocation; k < b->items.relocation_count; k++) {
     uint32_t at = b->code.places[RELOCATION_WORDS * k],
              after = b->code.places[RELOCATION_WORDS * k + 1];
-    int32_t distance = (int32_t)(MIDDLE - s->step.offset +
-                                 b->items.relocations[k].addend - after - at);
+    int64_t to = MIDDLE - s->step.offset + b->items.relocations[k].addend;
+    if (s->step.absolute) {
+      to = (int64_t)area + (s->types[BASE] ? b->items.relocations[k].addend : to);
+    } else {
+      to -= (int64_t)after + at;
+    }
+    int32_t distance = (int32_t)to;
     memcpy(area + at, &distance, sizeof distance);
   }
 }
@@ -596,9 +616,10 @@ static void report(const Shape *s, const uint32_t *places, const char *what) {
   if (++wrong > 40) {
     return;
   }
-  printf("%s: kind %u, type %u, result %u, detail %u, flags %u, value %lld, offset %d:",
-         what, p->kind, p->type, p->result, p->detail, p->flags, (long long)p->value,
-         p->offset);
+  printf(
+      "%s: kind %u, type %u, result %u, detail %u, flags %u, value %lld, offset %d%s:",
+      what, p->kind, p->type, p->result, p->detail, p->flags, (long long)p->value,
+      p->offset, p->absolute ? " from a symbol" : "");
   for (unsigned k = 0; k < ROLES; k++) {
     if (s->types[k]) {
       printf(" %s %s%u", names[k],

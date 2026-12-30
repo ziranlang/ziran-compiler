@@ -203,7 +203,16 @@ void machine_object_file(const MachineUnit *u, const MachineItems *items,
   for (size_t k = 0; k < items->relocation_count; k++) {
     const MachineRelocation *r = items->relocations + k;
     const uint32_t *place = code->places + RELOCATION_WORDS * k;
-    relocate(&o, TEXT, place[0], r->type, r->symbol, r->addend - (int64_t)place[1]);
+    int64_t behind = r->type == R_32S ? 0 : (int64_t)place[1];
+    if (r->symbol == V_NONE) {
+      o.relocs[o.reloc_count++] = (ziran_elf_reloc){.section = o.number[TEXT],
+                                                    .symbol = o.number[TEXT],
+                                                    .type = r->type,
+                                                    .offset = place[0],
+                                                    .addend = code->sizes[r->addend]};
+      continue;
+    }
+    relocate(&o, TEXT, place[0], r->type, r->symbol, r->addend - behind);
   }
   free(o.offset);
   free(o.symbol);

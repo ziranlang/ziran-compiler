@@ -65,7 +65,9 @@
 #define K_CALL_SYMBOL 27u /* or a symbol by the relocation INDEX, */
 #define K_CALL_VALUE 28u  /* or the address X */
 #define K_TABLE 29u       /* to one of the K_WORDs from item TO on, by X */
-#define K_WORD 30u        /* four bytes: how far item TO is behind the first word, item X */
+/* Four bytes: how far item TO is behind the first word, item X. With FLAG_ABSOLUTE eight
+ * bytes: its address, by the relocation OFFSET. */
+#define K_WORD 30u
 #define K_COPY 31u  /* copies VALUE bytes to BASE + OFFSET from X + Y */
 #define K_CLEAR 32u /* clears VALUE bytes at BASE + OFFSET */
 #define K_THREAD 33u /* TO = the address of a thread's symbol, by the relocation INDEX */
@@ -79,6 +81,9 @@
 #define FLAG_RBP 4u /* AT_FRAME counts from rbp, because the function moves rsp */
 /* The index, or X of K_TABLE, is an i32 whose upper half is clear in a register. */
 #define FLAG_NARROW 8u
+/* MI_OFFSET is a relocation: the address of a symbol as a number of 32 bits. BASE can be
+ * AT_NONE then. */
+#define FLAG_ABSOLUTE 16u
 
 /* The operations of K_ALU are the numbers of their opcodes. */
 #define A_ADD 0u

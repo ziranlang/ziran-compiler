@@ -66,7 +66,7 @@ static uint32_t place_of(const Items *g, uint32_t value) {
 
 static void set_address(Items *g, uint32_t *made, const MachineStep *p) {
   uint32_t offset = (uint32_t)p->offset;
-  if (p->base == V_NONE) {
+  if (p->base == V_NONE && !p->absolute) {
     return;
   }
   made[MI_KIND] |= (uint32_t)p->scale << MI_SCALE_SHIFT;
@@ -84,6 +84,10 @@ static void set_address(Items *g, uint32_t *made, const MachineStep *p) {
     offset += g->entry;
   } else if (p->base != V_OUT) {
     made[MI_BASE] = place_of(g, p->base);
+  }
+  if (p->absolute) {
+    made[MI_KIND] |= FLAG_ABSOLUTE << MI_FLAG_SHIFT;
+    offset = relocation(g, p->symbol, R_32S, p->offset);
   }
   made[MI_INDEX] = place_of(g, p->index);
   made[MI_OFFSET] = offset;
@@ -325,6 +329,10 @@ static void put_table(Items *g, const MachineStep *p) {
   made[MI_KIND] |= (p->flags & STEP_CLEAN ? FLAG_NARROW : 0) << MI_FLAG_SHIFT;
   made[MI_X] = place_of(g, p->x);
   made[MI_TO] = p->other; /* until the table has its place */
+  if (g->w->fixed) {
+    made[MI_KIND] |= FLAG_ABSOLUTE << MI_FLAG_SHIFT;
+    made[MI_OFFSET] = relocation(g, V_NONE, R_32S, 0);
+  }
 }
 
 /* The words of all tables, behind the code. */
@@ -336,6 +344,10 @@ static void put_words(Items *g) {
       uint32_t *made = item(g, K_WORD, 0, 0, 0);
       made[MI_TO] = end_of(g, g->w->table_labels[table.first + k]);
       made[MI_X] = first;
+      if (g->w->fixed) {
+        made[MI_KIND] |= FLAG_ABSOLUTE << MI_FLAG_SHIFT;
+        made[MI_OFFSET] = relocation(g, V_NONE, R_64, 0);
+      }
     }
   }
 }
@@ -608,6 +620,9 @@ void machine_items(const MachineWork *w, MachineItems *out) {
       words[MI_TO] = g.label_item[words[MI_TO]];
     } else if (kind == K_TABLE) {
       words[MI_TO] = g.table_item[words[MI_TO]];
+    }
+    if ((kind == K_WORD || kind == K_TABLE) && w->fixed) {
+      out->relocations[words[MI_OFFSET]].addend = words[MI_TO];
     }
   }
 }

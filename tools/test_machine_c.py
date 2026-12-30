@@ -26,7 +26,7 @@ SOURCES += sorted((TOOLS.parent / "machine").glob("*.c")) + [TOOLS.parents[2] / 
 SOURCES += [TOOLS.parent / "gpu" / name for name in ("device.c", "primitives.c")]
 # What happens to the unit before it becomes C or an object file.
 PASSES = (("inline", 2), ("objects",), ("loops",), ("inline", 9, "objects", "loops"),
-          ("code", 0), ("code", 2), ("code", 9))
+          ("code", 0), ("code", 2), ("code", 9), ("fixed", "code", 0), ("fixed", "code", 2))
 FLAGS = "-fno-strict-aliasing -fwrapv -fno-math-errno -ffp-contract=off -w".split()
 # With GCC 15.2, merging variables made about one in 200 of these programs print something
 # else than GCC -O0, Clang and Ziran, such as seed 10283 with size 6.
@@ -44,8 +44,8 @@ def compilers():
     return [[*command, level] for command in found for level in ("-O0", "-O2")]
 
 
-def build(command, source, program):
-    flags = FLAGS + (GCC_FLAGS if "gcc" in command[0] else [])
+def build(command, source, program, fixed=False):
+    flags = FLAGS + (GCC_FLAGS if "gcc" in command[0] else []) + (["-no-pie"] if fixed else [])
     done = subprocess.run([*command, *flags, source, "-o", program, "-lm"], capture_output=True, text=True)
     if done.returncode:
         sys.exit(f"{' '.join(command)} {source}\n{done.stderr[:2000]}")
@@ -83,7 +83,7 @@ def main():
             answers = []
             for index, command in enumerate(commands):
                 program = folder / f"{name}-{index}"
-                build(command, source, program)
+                build(command, source, program, "fixed" in arguments)
                 answers.append(run(program))
                 program.unlink()
             return source, answers
@@ -109,9 +109,10 @@ def main():
 
         with ThreadPoolExecutor(options.jobs) as pool:
             operations = [("C", pool.submit(results, "operations", ("operations",)))]
-            operations += [(f"level {level}", pool.submit(results, f"operations{level}",
-                                                          ("operations", "code", level), commands[:1]))
-                           for level in (0, 2)]
+            operations += [(f"{' '.join(fixed)} level {level}",
+                            pool.submit(results, f"operations{level}{''.join(fixed)}",
+                                        ("operations", *fixed, "code", level), commands[:1]))
+                           for level in (0, 2) for fixed in ((), ("fixed",))]
             # One in five is large, because some mistakes need several loops in each other.
             programs = [(options.first + k, options.size * (4 if k % 5 == 4 else 1))
                         for k in range(options.count)]

@@ -90,11 +90,44 @@ static void set_y(const Select *s, MachineStep *made, uint32_t r) {
 typedef struct {
   uint32_t base, index, symbol;
   unsigned scale;
+  int absolute;
   int64_t offset;
 } Address;
 
 static int fits(int64_t value) {
   return value == (int32_t)value;
+}
+
+/* Whether A can have this offset. An address as a number has to stay below 2 GiB. */
+static int reaches(const Address *a, int64_t offset) {
+  enum { FAR = 1 << 24 };
+
+  return a->absolute ? offset > -FAR && offset < FAR : fits(offset);
+}
+
+/* Takes a symbol out of the sum of LEFT and RIGHT as a number, if the program stays
+ * where the linker puts it. The rest becomes the base. */
+static int take_symbol(const Select *s, Address *a, uint32_t left, uint32_t right) {
+  if (!s->w->fixed || a->absolute) {
+    return 0;
+  }
+  for (int k = 0; k < 2; k++) {
+    uint32_t from = k ? left : right;
+    uint32_t d = from == V_NONE ? V_NONE : definition(&s->facts, from);
+    const MachineOp *op = d == V_NONE ? NULL : s->facts.out + d;
+    if (op && op->op == MO_SYMBOL && machine_is_direct(s->w->unit, op->a)) {
+      Address made = *a;
+      made.absolute = 1;
+      made.symbol = op->a;
+      made.base = k ? right : left;
+      made.offset += op->value;
+      if (reaches(&made, made.offset)) {
+        *a = made;
+        return 1;
+      }
+    }
+  }
+  return 0;
 }
 
 /* Takes numbers and shifts out of the index. */
@@ -121,7 +154,7 @@ static void shorten_index(const Select *s, Address *a) {
       }
       a->scale += (unsigned)value & 63;
     } else {
-      if (!fits(value) || !fits(a->offset + value * (1 << a->scale))) {
+      if (!fits(value) || !reaches(a, a->offset + value * (1 << a->scale))) {
         return;
       }
       a->offset += value * (1 << a->scale);
@@ -152,13 +185,17 @@ static Address address_of(const Select *s, uint32_t r, int64_t offset) {
       break;
     }
     const MachineOp *op = s->facts.out + d;
-    if (op->op == MO_STACK && fits(a.offset + op->value)) {
+    if (op->op == MO_STACK && !a.absolute && fits(a.offset + op->value)) {
       a.base = V_STACK;
       a.symbol = op->a;
       a.offset += op->value;
       break;
     }
-    if (op->op == MO_SYMBOL && a.index == V_NONE &&
+    if (op->op == MO_SYMBOL && a.index != V_NONE &&
+        take_symbol(s, &a, V_NONE, a.base)) {
+      break;
+    }
+    if (op->op == MO_SYMBOL && a.index == V_NONE && !a.absolute &&
         machine_is_direct(s->w->unit, op->a) && fits(a.offset + op->value)) {
       a.base = V_SYMBOL;
       a.symbol = op->a;
@@ -169,11 +206,14 @@ static Address address_of(const Select *s, uint32_t r, int64_t offset) {
       break;
     }
     if (was_number(&s->facts, op->b, d, &value)) {
-      if (!fits(value) || !fits(a.offset + value)) {
+      if (!fits(value) || !reaches(&a, a.offset + value)) {
         break;
       }
       a.base = op->a;
       a.offset += value;
+      continue;
+    }
+    if (unchanged(&s->facts, op->b, d) && take_symbol(s, &a, op->a, op->b)) {
       continue;
     }
     if (a.index != V_NONE || !unchanged(&s->facts, op->b, d)) {
@@ -184,6 +224,15 @@ static Address address_of(const Select *s, uint32_t r, int64_t offset) {
     a.index = swap ? op->a : op->b;
     shorten_index(s, &a);
   }
+  if (a.absolute && a.index == V_NONE) {
+    a.index = a.base;
+    a.base = V_NONE;
+    shorten_index(s, &a);
+    if (!a.scale && s->f->types[a.index] == MT_I64) {
+      a.base = a.index;
+      a.index = V_NONE;
+    }
+  }
   return a;
 }
 
@@ -192,13 +241,14 @@ static void set_address(MachineStep *made, Address a) {
   made->index = a.index;
   made->symbol = a.symbol;
   made->scale = (unsigned char)a.scale;
+  made->absolute = (unsigned char)a.absolute;
   made->offset = (int32_t)a.offset;
 }
 
 /* An address without an index, for steps that copy. */
 static Address flat_address(const Select *s, uint32_t r) {
   Address a = address_of(s, r, 0);
-  if (a.index != V_NONE || a.base == V_SYMBOL) {
+  if (a.index != V_NONE || a.base == V_SYMBOL || a.absolute) {
     a = (Address){.base = r, .index = V_NONE};
   }
   return a;
@@ -940,8 +990,9 @@ static unsigned alu_of(unsigned op) {
 
 static int same_address(Address a, Address b) {
   return a.base == b.base && a.index == b.index && a.scale == b.scale &&
-         a.offset == b.offset &&
-         ((a.base != V_STACK && a.base != V_SYMBOL) || a.symbol == b.symbol);
+         a.offset == b.offset && a.absolute == b.absolute &&
+         ((a.base != V_STACK && a.base != V_SYMBOL && !a.absolute) ||
+          a.symbol == b.symbol);
 }
 
 /* Memory = memory OP value, as one step. */
@@ -1085,6 +1136,14 @@ static void select_operation(Select *s, const MachineOp *op) {
       made->x = op->a;
       made->y = op->b;
       break;
+    }
+    if (op->op == MO_ADD && op->type == MT_I64) {
+      Address sum = {.index = V_NONE};
+      if (take_symbol(s, &sum, op->a, op->b)) {
+        made = step(s, K_ADDRESS, MT_I64, op->to);
+        set_address(made, sum);
+        break;
+      }
     }
     /* fallthrough */
   case MO_AND:

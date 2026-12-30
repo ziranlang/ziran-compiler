@@ -77,6 +77,8 @@ static void copy_items(uint32_t *to, const MachineItems *from, uint32_t first_it
       break;
     }
     to[MI_INDEX] += has_symbol ? first_relocation : 0;
+    to[MI_OFFSET] +=
+        to[MI_KIND] >> MI_FLAG_SHIFT & FLAG_ABSOLUTE ? first_relocation : 0;
   }
 }
 

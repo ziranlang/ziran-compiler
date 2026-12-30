@@ -14,6 +14,7 @@ void machine_gpu_free(MachineGpu *);
 typedef struct {
   int level;        /* 0 to 3: how much to optimize */
   unsigned threads; /* at least 1 */
+  int fixed;        /* The linker decides where the program is, below 2 GiB. */
   MachineGpu *gpu;  /* runs the rules, or NULL: the processor does */
 } MachineOptions;
 

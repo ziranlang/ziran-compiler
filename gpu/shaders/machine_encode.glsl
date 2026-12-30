@@ -47,7 +47,7 @@
  *     register << 16 | base << 20 | index << 24 | form << 28
  *   the offset, item, label or relocation
  *   the low and high word of its constant
- *   scale | bytes of the constant << 4
+ *   scale | 4 if there is no BASE | bytes of the constant << 4
  * The table is 0 for opcodes of one byte, 1 after 0f, 2 after 0f 38 and 3 after 0f 3a, so
  * 0x1b6 is 0f b6. WIDE means 64 bits. */
 #define FORM_ALONE 0u    /* BASE is a part of the opcode */
@@ -63,6 +63,8 @@
 #define FORM_MARK 10u    /* puts a label here */
 #define FORM_BYTES 11u   /* only the constant */
 #define FORM_ABSOLUTE 12u /* or the memory at the offset alone */
+#define FORM_FIXED 13u /* like FORM_MEMORY, but a symbol's address is the offset */
+#define FORM_ADDRESS 14u /* only the address of a symbol, eight bytes */
 
 #define LIST_WORDS 5u
 #define LIST_SIZE 40u
@@ -213,7 +215,7 @@ RULE void machine_encode(bool write) {
         gathered[k] = 0u;
       }
       filled = 0u;
-      if (form != FORM_BYTES) {
+      if (form != FORM_BYTES && form != FORM_ADDRESS) {
         if ((head & (1u << 13)) != 0u) {
           gather(0xf0u, 1u);
         }
@@ -224,7 +226,7 @@ RULE void machine_encode(bool write) {
           gather(prefix == P66 ? 0x66u : prefix == PF3 ? 0xf3u : 0xf2u, 1u);
         }
         uint rex = (((head >> 12) & 1u) << 3) | ((reg >> 3) << 2) | (base >> 3);
-        if (form == FORM_MEMORY && index != NO_INDEX) {
+        if ((form == FORM_MEMORY || form == FORM_FIXED) && index != NO_INDEX) {
           rex |= (index >> 3) << 1;
         }
         if (rex != 0u || has_byte(op, reg, base, form)) {
@@ -261,18 +263,27 @@ RULE void machine_encode(bool write) {
         gather(field | 4u, 1u);
         gather(0x25u, 1u);
         gather(second, 4u);
-      } else if (form == FORM_SYMBOL || form == FORM_THREAD || form == FORM_CALL) {
-        /* The linker fills in four bytes. */
+      } else if (form == FORM_SYMBOL || form == FORM_THREAD || form == FORM_CALL ||
+                 form == FORM_FIXED || form == FORM_ADDRESS) {
+        /* The linker fills in four or eight bytes. */
         if (form == FORM_SYMBOL) {
           gather(field | 5u, 1u);
         } else if (form == FORM_THREAD) {
           gather(0xc0u | field | (base & 7u), 1u);
+        } else if (form == FORM_FIXED) {
+          uint bare = list[first + 4u] & 4u, low = bare != 0u ? RBP : base & 7u;
+          if (bare != 0u || index != NO_INDEX || low == RSP) {
+            gather((bare != 0u ? 0u : 0x80u) | field | 4u, 1u);
+            gather(((list[first + 4u] & 3u) << 6) | ((index & 7u) << 3) | low, 1u);
+          } else {
+            gather(0x80u | field | low, 1u);
+          }
         }
         if (write && turn == 1u) {
           relocations[RELOCATION_WORDS * second] = place + filled;
           relocations[RELOCATION_WORDS * second + 1u] = constant;
         }
-        gather(0u, 4u);
+        gather(0u, form == FORM_ADDRESS ? 8u : 4u);
       } else if (form != FORM_ALONE && form != FORM_BYTES) {
         /* The distance from the end of this instruction. */
         uint to = form == FORM_SKIP ? labels_at[second] : sizes[second];

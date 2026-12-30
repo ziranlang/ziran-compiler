@@ -266,10 +266,12 @@ static void compile(Build *b) {
       units[count++] = b->units[i].unit;
     }
   }
-  machine_compile(
-      units, count,
-      &(MachineOptions){.level = b->level, .threads = (unsigned)jobs, .gpu = b->gpu},
-      objects);
+  machine_compile(units, count,
+                  &(MachineOptions){.level = b->level,
+                                    .threads = (unsigned)jobs,
+                                    .fixed = b->fixed && !b->objects_only,
+                                    .gpu = b->gpu},
+                  objects);
   machine_gpu_free(b->gpu);
   gpu_build_finish(b->d.gpu);
   count = 0;

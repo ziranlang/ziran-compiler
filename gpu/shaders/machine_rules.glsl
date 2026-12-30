@@ -31,7 +31,10 @@ RULE bool is_register(uint x) { return x < 16u; }
 
 /* ---------- operands ---------- */
 
+#define NO_BASE 16u
+
 STATE uint base, index_at, scale, offset; /* where the memory of this item is */
+STATE bool absolute; /* and OFFSET is the relocation of a symbol */
 
 /* Brings an address into registers. */
 RULE void find_address() {
@@ -39,10 +42,13 @@ RULE void find_address() {
   index_at = ITEM(MI_INDEX);
   scale = (ITEM(MI_KIND) >> MI_SCALE_SHIFT) & 3u;
   offset = ITEM(MI_OFFSET);
+  absolute = (ITEM(MI_KIND) >> MI_FLAG_SHIFT & FLAG_ABSOLUTE) != 0u;
   if (base == AT_SYMBOL) {
     return;
   }
-  if (!is_register(base)) {
+  if (base == AT_NONE) {
+    base = NO_BASE;
+  } else if (!is_register(base)) {
     put_stack(PLAIN, 1u, 0x8bu, RCX, base & ~AT_FRAME);
     base = RCX;
   }
@@ -59,6 +65,11 @@ RULE void find_address() {
 RULE void put_memory(uint prefix, uint wide, uint op, uint reg) {
   if (base == AT_SYMBOL) {
     put_listed(op | (prefix << 10) | (wide << 12) | (reg << 16), FORM_SYMBOL, index_at);
+  } else if (absolute) {
+    put_listed(op | (prefix << 10) | (wide << 12) | (reg << 16) | ((base & 15u) << 20) |
+                   (index_at << 24),
+               FORM_FIXED, offset);
+    list[LIST_WORDS * list_count - 1u] = scale | (base == NO_BASE ? 4u : 0u);
   } else {
     put_rm(prefix, wide, op, reg, base, index_at, scale, offset);
   }
@@ -172,7 +183,9 @@ RULE void item_number() {
 RULE void item_address() {
   uint to = ITEM(MI_TO), reg = work_for(to);
   find_address();
-  if (base != AT_SYMBOL && index_at == NO_INDEX && offset == 0u) {
+  if (absolute) {
+    put_memory(PLAIN, 1u, 0x8du, reg);
+  } else if (base != AT_SYMBOL && index_at == NO_INDEX && offset == 0u) {
     put_copy(1u, reg, base);
   } else if (base != AT_SYMBOL && index_at == NO_INDEX && base == reg) {
     put_with(1u, A_ADD, reg, offset);
@@ -773,7 +786,7 @@ RULE void item_atomic() {
     put_memory(prefix, wide, 0x1c0u | low, RAX);
     with_lock();
   } else {
-    if (base != RCX || index_at != NO_INDEX || offset != 0u) {
+    if (base != RCX || index_at != NO_INDEX || offset != 0u || absolute) {
       put_memory(PLAIN, 1u, 0x8du, RCX);
     }
     if (op == 8u) {
@@ -951,10 +964,15 @@ RULE void item_return() {
 }
 
 RULE void item_table() {
-  uint x = ITEM(MI_X);
-  if (!is_register(x) || (ITEM(MI_KIND) >> MI_FLAG_SHIFT & FLAG_NARROW) == 0u) {
+  uint x = ITEM(MI_X), flags = ITEM(MI_KIND) >> MI_FLAG_SHIFT;
+  if (!is_register(x) || (flags & FLAG_NARROW) == 0u) {
     put_at(PLAIN, 0u, 0x8bu, RAX, x);
     x = RAX;
+  }
+  if ((flags & FLAG_ABSOLUTE) != 0u) {
+    put_listed(0xffu | (4u << 16) | (x << 24), FORM_FIXED, ITEM(MI_OFFSET));
+    list[LIST_WORDS * list_count - 1u] = 3u | 4u;
+    return;
   }
   uint table = x == RCX ? RAX : RCX, to = RAX + RCX - table;
   put_listed(0x8du | (1u << 12) | (table << 16), FORM_ITEM, ITEM(MI_TO));
@@ -1080,6 +1098,10 @@ RULE void list_item() {
     item_table();
     break;
   case K_WORD:
+    if ((ITEM(MI_KIND) >> MI_FLAG_SHIFT & FLAG_ABSOLUTE) != 0u) {
+      put_listed(0u, FORM_ADDRESS, ITEM(MI_OFFSET));
+      break;
+    }
     put_listed(0u, FORM_BYTES, 0u);
     with_number(4u, sizes[ITEM(MI_TO)] - sizes[ITEM(MI_X)], 0u);
     break;

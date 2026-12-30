@@ -73,7 +73,11 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
                           const MachineOptions *options, MachineItems *items) {
   MachineFunction *f = u->functions[which];
   machine_reset(memory);
-  MachineWork w = {.memory = memory, .unit = u, .f = f, .level = options->level};
+  MachineWork w = {.memory = memory,
+                   .unit = u,
+                   .f = f,
+                   .level = options->level,
+                   .fixed = options->fixed};
   machine_parameters(&w);
   if (options->level) {
     if (options->level > 1) {
