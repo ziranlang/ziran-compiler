@@ -369,7 +369,7 @@ struct Node {
   unsigned char narrowed : 1, loose : 1, nullable : 1;
   /* An array pattern that only takes items of arrays and texts. */
   unsigned char plain_items : 1;
-  /* The complete synthetic module made by source_print_line. */
+  /* A complete module containing only literal print calls. */
   unsigned char literal_print : 1;
   /* The kinds of value that a test before this name rules out. */
   unsigned char excluded;
@@ -379,6 +379,11 @@ struct Node {
 enum { PATTERN_UNKNOWN, PATTERN_INDEX, PATTERN_ITERATE, PATTERN_OWN, PATTERN_OTHER };
 
 Node *source_node(Source *, int, size_t);
+typedef struct {
+  Node *root, *last;
+} PrintProgram;
+/* Start with a zeroed program. Append calls from one source in token order. */
+void source_append_print(PrintProgram *, Source *, size_t at, const char *, size_t);
 Node *source_print_line(Source *, size_t at, const char *, size_t);
 Node *source_parse(Source *, int website);
 Node *source_parse_unit(Source *, int website, unsigned unit);

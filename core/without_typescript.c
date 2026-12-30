@@ -181,12 +181,11 @@ void frontend_lower_eval(Frontend *f, SourceModule *m) {
   refuse(m->path);
 }
 
-/* The tree of source_print_line, as the lowering of trees writes it. */
+/* Emit each literal call in source order, scanning line breaks only once. */
 void frontend_lower(Frontend *f, SourceModule *m) {
   if (!m->tree->literal_print) {
     refuse(m->path);
   }
-  const Node *print = m->tree->items->next->a, *text = print->items;
   ZxProgram *p = &f->runtime->program;
   uint32_t index = p->function_count++;
   p->functions = realloc(p->functions, p->function_count * sizeof *p->functions);
@@ -198,14 +197,18 @@ void frontend_lower(Frontend *f, SourceModule *m) {
   p->modules[m->index].init = index;
   ZxFunction *fn = &p->functions[index];
   CodeBuffer code = {.line = 1};
-  for (size_t i = 0; i < print->start; i++) {
-    code.line += print->source->text[i] == '\n';
+  size_t offset = 0;
+  for (const Node *stmt = m->tree->items->next; stmt; stmt = stmt->next) {
+    const Node *print = stmt->a, *text = print->items;
+    while (offset < print->start) {
+      code.line += print->source->text[offset++] == '\n';
+    }
+    uint32_t call[2];
+    call[0] = emit(&code, fn, ZX_OP_BUILTIN, &(uint32_t){ZX_BUILTIN_PRINT}, 1);
+    uint32_t string = frontend_string(f, text->text, text->text_length);
+    call[1] = emit(&code, fn, ZX_OP_STRING, &string, 1);
+    emit(&code, fn, ZX_OP_CALL, call, 2);
   }
-  uint32_t call[2];
-  call[0] = emit(&code, fn, ZX_OP_BUILTIN, &(uint32_t){ZX_BUILTIN_PRINT}, 1);
-  uint32_t string = frontend_string(f, text->text, text->text_length);
-  call[1] = emit(&code, fn, ZX_OP_STRING, &string, 1);
-  emit(&code, fn, ZX_OP_CALL, call, 2);
   code.line = 0;
   uint32_t value = emit(&code, fn, ZX_OP_UNDEFINED, NULL, 0);
   append_instruction(&code, fn, ZX_OP_RETURN, &value, 1, 0, 0);

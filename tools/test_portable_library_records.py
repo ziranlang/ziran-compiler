@@ -59,6 +59,8 @@ if __name__ == '__main__':
         check(args.image.resolve(), PROBES)
     elif args.group == 'jvm':
         selected({'java', 'kotlin', 'typescript'}, {
+            'Lines.kt': ROOT / 'src/compiler/frontends/kotlin/tests/Lines.kt',
+            'Lines.java': ROOT / 'src/compiler/frontends/java/tests/Lines.java',
             'SharedJvm.kt': ROOT / 'src/compiler/frontends/kotlin/tests/SharedJvm.kt',
             'Main.java': ROOT / 'src/compiler/frontends/java/tests/Main.java',
             'simple.java': OTHER['Main.java'], 'main.kt': OTHER['main.kt'],
