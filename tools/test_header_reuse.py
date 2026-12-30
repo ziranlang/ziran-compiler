@@ -295,6 +295,8 @@ int main(void) {
                         "-I", str(ROOT / "src"), str(fixture),
                         str(compiler_root / "frontends/c99/lexer.c"), str(compiler_root / "core/arena.c"),
                         str(compiler_root / "frontends/typescript/lexer.c"),
+                        str(compiler_root / "frontends/typescript/parser.c"),
+                        str(compiler_root / "semantics/binding/interface.c"),
                         str(compiler_root / "core/diagnostics.c"),
                         str(compiler_root / "core/profile.c"), "-o", str(executable)], check=True)
         result = subprocess.run([str(executable)], env=env, capture_output=True, text=True, check=True)
