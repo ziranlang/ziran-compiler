@@ -1,4 +1,4 @@
-/* Private numeric helpers in the linked frontend IR. A module can only be
+/* Private leaf helpers in the linked frontend IR. A module can only be
  * entered through its published closures if no other module constructs one
  * of its functions or calls it directly. Require initialization to consist
  * entirely of unconditional function declarations and a final return. */
@@ -61,8 +61,9 @@ enum {
 /* Values are SSA IDs plus one. First validate the entire straight-line body
  * with no output, then emit through the caller's normal expression table.
  * Count operations before reuse so the expansion bound is deterministic. */
-static uint32_t numeric_body(Lower *l, const ZxFunction *f, const uint32_t *args,
-                             uint32_t *budget) {
+static uint32_t leaf_body(Lower *l, const ZxFunction *f, const uint32_t *args,
+                          uint32_t *budget, int dynamic, int *boxed) {
+  *boxed = dynamic;
   uint32_t values[INLINE_REGISTERS] = {0}, cost = 0;
   for (uint32_t i = 0; i < f->length; i++) {
     const ZxInstruction *op = f->code + i;
@@ -78,19 +79,44 @@ static uint32_t numeric_body(Lower *l, const ZxFunction *f, const uint32_t *args
       values[a[0]] = args[a[1]];
       break;
     case ZX_OP_NUMBER:
+      if (dynamic) {
+        return 0;
+      }
       cost++;
       values[a[0]] = l ? EMIT(CONST, F64, a[1], a[2]) + 1 : 1;
       break;
     case ZX_OP_ARITH:
-      if (a[1] > 4 || a[2] >= f->registers || a[3] >= f->registers || !values[a[2]] ||
-          !values[a[3]]) {
+      if (op->count < 4 || a[2] >= f->registers || a[3] >= f->registers ||
+          !values[a[2]] || !values[a[3]]) {
         return 0;
       }
       cost++;
+      /* A comparison can only feed the final return. Never feed a boxed
+       * boolean back into numeric arithmetic or bypass a custom operator. */
+      if (a[1] >= 6 && a[1] <= (dynamic ? 7 : 11) && op->count == 4 &&
+          i + 1 < f->length && op[1].op == ZX_OP_RETURN && op[1].count == 1 &&
+          op[1].args[0] == a[0]) {
+        *boxed = 1;
+        if (l) {
+          uint32_t x = values[a[2]] - 1, y = values[a[3]] - 1;
+          if (dynamic) {
+            values[a[0]] = EMIT(INTRINSIC, DYN, ZX_OP_ARITH, a[1], x, y) + 1;
+          } else {
+            uint32_t test = number_compare(l, comparison_predicate(a[1]), x, y);
+            values[a[0]] = EMIT(BOX, DYN, test) + 1;
+          }
+        } else {
+          values[a[0]] = 1;
+        }
+        break;
+      }
+      if (dynamic || a[1] > 4) {
+        return 0;
+      }
       values[a[0]] = l ? numeric_binary(l, a[1], values[a[2]], values[a[3]]) + 1 : 1;
       break;
     case ZX_OP_UNARY:
-      if (a[1] != 1 || a[2] >= f->registers || !values[a[2]]) {
+      if (dynamic || a[1] != 1 || a[2] >= f->registers || !values[a[2]]) {
         return 0;
       }
       cost++;
@@ -115,9 +141,41 @@ static int private_temporary(const Lower *l, uint32_t reg) {
   return l->uses[reg] == 1 && !l->named[reg] && !l->flow[reg] && l->spill[reg] == NONE;
 }
 
+/* Direct calls have already evaluated and checked every argument. Retain
+ * those checks and only substitute same-module source bodies with a dynamic
+ * return convention. No closure lookup or declaration-order proof is needed. */
+static uint32_t inline_direct_leaf(Lower *l, const ZxInstruction *call,
+                                   uint32_t *budget, int *boxed) {
+  const ZxProgram *p = l->link->program;
+  uint32_t id = call->args[1];
+  if (id >= p->function_count || l->fn->decoded || l->packs[id]) {
+    return 0;
+  }
+  const ZxFunction *f = &p->functions[id];
+  if (f->module != l->fn->module || f->decoded || f->captures || f->native ||
+      id == p->modules[f->module].init || f->result == ZX_RESULT_ASYNC ||
+      typed_result(f) != ZX01_DYN || f->arity > INLINE_ARGUMENTS ||
+      call->count != f->arity + 2 || f->length > INLINE_LENGTH ||
+      f->registers > INLINE_REGISTERS) {
+    return 0;
+  }
+  uint32_t args[INLINE_ARGUMENTS] = {0};
+  for (uint32_t k = 0; k < f->arity; k++) {
+    uint32_t reg = call->args[k + 2];
+    if (parameter(f, k) != ZX01_F64 || !l->numbers[reg]) {
+      return 0;
+    }
+    args[k] = l->numbers[reg];
+  }
+  if (!leaf_body(NULL, f, args, budget, 0, boxed)) {
+    return 0;
+  }
+  return leaf_body(l, f, args, budget, 0, boxed);
+}
+
 /* Consume a global read, one private local read per argument and the call
  * together. No control-flow edge may enter the middle of the sequence. */
-static uint32_t inline_number(Lower *l, uint32_t *pc, uint32_t *budget) {
+static uint32_t inline_leaf(Lower *l, uint32_t *pc, uint32_t *budget, int *boxed) {
   const ZxFunction *caller = l->fn;
   const ZxInstruction *get = caller->code + *pc;
   const uint32_t *a = get->args;
@@ -140,23 +198,48 @@ static uint32_t inline_number(Lower *l, uint32_t *pc, uint32_t *budget) {
       call->count != f->arity + 2 || call->args[1] != a[0]) {
     return 0;
   }
+  int dynamic = f->arity && parameter(f, 0) == ZX01_DYN;
   uint32_t args[INLINE_ARGUMENTS] = {0};
   for (uint32_t k = 0; k < f->arity; k++) {
     const ZxInstruction *arg = get + k + 1;
     int local = arg->op == ZX_OP_LOCAL_GET;
-    uint32_t number = local && !l->cell[arg->args[1]] ? l->local_numbers[arg->args[1]]
-                      : arg->op == ZX_OP_MOVE         ? l->numbers[arg->args[1]]
-                                                      : 0;
     if (l->blocks[*pc + k + 1] != NONE || (!local && arg->op != ZX_OP_MOVE) ||
         arg->args[0] != call->args[k + 2] || arg->args[0] == a[0] ||
-        !private_temporary(l, arg->args[0]) || !number || parameter(f, k) != ZX01_F64) {
+        !private_temporary(l, arg->args[0])) {
       return 0;
     }
-    args[k] = number;
+    uint32_t source = arg->args[1];
+    if (!local) {
+      if (source == a[0]) {
+        return 0;
+      }
+      for (uint32_t j = 0; j < k; j++) {
+        if (source == call->args[j + 2]) {
+          return 0;
+        }
+      }
+    }
+    if (dynamic) {
+      /* Only reuse existing boxed SSA values. No reads from mutable cells,
+       * deferred spills or typed parameters can disappear with the call. */
+      if (parameter(f, k) != ZX01_DYN || local || l->named[source] ||
+          l->typed[source] || l->value[source] == NONE) {
+        return 0;
+      }
+      args[k] = l->value[source] + 1;
+    } else {
+      if (parameter(f, k) != ZX01_F64 || (local && l->cell[source])) {
+        return 0;
+      }
+      args[k] = local ? l->local_numbers[source] : l->numbers[source];
+      if (!args[k]) {
+        return 0;
+      }
+    }
   }
-  if (!numeric_body(NULL, f, args, budget)) {
+  if (!leaf_body(NULL, f, args, budget, dynamic, boxed)) {
     return 0;
   }
   *pc += f->arity + 1;
-  return numeric_body(l, f, args, budget);
+  return leaf_body(l, f, args, budget, dynamic, boxed);
 }

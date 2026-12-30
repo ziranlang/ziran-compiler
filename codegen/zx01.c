@@ -1668,8 +1668,14 @@ static uint32_t numeric_binary(Lower *l, uint32_t op, uint32_t x, uint32_t y) {
   return instruction(l, ops[op], ZX01_F64, 2, (uint32_t[]){x - 1, y - 1});
 }
 
-#include "inline_number.h"
 #include "numeric.h"
+
+static uint32_t comparison_predicate(uint32_t op) {
+  const uint32_t predicates[] = {0, 1, 10, 11, 12, 13};
+  return predicates[op - 6];
+}
+
+#include "inline_number.h"
 
 /* The entry dominates every use. Count distinct reachable blocks because
  * instruction() already shares exact literals inside a block. Compare the
@@ -2014,8 +2020,7 @@ static void lower_function(Lower *l) {
     }
     if (code == ZX_OP_ARITH && a[1] >= 6 && a[1] <= 11 && l->numbers[a[2]] &&
         l->numbers[a[3]]) {
-      const uint32_t predicates[] = {0, 1, 10, 11, 12, 13};
-      uint32_t predicate = predicates[a[1] - 6];
+      uint32_t predicate = comparison_predicate(a[1]);
       raw = number_compare(l, predicate, l->numbers[a[2]] - 1, l->numbers[a[3]] - 1);
       uint32_t reg = a[0];
       l->numbers[reg] = 0;
@@ -2144,10 +2149,12 @@ static void lower_function(Lower *l) {
                     type);
         continue;
       }
-      number = inline_number(l, &i, &inline_budget);
-      if (number) {
+      int boxed;
+      uint32_t result = inline_leaf(l, &i, &inline_budget, &boxed);
+      if (result) {
         a = f->code[i].args;
-        v = NONE;
+        number = boxed ? 0 : result;
+        v = boxed ? result - 1 : NONE;
         break;
       }
       uint32_t id = accessor(l->link, f->module, a[1], a[2], 0);
@@ -2224,6 +2231,13 @@ static void lower_function(Lower *l) {
       EMIT(SET, VOID, l->captures[a[0]], v);
       continue;
     case ZX_OP_DIRECT: {
+      int boxed;
+      uint32_t result = inline_direct_leaf(l, op, &inline_budget, &boxed);
+      if (result) {
+        number = boxed ? 0 : result;
+        v = boxed ? result - 1 : NONE;
+        break;
+      }
       v = direct_call(l, a[1], op);
       if (v == NONE) {
         const ZxFunction *target = &l->link->program->functions[a[1]];
