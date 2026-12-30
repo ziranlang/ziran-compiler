@@ -6567,6 +6567,9 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "Storage",
                                              "Lock",
                                              "LockManager",
+                                             "EventCounts",
+                                             "CSSFontFeatureValuesRule",
+                                             "CSSPositionTryDescriptors",
                                              "WaveShaperNode",
                                              "VideoPlaybackQuality",
                                              "VideoFrame",
@@ -8653,7 +8656,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         Type *method = library_function(f, frontend_primitive(f, ZX_VOID), 0,
                                         frontend_primitive(f, TYPE_ANY), NULL, NULL);
         method->rest = 1;
-        for (int i = 0; i < CONSOLE_COUNT; i++) {
+        for (int i = 0; i < CONSOLE_METHODS; i++) {
           property(f, s->type, frontend_console_names[i], method, 0);
         }
       }

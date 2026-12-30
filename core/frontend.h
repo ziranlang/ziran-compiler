@@ -66,10 +66,25 @@ enum {
   CONSOLE_DEBUG,
   CONSOLE_WARN,
   CONSOLE_ERROR,
-  CONSOLE_COUNT
+  CONSOLE_ASSERT,
+  CONSOLE_CLEAR,
+  CONSOLE_COUNT,
+  CONSOLE_COUNT_RESET,
+  CONSOLE_DIR,
+  CONSOLE_DIRXML,
+  CONSOLE_GROUP,
+  CONSOLE_GROUP_COLLAPSED,
+  CONSOLE_GROUP_END,
+  CONSOLE_TABLE,
+  CONSOLE_TIME,
+  CONSOLE_TIME_END,
+  CONSOLE_TIME_LOG,
+  CONSOLE_TIME_STAMP,
+  CONSOLE_TRACE,
+  CONSOLE_METHODS
 };
 
-extern const char *const frontend_console_names[CONSOLE_COUNT];
+extern const char *const frontend_console_names[CONSOLE_METHODS];
 int frontend_console_call(Node *);
 int frontend_console_direct(SourceModule *, Node *);
 int frontend_console_text_only(SourceModule *);

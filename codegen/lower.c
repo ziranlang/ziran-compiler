@@ -7379,7 +7379,7 @@ static void install_libraries(Function *f, int realm) {
       source_error(&module->source, 0, "Console adapter has no member installer");
     }
     uint32_t add = TEMP(f, GLOBAL_GET, library->index, attach->slot);
-    for (int i = 0; i < CONSOLE_COUNT; i++) {
+    for (int i = 0; i < CONSOLE_METHODS; i++) {
       if (!(module->console_members & (1u << i))) {
         continue;
       }

@@ -29,13 +29,15 @@ void frontend_declare_default(Frontend *f, SourceModule *m, Scope *scope, Node *
   declare_global(f, m, n->symbol);
 }
 
-const char *const frontend_console_names[CONSOLE_COUNT] = {"log", "info", "debug",
-                                                           "warn", "error"};
+const char *const frontend_console_names[CONSOLE_METHODS] = {
+    "log", "info", "debug", "warn", "error", "assert", "clear", "count", "countReset",
+    "dir", "dirxml", "group", "groupCollapsed", "groupEnd", "table", "time", "timeEnd",
+    "timeLog", "timeStamp", "trace"};
 
 static int literal_member(Node *, const char *);
 
 static int console_method(Node *member) {
-  for (int i = 0; i < CONSOLE_COUNT; i++) {
+  for (int i = 0; i < CONSOLE_METHODS; i++) {
     if (literal_member(member, frontend_console_names[i])) {
       return i;
     }
@@ -360,7 +362,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
       }
     } else {
       /* A first-class value or dynamic index exposes the declared interface. */
-      m->console_members = (1u << CONSOLE_COUNT) - 1;
+      m->console_members = (1u << CONSOLE_METHODS) - 1;
       m->console_requires_object = 1;
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
