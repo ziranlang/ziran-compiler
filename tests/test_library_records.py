@@ -8,9 +8,11 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from library_records import check_owners, ensure, generate, JS, LUA, PROBES, SHARED
+from library_records import check_owners, ensure, generate, groups_for, SHARED
 
 ROOT = Path(__file__).resolve().parents[3]
+PROBES, JS = groups_for({'typescript'})['javascript']
+LUA, LUA_FILES = groups_for({'lua'})['lua']
 
 
 def build(source, output, *, error=None, **options):
@@ -44,7 +46,7 @@ def execute(path):
 
 def check_cache(folder):
     try:
-        check_owners({'lua': ({}, ('state',)), 'other': ({}, {'lua-state': Path('state.c')})})
+        check_owners({'lua': ({}, {'lua-state': Path('state.c')}), 'other': ({}, {'lua-state': Path('state.c')})})
     except ValueError as error:
         assert 'lua-state.c.zlib in lua and other' in str(error)
     else:
@@ -76,7 +78,7 @@ def check_cache(folder):
     assert 'src/compiler/frontends/c99/include/ziran_value.h' in sources
     # Simulate stamps from a different SDK without changing the shared checkout.
     for section, key in [('sources', 'modules/json/reader.h'), ('sources', 'modules/javascript/console.c'),
-                         (None, 'host'), (None, 'generator')]:
+                         ('units', 'console-no-json'), (None, 'host'), (None, 'generator')]:
         stale = json.loads(manifest.read_text())['inputs']
         target = stale[section] if section else stale
         assert target[key]
@@ -134,8 +136,7 @@ def main(folder):
         sources.append(path)
     targets = {name + '.c' for name in (*SHARED, *JS, 'regexp', 'regexp-pattern', 'temporal-state')
                if name != 'console-no-json'}
-    lua = {'lua.c', 'state.c', 'number_format.c', 'location.c', 'number_parse.c', 'base.c', 'text.c'}
-    lua.update({'bit.c', 'coroutine.c', 'debug.c', 'ffi.c', 'io.c', 'jit.c', 'os.c', 'package.c', 'string.c', 'table.c'})
+    lua = {path.name for path in LUA_FILES.values()}
     targets.update(lua)
     seen = set()
     for source in sources:

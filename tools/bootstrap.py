@@ -127,9 +127,9 @@ def portable_options(languages=LANGUAGES):
             *selection_flags(languages)]
 
 
-def prepare_libraries(languages):
+def prepare_libraries(languages, *, portable=True):
     if 'c99' not in languages:
-        runpy.run_path(str(COMPILER / 'tools/library_records.py'))['ensure'](languages)
+        runpy.run_path(str(COMPILER / 'tools/library_records.py'))['ensure'](languages, portable=portable)
 
 
 def digest(path):

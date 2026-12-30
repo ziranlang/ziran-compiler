@@ -8,7 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import bootstrap
-from library_records import ensure, HOST, LUA, PROBES, ROOT
+from library_records import ensure, groups_for, HOST, ROOT
 
 
 OTHER = {
@@ -58,7 +58,7 @@ if __name__ == '__main__':
     parser.add_argument('--group', choices=['go', 'jvm', 'lua', 'pascal', 'python'], default='go')
     args = parser.parse_args()
     if args.image:
-        check(args.image.resolve(), PROBES)
+        check(args.image.resolve(), groups_for({'typescript'})['javascript'][0])
     elif args.group == 'jvm':
         selected({'java', 'kotlin', 'typescript'}, {
             **{name: ROOT / 'src/compiler/frontends/kotlin/tests' / name for name in (
@@ -79,7 +79,7 @@ if __name__ == '__main__':
             'binary.py': 'import struct\nprint(struct.pack("i", 42))',
         })
     elif args.group == 'lua':
-        selected({'lua'}, LUA)
+        selected({'lua'}, groups_for({'lua'})['lua'][0])
     elif args.group == 'pascal':
         selected({'pascalscript', 'typescript'}, {
             'branches.ps': OTHER['branches.ps'],
@@ -87,6 +87,6 @@ if __name__ == '__main__':
         })
     else:
         selected({'go', 'typescript'}, {
-            **PROBES, 'calc.go': OTHER['calc.go'],
+            **groups_for({'go'})['javascript'][0], 'calc.go': OTHER['calc.go'],
             'bytes.go': ROOT / 'src/compiler/frontends/go/tests/bytes.go',
         })

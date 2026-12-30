@@ -13,26 +13,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 HOST = ROOT / 'build/ziran-compile'
 DEFAULT = ROOT / 'build/library-records'
-LUA = {
-    'total.lua': ('local function total(t) local n = 0; for _,v in ipairs(t) do n = n + v end; '
-                  'return n end; print("sum: " .. total({2,3,5})); print("count: " .. #{"a","b"})'),
-    'families.lua': 'print(type(_G))',
-}
-PROBES = {
-    'operands.ts': ('function sum(a: number[]) { let n = 0; for (const v of a) n += v; return n } '
-                    'console.log("sum: " + sum([2,3,5])); console.log("count: " + ["a","b"].length);'),
-    'console.ts': 'function plus(a: any,b: any){return a+b} console.log(plus("3",4), +"2.3e4", (plus("3",4) & 7), [1,2].join("-"));',
-    'dispose.ts': ('function run(d: Disposable) { using r = d; } '
-                   'async function task(d: AsyncDisposable) { await using r = d; }'),
-    'math.ts': 'Math.random();',
-    'iterator.ts': 'class Values extends Iterator<string> { next() { return {done:false as const, value:"a"}; } } new Values();',
-    'proxy.ts': 'new Proxy({}, {});',
-    'promise.ts': 'async function run() { await Promise.resolve(1); } run();',
-    'methods.ts': 'String.prototype.slice.call(42, 0);',
-    'map.ts': 'new Map([["a",1],["b",2]]);',
-    'object.ts': 'class A { constructor(public value = 1) {} } class B extends A {} console.log(new B().value);',
-    'simple.ts': 'function show(a: any){console.log(a)} show({x: 1});',
-}
 
 
 def generate_group(output, probes):
@@ -50,12 +30,7 @@ def generate_group(output, probes):
 # Dynamic Lua pulls in two JavaScript helpers with globals already owned by
 # number_format.c. Always produce those helpers independently for replay.
 BASE = {'parents.ts': 'let a: any = {}; a.toString();'}
-SHARED = ('parents', 'string-number')
-JS = ('proxy', 'disposable', 'async-disposable', 'math', 'iterator', 'promise',
-      'collection-source', 'string-methods', 'array-methods', 'object', 'operands',
-      'operators', 'json', 'console', 'console-no-json')
-LUA_UNITS = ('lua', 'state', 'number_format', 'location', 'number_parse', 'base', 'text',
-             'bit', 'coroutine', 'debug', 'ffi', 'io', 'jit', 'os', 'package', 'string', 'table')
+SHARED = {name: ROOT / 'modules/javascript' / (name + '.c') for name in ('parents', 'string-number')}
 COMPILER = ROOT / 'src/compiler'
 INCLUDE = re.compile(rb'^\s*#\s*include\s*([<"])([^">]+)[">]', re.MULTILINE)
 
@@ -87,41 +62,33 @@ def dependencies(paths):
     return inputs
 
 
-def inputs(group, probes, units, extra=()):
-    modules = ROOT / 'modules'
-    paths = [modules / 'javascript' / (name + '.c') for name in SHARED]
-    if isinstance(units, dict):
-        paths.extend(units.values())
-    paths.extend(extra)
-    if group == 'javascript':
-        paths.extend(modules / 'javascript' / (name + '.c') for name in JS if name != 'console-no-json')
-    if group == 'lua':
-        paths.extend(modules / 'lua' / (name + '.c') for name in LUA_UNITS)
+def inputs(probes, units, extra=()):
+    paths = [*SHARED.values(), *units.values(), *extra]
     return dict(host=digest(HOST), generator=digest(Path(__file__)),
-                probes=probes, sources=dependencies(paths))
+                probes=probes, units={name: str(path.relative_to(ROOT)) for name, path in units.items()},
+                sources=dependencies(paths))
 
 
-def record_names(group, units):
-    prefix = 'lua-' if group == 'lua' else ''
-    return [prefix + name + '.c.zlib' for name in units]
+def record_names(units):
+    return [name + '.c.zlib' for name in units]
 
 
 def check_owners(groups):
     # Groups lock independently. Two manifests must never publish the same file.
     owners = {}
     for group, spec in groups.items():
-        for name in record_names(group, spec[1]):
+        for name in record_names(spec[1]):
             if name in owners:
                 raise ValueError(f'duplicate library record {name} in {owners[name]} and {group}')
             owners[name] = group
 
 
 def update(output, group, probes, units, extra=()):
-    names = record_names(group, units)
+    names = record_names(units)
     manifest = output / (group + '.json')
     with (output / (group + '.lock')).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        initial = inputs(group, probes, units, extra)
+        initial = inputs(probes, units, extra)
         try:
             saved = json.loads(manifest.read_bytes())
             if saved == dict(inputs=initial, records={name: digest(output / name) for name in names}):
@@ -132,7 +99,7 @@ def update(output, group, probes, units, extra=()):
             staging = Path(directory)
             generate_group(staging, probes)
             records = {name: digest(staging / name) for name in names}
-            if initial != inputs(group, probes, units, extra):
+            if initial != inputs(probes, units, extra):
                 raise RuntimeError(f'{group} library inputs changed during generation')
             stamp = staging / manifest.name
             stamp.write_text(json.dumps(dict(inputs=initial, records=records), sort_keys=True))
@@ -142,7 +109,7 @@ def update(output, group, probes, units, extra=()):
             return initial
 
 
-def ensure(languages, output=DEFAULT):
+def groups_for(languages, *, portable=True):
     selected = set()
     providers = set()
     pending = list(languages)
@@ -152,64 +119,27 @@ def ensure(languages, output=DEFAULT):
             continue
         manifest = runpy.run_path(str(COMPILER / 'frontends' / name / 'package.py'))
         selected.add(name)
-        pending.extend(manifest['REQUIRES'])
+        pending.extend(manifest['PORTABLE_REQUIRES' if portable else 'REQUIRES'])
         providers.update(manifest.get('RECORD_PROVIDERS', ()))
-    groups = {}
-    if 'typescript' in selected or 'lua' in selected:
-        groups['shared'] = BASE, SHARED
-    if 'typescript' in selected:
-        groups['javascript'] = PROBES, JS
-        # The order of the imports determines which unit owns shared globals.
-        modules = ROOT / 'modules'
-        js = modules / 'javascript'
-        groups['regexp'] = (
-            {'regexp.ts': 'new RegExp("a").test("abc");'},
-            {name: js / (name + '.c') for name in ('regexp', 'regexp-pattern')})
-        mixed = ('export function sum(x:number[]){return x[0]+x[1]} '
-                 'export function add(a:any,b:any){return a+b}')
-        operators = {name: js / (name + '.c') for name in ('operands', 'operators')}
-        groups['object-number'] = (
-            {'class.ts': PROBES['object.ts']},
-            {'object-string-number': js / 'string-number.c'}, (js / 'object.c',))
-        groups['object-first'] = (
-            {'classes.ts': 'class A { constructor(public value = 1) {} } '
-                           'export function sum(x:number[]){return x[0]+new A().value}'},
-            {'object-operands': js / 'operands.c'}, (js / 'object.c',))
-        groups['operands-first'] = (
-            {'mixed.ts': mixed},
-            {'operands-string-number': js / 'string-number.c',
-             'operands-operators': js / 'operators.c'}, (js / 'operands.c',))
-        groups['intl'] = (
-            {'intl.ts': 'new Intl.NumberFormat().format(1);' + mixed},
-            {'intl': js / 'intl.c', 'temporal-state': js / 'temporal-state.c',
-             'number-operands': js / 'operands.c'}, (js / 'operators.c',))
-        groups['schedule'] = (
-            {'schedule.ts': 'import * as timers from "ziran/process/schedule";'},
-            {'process-schedule': modules / 'process/schedule.c'})
-        for package, entry, units in [('text', 'utf8', ('utf8', 'text')),
-                                      ('bytes', 'hex', ('bytes',))]:
-            paths = {name: modules / package / (name + '.c') for name in units}
-            paths.update(operators)
-            groups[package] = (
-                {package + '.ts': f'import * as lib from "ziran/{package}/{entry}";' + mixed},
-                {package + '-' + name: path for name, path in paths.items()},
-                (modules / package / 'zx-package.json',) +
-                ((modules / 'bytes/hex.ts',) if package == 'bytes' else ()))
-    if 'lua' in selected:
-        groups['lua'] = LUA, LUA_UNITS
+    groups = {'shared': (BASE, SHARED)} if providers else {}
     for provider in sorted(providers):
         for group, spec in runpy.run_path(str(provider))['GROUPS'].items():
             if group in groups:
                 raise ValueError(f'duplicate library group {group} in {provider}')
             groups[group] = spec
+    check_owners(groups)
+    return groups
+
+
+def ensure(languages, output=DEFAULT, *, portable=True):
+    groups = groups_for(languages, portable=portable)
     if not groups:
         return
-    check_owners(groups)
     output.mkdir(parents=True, exist_ok=True)
     snapshots = {group: update(output, group, *spec) for group, spec in groups.items()}
     # A host rebuild or header edit between groups must not mix SDK revisions.
     for group, snapshot in snapshots.items():
-        if snapshot != inputs(group, *groups[group]):
+        if snapshot != inputs(*groups[group]):
             raise RuntimeError(f'{group} library inputs changed while preparing the SDK')
 
 

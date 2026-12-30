@@ -22,7 +22,7 @@ def main():
     target = build / ('ziran-compile' + suffix)
     if 'c99' not in languages:
         subprocess.run(['make', '-s', '-j1', 'build/ziran-compile'], cwd=bootstrap.ROOT, check=True)
-        bootstrap.prepare_libraries(languages)
+        bootstrap.prepare_libraries(languages, portable=False)
     subprocess.run(['make', '-s', '-j1', 'FRONTEND_PACKAGES=' + ' '.join(order),
                     'COMPILER_UNITS=' + ' '.join(units), 'COMPILER_SUFFIX=' + suffix,
                     'COMPILER_SELECTION_FLAGS=' + ' '.join(flags), str(target)],
