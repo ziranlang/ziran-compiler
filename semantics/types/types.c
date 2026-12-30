@@ -6575,6 +6575,7 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
                                              "MediaKeys",
                                              "MediaRecorder",
                                              "MediaSource",
+                                             "MediaSourceHandle",
                                              "SourceBuffer",
                                              "SourceBufferList",
                                              "AudioParamMap",
