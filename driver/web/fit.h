@@ -202,26 +202,36 @@ static int web_has_parts(const unsigned char *bytes, size_t length) {
 /* Keep the same bounded slot policy as the script packager. Version the
  * native transformation independently. Names affect bytes even on cache hits. */
 static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
-  const char *options = driver_path(d, scratch, "web-fit");
-  size_t length;
-  const unsigned char *mode = (const unsigned char *)driver_read(d, options, &length);
-  if (length != 1 || host_unlink(options)) {
-    zx_error("invalid web engine selection");
+  const char *file = driver_path(d, scratch, "native-module.wasm");
+  unsigned char mode = parts->stock_mode;
+  size_t length = parts->stock_length;
+  const unsigned char *bytes = parts->stock_wasm;
+  if (!bytes) {
+    const char *options = driver_path(d, scratch, "web-fit");
+    const char *data = driver_read(d, options, &length);
+    if (length != 1 || host_unlink(options)) {
+      zx_error("invalid web engine selection");
+    }
+    mode = (unsigned char)data[0];
   }
   /* A document graph can select the browser executor, with no engine to fit. */
-  if (*mode == 16 && parts->graph) {
+  if (mode == 16 && parts->graph) {
     return;
   }
-  if (*mode != 1 && (*mode & ~14u)) {
+  if (mode != 1 && (mode & ~14u)) {
     zx_error("invalid web engine flags");
   }
-  const char *file = driver_path(d, scratch, "native-module.wasm");
-  const unsigned char *bytes = (const unsigned char *)driver_read(d, file, &length);
+  if (!bytes) {
+    bytes = (const unsigned char *)driver_read(d, file, &length);
+  }
   if (!web_has_parts(bytes, length)) {
+    if (parts->stock_wasm) {
+      zx_error("missing web SDK engine part metadata");
+    }
     return;
   }
   unsigned char facts[WEB_FACTS] = {0};
-  if (*mode & 1) {
+  if (mode & 1) {
     for (unsigned i = 0; i < 4; i++) {
       memset(facts + (i << 12), 1, WEB_PARTS);
     }
@@ -231,9 +241,9 @@ static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
     memcpy(facts + 0x2000, parts->methods, WEB_PARTS);
     unsigned char *values = facts + 0x3000;
     memcpy(values, parts->values, sizeof(parts->values));
-    values[ZX_PART_HOSTED] = !!(*mode & 2);
-    values[ZX_PART_LIVE] &= !!(*mode & 4);
-    values[ZX_PART_REALM] = !!(*mode & 8);
+    values[ZX_PART_HOSTED] = !!(mode & 2);
+    values[ZX_PART_LIVE] &= !!(mode & 4);
+    values[ZX_PART_REALM] = !!(mode & 8);
   }
   const char *setting = driver_environment(d, "ZIRAN_WEB_NAMES");
   unsigned char names = setting && *setting;

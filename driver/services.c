@@ -627,7 +627,7 @@ static int opens_images(Driver *d) {
   return 0;
 }
 
-char *driver_web_natives(Driver *d) {
+char *driver_web_natives(Driver *d, int *extended) {
   ZxRuntime *r = d->runtime;
   ZxValue initializers = zx_array(r, NULL, 0), sources = zx_array(r, NULL, 0),
           packages = zx_array(r, NULL, 0), includes = zx_array(r, NULL, 0);
@@ -666,6 +666,9 @@ char *driver_web_natives(Driver *d) {
     zx_set(r, features, zx_number(features.heap->length), zx_utf8(r, "webgl2"));
     zx_set(r, packages, zx_number(packages.heap->length), zx_utf8(r, "libpng"));
   }
+  *extended = initializers.heap->length || sources.heap->length ||
+              includes.heap->length || packages.heap->length ||
+              d->web_files.heap->length;
   ZxValue keys[] = {zx_utf8(r, "initializers"), zx_utf8(r, "sources"),
                     zx_utf8(r, "includes"),     zx_utf8(r, "ports"),
                     zx_utf8(r, "features"),     zx_utf8(r, "files"),

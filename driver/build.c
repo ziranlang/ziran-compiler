@@ -349,7 +349,8 @@ static HostLock *lock_web_output(Driver *d, const char *output) {
 /* A web build whose engine is compiled for the app links the listed functions
  * into it. Their slots and constants must be the finished image's, so they come
  * from that image. A preview changes its image too often and interprets all. */
-static int write_compiled_functions(Driver *d, const char *scratch, WebParts *parts) {
+static int write_compiled_functions(Driver *d, const char *scratch, WebParts *parts,
+                                    const char *stock) {
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
   if (preview && *preview) {
     return 0;
@@ -357,8 +358,8 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   ZxRuntime image = {0};
   zx_load(&image, d->web_image.data, d->web_image.length);
   zx_raise_runtime(d->runtime);
-  int inputs = write_web_inputs(d, &image, scratch, parts);
   unsigned char *selected = driver_compiled_functions(d, &image.program);
+  write_web_inputs(d, &image, scratch, parts, selected ? NULL : stock);
   if (selected) {
     const char *directory = driver_path(d, scratch, "compiled");
     driver_directory(driver_path(d, directory, "units.list"));
@@ -366,12 +367,13 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   }
   compiler_dispose(&image);
   zx_raise_runtime(d->runtime);
-  return inputs;
+  return 1;
 }
 
 int driver_web(Driver *d, const char *output) {
   const char *services = driver_web_services(d);
-  const char *natives = driver_web_natives(d);
+  int extended;
+  const char *natives = driver_web_natives(d, &extended);
   const ZxProgram *program = &d->runtime->program;
   int site = program->resource_count &&
              !strcmp(program->resources[program->resource_count - 1].mime,
@@ -428,11 +430,12 @@ int driver_web(Driver *d, const char *output) {
     }
     source_free(&arena);
   } else {
-    inputs = write_compiled_functions(d, scratch, &parts);
+    const char *stock =
+        mode && *mode ? NULL : web_stock_directory(d, services, extended);
+    inputs = write_compiled_functions(d, scratch, &parts, stock);
   }
-  const char *stock = inputs ? web_stock_directory(d, services, natives) : NULL;
   int status = 0;
-  if (!stock || !web_stock(d, stock, scratch, &parts)) {
+  if (!inputs || !parts.stock_wasm) {
     driver_argument(d, "node");
     driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
     driver_argument(d, inputs ? "--stage-fit" : "--stage");

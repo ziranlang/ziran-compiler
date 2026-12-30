@@ -136,10 +136,9 @@ static int web_stock_mounted(const ZxProgram *p) {
 
 /* Only unextended engines use the SDK packs. Never discard a selected LLVM
  * unit, custom library, asset, provider or an explicit toolchain request. */
-static const char *web_stock_directory(Driver *d, const char *services,
-                                       const char *natives) {
+static const char *web_stock_directory(Driver *d, const char *services, int extended) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
-  if ((engine && !strcmp(engine, "build")) || strcmp(services, "{}") ||
+  if (extended || (engine && !strcmp(engine, "build")) || strcmp(services, "{}") ||
       driver_environment(d, "ZIRAN_WEB_ASSETS") ||
       driver_environment(d, "ZIRAN_WEB_WAITS") ||
       driver_environment(d, "ZIRAN_WEB_AOT") ||
@@ -156,16 +155,6 @@ static const char *web_stock_directory(Driver *d, const char *services,
       return NULL;
     }
   }
-  ZxRuntime *r = d->runtime;
-  ZxValue config = compiler_json_read(r, zx_utf8(r, natives), "web native inputs");
-  static const char *const empty[] = {"initializers", "sources", "includes", "ports",
-                                      "files"};
-  for (size_t i = 0; i < sizeof empty / sizeof *empty; i++) {
-    ZxValue list = package_field(r, config, empty[i]);
-    if (list.type != ZX_ARRAY || list.heap->length) {
-      return NULL;
-    }
-  }
   for (size_t i = 0; i < d->web_features.heap->length; i++) {
     const ZxHeap *name = d->web_features.heap->items[i].heap;
     if (!(name->length == 11 && web_ascii_at(name, 0, "no-patterns")) &&
@@ -177,12 +166,10 @@ static const char *web_stock_directory(Driver *d, const char *services,
 }
 
 static int web_stock(Driver *d, const char *directory, const char *scratch,
-                     const WebParts *parts) {
-  const ZxProgram *p = &d->runtime->program;
+                     const ZxProgram *p, WebParts *parts) {
   int view = p->view >= 0;
   if (parts->graph || parts->operations[ZX_OP_SERVICE] ||
-      parts->operations[ZX_OP_VALUE_SERVICE] || (view && web_stock_mounted(p)) ||
-      package_exists(driver_path(d, scratch, "compiled"))) {
+      parts->operations[ZX_OP_VALUE_SERVICE] || (view && web_stock_mounted(p))) {
     return 0;
   }
   const char *kind = view ? "view" : "console";
@@ -221,17 +208,14 @@ static int web_stock(Driver *d, const char *directory, const char *scratch,
       }
     }
   }
-  if (host_unlink(driver_path(d, scratch, "web-inputs.json"))) {
-    zx_error("cannot remove staged web inputs");
-  }
+  parts->stock_mode = flags;
+  parts->stock_wasm = wasm.at;
+  parts->stock_length = wasm_left(wasm);
   DriverOutput files[] = {
-      {driver_path(d, scratch, "native-module.wasm"), (const char *)wasm.at,
-       wasm_left(wasm)},
       {driver_path(d, scratch, "native-module.mjs"), (const char *)glue.at,
        wasm_left(glue)},
       {driver_path(d, scratch, "index.html"), (const char *)html.at, wasm_left(html)},
-      {driver_path(d, scratch, "main.js"), (const char *)script.bytes, script.n},
-      {driver_path(d, scratch, "web-fit"), (const char *)&flags, 1}};
+      {driver_path(d, scratch, "main.js"), (const char *)script.bytes, script.n}};
   driver_publish(files, sizeof files / sizeof *files);
   free(script.bytes);
   return 1;

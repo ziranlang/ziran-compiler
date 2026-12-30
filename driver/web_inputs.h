@@ -10,6 +10,9 @@ typedef struct {
   unsigned char operations[WEB_PARTS], builtins[WEB_PARTS], methods[WEB_PARTS];
   unsigned char values[ZX_PART_HOSTED + 1];
   int dynamic, async, graph;
+  unsigned char stock_mode;
+  const unsigned char *stock_wasm;
+  size_t stock_length;
 } WebParts;
 
 static void web_method(WebParts *parts, uint32_t core) {
@@ -77,8 +80,11 @@ static void web_indices(FILE *out, const char *key, const unsigned char *set,
   fputc(']', out);
 }
 
-static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
-                            WebParts *selected) {
+static int web_stock(Driver *, const char *, const char *, const ZxProgram *,
+                     WebParts *);
+
+static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
+                             WebParts *selected, const char *stock) {
   const ZxProgram *p = &image->program;
   WebParts parts = {0};
   unsigned char *names = calloc(p->string_count, 2);
@@ -131,6 +137,11 @@ static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
       web_methods(&parts, p, fn);
     }
   }
+  *selected = parts;
+  if (stock && web_stock(d, stock, scratch, p, selected)) {
+    free(names);
+    return;
+  }
   const char *file = driver_path(d, scratch, "web-inputs.json");
   FILE *out = fopen(file, "wb");
   if (!out) {
@@ -180,7 +191,5 @@ static int write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
   if (fclose(out) || failed) {
     zx_error("cannot write %s", file);
   }
-  *selected = parts;
-  return 1;
 }
 #endif
