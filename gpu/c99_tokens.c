@@ -28,8 +28,8 @@ struct C99Gpu {
       *failures, *found, *gathered, *spellings, *results, *depths, *bracket_tokens,
       *keys, *pairs, *marks;
   /* The last split. */
-  const C99GpuText *texts;
-  size_t text_count;
+  C99GpuText *texts; /* a copy of the list, not of the characters */
+  size_t texts_capacity;
   uint32_t *bounds, *owners, *broken;
   size_t bounds_capacity, owners_capacity, broken_capacity;
   Result *result;
@@ -179,6 +179,7 @@ void c99_gpu_close(C99Gpu *g) {
     gpu_release(g->gpu, buffers[i]);
   }
   gpu_primitives_free(g->primitives);
+  free(g->texts);
   free(g->bounds);
   free(g->owners);
   free(g->broken);
@@ -265,8 +266,10 @@ int c99_gpu_split(C99Gpu *g, const C99GpuText *texts, size_t count) {
   if (!prepare(g)) {
     return 0;
   }
-  g->texts = texts;
-  g->text_count = count;
+  g->texts = reserve(g->texts, &g->texts_capacity, count + 1, sizeof *g->texts);
+  if (count) {
+    memcpy(g->texts, texts, count * sizeof *texts);
+  }
   g->next = g->result_count = 0;
   g->bounds = reserve(g->bounds, &g->bounds_capacity, count * 2 + 2, sizeof *g->bounds);
   g->broken = reserve(g->broken, &g->broken_capacity, count + 1, sizeof *g->broken);

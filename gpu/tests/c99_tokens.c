@@ -289,6 +289,20 @@ static size_t compare_batch(GpuDevice *gpu, C99Gpu *g, size_t start, size_t most
   return end;
 }
 
+/* Compares one file the way a build reads it. */
+static void compare_served(C99Gpu *g, File *f) {
+  static Tokens expected, found;
+  attempt(&expected, f, NULL, 0);
+  c99_gpu_serve(g, 0);
+  attempt(&found, f, NULL, 0);
+  c99_text_reader = NULL;
+  compare(f, &expected, &found);
+  free(expected.c.tokens);
+  free(found.c.tokens);
+  source_free(&f->front.arena);
+  f->front = (Frontend){0};
+}
+
 static const char *const edges[] = {
     "",
     " ",
@@ -720,6 +734,8 @@ int main(int argc, char **argv) {
     if (stages) {
       print_timings(gpu);
     }
+    clear_files();
+    free(files);
     c99_gpu_close(g);
     gpu_close(gpu);
     return 0;
@@ -745,6 +761,7 @@ int main(int argc, char **argv) {
   size_t alone = file_count < 300 ? file_count : 300;
   for (size_t i = 0; i < alone; i++) {
     compare_batch(gpu, g, i, 1);
+    compare_served(g, &files[i]);
   }
   printf("%zu texts, %zu bytes, %zu tokens, %zu pairs, %zu errors, %zu differences, "
          "%.1f s\n",

@@ -29,7 +29,8 @@ C99Gpu *c99_gpu_open(GpuDevice *, uint32_t chunk);
 void c99_gpu_close(C99Gpu *);
 /* The most bytes of text that one c99_gpu_split takes. */
 size_t c99_gpu_limit(const C99Gpu *);
-/* Finds the tokens of several texts at once. Returns 0 after a failure. */
+/* Finds the tokens of several texts at once. Their characters must stay until the last
+ * c99_gpu_tokens. Returns 0 after a failure. */
 int c99_gpu_split(C99Gpu *, const C99GpuText *, size_t count);
 /* Appends the tokens of one of these texts to `c`, whose line and file serve errors.
  * Returns 0, without a token, for a text that ends inside quotes or a comment. Ask for

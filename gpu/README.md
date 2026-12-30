@@ -57,4 +57,5 @@ declarations with Vulkan's own header if it is installed, and checks the reasons
 when there is no usable GPU. `test_gpu_build.py` needs a `ziran-compile` that FTLC did not
 build, and checks that `--gpu` leaves the images as they are. `test_gpu_c99_tokens.py`
 compares the tokens of every C file here, edge cases and random text with those of the C
-reader, and with `--images --compiler PATH` whole images.
+reader, and with `--images --compiler PATH` whole images. `--sanitize` also finds memory
+errors and leaks.

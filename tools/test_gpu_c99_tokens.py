@@ -4,6 +4,7 @@
     python3 src/compiler/tools/test_gpu_c99_tokens.py                    # the GPU of this computer
     python3 src/compiler/tools/test_gpu_c99_tokens.py --device llvmpipe  # Mesa's software device
     python3 src/compiler/tools/test_gpu_c99_tokens.py --images           # whole .zx images too
+    python3 src/compiler/tools/test_gpu_c99_tokens.py --sanitize         # memory errors and leaks
     python3 src/compiler/tools/test_gpu_c99_tokens.py --time             # times of both readers
 
 It reads every C file and header of the Ziran checkout and its modules, hand-made edge
@@ -31,16 +32,21 @@ SHARED = ["gpu/device.c", "gpu/primitives.c", "frontends/c99/lexer.c", "core/are
           "core/diagnostics.c"]
 IMAGES = ["examples/hello-world/main.c", "examples/python-libs/main.c", "examples/react/main.tsx"]
 PARTS = 3
+SANITIZE = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
+            "-fno-omit-frame-pointer"]
+# Mesa's AMD driver forgets 256 bytes each time it is unloaded, in the only call of
+# pthread_once. The library is gone by the time of the report, so it has no name there.
+DRIVER_LEAK = "leak:pthread_once\n"
 
 
-def build(program):
+def build(program, flags):
     objects = []
     for sources, strict in ((OWN, ["-Wextra", "-Werror"]), (SHARED, [])):
         for source in sources:
             objects.append(f"{program}-{source.replace('/', '-')}.o")
-            subprocess.run([*CC, *FLAGS, *strict, "-c", str(COMPILER / source), "-o", objects[-1]],
+            subprocess.run([*CC, *FLAGS, *flags, *strict, "-c", str(COMPILER / source), "-o", objects[-1]],
                            check=True)
-    subprocess.run([*CC, "-Wl,--wrap=exit", *objects, "-lm", "-o", program], check=True)
+    subprocess.run([*CC, *flags, "-Wl,--wrap=exit", *objects, "-lm", "-o", program], check=True)
 
 
 def c_files():
@@ -59,6 +65,14 @@ def c_files():
             elif path.suffix in (".c", ".h") and path.is_file():
                 found.append(str(path.relative_to(ROOT)))
     return sorted(found)
+
+
+def sanitizer_settings(folder):
+    """Reports go to files, because the test catches what lexer.c writes as errors."""
+    Path(f"{folder}/driver-leak").write_text(DRIVER_LEAK)
+    return {"ASAN_OPTIONS": f"detect_leaks=1:fast_unwind_on_malloc=0:log_path={folder}/report",
+            "LSAN_OPTIONS": f"suppressions={folder}/driver-leak:print_suppressions=0",
+            "UBSAN_OPTIONS": f"print_stacktrace=1:log_path={folder}/report"}
 
 
 def finish(process, name):
@@ -95,26 +109,31 @@ def main():
     parser.add_argument("--device", help="a part of the GPU's name")
     parser.add_argument("--images", action="store_true", help="also compare whole images")
     parser.add_argument("--compiler", type=Path, default=ROOT / "build/ziran-compile", help="for --images")
+    parser.add_argument("--sanitize", action="store_true", help="also find memory errors and leaks")
     parser.add_argument("--time", action="store_true", help="only measure batches of real files")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="gpu-c99-", dir=os.environ.get("TMPDIR")) as folder:
         program, listing = f"{folder}/tokens", f"{folder}/files.txt"
-        build(program)
+        build(program, SANITIZE if options.sanitize else [])
+        env = dict(os.environ, **(sanitizer_settings(folder) if options.sanitize else {}))
         Path(listing).write_text("".join(f"{name}\n" for name in c_files()))
         command = [program, "--list", listing, "--root", str(ROOT)]
         if options.device:
             command += ["--device", options.device]
         if options.time:
-            sys.exit(subprocess.run([*command, "--rounds", "9"]).returncode)
+            sys.exit(subprocess.run([*command, "--rounds", "9"], env=env).returncode)
         runs = {f"files, part {part + 1} of {PARTS}": ["--part", str(part), "--parts", str(PARTS)]
                 for part in range(PARTS)}
         # Tiny chunks put an edge at every place of a token.
         runs |= {f"chunks of {size} bytes": ["--list", os.devnull, "--chunk", size, "--seed", size]
                  for size in ("4", "8", "128")}
         started = [(name, subprocess.Popen([*command, *extra], stdout=subprocess.PIPE,
-                                           stderr=subprocess.STDOUT, text=True))
+                                           stderr=subprocess.STDOUT, text=True, env=env))
                    for name, extra in runs.items()]
         good = all([finish(process, name) for name, process in started])
+        for report in sorted(Path(folder).glob("report.*")):
+            good = False
+            print(report.read_text())
         if good and options.images:
             good = compare_images(folder, options.device, options.compiler.resolve())
         sys.exit(0 if good else 1)
