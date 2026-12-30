@@ -55,6 +55,8 @@ typedef struct {
   uint32_t *copy,
       *copy_in;       /* a register before a loop with the same value, and the loop */
   uint32_t *moved_to; /* each operation: the loop before which it is now, plus one */
+  uint32_t *same_as;  /* each register: another one with the same value plus one */
+  uint32_t same_count;
 } Loops;
 
 /* ---------- which loops there are ---------- */
@@ -588,12 +590,31 @@ static int is_large_number(const MachineOp *op) {
                                    op->value != (int64_t)(uint32_t)op->value);
 }
 
+/* An integer or another float as a float. */
+static int makes_float(const Loops *l, const MachineOp *op) {
+  return op->op == MO_CONVERT && l->f->types[op->to] >= MT_F32;
+}
+
+/* What an operation in front of LOOP gives that is the same as OP, or MACHINE_NONE. */
+static uint32_t already_there(const Loops *l, uint32_t loop, const MachineOp *op) {
+  for (const Moved *moved = l->loops[loop].moved; moved; moved = moved->next) {
+    const MachineOp *old = &moved->op;
+    if (old->op == op->op && old->type == op->type && old->value == op->value &&
+        (op->op == MO_CONST ||
+         (old->kind == op->kind && old->result == op->result && old->a == op->a &&
+          old->b == op->b && !old->is_volatile))) {
+      return old->to;
+    }
+  }
+  return MACHINE_NONE;
+}
+
 static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common) {
   const MachineOp *op = l->f->code + at;
   const Loop *loop = l->loops + index;
   int is_there = 1;
-  if (op->type >= MT_F32 ? loop->floats == MOST_FLOATS
-                         : loop->integers == MOST_INTEGERS) {
+  if (l->f->types[op->to] >= MT_F32 ? loop->floats == MOST_FLOATS
+                                    : loop->integers == MOST_INTEGERS) {
     return 0;
   }
   if (loop->calls) {
@@ -609,6 +630,8 @@ static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common
     if (!same_in(l, index, op, &is_there)) {
       return 0;
     }
+  } else if (makes_float(l, op)) {
+    return 1;
   } else if (!is_same(l, index, op->b, 0)) {
     return 0;
   } else if (divides(op) && op->type < MT_F32) {
@@ -619,12 +642,39 @@ static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common
   return is_there || machine_dominates(&l->flow, l->block_of[at], common);
 }
 
+static void read_same(void *data, uint32_t *reg) {
+  const Loops *l = data;
+  if (*reg < l->same_count && l->same_as[*reg]) {
+    *reg = l->same_as[*reg] - 1;
+  }
+}
+
+/* 2 as a double is a number of its own. */
+static void make_number(const Loops *l, MachineOp *op) {
+  uint32_t d = definition_of(l, op->a);
+  const MachineOp *from = d == V_NONE ? NULL : l->f->code + d;
+  int64_t value;
+  if (from && from->op == MO_CONST &&
+      machine_float(op, machine_number(from), l->f->types[op->to], &value)) {
+    *op = (MachineOp){.op = MO_CONST,
+                      .type = l->f->types[op->to],
+                      .line = op->line,
+                      .to = op->to,
+                      .a = MACHINE_NONE,
+                      .b = MACHINE_NONE,
+                      .c = MACHINE_NONE,
+                      .value = value};
+  }
+}
+
 static void move_out(Loops *l) {
   MachineFunction *f = l->f;
   uint32_t *in_order = NEW(l->m, uint32_t, l->flow.count + 1);
   uint32_t *common = NEW(l->m, uint32_t, l->count + 1);
   l->copy = NEW(l->m, uint32_t, f->register_count + (size_t)1);
   l->copy_in = NEW(l->m, uint32_t, f->register_count + (size_t)1);
+  l->same_count = f->register_count;
+  l->same_as = NEW(l->m, uint32_t, l->same_count + (size_t)1);
   for (uint32_t k = 0; k < l->count; k++) {
     common[k] = l->loops[k].calls ? 0 : common_block(l, k);
   }
@@ -639,10 +689,13 @@ static void move_out(Loops *l) {
       continue;
     }
     for (uint32_t i = l->flow.blocks[b].first; i < l->flow.blocks[b].end; i++) {
+      if (makes_float(l, f->code + i)) {
+        make_number(l, f->code + i);
+      }
       MachineOp op = f->code[i];
       uint32_t best = V_NONE;
       if (!(op.op == MO_LOAD && !op.is_volatile) && op.op != MO_MUL && !divides(&op) &&
-          !is_large_number(&op)) {
+          !is_large_number(&op) && !makes_float(l, &op)) {
         continue;
       }
       if (definition_of(l, op.to) != i) {
@@ -657,14 +710,29 @@ static void move_out(Loops *l) {
       }
       if (op.op != MO_CONST) {
         op.a = bring(l, best, op.a);
-        op.b = op.op == MO_LOAD ? op.b : bring(l, best, op.b);
+        op.b = op.op == MO_LOAD || op.op == MO_CONVERT ? op.b : bring(l, best, op.b);
+      }
+      l->moved_to[i] = best + 1;
+      machine_reads(f, &op, read_same, l);
+      uint32_t same = already_there(l, best, &op);
+      if (same != MACHINE_NONE) {
+        l->same_as[op.to] = same + 1;
+        continue;
       }
       move(l, best, &op);
-      l->moved_to[i] = best + 1;
       for (uint32_t at = l->loop_of[b]; at != l->loops[best].parent;
            at = l->loops[at].parent) {
-        *(op.type >= MT_F32 ? &l->loops[at].floats : &l->loops[at].integers) += 1;
+        *(l->f->types[op.to] >= MT_F32 ? &l->loops[at].floats
+                                       : &l->loops[at].integers) += 1;
       }
+    }
+  }
+  for (uint32_t i = 0; i < f->count; i++) {
+    machine_reads(f, f->code + i, read_same, l);
+  }
+  for (uint32_t k = 0; k < l->count; k++) {
+    for (Moved *moved = l->loops[k].moved; moved; moved = moved->next) {
+      machine_reads(f, &moved->op, read_same, l);
     }
   }
 }

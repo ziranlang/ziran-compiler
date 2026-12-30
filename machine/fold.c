@@ -1150,12 +1150,52 @@ int machine_convert(unsigned kind, int64_t x, int64_t *out) {
   }
 }
 
+/* The bits of the number X, of type FROM, as a float of type TO. Returns 0 for a NaN.
+ */
+int machine_float(const MachineOp *op, int64_t x, unsigned to, int64_t *out) {
+  double wide;
+  float narrow;
+  if (op->kind == MV_SIGNED) {
+    wide = (double)x;
+    narrow = (float)x;
+  } else if (op->kind == MV_UNSIGNED) {
+    uint64_t number = op->type == MT_I32 ? (uint32_t)x : (uint64_t)x;
+    wide = (double)number;
+    narrow = (float)number;
+  } else if (op->kind == MV_FLOAT && op->type == MT_F64) {
+    memcpy(&wide, &x, sizeof wide);
+    narrow = (float)wide;
+  } else if (op->kind == MV_FLOAT) {
+    uint32_t bits = (uint32_t)x;
+    memcpy(&narrow, &bits, sizeof narrow);
+    wide = narrow;
+  } else {
+    return 0;
+  }
+  if (wide != wide || narrow != narrow) {
+    return 0;
+  }
+  if (to == MT_F64) {
+    memcpy(out, &wide, sizeof wide);
+  } else {
+    uint32_t bits;
+    memcpy(&bits, &narrow, sizeof bits);
+    *out = bits;
+  }
+  return 1;
+}
+
 static void fold_convert(Fold *f, MachineOp op) {
   int64_t x;
   uint32_t d = definition(&f->facts, op.a);
   const MachineOp *inner = d != V_NONE ? f->facts.out + d : NULL;
   if (op.kind <= MV_S32 && is_number(&f->facts, op.a, &x) &&
       machine_convert(op.kind, x, &x)) {
+    write_number(f, &op, x);
+    return;
+  }
+  if (f->f->types[op.to] >= MT_F32 && is_number(&f->facts, op.a, &x) &&
+      machine_float(&op, x, f->f->types[op.to], &x)) {
     write_number(f, &op, x);
     return;
   }

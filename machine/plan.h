@@ -101,6 +101,9 @@ static inline int64_t machine_number(const MachineOp *op) {
 int machine_compare(unsigned kind, unsigned type, int64_t x, int64_t y);
 int machine_calculate(unsigned op, unsigned type, int64_t x, int64_t y, int64_t *out);
 int machine_convert(unsigned kind, int64_t x, int64_t *out); /* MV_SIGN to MV_S32 */
+/* The bits of what the MO_CONVERT makes of the number X, a float of type TO. Returns 0
+ * for a NaN and for other conversions. */
+int machine_float(const MachineOp *, int64_t x, unsigned to, int64_t *out);
 
 /* Simplifies the operations of F and leaves only blocks that something reaches. */
 void machine_fold(MachineMemory *, const MachineUnit *, MachineFunction *);
