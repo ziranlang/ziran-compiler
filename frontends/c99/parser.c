@@ -548,6 +548,7 @@ static void record_fields(C99 *c, CRecord *record, size_t count, int promote) {
         copy->next = NULL;
         if (nested) {
           copy->offset += m->offset;
+          copy->in_union |= m->type->record->is_union;
         }
         *tail = copy;
         tail = &copy->next;

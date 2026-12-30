@@ -11,7 +11,8 @@ typedef struct {
   /* Ziran's own folder, which holds src/compiler/frontends/c99/linux. */
   const char *root;
   /* In their order and ended by NULL: "-I" FOLDER, "-D" NAME or NAME=VALUE, "-U" NAME,
-   * "-include" FILE. The system's folders follow by themselves. */
+   * "-include" FILE, "-fno-strict-aliasing" and an empty text. The system's folders
+   * follow by themselves. */
   const char *const *options;
 } CMachineFile;
 

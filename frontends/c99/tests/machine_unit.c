@@ -1,5 +1,6 @@
 /* Reads one C file as `ziran cc` does and writes what the reader made of it: C for
- * another compiler, the unit as text, or lines that check sizes and offsets. */
+ * another compiler, the unit as text, lines that check sizes and offsets, or the lines
+ * with loads and stores and whether these may touch objects of other types. */
 #include "../../../core/profile.h"
 #include "../../../driver/packages/packages.h"
 #include "../../../tools/machine_c.h"
@@ -62,9 +63,23 @@ char *package_resolve(Frontend *frontend, const char *import, PackageImport kind
   zx_error("a C file for Linux imports %s", import);
 }
 
+static void write_aliases(const MachineUnit *unit) {
+  for (size_t i = 0; i < unit->function_count; i++) {
+    const MachineFunction *f = unit->functions[i];
+    for (size_t at = 0; at < f->count; at++) {
+      const MachineOp *op = f->code + at;
+      if (op->op == MO_LOAD || op->op == MO_STORE) {
+        printf("%u %s %d\n", op->line, op->op == MO_LOAD ? "load" : "store",
+               op->aliases);
+      }
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc < 4) {
-    zx_error("use: machine_unit --c|--text|--layouts ROOT FILE.c [OPTION VALUE]...");
+    zx_error("use: machine_unit --c|--text|--layouts|--aliases ROOT FILE.c [OPTION "
+             "VALUE]...");
   }
   const CMachineFile file = {
       .root = argv[2], .path = argv[3], .options = (const char *const *)argv + 4};
@@ -79,6 +94,8 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(argv[1], "--text")) {
     machine_print(unit, stdout);
+  } else if (!strcmp(argv[1], "--aliases")) {
+    write_aliases(unit);
   } else {
     machine_write_c(unit, stdout);
   }

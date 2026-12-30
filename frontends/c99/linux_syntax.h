@@ -35,8 +35,8 @@ static void linux_attribute(C99 *c, const CTok *token) {
       "alloc_size",    "alloc_align", "deprecated",     "warn_unused_result",
       "nothrow",       "leaf",        "sentinel",       "access",
       "fallthrough",   "artificial",  "no_sanitize",    "returns_nonnull",
-      "uninitialized", "may_alias",   "assume_aligned", "no_sanitize_address",
-      "optimize",      "nonstring",   "unavailable",    "noclone"};
+      "uninitialized", "noclone",     "assume_aligned", "no_sanitize_address",
+      "optimize",      "nonstring",   "unavailable"};
   CAttributes *a = &c->attributes;
   const char *name = token->text;
   size_t length = strlen(name);
@@ -59,6 +59,8 @@ static void linux_attribute(C99 *c, const CTok *token) {
     a->packed = 1;
   } else if (!strcmp(name, "weak")) {
     a->weak = 1;
+  } else if (!strcmp(name, "may_alias")) {
+    c->may_alias = 1;
   } else if (!strcmp(name, "used")) {
     a->used = 1;
   } else if (!strcmp(name, "noinline")) {
@@ -759,7 +761,7 @@ static void fill_value(C99 *c, CExpr *list, CType *type, size_t offset, CMember 
         const CTok **start = c->at;
         consume(c);
         CExpr *text = c99_string_initializer(type, primary_expression(c));
-        accept(c, ',');
+        (void)accept(c, ',');
         if (text && accept(c, '}')) {
           if (!type->count) {
             type->count = text->type->count;
@@ -781,7 +783,7 @@ static void fill_value(C99 *c, CExpr *list, CType *type, size_t offset, CMember 
       return;
     }
     fill_value(c, list, type, offset, member, NULL);
-    accept(c, ',');
+    (void)accept(c, ',');
     expect(c, '}', "'}'");
     return;
   }
@@ -889,7 +891,7 @@ static void fill_list(C99 *c, CExpr *list, CType *type, size_t offset, int brace
       fill_list(c, list, child, at, 0, NULL);
     } else {
       if (designated) {
-        accept(c, '=');
+        (void)accept(c, '=');
       }
       const CTok **start = c->at;
       fill_value(c, list, child, at, member, pending);

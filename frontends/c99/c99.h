@@ -41,6 +41,7 @@ struct CMember {
   size_t line;
   size_t align; /* from an attribute, or 0 */
   unsigned char packed;
+  unsigned char in_union; /* a promoted field of an anonymous union */
   CMember *next;
 };
 
@@ -479,6 +480,7 @@ struct C99 {
      system's headers and GNU's extensions. See machine.h. 2: as in strict ISO C, where
      ??( in a text means [. */
   int linux_c;
+  int may_alias;          /* the file has the attribute of that name */
   CAttributes attributes; /* of the declaration that is being read */
   unsigned anonymous_count;
   unsigned char pending_packed; /* attributes between `struct` and its tag */

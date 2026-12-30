@@ -59,6 +59,35 @@ WRONG = {
     "int main(void) { double d = 1; int *p = d; return !p; }": "do not convert",
 }
 
+# Each function reads or writes one object. Whether that access may touch an object of
+# another type stands behind it, for the compiler's improvements that depend on types.
+ALIASES = """
+union u { double d; long l; int i[4]; struct { short s; int t; } in; } *u;
+struct s { int a; union { float f; int g; struct { int h; } deep; }; int b : 3; char c; long l; } *s;
+typedef unsigned char byte;
+int plain(int *p) { return *p; } /* 0 */
+long word(long *p) { return p[3]; } /* 0 */
+float number(float *p) { return *p; } /* 0 */
+void *pointer(void **p) { return *p; } /* 0 */
+_Bool truth(_Bool *p) { return *p; } /* 0 */
+int text(const char *p) { return p[1]; } /* 1 */
+int bytes(byte *p) { return *p; } /* 1 */
+void write_byte(signed char *p) { *p = 1; } /* 1 */
+long member(struct s *p) { return p->l; } /* 0 */
+int first(struct s *p) { return p->a; } /* 0 */
+int text_member(struct s *p) { return p->c; } /* 1 */
+int bits(struct s *p) { return p->b; } /* 1 */
+int promoted(struct s *p) { return p->g; } /* 1 */
+int deep(struct s *p) { return p->deep.h; } /* 1 */
+void promoted_store(struct s *p, float f) { p->f = f; } /* 1 */
+long in_union(union u *p) { return p->l; } /* 1 */
+int element(union u *p, int k) { return p->i[k]; } /* 1 */
+int nested(union u *p) { return p->in.t; } /* 1 */
+int nested_array(union u *p) { return *(p->i + 2); } /* 1 */
+int by_value(union u *p, int k) { return (k ? p[0] : p[1]).in.s; } /* 1 */
+int through_member(int **p) { return (*p)[2]; } /* 0 0 */
+"""
+
 # The two compilers and the reader name what belongs to the compiler differently.
 OWN_NAMES = ("__max_align", "__val", "_Value")
 
@@ -136,6 +165,30 @@ def wrong_program(reader, item, folder):
     made = run([reader, "--c", ROOT, path])
     if made.returncode != 1 or message not in made.stderr or "Sanitizer" in made.stderr:
         return f"{text!r}: expected an error with {message!r}, got {made.returncode}: {made.stderr[:300]}"
+    return None
+
+
+def aliases(reader, folder):
+    """Compare ALIASES with what the reader says of each access. Returns an error text."""
+    lines = ALIASES.split("\n")
+    path = Path(folder) / "aliases.c"
+    forced = Path(folder) / "forced.c"
+    path.write_text(ALIASES)
+    forced.write_text(ALIASES + "typedef int __attribute__((may_alias)) other_int;\n")
+    for source, options, always in ((path, [], 0), (path, ["-fno-strict-aliasing", ""], 1), (forced, [], 1)):
+        made = run([reader, "--aliases", ROOT, source, *options])
+        if made.returncode:
+            return made.stderr[:500]
+        found = defaultdict(list)
+        for line in made.stdout.split("\n")[:-1]:
+            number, _, flag = line.split()
+            found[int(number)].append(flag)
+        for number, line in enumerate(lines, 1):
+            if "*/" in line:
+                wanted = line.split("/*")[1].split("*/")[0].split()
+                wanted = ["1"] * len(wanted) if always else wanted
+                if found[number] != wanted:
+                    return f"{line} but the reader says {found[number]} {options}"
     return None
 
 
@@ -416,13 +469,14 @@ def main():
         with ThreadPoolExecutor(options.jobs) as pool:
             results = list(pool.map(lambda path: same_output(reader, path, folder), programs))
             errors = list(pool.map(lambda item: wrong_program(reader, item, folder), enumerate(WRONG.items())))
+        errors.append(aliases(reader, folder))
         for path, wrong in zip(programs, results):
             if wrong:
                 print(f"{path.stem}: {wrong}", file=sys.stderr)
         for wrong in filter(None, errors):
             print(wrong, file=sys.stderr)
         bad = sum(map(bool, results)) + sum(map(bool, errors))
-        print(f"{len(programs)} programs and {len(errors)} errors, {bad} wrong")
+        print(f"{len(programs)} programs and {len(errors)} other checks, {bad} wrong")
         return 1 if bad else 0
 
 

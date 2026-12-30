@@ -19,6 +19,7 @@ typedef struct {
   int64_t offset; /* in bytes */
   CType *type;    /* of the object, with its qualifiers */
   CMember *member; /* of a bit-field */
+  int in_union;    /* reached through a member of a union */
 } Place;
 
 typedef struct Label {
@@ -68,7 +69,8 @@ typedef struct {
   MachineUnit *u;
   MachineFunction *f;
   CType *result;
-  int live; /* whether the next operation can be reached */
+  int live;    /* whether the next operation can be reached */
+  int aliases; /* any access may touch what one of another type does */
   uint32_t break_label, continue_label;
   Choice *choice;
   Label *labels;
@@ -1043,6 +1045,14 @@ static Place chunk_place(const Place *p, uint64_t at) {
   return chunk;
 }
 
+/* Whether an access to P may touch what one of another type does. Bit-fields count,
+ * since they are read and written in units of another width. */
+static unsigned char may_alias(const Reader *r, const Place *p) {
+  int kind = p->type->kind;
+  return r->aliases || p->in_union || p->member || kind == C_CHAR || kind == C_SCHAR ||
+         kind == C_UCHAR || kind == C_VECTOR;
+}
+
 static uint32_t load_bits(Reader *r, const Place *p, unsigned *type) {
   uint64_t at;
   unsigned shift, bytes = bit_chunk(p->member, &at, &shift);
@@ -1052,6 +1062,7 @@ static uint32_t load_bits(Reader *r, const Place *p, unsigned *type) {
   uint32_t base = base_of(r, &chunk, &offset), to = fresh(r, *type);
   MachineOp *op = emit(r, MO_LOAD, *type, to, base, NONE);
   op->kind = chunk_loads[bytes];
+  op->aliases = 1;
   op->value = offset;
   op->is_volatile = (p->type->qualifiers & C_QUAL_VOLATILE) != 0;
   return to;
@@ -1110,6 +1121,7 @@ static uint32_t load(Reader *r, const Place *p) {
   }
   MachineOp *op = emit(r, MO_LOAD, type, to, base, NONE);
   op->kind = (unsigned char)load_kind(p->type);
+  op->aliases = may_alias(r, p);
   op->value = offset;
   op->is_volatile = (p->type->qualifiers & C_QUAL_VOLATILE) != 0;
   return to;
@@ -1167,6 +1179,7 @@ static uint32_t store(Reader *r, const Place *p, uint32_t a) {
     uint32_t base = base_of(r, &chunk, &offset);
     MachineOp *op = emit(r, MO_STORE, type, NONE, base, bits);
     op->kind = chunk_stores[bytes];
+    op->aliases = 1;
     op->value = offset;
     op->is_volatile = (p->type->qualifiers & C_QUAL_VOLATILE) != 0;
     return narrow(r, given, a, m->bit_width, m->type->is_unsigned);
@@ -1185,6 +1198,7 @@ static uint32_t store(Reader *r, const Place *p, uint32_t a) {
   }
   MachineOp *op = emit(r, MO_STORE, type, NONE, base, a);
   op->kind = (unsigned char)store_kind(p->type);
+  op->aliases = may_alias(r, p);
   op->value = offset;
   op->is_volatile = (p->type->qualifiers & C_QUAL_VOLATILE) != 0;
   return a;
@@ -1262,6 +1276,7 @@ static Place place_of(Reader *r, CExpr *e) {
     }
     p.offset += (int64_t)m->offset;
     p.member = m->bit_field ? m : NULL;
+    p.in_union |= owner->record->is_union || m->in_union;
     p.type = m->type;
     unsigned outer = owner->qualifiers & (C_QUAL_CONST | C_QUAL_VOLATILE);
     if (outer & ~m->type->qualifiers) {
@@ -1312,8 +1327,9 @@ static Place place_of(Reader *r, CExpr *e) {
     break;
   }
   if (is_struct(e->type) || e->type->kind == C_POINTER) {
-    /* A struct that a call or a choice made. */
-    return (Place){.kind = AT_ADDRESS, .at = value(r, e), .type = e->type};
+    /* A struct that a call or a choice made. A choice can be a member of a union. */
+    return (Place){
+        .kind = AT_ADDRESS, .at = value(r, e), .type = e->type, .in_union = 1};
   }
   refuse(r, e, "this expression as a place in memory");
 }
@@ -1970,6 +1986,7 @@ static uint32_t atomic(Reader *r, CExpr *e) {
       MachineOp *op = emit(r, MO_STORE, type, NONE, at, b);
       op->kind = (unsigned char)store_kind(object);
       op->is_volatile = 1;
+      op->aliases = 1;
       return NONE;
     }
     MachineOp *op = emit(r, MO_ATOMIC, type, NONE, at, b);
@@ -2594,8 +2611,12 @@ static C99 *read_file(const CMachineFile *file, FileUnit *made) {
   const char **options = source_alloc(arena, (count + 1) * sizeof *options);
   size_t used = 0;
   int strict = 0;
+  int aliases = 0;
   for (size_t i = 0; i < count; i++) {
-    if (strcmp(file->options[i], "-D")) {
+    if (!strcmp(file->options[i], "-fno-strict-aliasing")) {
+      aliases = 1;
+      i++;
+    } else if (strcmp(file->options[i], "-D")) {
       options[used++] = file->options[i];
       strict |= !strncmp(file->options[i], "__STRICT_ANSI__", 15);
     }
@@ -2621,6 +2642,7 @@ static C99 *read_file(const CMachineFile *file, FileUnit *made) {
   c->frontend = f;
   c->module = module;
   c->linux_c = strict ? 2 : 1;
+  c->may_alias = aliases;
   c99_frontend(c);
   c99_lex(c, file->path, text, (size_t)size);
   c99_preprocess(c);
@@ -2650,7 +2672,10 @@ MachineUnit *c99_machine_unit(const CMachineFile *file) {
   }
   C99 *c = read_file(file, made);
   Reader *r = source_alloc(&made->frontend.arena, sizeof *r);
-  *r = (Reader){.c = c, .arena = &made->frontend.arena, .u = &made->unit};
+  *r = (Reader){.c = c,
+                .arena = &made->frontend.arena,
+                .u = &made->unit,
+                .aliases = c->may_alias};
   r->last = &r->first;
   made->unit.file = source_text(r->arena, file->path, strlen(file->path));
   size_t count;
