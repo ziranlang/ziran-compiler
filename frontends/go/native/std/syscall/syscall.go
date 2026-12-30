@@ -119,3 +119,16 @@ func unlinkat(fd int, path string, flags int) error {
 func Unlink(path string) error           { return Unlinkat(-100, path) }
 func Unlinkat(fd int, path string) error { return unlinkat(fd, path, 0) }
 func Rmdir(path string) error            { return unlinkat(-100, path, 0x200) }
+
+func sendfile(out, in int, offset *int64, count int) int
+
+func Sendfile(out, in int, offset *int64, count int) (int, error) {
+	return check(sendfile(out, in, offset, count))
+}
+
+func splice(in int, from *int64, out int, to *int64, count, flags int) int
+
+func Splice(in int, from *int64, out int, to *int64, count, flags int) (int64, error) {
+	n, err := check(splice(in, from, out, to, count, flags))
+	return int64(n), err
+}

@@ -1,5 +1,8 @@
 /* Runtime for Go programs compiled through the C99 path. It holds what Go's
  * language definition needs and no library policy. */
+#if !defined(__GNUC__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <math.h>
 #include <setjmp.h>
 #include <stdbool.h>
@@ -1264,6 +1267,7 @@ static void go_trace_value(GoAny v) {
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/file.h>
+#include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/vfs.h>
@@ -1389,6 +1393,29 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #define gort_syscall_pread(fd, b, off)                                                 \
   go_or_error(pread((int)(fd), (b).p, (size_t)(b).n, off))
 #endif
+static int64_t gort_syscall_sendfile(int64_t out, int64_t in, int64_t *offset,
+                                     int64_t count) {
+  /* Linux caps a single transfer at MAX_RW_COUNT. Apply the cap before
+   * narrowing the requested length to ZX size_t. */
+  if (count < 0) {
+    return -EINVAL;
+  }
+  size_t n = count > 0x7ffff000 ? 0x7ffff000 : (size_t)count;
+  return go_or_error(sendfile((int)out, (int)in, offset, n));
+}
+
+#ifndef GO_ON_ZX
+extern ssize_t splice(int, off_t *, int, off_t *, size_t, unsigned);
+#endif
+static int64_t gort_syscall_splice(int64_t in, int64_t *from, int64_t out, int64_t *to,
+                                   int64_t count, int64_t flags) {
+  if (count < 0) {
+    return -EINVAL;
+  }
+  size_t n = count > 0x7ffff000 ? 0x7ffff000 : (size_t)count;
+  return go_or_error(splice((int)in, from, (int)out, to, n, (unsigned)flags));
+}
+
 #define gort_syscall_accessAt(fd, path, mode, flags)                                   \
   go_or_error(faccessat((int)(fd), go_c_path(path), (int)(mode), (int)(flags)))
 #define gort_internal_syscall_unix_readlinkAt(fd, path, b)                             \

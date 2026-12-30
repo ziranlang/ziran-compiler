@@ -44,7 +44,7 @@ static inline ssize_t __c_transfer(int in, off64_t *from, int out, off64_t *to,
   if (a < 0 || b < 0) {
     return __c_path_error(EINVAL);
   }
-  if (!count || (size_t)a >= src->file->length) {
+  if (!count || a >= (off64_t)src->file->length) {
     return 0;
   }
   size_t available = src->file->length - (size_t)a;
