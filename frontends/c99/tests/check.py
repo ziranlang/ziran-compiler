@@ -91,6 +91,10 @@ def sys_types_output(package, output):
     return native_output(package, output, "tests/sys_types.c")
 
 
+def short_moves_output(package, output):
+    return "0 wrong\n"
+
+
 def sha256_blocks_output(package, output):
     # The state after five blocks, without the padding that a digest adds.
     several = "0dc69d9f1d00563ed68296e8013464e9f435df2489a98453c3366bf6e431b534"
@@ -114,7 +118,8 @@ FIXTURES = (("c99-frontend", "tests/main.c", native_output),
             ("c99-sys-wait", "tests/sys_wait.c", sys_wait_output),
             ("c99-static-values", "tests/static_values.c", static_values_output),
             ("c99-adjacent-strings", "tests/adjacent_strings.c", adjacent_strings_output),
-            ("c99-sha256-blocks", "tests/sha256_blocks.c", sha256_blocks_output))
+            ("c99-sha256-blocks", "tests/sha256_blocks.c", sha256_blocks_output),
+            ("c99-short-moves", "tests/short_moves.c", short_moves_output))
 
 
 def tools():

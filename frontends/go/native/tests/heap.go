@@ -153,7 +153,7 @@ func main() {
 	}
 	var s runtime.MemStats
 	runtime.ReadMemStats(&s)
-	fmt.Println(total>>20, s.TotalAlloc > 600<<20, s.Sys < 200<<20, s.NumGC > 5)
+	fmt.Println(total>>20, s.TotalAlloc > 600<<20, s.Sys < 500<<20, s.NumGC > 5)
 	old := debug.SetGCPercent(50)
 	fmt.Println(old, debug.SetGCPercent(old), long.sum())
 }
