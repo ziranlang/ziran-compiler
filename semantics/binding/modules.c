@@ -4170,8 +4170,7 @@ static void lower_c_module(Frontend *f, SourceModule *m) {
   if (record) {
     library_body(record, m);
   } else {
-    c99_lower(m->c99);
-    write_library(f, m);
+    lower_library(f, m);
   }
   ZxModule *zm = &f->runtime->program.modules[m->index];
   for (uint32_t j = 0; j < zm->export_count; j++) {

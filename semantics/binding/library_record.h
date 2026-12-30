@@ -404,21 +404,20 @@ static void library_body(LibraryRecord *r, SourceModule *m) {
   ZxModule *z = p->modules + m->index;
   uint32_t count = record_word(r, p->string_count);
   uint32_t *strings = source_alloc(&f->arena, count * sizeof *strings);
-  if (!r->reading) {
-    for (uint32_t i = 0; i < z->export_count; i++) {
-      strings[z->exports[i].name] = 1;
+  /* Interleave first hits in the old pool with newly appended strings.
+   * The consumer can have a completely different set of prior hits. */
+  struct LibraryStrings *log = f->string_pool->recording;
+  uint32_t added = record_word(r, log ? count - log->before + log->used : 0);
+  uint32_t next = log ? log->before : 0, hit = 0;
+  for (uint32_t k = 0; k < added; k++) {
+    uint32_t i = 0;
+    if (log) {
+      i = hit < log->used && log->position[log->order[hit]] == next ? log->order[hit++]
+                                                                    : next++;
     }
-    for (uint32_t i = 0; i < r->count; i++) {
-      ZxFunction *fn = p->functions + r->original + i;
-      strings[fn->name] = 1;
-      for (uint32_t j = 0; j < fn->length; j++) {
-        frontend_link_strings(fn->code[j], strings, count, 0);
-      }
-    }
-  }
-  for (uint32_t i = 0; i < count; i++) {
-    if (!record_word(r, strings[i])) {
-      continue;
+    i = record_word(r, i);
+    if (i >= count) {
+      zx_error("invalid library string");
     }
     ZxHeap *text = r->reading ? NULL : p->strings[i].heap;
     uint32_t n = record_word(r, text ? text->length : 0);
@@ -485,20 +484,29 @@ static void library_body(LibraryRecord *r, SourceModule *m) {
   }
 }
 
-static void write_library(Frontend *f, SourceModule *m) {
+static void lower_library(Frontend *f, SourceModule *m) {
 #ifdef ZIRAN_COMPILER_ZX
   (void)f;
-  (void)m;
+  c99_lower(m->c99);
 #else
   const char *path = record_path(f, m, "ZIRAN_PRELINK_WRITE");
   if (!path) {
+    c99_lower(m->c99);
     return;
   }
+  uint32_t before = f->runtime->program.string_count;
+  struct LibraryStrings log = {
+      .before = before,
+      .order = source_alloc(&f->arena, before * sizeof(uint32_t)),
+      .position = source_alloc(&f->arena, before * sizeof(uint32_t))};
+  f->string_pool->recording = &log;
+  c99_lower(m->c99);
   LibraryRecord r = {.frontend = f,
                      .base = ((C99 *)m->c99)->function_base,
                      .count = ((ModuleEntry *)m)->reserved};
   library_declarations(&r, m);
   library_body(&r, m);
+  f->string_pool->recording = NULL;
   char digest[65];
   zx_sha256_hex(r.data, r.at, digest);
   record_bytes(&r, digest, sizeof digest);

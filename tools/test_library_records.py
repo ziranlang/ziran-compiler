@@ -31,6 +31,13 @@ def main(folder):
         path = folder / ('main.' + ext)
         path.write_text(text + '\n')
         sources.append(path)
+    go = folder / "calc.go"
+    go.write_text('package main\nimport "fmt"\nfunc main() { x := []int{2,3}; fmt.Println(x[0]+x[1]) }\n')
+    sources.append(go)
+    sources.extend(ROOT / "examples/lua-total" / ("main." + ext) for ext in ("ts", "py", "lua"))
+    java = folder / "Main.java"
+    java.write_text('class Main { public static void main(String[] args) { int x = 3; System.out.println("x=" + x); } }\n')
+    sources.append(java)
     targets = {'string-number.c', 'parents.c', 'operators.c'}
     seen = set()
     for source in sources:
@@ -39,7 +46,7 @@ def main(folder):
         replay = folder / 'read.zx'
         parsed, types, _ = build(source, baseline)
         selected = targets.intersection(parsed)
-        if selected:
+        if selected and not seen:
             build(source, written, ZIRAN_PRELINK_WRITE=str(folder))
             assert baseline.read_bytes() == written.read_bytes(), source
             for name in selected:
@@ -59,6 +66,12 @@ def main(folder):
             assert counts['library.functions.restored'] and counts['library.initializers.restored']
         assert types == restored, source
         assert baseline.read_bytes() == replay.read_bytes(), source
+        if source.suffix in (".kt", ".js"):
+            def execute(path):
+                return subprocess.run([ROOT / "build/ziran-run", path], check=True, capture_output=True).stdout
+            actual = execute(replay)
+            assert execute(baseline) == actual and actual, actual
+            print(actual)
         print(source.suffix, baseline.stat().st_size, parsed, '->', remaining, counts)
     assert seen == targets
 

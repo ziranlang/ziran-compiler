@@ -57,6 +57,11 @@ uint32_t frontend_units(Frontend *f, const uint16_t *units, size_t length) {
     ZxHeap *text = p->strings[i].heap;
     if (text->length == length &&
         (!length || !memcmp(text->text, units, length * sizeof *units))) {
+      struct LibraryStrings *log = pool->recording;
+      if (log && i < log->before && !log->position[i]) {
+        log->position[i] = p->string_count;
+        log->order[log->used++] = i;
+      }
       return i;
     }
     at = (at + 1) & (pool->capacity - 1);
