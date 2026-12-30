@@ -3091,7 +3091,10 @@ void frontend_bind_queries(Frontend *f, SourceModule *m) {
   hoist_variables(f, m, scope, m->tree, 0);
   predeclare(f, m, scope, m->tree->items, 0);
   for (Node *n = m->tree->items; n; n = n->next) {
-    if (n->kind == N_FUNCTION || n->kind == N_VARIABLES) {
+    /* Class methods live in a separate block. Their inferred signatures need
+     * the receiver, parameters and locals even for a type-only import. */
+    if (n->kind == N_FUNCTION || n->kind == N_VARIABLES ||
+        (n->kind == N_BLOCK && n->declaring_class)) {
       bind_node(f, m, scope, n);
     }
   }

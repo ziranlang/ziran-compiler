@@ -3327,6 +3327,15 @@ static Type *deferred_conditional(Frontend *f, Node *test, Type *bound) {
   return view;
 }
 
+/* Signature inference can reach a bound global before the body has a scope.
+ * Only a script contributes its own declarations to the global object. */
+static Scope *global_this_scope(Frontend *f, Scope *scope) {
+  while (scope && scope->parent && scope->parent != f->builtins) {
+    scope = scope->parent;
+  }
+  return scope && !scope->external_module ? scope : f->builtins;
+}
+
 Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
   if (!n) {
     return frontend_primitive(f, TYPE_UNKNOWN);
@@ -3389,12 +3398,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
      * still hides an outer type with the same name. */
     Symbol *binding = frontend_find(scope, name, 1);
     if (!binding && !strncmp(name, "globalThis.", 11)) {
-      Scope *global = scope;
-      while (global->parent && global->parent != f->builtins) {
-        global = global->parent;
-      }
-      binding =
-          frontend_find(global->external_module ? f->builtins : global, name + 11, 1);
+      binding = frontend_find(global_this_scope(f, scope), name + 11, 1);
       if (!binding && name[11] >= 'A' && name[11] <= 'Z' &&
           signature_type_name(f->builtins, name + 11)) {
         name += 11;
@@ -8585,11 +8589,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t = frontend_primitive(f, ZX_OBJECT);
       t->library_name = "globalThis";
       t->name = "typeof globalThis";
-      Scope *global = scope;
-      while (global->parent && global->parent != f->builtins) {
-        global = global->parent;
-      }
-      t->scope = global->external_module ? f->builtins : global;
+      t->scope = global_this_scope(f, scope);
     } else if (s->builtin == FRONTEND_WINDOW_MEMBER && !strcmp(s->name, "Temporal")) {
       if (!s->type) {
         s->type = temporal_namespace(f);
