@@ -1,0 +1,29 @@
+#version 460
+/* One independent 32-byte interval per lane. Mark every requested ASCII byte,
+ * even in a comment or string. The language lexer owns those boundaries. */
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer Text { uint text[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Marks { uint marks[]; };
+layout(push_constant) uniform Push {
+  uvec4 ascii;
+  uint bytes;
+};
+
+void main() {
+  uint block = gl_GlobalInvocationID.x;
+  if (block * 32 >= bytes) {
+    return;
+  }
+  uint bits = 0;
+  for (uint i = 0; i < 8 && block * 32 + i * 4 < bytes; i++) {
+    uint word = text[block * 8 + i];
+    for (uint j = 0; j < 4; j++) {
+      uint c = (word >> (8 * j)) & 255;
+      uint mask = c < 32 ? ascii.x : c < 64 ? ascii.y : c < 96 ? ascii.z : ascii.w;
+      if (c < 128 && (mask & (1u << (c & 31))) != 0) {
+        bits |= 1u << (4 * i + j);
+      }
+    }
+  }
+  marks[block] = bits;
+}

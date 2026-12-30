@@ -15,6 +15,7 @@
 #include "../../frontends/typescript/parser.h"
 #include "../../frontends/c99/c99.h"
 #include "../../gpu/c99_tokens.h"
+#include "../../gpu/build.h"
 #if defined(ZIRAN_GPU) && !defined(ZIRAN_WITHOUT_C99)
 #define BATCH_C_IMPORTS 1
 #endif
@@ -4422,6 +4423,9 @@ static int compile_source(ZxRuntime *runtime, const char *input,
                 .python_maps = python_maps,
                 .module_lines = (flags & LINK_MODULE_LINES) != 0,
                 .string_pool = &pool};
+#ifdef ZIRAN_GPU
+  f.mark_source = gpu_build_marks;
+#endif
   /* Files are known by their real paths, also those of an SDK behind a link. */
   if (!compiler_root || !*compiler_root) {
     compiler_root = getenv("ZIRAN_ROOT");
