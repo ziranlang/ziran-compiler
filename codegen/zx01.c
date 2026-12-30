@@ -852,6 +852,11 @@ static void typed_flow(Lower *l, uint32_t count, const uint32_t *end, int inputs
   }
   uint64_t rows = (uint64_t)count + 1;
   uint64_t cells = rows * width;
+  /* Types only make such a function faster, and this table grows with its square. */
+  if (l->precise && cells > UINT32_MAX / 16) {
+    l->precise = 0;
+    return;
+  }
   uint64_t bytes = 2 * cells + width + rows;
   uint32_t *start = analysis_rows(&l->link->typed, 2 * rows + width + (bytes + 3) / 4);
   uint32_t *queue = start + rows;
