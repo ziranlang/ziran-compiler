@@ -3,7 +3,7 @@
 #include "source.h"
 
 /* Increment for incompatible frontend source changes. Rebuild against exact headers. */
-#define ZIRAN_FRONTEND_CORE_CONTRACT 1
+#define ZIRAN_FRONTEND_CORE_CONTRACT 2
 
 /* A direct run can reuse a standalone image when its source snapshot and
  * every input retained by the frontend still match. */
@@ -25,6 +25,8 @@ struct Language {
   /* A language with its own tree sets these two instead. */
   void (*read)(Frontend *, SourceModule *);
   void (*lower)(Frontend *, SourceModule *);
+  /* A separately loadable copy has its own identity and initialization. */
+  int (*file_only)(Frontend *);
   /* Ends work that goes on beside the compiler: no more files, then wait for it. */
   void (*finish)(Arena *);
   void (*wait)(Arena *);
@@ -47,6 +49,30 @@ struct Language {
   unsigned nan_unit_power : 1; /* (+/-1) raised to a nonfinite exponent. */
 };
 typedef struct Language Language;
+
+/* Each compilation owns its parser state, including recursive imports. */
+struct LanguageState {
+  const Language *owner;
+  void *data;
+  struct LanguageState *next;
+};
+
+static inline void *language_state(Frontend *f, const Language *owner, size_t size) {
+  for (struct LanguageState *state = f->language_states; state; state = state->next) {
+    if (state->owner == owner) {
+      return state->data;
+    }
+  }
+  struct LanguageState *state = source_alloc(&f->arena, sizeof *state);
+  *state =
+      (struct LanguageState){owner, source_alloc(&f->arena, size), f->language_states};
+  f->language_states = state;
+  return state->data;
+}
+
+static inline int language_direct(const SourceModule *m) {
+  return !m->tree && m->language && m->language->lower;
+}
 
 /* The record for PATH, or NULL when TypeScript or C reads it. Stops with a message when
  * this build has no support for the language. */

@@ -1867,7 +1867,7 @@ unsigned frontend_operand_rules(Frontend *f) {
   }
   int foreign = !f->entry->tree;
   for (SourceModule *m = f->modules; m; m = m->next) {
-    foreign |= m->index >= 0 && (m->lua || (m->c99 && !library_unit(f, m)));
+    foreign |= m->index >= 0 && (language_direct(m) || (m->c99 && !library_unit(f, m)));
   }
   for (SourceModule *m = f->modules; m; m = m->next) {
     if (!m->tree) {

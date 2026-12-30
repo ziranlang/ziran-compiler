@@ -733,8 +733,9 @@ struct SourceModule {
   uint32_t failure_slot;
   uint32_t
       cycle_task; /* One-based task shared with importers outside an async cycle. */
-  void *lua;
-  /* This copy of a Lua file runs only when it is loaded by name or required by
+  void *language_data; /* Private to the language that read this module. */
+  int default_view;
+  /* This copy of a source file runs only when it is loaded by name or required by
    * such a file. A normal import of the same file has its own module. */
   int file_only;
   void *c99;
@@ -898,12 +899,9 @@ struct Frontend {
   /* The module whose foreign_* exports read and write Lua tables for other
    * languages: the Lua library of this program, or else of an imported image. */
   SourceModule *lua_tables;
-  /* Nested Lua files being read, and whether a loadable file is among them. */
-  int lua_depth, lua_files;
-  void *lua_skipped;  /* files that do not parse */
-  unsigned lua_texts; /* loadable code given as text, for its names */
-  int exclude_dom;    /* Explicit TypeScript library list without DOM. */
-  int checking;       /* Only the semantic pass can recover before lowering. */
+  struct LanguageState *language_states;
+  int exclude_dom; /* Explicit TypeScript library list without DOM. */
+  int checking;    /* Only the semantic pass can recover before lowering. */
   struct GenericExpansion *expansions;
   struct Application **applications; /* Finished uses of generic types. */
   int resolving;                     /* Declarations whose type is being made. */

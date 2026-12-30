@@ -906,7 +906,7 @@ static void append_module(Frontend *f, SourceModule *m) {
   /* Only the root has a different source spelling. Pure output entries
    * have no source frames observable by a compatibility library. */
   int traced =
-      m->lua || m->c99 ||
+      language_direct(m) || m->c99 ||
       (m->tree && !m->tree->neutral_output && m->language && m->language->trace_source);
   p->modules[m->index].source = traced ? frontend_name(f, file) : id;
   p->modules[m->index].slots = m->pending_slots;
@@ -2709,7 +2709,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
                                   const char **files, size_t count,
                                   const char *c_input) {
   SourceModule *m = NULL;
-  int file_only = f->lua_files && ends(path, ".lua");
+  const Language *language = language_of(path);
+  int file_only = language && language->file_only && language->file_only(f);
   ModuleEntry **bucket = module_bucket(f, path);
   for (ModuleEntry *e = *bucket; e; e = e->next) {
     m = &e->module;
@@ -2784,7 +2785,6 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     style->text = relative;
     goto imports;
   }
-  const Language *language = language_of(path);
   m->language = language;
   if (language && language->read) {
     if (inline_source) {
@@ -4533,10 +4533,8 @@ static int compile_source(ZxRuntime *runtime, const char *input,
       frontend_exports(&f, m);
       frontend_lower(&f, m);
       compiler_profile_leave(&phase);
-    } else if (m->lua) {
-      compiler_profile_enter(&phase, "lua.lower", m->path);
+    } else if (language_direct(m)) {
       m->language->lower(&f, m);
-      compiler_profile_leave(&phase);
     }
   }
   for (SourceModule *m = f.modules; m; m = m->next) {
@@ -4598,9 +4596,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
       }
       p->view = e->slot;
     }
-    if (f.entry->lua && !strcmp(name, "default") &&
-        !strncmp(f.entry->source.text, "--!view", 7) &&
-        strchr("\r\n", f.entry->source.text[7])) {
+    if (f.entry->default_view && !strcmp(name, "default")) {
       p->view = e->slot;
     }
     if (!strcmp(name, "default") && t &&
@@ -4638,7 +4634,8 @@ static int compile_source(ZxRuntime *runtime, const char *input,
      way, or the built image loses the package's types on the way in.
      Binary imports already carry merged descriptors and are skipped. */
   for (SourceModule *sm = f.modules; sm; sm = sm->next) {
-    if (sm == f.entry || sm->index < 0 || (!sm->tree && !sm->lua && !sm->c99)) {
+    if (sm == f.entry || sm->index < 0 ||
+        (!sm->tree && !language_direct(sm) && !sm->c99)) {
       continue;
     }
     ZxModule *zm = &p->modules[sm->index];
