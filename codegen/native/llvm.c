@@ -361,7 +361,9 @@ static void context_reads(FILE *out, const NativeCalls *calls) {
           offsetof(ZxFrame, registers) ==
               offsetof(ZxFrame, closure) + sizeof(ZxValue) &&
           offsetof(ZxFrame, line) == offsetof(ZxFrame, locals) + sizeof(void *) + 8 &&
-          offsetof(ZxFrame, stack_used) + sizeof(size_t) == offsetof(ZxFrame, native),
+          offsetof(ZxFrame, stack_used) + sizeof(size_t) == offsetof(ZxFrame, native) &&
+          offsetof(ZxFrame, root_pc) == offsetof(ZxFrame, native) + sizeof(uint32_t) &&
+          offsetof(ZxNativeContext, strings) == sizeof(ZxFrame),
       "update the LLVM call context for this frame layout");
   _Static_assert(offsetof(ZxModule, globals) == 16 + sizeof(void *) &&
                      sizeof(ZxModule) == 16 + 4 * sizeof(void *),
@@ -379,44 +381,46 @@ static void context_reads(FILE *out, const NativeCalls *calls) {
           "  ret i32 %%index\n}\n",
           index_type(calls), index_type(calls),
           narrow_indices(calls) ? "zext i16 %word to i32" : "add i32 %word, 0");
-  fputs(
-      "@zx_undefined = private unnamed_addr constant %Value zeroinitializer\n"
-      "%Frame = type {ptr, %Value, ptr, ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i32}\n"
-      "%Context = type {%Frame, ptr, ptr, ptr}\n"
-      "%Run = type {ptr, ptr, ptr, ptr}\n"
-      "%Shape = type {ptr, ptr, ptr, i32, i32}\n"
-      "%Texts = type {i32, i32, [128 x ptr], [64 x %Run], [64 x %Shape]}\n"
-      "%Module = type {i32, i32, i32, i32, ptr, ptr, ptr, i32}\n"
-      "%Heap = type {ptr, i16, i16, i32, ptr, ptr, ptr, ptr}\n"
-      "define internal void @zx_load_string(ptr %ctx, ptr %d, ptr %ops) alwaysinline "
-      "{\n"
-      "  %i = call i32 @zx_index(ptr %ops, i32 0)\n"
-      "  %p = getelementptr %Context, ptr %ctx, i32 0, i32 1\n"
-      "  %strings = load ptr, ptr %p\n"
-      "  %s = getelementptr %Value, ptr %strings, i32 %i\n"
-      "  call void @zx_value_copy(ptr %d, ptr %s)\n"
-      "  ret void\n}\n"
-      "define internal void @zx_load_slot(ptr %ctx, ptr %d, i32 %m, i32 %i) "
-      "alwaysinline {\n"
-      "  %p = getelementptr %Context, ptr %ctx, i32 0, i32 2\n"
-      "  %modules = load ptr, ptr %p\n"
-      "  %g = getelementptr %Module, ptr %modules, i32 %m, i32 5\n"
-      "  %slots = load ptr, ptr %g\n"
-      "  %s = getelementptr %Value, ptr %slots, i32 %i\n"
-      "  call void @zx_value_copy(ptr %d, ptr %s)\n"
-      "  ret void\n}\n"
-      "define internal void @zx_load_global(ptr %ctx, ptr %d, ptr %ops) alwaysinline "
-      "{\n"
-      "  %m = call i32 @zx_index(ptr %ops, i32 0)\n"
-      "  %i = call i32 @zx_index(ptr %ops, i32 1)\n"
-      "  call void @zx_load_slot(ptr %ctx, ptr %d, i32 %m, i32 %i)\n"
-      "  ret void\n}\n"
-      "define internal void @zx_set_line(ptr %ctx, ptr %ops) alwaysinline {\n"
-      "  %line = load i32, ptr %ops\n"
-      "  %p = getelementptr %Context, ptr %ctx, i32 0, i32 0, i32 6\n"
-      "  store i32 %line, ptr %p\n"
-      "  ret void\n}\n",
-      out);
+  /* root_pc fits in the former tail padding on 64-bit hosts, but moves
+     the string and module tables on wasm32. Keep it in the target IR. */
+  fputs("@zx_undefined = private unnamed_addr constant %Value zeroinitializer\n"
+        "%Frame = type {ptr, %Value, ptr, ptr, i32, i32, i32, ptr, ptr, ptr, ptr, i32, "
+        "i32}\n"
+        "%Context = type {%Frame, ptr, ptr, ptr}\n"
+        "%Run = type {ptr, ptr, ptr, ptr}\n"
+        "%Shape = type {ptr, ptr, ptr, i32, i32}\n"
+        "%Texts = type {i32, i32, [128 x ptr], [64 x %Run], [64 x %Shape]}\n"
+        "%Module = type {i32, i32, i32, i32, ptr, ptr, ptr, i32}\n"
+        "%Heap = type {ptr, i16, i16, i32, ptr, ptr, ptr, ptr}\n"
+        "define internal void @zx_load_string(ptr %ctx, ptr %d, ptr %ops) alwaysinline "
+        "{\n"
+        "  %i = call i32 @zx_index(ptr %ops, i32 0)\n"
+        "  %p = getelementptr %Context, ptr %ctx, i32 0, i32 1\n"
+        "  %strings = load ptr, ptr %p\n"
+        "  %s = getelementptr %Value, ptr %strings, i32 %i\n"
+        "  call void @zx_value_copy(ptr %d, ptr %s)\n"
+        "  ret void\n}\n"
+        "define internal void @zx_load_slot(ptr %ctx, ptr %d, i32 %m, i32 %i) "
+        "alwaysinline {\n"
+        "  %p = getelementptr %Context, ptr %ctx, i32 0, i32 2\n"
+        "  %modules = load ptr, ptr %p\n"
+        "  %g = getelementptr %Module, ptr %modules, i32 %m, i32 5\n"
+        "  %slots = load ptr, ptr %g\n"
+        "  %s = getelementptr %Value, ptr %slots, i32 %i\n"
+        "  call void @zx_value_copy(ptr %d, ptr %s)\n"
+        "  ret void\n}\n"
+        "define internal void @zx_load_global(ptr %ctx, ptr %d, ptr %ops) alwaysinline "
+        "{\n"
+        "  %m = call i32 @zx_index(ptr %ops, i32 0)\n"
+        "  %i = call i32 @zx_index(ptr %ops, i32 1)\n"
+        "  call void @zx_load_slot(ptr %ctx, ptr %d, i32 %m, i32 %i)\n"
+        "  ret void\n}\n"
+        "define internal void @zx_set_line(ptr %ctx, ptr %ops) alwaysinline {\n"
+        "  %line = load i32, ptr %ops\n"
+        "  %p = getelementptr %Context, ptr %ctx, i32 0, i32 0, i32 6\n"
+        "  store i32 %line, ptr %p\n"
+        "  ret void\n}\n",
+        out);
   fprintf(out,
           "define internal void @zx_load_capture(ptr %%ctx, ptr %%d, ptr %%ops) "
           "alwaysinline {\n"

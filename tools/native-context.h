@@ -15,6 +15,7 @@ typedef struct {
   void *stack;
   size_t stack_used;
   unsigned native;
+  uint32_t root_pc;
 } Frame;
 
 typedef struct {
