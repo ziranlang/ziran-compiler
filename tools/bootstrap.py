@@ -93,9 +93,14 @@ def sources(languages=LANGUAGES):
 
 def portable_options(languages=LANGUAGES):
     """What the sources need to become an image."""
+    version = (ROOT / 'VERSION').read_text().strip()
+    if not re.fullmatch(r'[0-9A-Za-z.+_-]+', version):
+        raise SystemExit('invalid SDK VERSION')
+    names = ','.join(sorted(languages))
     return ['-DZX_PORTABLE', '-D_GNU_SOURCE', '-DZX_NO_INTERPRETER', '-DZX_NO_ASYNC', '-Isrc',
             '-include', 'src/compiler/frontends/c99/include/zx/runtime.h',
             '-DZIRAN_C_WHOLE_PROGRAM', '-DZIRAN_COMPILER_ZX',
+            f'-DZIRAN_SDK_VERSION="{version}"', f'-DZIRAN_LANGUAGES="{names}"',
             *(f'-DZIRAN_WITHOUT_{name.upper()}' for name in LANGUAGES if name not in languages)]
 
 
@@ -113,7 +118,7 @@ def input_digests(inputs):
     # A shared checkout can change while a portable rebuild is in flight.
     # Track source contents, including local headers, without copying the tree.
     paths = {ROOT / path for path in inputs}
-    paths.update((ROOT / 'Makefile', ROOT / 'src/compiler/tools/sources.list'))
+    paths.update((ROOT / 'VERSION', ROOT / 'Makefile', ROOT / 'src/compiler/tools/sources.list'))
     for directory in {path.parent for path in paths}:
         for path in directory.iterdir():
             if path.suffix in ('.h', '.inc', '.def') and path.is_file():

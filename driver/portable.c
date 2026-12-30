@@ -313,6 +313,11 @@ static void publish(const char *path, CompilerImage image) {
 
 int main(void) {
   zx_value words = process(zxv_null());
+  if (zxv_is_array(words) && zxv_length(words) == 2 &&
+      !strcmp(argument(words, 1), "--version")) {
+    zxv_print(zxv_string("Ziran " ZIRAN_SDK_VERSION " " ZIRAN_LANGUAGES));
+    return 0;
+  }
   if (!zxv_is_array(words) || zxv_length(words) < 3) {
     zx_error("usage: compiler.zx build SOURCE [UNIT ...] [-DNAME=VALUE] --target zx -o "
              "IMAGE");
@@ -339,6 +344,12 @@ int main(void) {
     const char *arg = argument(words, i);
     if (!strcmp(arg, "-o") && i + 1 < count) {
       output = argument(words, ++i);
+    } else if (!strcmp(arg, "--sdk-version") && i + 1 < count) {
+      const char *expected = argument(words, ++i);
+      if (strcmp(expected, ZIRAN_SDK_VERSION)) {
+        zx_error("portable compiler SDK %s does not match %s", ZIRAN_SDK_VERSION,
+                 expected);
+      }
     } else if (!strcmp(arg, "--target") && i + 1 < count) {
       if (strcmp(argument(words, ++i), "zx")) {
         zx_error("the portable compiler emits ZX images");

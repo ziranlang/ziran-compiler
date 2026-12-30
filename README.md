@@ -77,7 +77,11 @@ From the compiler root, build a single host archive with
 `make -C frontends/go SDK=/absolute/path/to/ziran`. From the SDK root, use
 `python3 src/compiler/tools/bootstrap.py --languages go -o build/compiler-go.zx`
 to build a portable compiler with the dependencies required by Go. Use
-`--sources` to inspect that selection. Native archives and portable compiler
+`--sources` to inspect that selection. Run
+`build/ziran-compile run build/compiler-go.zx -- --version` to see the SDK version
+and sorted list of included languages. Launchers pass `--sdk-version VERSION`
+after the source path to reject incompatible compilers before reading the source
+or writing output. Native archives and portable compiler
 images have different dependencies. A portable compiler may also compile C
 library sources or use another package to parse generated code.
 
