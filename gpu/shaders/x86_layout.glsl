@@ -82,6 +82,48 @@
 #define KIND_BRANCH 24u /* goes to Z when X is false */
 #define KIND_RETURN 25u
 
+/* Kinds of items in functions with dynamic values. The bit for operand K, among those
+ * that say which operands are registers, here says that the plan is sure of its tag, or
+ * that it is an integer constant. */
+#define KIND_START 32u /* X is 1 if the function uses linear memory */
+#define KIND_VALUE 34u  /* X and Y are the low and high word, DETAIL the tag */
+#define KIND_STRING 35u /* X its number */
+#define KIND_COPY 36u   /* DETAIL is the tag, or TAG_UNKNOWN */
+#define KIND_GIVEN 37u  /* argument Y */
+#define KIND_LOCAL_GET 38u
+#define KIND_LOCAL_SET 39u /* X value, Y local */
+#define KIND_SLOT_GET 40u  /* Y module, Z slot */
+#define KIND_SLOT_SET 41u
+#define KIND_CAPTURE_GET 42u
+#define KIND_CAPTURE_SET 43u
+#define KIND_MATH 44u
+#define KIND_ORDER 45u
+#define KIND_UNBOX 46u /* DETAIL is the tag that X must have */
+#define KIND_OPPOSITE 47u
+#define KIND_CHOOSE 48u
+#define KIND_WORD 49u
+#define KIND_WORD_ORDER 50u
+#define KIND_CHANGE 51u
+#define KIND_READ 52u
+#define KIND_WRITE 53u
+#define KIND_EMPTY 54u      /* clears Y registers from X on */
+#define KIND_GIVE 55u       /* X is argument Y of the next call */
+#define KIND_CALL_VALUE 56u /* X the function, Y how many arguments */
+#define KIND_CALL_ID 57u    /* Z the number of the function */
+#define KIND_HELPER 58u
+#define KIND_GO 59u     /* Z the item it goes to. DETAIL is 1 for a jump back, from */
+                        /* operation Y to operation X. */
+#define KIND_WHEN 60u   /* goes to Z when X is false. DETAIL is 1 for a jump back. */
+#define KIND_ANSWER 61u /* X has the result */
+
+/* ITEM_DATA of these is where the operands for the runtime are, behind their number, and
+ * the upper byte of ITEM_LINE says which function takes them: that of an operation, or
+ * one below. */
+#define HELPER_SHIFT 24u
+#define LINE_MASK 0x00ffffffu
+/* A number in the data, at this offset, in place of a register. */
+#define POOLED 0x80000000u
+
 /* Portable types, as in zx/wire.h. */
 #define TYPE_VOID 0u
 #define TYPE_BOOL 1u
@@ -116,7 +158,19 @@
 #define TAG_VOID 0u
 #define TAG_NUMBER 1u
 #define TAG_BOOLEAN 2u
+#define TAG_STRING 3u
+#define TAG_CELL 8u
 #define TAG_WORD 0xffffffecu /* -20 */
+#define TAG_UNKNOWN 255u
+
+/* Places in the runtime's records. */
+#define CONTEXT_CLOSURE 16u
+#define CONTEXT_LINE 48u
+#define CONTEXT_STRINGS 96u
+#define CONTEXT_MODULES 104u
+#define MODULE_BYTES 48u
+#define MODULE_GLOBALS 24u
+#define HEAP_ITEMS 40u
 
 /* The start of the code section: constants, then a jump to each runtime function. */
 #define CODE_SIGN64 0u
@@ -124,6 +178,7 @@
 #define CODE_TWO63 32u
 #define CODE_TWO32 40u
 #define CODE_LOW63 48u
+#define CODE_ONE 56u
 #define CODE_STUBS 64u
 #define STUB_BYTES 8u
 
@@ -145,6 +200,21 @@
 #define CALL_CEILF 15u
 #define CALL_TRUNCF 16u
 #define CALL_COUNT 17u
+
+/* Then the functions for dynamic values. The first are those of the operations. */
+#define CODE_HELPERS 208u
+#define HELPER_BYTES 16u
+#define HELPER_TRUTH 128u
+#define HELPER_BACKEDGE 129u
+#define HELPER_POLL 130u
+#define HELPER_CALL 131u
+#define HELPER_CALL_ID 132u
+#define HELPER_GET_ITEM 133u /* These get their operands, */
+#define HELPER_SET_ITEM 134u
+#define HELPER_GET_LENGTH 135u
+#define HELPER_GET_FIELD 136u /* and these remember a place, too. */
+#define HELPER_SET_FIELD 137u
+#define HELPER_COUNT 138u
 
 /* What one run over the items does. */
 #define MODE_SIZE 0u /* only counts the bytes of each item */

@@ -45,7 +45,9 @@ enum {
   STRINGS,
   NAMES,
   STACK,
-  SECTIONS
+  PLACES,
+  SECTIONS,
+  PLACES_SYMBOL = 1 /* the first symbol */
 };
 
 typedef struct {
@@ -90,8 +92,57 @@ static const char *const runtime_functions[] = {"zx_ir_typed_calls",
                                                 "floorf",
                                                 "ceilf",
                                                 "truncf"};
-_Static_assert(sizeof runtime_functions / sizeof *runtime_functions == CALL_COUNT,
-               "a runtime function has no name");
+_Static_assert(sizeof runtime_functions / sizeof *runtime_functions == CALL_COUNT &&
+                   CODE_HELPERS >= CODE_STUBS + STUB_BYTES * CALL_COUNT,
+               "a runtime function has no name or no place");
+
+/* The functions for dynamic values. That of an operation has the operation's number. */
+static const char *const helpers[HELPER_COUNT] = {
+#define ZX_COMPILED_OPS
+#define ZX_INSTRUCTION(name, number, ...) [number] = "zx_op_" #name,
+#include "../../zx/instructions.def"
+#undef ZX_INSTRUCTION
+#undef ZX_COMPILED_OPS
+    [HELPER_TRUTH] = "zx_ir_truth",         [HELPER_BACKEDGE] = "zx_ir_backedge",
+    [HELPER_POLL] = "zx_ir_poll",           [HELPER_CALL] = "zx_ir_call",
+    [HELPER_CALL_ID] = "zx_ir_call_id",     [HELPER_GET_ITEM] = "zx_ir_get_item",
+    [HELPER_SET_ITEM] = "zx_ir_set_item",   [HELPER_GET_LENGTH] = "zx_ir_get_length",
+    [HELPER_GET_FIELD] = "zx_ir_get_field", [HELPER_SET_FIELD] = "zx_ir_set_field"};
+
+static void relocation(Bytes *relocations, uint64_t offset, uint32_t to,
+                       uint32_t kind) {
+  Elf64_Rela entry = {
+      .r_offset = offset, .r_info = ELF64_R_INFO((uint64_t)to, kind), .r_addend = -4};
+  append(relocations, &entry, sizeof entry);
+}
+
+/* The number of a helper's symbol after the first one of the runtime. */
+static uint32_t symbol_of_helper(uint32_t helper) {
+  uint32_t number = CALL_COUNT;
+  for (uint32_t i = 0; i < helper; i++) {
+    number += helpers[i] != NULL;
+  }
+  return number;
+}
+
+/* Calls a helper with the context first, and with the number of the operands or with
+ * the remembered places after the operands. */
+static void helper_stub(Bytes *text, Bytes *relocations, uint32_t helper,
+                        uint32_t function) {
+  static const unsigned char context[] = {0x48, 0x89, 0xdf}, /* mov rdi, rbx */
+      count[] = {0x8b, 0x56, 0xfc},                          /* mov edx, [rsi - 4] */
+      places[] = {0x48, 0x8d, 0x15, 0, 0, 0, 0},             /* lea rdx, [rip + 0] */
+      jump[] = {0xe9, 0, 0, 0, 0};
+  append(text, context, sizeof context);
+  if (helper >= HELPER_GET_FIELD) {
+    size_t at = append(text, places, sizeof places);
+    relocation(relocations, at + 3, PLACES_SYMBOL, R_X86_64_PC32);
+  } else if (helper < HELPER_TRUTH || helper >= HELPER_GET_ITEM) {
+    append(text, count, sizeof count);
+  }
+  size_t at = append(text, jump, sizeof jump);
+  relocation(relocations, at + 1, function, R_X86_64_PLT32);
+}
 
 /* The numbers that code reads at fixed places, and a jump to each runtime function. */
 static void code_start(Bytes *text, Bytes *relocations, uint32_t first_function) {
@@ -100,18 +151,21 @@ static void code_start(Bytes *text, Bytes *relocations, uint32_t first_function)
       [CODE_SIGN32 / 8] = UINT64_C(1) << 31,
       [CODE_TWO63 / 8] = UINT64_C(0x43e0000000000000),
       [CODE_TWO32 / 8] = UINT64_C(0x41f0000000000000),
-      [CODE_LOW63 / 8] = UINT64_C(0xc3e0000000000000)};
+      [CODE_LOW63 / 8] = UINT64_C(0xc3e0000000000000),
+      [CODE_ONE / 8] = UINT64_C(0x3ff0000000000000)};
   append(text, constants, sizeof constants);
   for (uint32_t i = 0; i < CALL_COUNT; i++) {
     static const unsigned char jump[STUB_BYTES] = {0xe9, 0, 0, 0, 0, 0xcc, 0xcc, 0xcc};
     size_t at = append(text, jump, sizeof jump);
-    Elf64_Rela entry = {.r_offset = at + 1,
-                        .r_info =
-                            ELF64_R_INFO((uint64_t)first_function + i, R_X86_64_PLT32),
-                        .r_addend = -4};
-    append(relocations, &entry, sizeof entry);
+    relocation(relocations, at + 1, first_function + i, R_X86_64_PLT32);
   }
-  align(text, 16);
+  for (uint32_t i = 0; i < HELPER_COUNT; i++) {
+    append(text, NULL, CODE_HELPERS + HELPER_BYTES * i - text->length);
+    if (helpers[i]) {
+      helper_stub(text, relocations, i, first_function + symbol_of_helper(i));
+    }
+  }
+  append(text, NULL, x86_data_base() - text->length);
 }
 
 static void write_bytes(FILE *out, const void *data, size_t bytes) {
@@ -128,8 +182,9 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
   Symbols symbols = {0};
   uint32_t code_base = x86_code_base(plan);
   symbol(&symbols, "", STB_LOCAL, STT_NOTYPE, 0, 0, 0);
+  symbol(&symbols, "", STB_LOCAL, STT_SECTION, PLACES, 0, 0);
 
-  /* Local symbols come first. Their numbers are those of the functions, plus one. */
+  /* Local symbols come first. */
   append(&table, NULL, p->function_count * sizeof(uint64_t));
   uint8_t *frameless = calloc(p->function_count + (size_t)1, 1);
   if (!frameless) {
@@ -144,12 +199,17 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
       Elf64_Rela entry = {.r_offset = id * sizeof(uint64_t),
                           .r_info = ELF64_R_INFO((uint64_t)function, R_X86_64_64)};
       append(&table_relocations, &entry, sizeof entry);
-      frameless[id] = 1;
+      frameless[id] = !plan->dynamic[id];
     }
   }
   uint32_t locals = (uint32_t)(symbols.symbols.length / sizeof(Elf64_Sym));
   for (uint32_t i = 0; i < CALL_COUNT; i++) {
     symbol(&symbols, runtime_functions[i], STB_GLOBAL, STT_NOTYPE, 0, 0, 0);
+  }
+  for (uint32_t i = 0; i < HELPER_COUNT; i++) {
+    if (helpers[i]) {
+      symbol(&symbols, helpers[i], STB_GLOBAL, STT_NOTYPE, 0, 0, 0);
+    }
   }
   code_start(&text, &text_relocations, locals);
   append(&text, plan->data.words, plan->data.count * 4);
@@ -187,7 +247,8 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
       [SYMBOLS] = {".symtab", SHT_SYMTAB, STRINGS, 0, 0, 8, sizeof(Elf64_Sym)},
       [STRINGS] = {".strtab", SHT_STRTAB, 0, 0, 0, 1, 0},
       [NAMES] = {".shstrtab", SHT_STRTAB, 0, 0, 0, 1, 0},
-      [STACK] = {".note.GNU-stack", SHT_PROGBITS, 0, 0, 0, 1, 0}};
+      [STACK] = {".note.GNU-stack", SHT_PROGBITS, 0, 0, 0, 1, 0},
+      [PLACES] = {".bss", SHT_NOBITS, 0, 0, SHF_ALLOC | SHF_WRITE, 16, 0}};
 
   Bytes names = {0};
   Elf64_Shdr headers[SECTIONS] = {0};
@@ -217,6 +278,7 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
         (contents[i] ? contents[i]->length : 0) + (i == TEXT ? code->bytes : 0);
     offset += headers[i].sh_size;
   }
+  headers[PLACES].sh_size = plan->place_count * (uint64_t)4;
   offset = (offset + 7) & ~UINT64_C(7);
   Elf64_Ehdr header = {.e_type = ET_REL,
                        .e_machine = EM_X86_64,
@@ -241,7 +303,10 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
     if (i == TEXT) {
       write_bytes(out, code->words, code->bytes);
     }
-    written = headers[i].sh_offset + headers[i].sh_size;
+    written = headers[i].sh_offset;
+    if (i != PLACES) {
+      written += headers[i].sh_size;
+    }
   }
   write_bytes(out, zeros, offset - written);
   write_bytes(out, headers, sizeof headers);

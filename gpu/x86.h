@@ -37,6 +37,9 @@ typedef struct {
   uint32_t register_count;
   uint32_t line;   /* in the source, of the next item */
   uint32_t *heads; /* For each function of the image its place here plus one, or 0. */
+  /* And 1 if it has dynamic values, so that it needs a frame of the runtime. */
+  unsigned char *dynamic;
+  uint32_t place_count; /* Fields that code remembers the place of. */
   X86Skipped skipped[X86_REASONS];
   uint32_t reason_count;
 } X86Plan;

@@ -7,8 +7,9 @@
 Every program runs interpreted, built with Clang and built on the GPU. Output, errors and
 exit status must be the same. The GPU must also write the same bytes as its rules do when
 they run on the processor. The compiler must be one that can load libraries, so not one
-that FTLC built. ZIRAN_GPU names the device. The fixed programs cover each operation, trap and call. The
-random ones are C with loops, memory and calls, from a seed that a failure prints.
+that FTLC built. ZIRAN_GPU names the device. The fixed programs cover each operation, trap
+and call. The random ones are C with loops, memory and calls for an even seed, and
+JavaScript with values of any type for an odd one. The file's name has the seed.
 """
 
 import argparse
@@ -156,6 +157,107 @@ class Random:
             '  printf("%d\\n", bits(total));', "  return 0;", "}", ""])
 
 
+class RandomValues:
+    """One random JavaScript program whose variables hold values of any type."""
+
+    LITERALS = ["0", "1", "2", "-1", "3.5", "-0", "NaN", "4294967296", "1e21", "true", "false", "null",
+                "undefined", '""', '"a"', '"10"', '"length"', "[1, 2, 3]", "[]", "{ a: 1, b: 2 }", "{}"]
+    BINARY = ["+", "+", "-", "*", "/", "%", "<", "<=", ">", ">=", "===", "!==", "==", "!=", "&", "|", "^",
+              "<<", ">>", ">>>", "&&", "||"]
+
+    def __init__(self, seed):
+        self.r = random.Random(seed)
+        self.functions = []
+
+    def value(self, names, depth):
+        r = self.r
+        if depth <= 0 or r.random() < 0.12:
+            return r.choice(names) if r.random() < 0.7 else f"({r.choice(self.LITERALS)})"
+        a, b = self.value(names, depth - 1), self.value(names, depth - 1)
+        choice = r.random()
+        if choice < 0.5:
+            return f"({a} {r.choice(self.BINARY)} {b})"
+        if choice < 0.6:
+            return f"({r.choice(['-', '!', '+', '~', 'typeof '])}{a})"
+        if choice < 0.68:
+            return f"({a} ? {b} : {self.value(names, depth - 1)})"
+        if choice < 0.76:
+            return f"shared.{r.choice('abc')}"
+        if choice < 0.84:
+            return f"list[{b}]"
+        if choice < 0.9 and self.functions:
+            name, count = r.choice(self.functions)
+            passed = r.randrange(0, count + 1)
+            return f"{name}({', '.join(self.value(names, depth - 2) for _ in range(passed))})"
+        if choice < 0.95:
+            return f"({a})?.length"
+        return f"pick(() => {a}, {b})"
+
+    def statements(self, names, depth, indent):
+        r, lines = self.r, []
+        for _ in range(r.randrange(2, 6)):
+            kind, target = r.random(), r.choice([name for name in names if name[0] == "v"])
+            if kind < 0.4 or depth <= 0:
+                lines.append(f"{target} = cut({self.value(names, 3)});")
+            elif kind < 0.5:
+                lines.append(f"shared.{r.choice('abc')} = cut({self.value(names, 2)});")
+            elif kind < 0.6:
+                lines.append(f"list[{r.randrange(0, 6)}] = cut({self.value(names, 2)});")
+            elif kind < 0.78:
+                lines.append(f"if ({self.value(names, 2)}) {{")
+                lines += self.statements(names, depth - 1, "  ")
+                if r.random() < 0.5:
+                    lines.append("} else {")
+                    lines += self.statements(names, depth - 1, "  ")
+                lines.append("}")
+            elif kind < 0.9:
+                counter = f"i{depth}"
+                lines.append(f"for (let {counter} = 0; {counter} < {r.randrange(1, 9)}; {counter}++) {{")
+                lines += self.statements(names + [counter], depth - 1, "  ")
+                if r.random() < 0.3:
+                    lines.append(f"  if ({self.value(names, 1)}) {r.choice(['break', 'continue'])};")
+                lines.append("}")
+            else:
+                lines.append("try {")
+                lines += self.statements(names, depth - 1, "  ")
+                lines.append(f"}} catch (error) {{ {target} = error.name; }}")
+        return [indent + line for line in lines]
+
+    def text(self):
+        r = self.r
+        bodies = []
+        for number in range(r.randrange(2, 6)):
+            count = r.randrange(0, 4)
+            names = [f"p{k}" for k in range(count)]
+            parameters = ", ".join(f"{name}" for name in names)
+            first = r.choice(names) if names else "1"
+            lines = [f"function f{number}({parameters}) {{", f"  let v0 = {first}, v1 = {r.randrange(9)};"]
+            if r.random() < 0.4:
+                lines.append("  const hold = () => { v1 = cut(v1 + 1); return v0; }; hold();")
+            lines += self.statements(names + ["v0", "v1"], 2, "  ")
+            lines.append(f"  return cut({self.value(names + ['v0', 'v1'], 2)});\n}}")
+            bodies.append("\n".join(lines))
+            self.functions.append((f"f{number}", count))
+        calls = []
+        for name, count in self.functions:
+            for _ in range(6):
+                passed = ", ".join(r.choice(self.LITERALS) for _ in range(count))
+                calls.append(f"show(() => {name}({passed}));")
+        return "\n".join([
+            "let shared = { a: 1, b: \"b\", c: null }, list = [1, 2.5, \"three\", null];",
+            "/* Keeps texts and lists short. */",
+            "function cut(value) {",
+            "  if (typeof value === \"string\" && value.length > 12) return value.slice(0, 12);",
+            "  return value; }",
+            "function pick(run, other) { const got = run(); return got === undefined ? other : got; }",
+            "function text(value) {",
+            "  if (Object.is(value, -0)) return \"-0\";",
+            "  return typeof value === \"object\" && value ? JSON.stringify(value) ?? \"none\" : typeof value === \"function\" ? \"function\" : String(value); }",
+            "function show(run) {",
+            "  try { console.log(text(run())); } catch (error) { console.log(error.name + \" \" + error.message); } }",
+            *bodies, *calls, "console.log(text(shared), text(list));", ""])
+
+
 def run(command, environment, folder, seconds=60):
     done = subprocess.run(command, env=environment, cwd=folder, capture_output=True, timeout=seconds)
     return done.returncode, done.stdout, done.stderr
@@ -210,7 +312,7 @@ def build_rules(folder):
                           cwd=ROOT, check=True, capture_output=True, text=True).stdout.split()
     gpu = "src/compiler/gpu/"
     sources = [gpu + "tests/x86_rules.c", *(f"{gpu}{name}.c" for name in
-               ("x86", "x86_gpu", "x86_object", "device", "primitives")),
+               ("x86", "x86_dynamic", "x86_gpu", "x86_object", "device", "primitives")),
                *core, "src/zx/execute.c", "modules/json/host.c", "src/platform/posix/host.c"]
     program = folder / "x86_rules"
     compiler = shlex.split(os.environ.get("CC", "cc"))
@@ -233,10 +335,10 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     sources = [path.resolve() for path in options.sources]
     if not sources:
-        sources = sorted(path for path in FIXTURES.iterdir() if path.suffix in (".c", ".ts", ".lua", ".py"))
+        sources = sorted(path for path in FIXTURES.iterdir() if path.suffix in (".c", ".ts", ".lua", ".py", ".java"))
         for seed in range(options.seed, options.seed + options.random):
-            source = folder / f"random-{seed}.c"
-            source.write_text(Random(seed).text())
+            source = folder / (f"random-{seed}.js" if seed % 2 else f"random-{seed}.c")
+            source.write_text((RandomValues if seed % 2 else Random)(seed).text())
             sources.append(source)
     failures, compiled = [], 0
     with ThreadPoolExecutor(options.jobs) as pool:

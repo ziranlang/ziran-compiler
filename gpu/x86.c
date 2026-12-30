@@ -1,5 +1,5 @@
 /* Prepares the functions of an image for the shaders that write machine code. */
-#include "x86.h"
+#include "x86_plan.h"
 #ifdef ZIRAN_GPU
 #include "../../zx/heap.h"
 #include "../../zx/ops01.h"
@@ -31,7 +31,7 @@ _Static_assert(offsetof(ZxMemory, base) == 0 && offsetof(ZxMemory, stack) == 8 &
                    offsetof(ZxValue, number) == 8,
                "the shaders expect another layout of linear memory");
 
-static uint32_t *add(X86Words *list, size_t count) {
+uint32_t *x86_add(X86Words *list, size_t count) {
   if (list->count + count > list->capacity) {
     list->capacity = 2 * (list->count + count) + 1024;
     list->words = realloc(list->words, list->capacity * sizeof *list->words);
@@ -52,10 +52,9 @@ enum {
   CALLS = 1u << ITEM_CALLS_SHIFT
 };
 
-/* Adds an item and returns its words, which stay valid until the next one. */
-static uint32_t *item(X86Plan *plan, uint32_t kind, uint32_t type, uint32_t result,
-                      uint32_t to, uint32_t x, uint32_t y, uint32_t z) {
-  uint32_t *words = add(&plan->items, ITEM_WORDS);
+uint32_t *x86_add_item(X86Plan *plan, uint32_t kind, uint32_t type, uint32_t result,
+                       uint32_t to, uint32_t x, uint32_t y, uint32_t z) {
+  uint32_t *words = x86_add(&plan->items, ITEM_WORDS);
   words[ITEM_KIND] = kind | type << ITEM_TYPE_SHIFT | result << ITEM_RESULT_SHIFT;
   words[ITEM_TO] = to;
   words[ITEM_X] = x;
@@ -71,13 +70,23 @@ static uint32_t *item(X86Plan *plan, uint32_t kind, uint32_t type, uint32_t resu
 static uint32_t *operation(X86Plan *plan, uint32_t kind, uint32_t detail, uint32_t type,
                            uint32_t result, uint32_t to, uint32_t operands, uint32_t x,
                            uint32_t y, uint32_t z) {
-  uint32_t *words = item(plan, kind, type, result, to, x, y, z);
+  uint32_t *words = x86_add_item(plan, kind, type, result, to, x, y, z);
   words[ITEM_KIND] |= operands | detail << ITEM_DETAIL_SHIFT;
   return words;
 }
 
-static uint32_t next_item(const X86Plan *plan) {
+uint32_t x86_next(const X86Plan *plan) {
   return (uint32_t)(plan->items.count / ITEM_WORDS);
+}
+
+uint32_t x86_wide_data(X86Plan *plan, uint64_t bits) {
+  if (plan->data.count % 2) {
+    *x86_add(&plan->data, 1) = 0;
+  }
+  uint32_t *words = x86_add(&plan->data, 2);
+  words[0] = (uint32_t)bits;
+  words[1] = (uint32_t)(bits >> 32);
+  return (uint32_t)((size_t)(words - plan->data.words) * 4);
 }
 
 /* ---------- what has machine code ---------- */
@@ -114,9 +123,8 @@ static int numeric_global(const ZxProgram *p, uint32_t module, uint32_t slot) {
   return m->types && m->types[slot] != ZX01_BOOL && zx01_scalar(m->types[slot]);
 }
 
-/* NULL when the shaders can write operation PC of a function of numbers, else why not.
- */
-static const char *unsupported(const ZxProgram *p, const ZxFunction *f, uint32_t pc) {
+/* Whether operation PC is one on plain numbers. */
+static int is_numeric(const ZxProgram *p, const ZxFunction *f, uint32_t pc) {
   const ZxInstruction *op = f->code + pc;
   const uint32_t *a = op->args;
   switch (op->op) {
@@ -138,40 +146,50 @@ static const char *unsupported(const ZxProgram *p, const ZxFunction *f, uint32_t
   case ZX_OP_LINE:
   case ZX_OP_CLEAR:
   case ZX_OP_UNDEFINED:
-    return NULL;
+    return 1;
   case ZX_OP_UNARY:
-    return a[1] <= 2 ? NULL : "a bitwise operation on a double";
+    return a[1] <= 2;
   case ZX_OP_ARITH:
-    return a[1] <= 4 || (a[1] >= 6 && a[1] <= 11)
-               ? NULL
-               : "a power or bitwise operation on doubles";
+    return a[1] <= 4 || (a[1] >= 6 && a[1] <= 11);
   case ZX_OP_TYPED_LOAD:
-    return a[1] < ZX_LOAD_VALUE ? NULL : "a dynamic value in linear memory";
+    return a[1] < ZX_LOAD_VALUE;
   case ZX_OP_TYPED_STORE:
-    return a[0] < ZX_STORE_VALUE ? NULL : "a dynamic value in linear memory";
+    return a[0] < ZX_STORE_VALUE;
   case ZX_OP_TYPED_MEMORY: {
     uint32_t types[3], result;
     if (a[1] > ZX_MEMORY_TRIM) {
-      return "a memory operation this stage does not know";
+      return 0;
     }
     uint32_t count = zx01_memory_shape(a[1], types, &result);
     int dynamic = result == ZX01_DYN;
     for (uint32_t i = 0; i < count; i++) {
       dynamic |= types[i] == ZX01_DYN;
     }
-    return dynamic ? "a memory operation on dynamic values" : NULL;
+    return !dynamic;
   }
   case ZX_OP_DIRECT:
-    return p->functions[a[1]].types || takes_numbers(p->functions + a[1], op->count - 2)
-               ? NULL
-               : "a call that passes dynamic values";
+    return p->functions[a[1]].types ||
+           takes_numbers(p->functions + a[1], op->count - 2);
   case ZX_OP_GLOBAL_GET:
-    return numeric_global(p, a[1], a[2]) ? NULL : "a dynamic variable of a module";
+    return numeric_global(p, a[1], a[2]);
   case ZX_OP_GLOBAL_SET:
-    return numeric_global(p, a[0], a[1]) ? NULL : "a dynamic variable of a module";
+    return numeric_global(p, a[0], a[1]);
   default:
-    return "an operation on dynamic values";
+    return 0;
   }
+}
+
+/* Whether every value in F is a number, so that it needs no frame of the runtime. */
+static int all_numbers(const ZxProgram *p, const ZxFunction *f) {
+  if (!f->types || f->arity > 64 || f->registers >= 1u << 16) {
+    return 0;
+  }
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    if (!is_numeric(p, f, pc)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 /* A module's initializer runs once. Interpreting one without a loop costs less than
@@ -194,29 +212,10 @@ static int runs_once(const ZxProgram *p, uint32_t id) {
 /* NULL when function ID gets machine code. */
 static const char *why_not(const ZxProgram *p, uint32_t id,
                            const unsigned char *selected) {
-  const ZxFunction *f = p->functions + id;
-  if (selected && !selected[id]) {
-    return "not in the native profile";
+  if (selected) {
+    return selected[id] ? NULL : "not in the native profile";
   }
-  if (!selected && runs_once(p, id)) {
-    return "a module's start, which runs once";
-  }
-  if (!f->types) {
-    return "dynamic values";
-  }
-  if (f->arity > 64) {
-    return "more than 64 parameters";
-  }
-  if (f->registers >= 1u << 16) {
-    return "more than 65535 registers";
-  }
-  for (uint32_t pc = 0; pc < f->length; pc++) {
-    const char *reason = unsupported(p, f, pc);
-    if (reason) {
-      return reason;
-    }
-  }
-  return NULL;
+  return runs_once(p, id) ? "a module's start, which runs once" : NULL;
 }
 
 static void skip(X86Plan *plan, const char *reason) {
@@ -236,25 +235,20 @@ static void skip(X86Plan *plan, const char *reason) {
 
 /* A constant and its place in the data that code can read. */
 static void constant(X86Plan *plan, uint32_t to, uint32_t type, uint64_t bits) {
-  uint32_t *words =
-      item(plan, KIND_CONST, type, type, to, (uint32_t)bits, (uint32_t)(bits >> 32), 0);
-  if (type != ZX01_F32 && type != ZX01_F64) {
-    return;
-  }
-  if (type == ZX01_F64 && plan->data.count % 2) {
-    *add(&plan->data, 1) = 0;
-  }
-  words[ITEM_DATA] = (uint32_t)(plan->data.count * 4);
-  *add(&plan->data, 1) = (uint32_t)bits;
+  uint32_t *words = x86_add_item(plan, KIND_CONST, type, type, to, (uint32_t)bits,
+                                 (uint32_t)(bits >> 32), 0);
   if (type == ZX01_F64) {
-    *add(&plan->data, 1) = (uint32_t)(bits >> 32);
+    words[ITEM_DATA] = x86_wide_data(plan, bits);
+  } else if (type == ZX01_F32) {
+    words[ITEM_DATA] = (uint32_t)(plan->data.count * 4);
+    *x86_add(&plan->data, 1) = (uint32_t)bits;
   }
 }
 
 /* A call is an item for each argument, then one for the call. */
 static void call(X86Plan *plan, const uint32_t *a) {
   const ZxFunction *callee = plan->program->functions + a[1];
-  int compiled = plan->heads[a[1]] != 0;
+  int compiled = plan->heads[a[1]] && !plan->dynamic[a[1]];
   uint32_t arity = callee->arity, rest = arity > 2 ? arity - 2 : 0;
   for (uint32_t k = 0; k < arity; k++) {
     /* The runtime takes the first two in registers, and the others from the stack. */
@@ -305,7 +299,7 @@ static void numeric_operation(X86Plan *plan, const ZxFunction *f, uint32_t pc) {
   case ZX_OP_I32_ARGUMENT:
   case ZX_OP_TYPED_ARGUMENT:
     type = f->types[a[1]];
-    item(plan, KIND_ARGUMENT, type, type, a[0], a[1], 0, 0);
+    x86_add_item(plan, KIND_ARGUMENT, type, type, a[0], a[1], 0, 0);
     break;
   case ZX_OP_MOVE:
     if (!type) {
@@ -366,7 +360,7 @@ static void numeric_operation(X86Plan *plan, const ZxFunction *f, uint32_t pc) {
     }
     break;
   case ZX_OP_GLOBAL_GET:
-    item(plan, KIND_GLOBAL_GET, type, type, a[0], 0, a[1], a[2]);
+    x86_add_item(plan, KIND_GLOBAL_GET, type, type, a[0], 0, a[1], a[2]);
     break;
   case ZX_OP_GLOBAL_SET:
     operation(plan, KIND_GLOBAL_SET, 0, plan->program->modules[a[0]].types[a[1]], 0,
@@ -394,7 +388,7 @@ static void numeric_operation(X86Plan *plan, const ZxFunction *f, uint32_t pc) {
     call(plan, a);
     break;
   case ZX_OP_JUMP:
-    item(plan, KIND_JUMP, 0, 0, NO_REGISTER, 0, 0, a[0]);
+    x86_add_item(plan, KIND_JUMP, 0, 0, NO_REGISTER, 0, 0, a[0]);
     break;
   case ZX_OP_BRANCH:
     operation(plan, KIND_BRANCH, 0, ZX01_BOOL, 0, NO_REGISTER, X, a[0], 0, a[1]);
@@ -408,7 +402,7 @@ static void numeric_operation(X86Plan *plan, const ZxFunction *f, uint32_t pc) {
   }
 }
 
-static uint32_t line_of(const ZxFunction *f, uint32_t pc) {
+uint32_t x86_line_of(const ZxFunction *f, uint32_t pc) {
   return f->code[pc].op == ZX_OP_LINE ? f->code[pc].args[0]
          : f->code_lines              ? f->code_lines[pc]
                                       : 0;
@@ -416,7 +410,7 @@ static uint32_t line_of(const ZxFunction *f, uint32_t pc) {
 
 static void numeric_function(X86Plan *plan, uint32_t id) {
   const ZxFunction *f = plan->program->functions + id;
-  uint32_t *function = add(&plan->functions, FUNCTION_WORDS);
+  uint32_t *function = x86_add(&plan->functions, FUNCTION_WORDS);
   function[FUNCTION_REGISTERS] = f->registers;
   function[FUNCTION_BASE] = plan->register_count;
   function[FUNCTION_ARITY] = f->arity;
@@ -429,29 +423,29 @@ static void numeric_function(X86Plan *plan, uint32_t id) {
   /* The first line there is, for a call that nests too deep. */
   plan->line = 0;
   for (uint32_t pc = 0; pc < f->length && !plan->line; pc++) {
-    plan->line = line_of(f, pc);
+    plan->line = x86_line_of(f, pc);
   }
-  item(plan, KIND_ENTRY, 0, 0, NO_REGISTER, 0, 0, 0);
+  x86_add_item(plan, KIND_ENTRY, 0, 0, NO_REGISTER, 0, 0, 0);
   for (uint32_t k = 0; k < f->arity; k++) {
-    item(plan, KIND_TAKE, f->types[k], 0, NO_REGISTER, k, 0, 0);
+    x86_add_item(plan, KIND_TAKE, f->types[k], 0, NO_REGISTER, k, 0, 0);
   }
-  item(plan, KIND_ENTERED, f->types[f->arity], 0, NO_REGISTER, 0, 0, 0);
-  function[FUNCTION_HEAD] = next_item(plan);
-  item(plan, KIND_HEAD, 0, 0, NO_REGISTER, 0, 0, 0);
+  x86_add_item(plan, KIND_ENTERED, f->types[f->arity], 0, NO_REGISTER, 0, 0, 0);
+  function[FUNCTION_HEAD] = x86_next(plan);
+  x86_add_item(plan, KIND_HEAD, 0, 0, NO_REGISTER, 0, 0, 0);
 
-  uint32_t first = next_item(plan);
+  uint32_t first = x86_next(plan);
   uint32_t *places = malloc((f->length + (size_t)1) * sizeof *places);
   if (!places) {
     zx_error("out of memory");
   }
   for (uint32_t pc = 0; pc < f->length; pc++) {
-    uint32_t line = line_of(f, pc);
+    uint32_t line = x86_line_of(f, pc);
     plan->line = line ? line : plan->line;
-    places[pc] = next_item(plan);
+    places[pc] = x86_next(plan);
     numeric_operation(plan, f, pc);
   }
-  places[f->length] = next_item(plan);
-  item(plan, KIND_TAIL, 0, 0, NO_REGISTER, 0, 0, 0);
+  places[f->length] = x86_next(plan);
+  x86_add_item(plan, KIND_TAIL, 0, 0, NO_REGISTER, 0, 0, 0);
   for (uint32_t i = first; i < places[f->length]; i++) {
     uint32_t *words = plan->items.words + i * (size_t)ITEM_WORDS;
     uint32_t kind = words[ITEM_KIND] & 255;
@@ -469,7 +463,8 @@ X86Plan *x86_plan(const ZxProgram *p, const unsigned char *selected) {
   }
   plan->program = p;
   plan->heads = calloc(p->function_count + (size_t)1, sizeof *plan->heads);
-  if (!plan->heads) {
+  plan->dynamic = calloc(p->function_count + (size_t)1, 1);
+  if (!plan->heads || !plan->dynamic) {
     zx_error("out of memory");
   }
   uint32_t count = 0;
@@ -479,10 +474,13 @@ X86Plan *x86_plan(const ZxProgram *p, const unsigned char *selected) {
       skip(plan, reason);
     } else {
       plan->heads[id] = ++count;
+      plan->dynamic[id] = !all_numbers(p, p->functions + id);
     }
   }
   for (uint32_t id = 0; id < p->function_count; id++) {
-    if (plan->heads[id]) {
+    if (plan->dynamic[id]) {
+      x86_dynamic_function(plan, id);
+    } else if (plan->heads[id]) {
       numeric_function(plan, id);
     }
   }
@@ -495,7 +493,7 @@ X86Plan *x86_plan(const ZxProgram *p, const unsigned char *selected) {
     }
   }
   while (plan->data.count % 4) {
-    *add(&plan->data, 1) = 0;
+    *x86_add(&plan->data, 1) = 0;
   }
   return plan;
 }
@@ -506,6 +504,7 @@ void x86_plan_free(X86Plan *plan) {
     free(plan->functions.words);
     free(plan->data.words);
     free(plan->heads);
+    free(plan->dynamic);
     free(plan);
   }
 }
@@ -513,7 +512,7 @@ void x86_plan_free(X86Plan *plan) {
 /* The section holds constants, a jump to each runtime function, the data and the code.
  */
 uint32_t x86_data_base(void) {
-  return (CODE_STUBS + STUB_BYTES * CALL_COUNT + 15) & ~15u;
+  return CODE_HELPERS + HELPER_BYTES * HELPER_COUNT;
 }
 
 uint32_t x86_code_base(const X86Plan *plan) {
@@ -534,11 +533,15 @@ static int more_functions(const void *a, const void *b) {
 
 void x86_report(FILE *out, const X86Plan *plan) {
   uint32_t all = plan->program->function_count;
-  uint32_t done = (uint32_t)(plan->functions.count / FUNCTION_WORDS);
+  uint32_t done = (uint32_t)(plan->functions.count / FUNCTION_WORDS), dynamic = 0;
+  for (uint32_t id = 0; id < all; id++) {
+    dynamic += plan->dynamic[id];
+  }
   X86Skipped skipped[X86_REASONS];
   memcpy(skipped, plan->skipped, sizeof skipped);
   qsort(skipped, plan->reason_count, sizeof *skipped, more_functions);
-  fprintf(out, "gpu: machine code for %u of %u functions\n", done, all);
+  fprintf(out, "gpu: machine code for %u of %u functions, %u only with numbers\n", done,
+          all, done - dynamic);
   if (all > done) {
     fprintf(out, "gpu: %u functions stay interpreted:\n", all - done);
   }

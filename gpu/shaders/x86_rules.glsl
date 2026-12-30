@@ -1,4 +1,4 @@
-/* The machine code of functions whose values are all numbers. Read as C99 and as GLSL.
+/* Machine code, here for functions whose values are all numbers. Read as C99 and as GLSL.
  *
  * These run over all items, in this order:
  *   x86_mark    finds jump targets, loops and the writers of each register,
@@ -38,6 +38,7 @@ uint saving;
 #define RESULT_OF(i) ((items[(i)*ITEM_WORDS] >> ITEM_RESULT_SHIFT) & 7u)
 #define DETAIL_OF(i) (items[(i)*ITEM_WORDS] >> ITEM_DETAIL_SHIFT)
 #define FUNCTION_FIELD(f, field) functions[(f)*FUNCTION_WORDS + field]
+#define IS_DYNAMIC(i) (KIND_OF(i) >= KIND_START)
 #define FACT(f, field) facts[(f)*FACT_WORDS + field]
 
 bool is_float(uint type) { return type >= TYPE_F32; }
@@ -109,6 +110,9 @@ uint loop_weight(uint i) {
 }
 
 void x86_use(uint i) {
+  if (IS_DYNAMIC(i)) {
+    return;
+  }
   start_item(i);
   uint weight = loop_weight(i);
   if (((ITEM(ITEM_KIND) >> ITEM_CALLS_SHIFT) & 1u) != 0u) {
@@ -1156,6 +1160,8 @@ void item_branch() {
   put_jump(CC_E);
 }
 
+#include "x86_dynamic.glsl"
+
 /* ---------- the shaders' work ---------- */
 
 /* An operation that does nothing but give a result, which nobody reads. */
@@ -1187,7 +1193,8 @@ void list_item(uint i) {
     break;
   case KIND_TAIL:
     /* A verified function ends before, with a jump or a return. */
-    if (KIND_OF(i - 1u) != KIND_JUMP && KIND_OF(i - 1u) != KIND_RETURN) {
+    if (KIND_OF(i - 1u) != KIND_JUMP && KIND_OF(i - 1u) != KIND_RETURN &&
+        KIND_OF(i - 1u) != KIND_GO && KIND_OF(i - 1u) != KIND_ANSWER) {
       call_runtime(CALL_MISSING_RETURN);
     }
     break;
@@ -1252,7 +1259,9 @@ void list_item(uint i) {
     item_return();
     break;
   default:
-    atomicMax(facts[item_of * FACT_WORDS + FACT_ERROR], i + 1u);
+    if (!list_dynamic(i)) {
+      atomicMax(facts[item_of * FACT_WORDS + FACT_ERROR], i + 1u);
+    }
     break;
   }
 }
@@ -1265,11 +1274,13 @@ void x86_item(uint i) {
   list_count = 0u;
   place[0] = write ? code_base + sizes[i] : 0u;
   place[1] = write ? code_base + sizes[item_count + i] : 0u;
-  if (write && KIND_OF(i) == KIND_ENTRY) {
+  if (write && (KIND_OF(i) == KIND_ENTRY || KIND_OF(i) == KIND_START)) {
     facts[item_of * FACT_WORDS + FACT_ENTRY] = place[0];
   }
   if (!is_idle(i)) {
-    find_operands();
+    if (!IS_DYNAMIC(i)) {
+      find_operands();
+    }
     list_item(i);
   }
   x86_encode(write);
@@ -1288,7 +1299,8 @@ void x86_shrink(uint i) {
   if (saved != 0u) {
     uint target = items[i * ITEM_WORDS + ITEM_Z];
     uint apart = target > i ? sizes[target] - sizes[i + 1u] : sizes[i + 1u] - sizes[target];
-    if (KIND_OF(i) == KIND_JUMP && target > i && apart == 0u) {
+    bool jump = KIND_OF(i) == KIND_JUMP || KIND_OF(i) == KIND_GO;
+    if (jump && target > i && apart == 0u) {
       atomicOr(needs[i], NEED_NOTHING);
       bytes = 0u;
     } else if (apart <= 112u) {
@@ -1304,7 +1316,7 @@ void x86_shrink(uint i) {
 void x86_mark(uint i) {
   start_item(i);
   uint kind = KIND_OF(i), r = ITEM(ITEM_TO);
-  if (kind == KIND_JUMP || kind == KIND_BRANCH) {
+  if (kind == KIND_JUMP || kind == KIND_BRANCH || kind == KIND_GO || kind == KIND_WHEN) {
     uint target = ITEM(ITEM_Z);
     atomicOr(labels[target], 1u);
     if (target <= i) {
@@ -1312,7 +1324,7 @@ void x86_mark(uint i) {
       atomicAdd(depths[i + 1u], 0xffffffffu);
     }
   }
-  if (r != NO_REGISTER) {
+  if (r != NO_REGISTER && !IS_DYNAMIC(i)) {
     atomicAdd(writers[2u * (item_base + r)], 1u);
     /* Only a single writer matters, so it is no matter which of several stays. */
     atomicMax(writers[2u * (item_base + r) + 1u], i);

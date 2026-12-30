@@ -1,0 +1,574 @@
+/* Prepares functions with dynamic values for the shaders. x86_dynamic.glsl says what
+ * the machine code looks like. An operation without code of its own becomes a call of
+ * the function that the interpreter uses for it. */
+#include "x86_plan.h"
+#ifdef ZIRAN_GPU
+#include "../../zx/heap.h"
+#include "../../zx/ops01.h"
+#include "../../zx/typed.h"
+#include "shaders/x86_layout.glsl"
+#include <stdlib.h>
+#include <string.h>
+
+_Static_assert(CONTEXT_CLOSURE == offsetof(ZxNativeContext, frame) +
+                                      offsetof(ZxFrame, closure) +
+                                      offsetof(ZxValue, heap) &&
+                   CONTEXT_LINE ==
+                       offsetof(ZxNativeContext, frame) + offsetof(ZxFrame, line) &&
+                   CONTEXT_STRINGS == offsetof(ZxNativeContext, strings) &&
+                   CONTEXT_MODULES == offsetof(ZxNativeContext, modules) &&
+                   MODULE_BYTES == sizeof(ZxModule) &&
+                   MODULE_GLOBALS == offsetof(ZxModule, globals) &&
+                   HEAP_ITEMS == offsetof(ZxHeap, items) && TAG_STRING == ZX_STRING &&
+                   TAG_CELL == ZX_CELL && offsetof(ZxMemory, base) == 0,
+               "the shaders expect another layout of the runtime's records");
+_Static_assert(ZX_LOAD_F32 == 6 && ZX_LOAD_F64 == 7 && ZX_LOAD_I64 == 5 &&
+                   ZX_STORE_F32 == 4 && ZX_STORE_F64 == 5 && ZX_STORE_I64 == 3 &&
+                   ZX_STORE_POINTER == 6,
+               "the shaders know loads and stores by other numbers");
+
+/* What a register holds at a place, as far as the operations since the last jump target
+ * tell. TAG is TAG_UNKNOWN when it is unknown. */
+typedef struct {
+  uint32_t tag;
+  uint32_t text;   /* a constant text, plus one */
+  uint32_t pooled; /* a constant number: where the data has it, or 0 */
+  uint64_t bits;   /* and its bits */
+} Fact;
+
+enum {
+  KNOWN_X = 1u << ITEM_OPERANDS_SHIFT,
+  KNOWN_Y = 2u << ITEM_OPERANDS_SHIFT,
+  /* A call with more arguments leaves them to the runtime. */
+  MOST_ARGUMENTS = 16,
+  MOST_CLEARED = 8
+};
+
+typedef struct {
+  X86Plan *plan;
+  const ZxFunction *f;
+  uint32_t pc;
+  Fact *facts;
+  unsigned char *boxed; /* locals that closures share */
+} Dynamic;
+
+static Fact fact(const Dynamic *d, uint32_t r) {
+  return r < d->f->registers ? d->facts[r] : (Fact){.tag = TAG_UNKNOWN};
+}
+
+/* Adds an item that writes TO, whose tag becomes TAG. */
+static uint32_t *write(Dynamic *d, uint32_t kind, uint32_t detail, uint32_t tag,
+                       uint32_t to, uint32_t x, uint32_t y, uint32_t z) {
+  uint32_t *words = x86_add_item(d->plan, kind, 0, 0, to, x, y, z);
+  words[ITEM_KIND] |= detail << ITEM_DETAIL_SHIFT;
+  if (to != NO_REGISTER) {
+    d->facts[to] = (Fact){.tag = tag};
+  }
+  return words;
+}
+
+/* Puts the operands of the operation where the runtime's function reads them, after
+ * their number, and returns their offset. */
+static uint32_t operands(Dynamic *d, int extra, uint32_t word) {
+  const ZxInstruction *op = d->f->code + d->pc;
+  X86Words *data = &d->plan->data;
+  uint32_t *words = x86_add(data, op->count + (size_t)1 + (size_t)extra);
+  words[0] = op->count;
+  memcpy(words + 1, op->args, op->count * sizeof *words);
+  if (extra) {
+    words[op->count + 1] = word;
+  }
+  return (uint32_t)((size_t)(words + 1 - data->words) * 4);
+}
+
+/* Gives an item its way aside. */
+static void aside(Dynamic *d, uint32_t *words) {
+  words[ITEM_DATA] = operands(d, 0, 0);
+  words[ITEM_LINE] |= (uint32_t)d->f->code[d->pc].op << HELPER_SHIFT;
+}
+
+/* An operation that is all WHICH's work. */
+static void helper(Dynamic *d, uint32_t which, uint32_t to) {
+  uint32_t offset = operands(d, 0, 0);
+  uint32_t *words = write(d, KIND_HELPER, 0, TAG_UNKNOWN, to, 0, 0, 0);
+  words[ITEM_DATA] = offset;
+  words[ITEM_LINE] |= which << HELPER_SHIFT;
+}
+
+/* The register that an operation without code of its own writes, if any. */
+static uint32_t written(const ZxInstruction *op) {
+  switch (op->op) {
+  case ZX_OP_LOCAL_SET:
+  case ZX_OP_LOCAL_NEW:
+  case ZX_OP_GLOBAL_SET:
+  case ZX_OP_CAPTURE_SET:
+  case ZX_OP_SET:
+  case ZX_OP_TYPED_STORE:
+  case ZX_OP_LINE:
+  case ZX_OP_CLEAR:
+  case ZX_OP_THROW:
+    return NO_REGISTER;
+  default:
+    return op->args[0];
+  }
+}
+
+static void general(Dynamic *d) {
+  const ZxInstruction *op = d->f->code + d->pc;
+  helper(d, (uint32_t)op->op, written(op));
+}
+
+/* A number that an instruction can read from the data, or its register. */
+static uint32_t number_operand(const Dynamic *d, uint32_t r) {
+  uint32_t pooled = fact(d, r).pooled;
+  return pooled ? POOLED | pooled : r;
+}
+
+/* The bit for operand I when register R is certain to have TAG. */
+static uint32_t known(const Dynamic *d, uint32_t r, uint32_t tag, uint32_t bit) {
+  return fact(d, r).tag == tag ? bit : 0;
+}
+
+static void constant(Dynamic *d, uint32_t to, uint32_t tag, uint64_t bits) {
+  write(d, KIND_VALUE, tag, tag, to, (uint32_t)bits, (uint32_t)(bits >> 32), 0);
+  if (tag == TAG_NUMBER) {
+    d->facts[to].pooled = x86_wide_data(d->plan, bits);
+    d->facts[to].bits = bits;
+  }
+}
+
+/* DETAIL is an operation of the wire format on doubles. */
+static void math(Dynamic *d, uint32_t detail, uint32_t to, uint32_t x, uint32_t y,
+                 int typed) {
+  int one = detail == ZX01_NEG || detail == ZX01_SQRT;
+  uint32_t bits = typed ? KNOWN_X | KNOWN_Y
+                        : known(d, x, TAG_NUMBER, KNOWN_X) |
+                              (one ? KNOWN_Y : known(d, y, TAG_NUMBER, KNOWN_Y));
+  int certain = bits == (KNOWN_X | KNOWN_Y);
+  uint32_t left = number_operand(d, x), right = one ? 0 : number_operand(d, y);
+  uint32_t *words = write(d, KIND_MATH, detail, certain ? TAG_NUMBER : TAG_UNKNOWN, to,
+                          left, right, 0);
+  words[ITEM_KIND] |= bits;
+  if (!certain) {
+    aside(d, words);
+  }
+}
+
+/* A comparison of doubles by a predicate of the wire format. */
+static void order(Dynamic *d, uint32_t predicate, uint32_t to, uint32_t x, uint32_t y,
+                  int typed) {
+  uint32_t bits =
+      typed ? KNOWN_X | KNOWN_Y
+            : known(d, x, TAG_NUMBER, KNOWN_X) | known(d, y, TAG_NUMBER, KNOWN_Y);
+  int certain = bits == (KNOWN_X | KNOWN_Y);
+  uint32_t left = number_operand(d, x), right = number_operand(d, y);
+  uint32_t *words = write(d, KIND_ORDER, predicate, certain ? TAG_BOOLEAN : TAG_UNKNOWN,
+                          to, left, right, 0);
+  words[ITEM_KIND] |= bits;
+  if (!certain) {
+    aside(d, words);
+  }
+}
+
+/* Whether register R has a constant i32, which goes to VALUE. */
+static int word_constant(const Dynamic *d, uint32_t r, uint32_t *value) {
+  Fact f = fact(d, r);
+  double number;
+  memcpy(&number, &f.bits, sizeof number);
+  if (!f.pooled || !(number >= 0 && number <= UINT32_MAX) ||
+      (uint32_t)number != number) {
+    return 0;
+  }
+  *value = (uint32_t)number;
+  return 1;
+}
+
+/* An operation on integers. Y is NO_REGISTER if there is just one operand. */
+static uint32_t *word(Dynamic *d, uint32_t kind, uint32_t detail, uint32_t type,
+                      uint32_t tag, uint32_t to, uint32_t x, uint32_t y) {
+  uint32_t bits = 0;
+  if (type == ZX01_I32) {
+    bits |= word_constant(d, x, &x) ? KNOWN_X : 0;
+    bits |= y != NO_REGISTER && word_constant(d, y, &y) ? KNOWN_Y : 0;
+  }
+  uint32_t *words = write(d, kind, detail, tag, to, x, y, 0);
+  words[ITEM_KIND] |= bits | type << ITEM_TYPE_SHIFT;
+  return words;
+}
+
+static void integer(Dynamic *d, uint32_t detail, uint32_t type, uint32_t to, uint32_t x,
+                    uint32_t y) {
+  uint32_t *words =
+      word(d, KIND_WORD, detail, type, type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to,
+           x, detail == ZX01_NEG ? NO_REGISTER : y);
+  if (detail >= ZX01_SDIV && detail <= ZX01_UREM) {
+    aside(d, words);
+  }
+}
+
+/* The conversions that need no function of the runtime. */
+static int converts_plainly(uint32_t mode, uint32_t from, uint32_t to) {
+  switch (mode) {
+  case 0:
+    return from == ZX01_I64 && to == ZX01_I32;
+  case 1:
+  case 2:
+    return from == ZX01_I32 && to == ZX01_I64;
+  case 3:
+    return to == ZX01_F64;
+  case 4:
+    return from == ZX01_I32;
+  case 7:
+  case 8:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
+                    uint32_t to, uint32_t x) {
+  if (!converts_plainly(mode, from, type)) {
+    general(d);
+    if (type == ZX01_I32 || type == ZX01_F32 || type == ZX01_F64) {
+      d->facts[to].tag = TAG_NUMBER;
+    }
+    return;
+  }
+  uint32_t *words = write(d, KIND_CHANGE, mode,
+                          type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to, x, 0, 0);
+  words[ITEM_KIND] |= from << ITEM_TYPE_SHIFT | type << ITEM_RESULT_SHIFT;
+}
+
+/* Copies register X to a place that Y and Z name. */
+static void copy(Dynamic *d, uint32_t kind, uint32_t to, uint32_t x, uint32_t y,
+                 uint32_t z) {
+  Fact f = fact(d, x);
+  uint32_t *words = write(d, kind, f.tag, f.tag, to, number_operand(d, x), y, z);
+  if (kind == KIND_CAPTURE_SET) {
+    words[ITEM_X] = x;
+    aside(d, words);
+  }
+  if (to != NO_REGISTER) {
+    d->facts[to] = f;
+  }
+}
+
+/* GET and SET with a constant name remember where the field was. */
+static void property(Dynamic *d, uint32_t key, int read) {
+  static const uint16_t length[] = {'l', 'e', 'n', 'g', 't', 'h'};
+  static const uint16_t proto[] = {'_', '_', 'p', 'r', 'o', 't', 'o', '_', '_'};
+  uint32_t to = read ? d->f->code[d->pc].args[0] : NO_REGISTER;
+  uint32_t text = fact(d, key).text;
+  if (!text) {
+    helper(d, read ? HELPER_GET_ITEM : HELPER_SET_ITEM, to);
+    return;
+  }
+  const ZxHeap *name = d->plan->program->strings[text - 1].heap;
+  if (name->length == 9 && !memcmp(name->text, proto, sizeof proto)) {
+    general(d);
+  } else if (read && name->length == 6 && !memcmp(name->text, length, sizeof length)) {
+    helper(d, HELPER_GET_LENGTH, to);
+  } else {
+    uint32_t offset = operands(d, 1, d->plan->place_count++);
+    uint32_t *words = write(d, KIND_HELPER, 0, TAG_UNKNOWN, to, 0, 0, 0);
+    words[ITEM_DATA] = offset;
+    words[ITEM_LINE] |= (read ? HELPER_GET_FIELD : HELPER_SET_FIELD) << HELPER_SHIFT;
+  }
+}
+
+/* A call of the value in A[1], or of function A[1]. */
+static void call(Dynamic *d, const uint32_t *a, uint32_t count, int direct) {
+  if (count > MOST_ARGUMENTS) {
+    general(d);
+    return;
+  }
+  for (uint32_t k = 0; k < count; k++) {
+    copy(d, KIND_GIVE, NO_REGISTER, a[k + 2], k, 0);
+  }
+  write(d, direct ? KIND_CALL_ID : KIND_CALL_VALUE, 0, TAG_UNKNOWN, a[0],
+        direct ? 0 : a[1], count, direct ? a[1] : 0);
+  uint32_t *function =
+      d->plan->functions.words + d->plan->functions.count - FUNCTION_WORDS;
+  if (function[FUNCTION_OUT] < count) {
+    function[FUNCTION_OUT] = count;
+  }
+}
+
+static void typed(Dynamic *d, const uint32_t *a) {
+  if (a[1] == ZX01_I32 || a[1] == ZX01_I64) {
+    integer(d, a[2], a[1], a[0], a[3], a[4]);
+  } else if (a[1] == ZX01_F64 &&
+             ((a[2] >= ZX01_ADD && a[2] <= ZX01_MUL) || a[2] == ZX01_DIV ||
+              a[2] == ZX01_NEG || a[2] == ZX01_SQRT)) {
+    math(d, a[2], a[0], a[3], a[4], 1);
+  } else {
+    general(d);
+    d->facts[a[0]].tag = TAG_NUMBER;
+  }
+}
+
+static void operation(Dynamic *d) {
+  static const unsigned char arithmetic[] = {ZX01_ADD, ZX01_SUB, ZX01_MUL, ZX01_DIV};
+  static const unsigned char predicates[] = {0, 1, 10, 11, 12, 13};
+  const ZxFunction *f = d->f;
+  const ZxInstruction *op = f->code + d->pc;
+  const uint32_t *a = op->args;
+  switch (op->op) {
+  case ZX_OP_LINE:
+    break;
+  case ZX_OP_UNDEFINED:
+    constant(d, a[0], TAG_VOID, 0);
+    break;
+  case ZX_OP_NULL:
+    constant(d, a[0], ZX_NULL, 0);
+    break;
+  case ZX_OP_NUMBER:
+    constant(d, a[0], TAG_NUMBER, (uint64_t)a[1] | (uint64_t)a[2] << 32);
+    break;
+  case ZX_OP_BOOLEAN: {
+    double number = a[1] != 0;
+    uint64_t bits;
+    memcpy(&bits, &number, sizeof bits);
+    constant(d, a[0], TAG_BOOLEAN, bits);
+    break;
+  }
+  case ZX_OP_TYPED_CONST: {
+    ZxValue value = zx_typed_const(a[1], a[2], a[3]);
+    if (a[1] == ZX01_I64) {
+      general(d);
+    } else {
+      constant(d, a[0], (uint32_t)value.type, value.word);
+    }
+    break;
+  }
+  case ZX_OP_STRING:
+    write(d, KIND_STRING, 0, TAG_STRING, a[0], a[1], 0, 0);
+    d->facts[a[0]].text = a[1] + 1;
+    break;
+  case ZX_OP_MOVE:
+    copy(d, KIND_COPY, a[0], a[1], 0, 0);
+    break;
+  case ZX_OP_ARGUMENT:
+    if (a[1] < f->arity) {
+      unsigned char tag = f->parameters[a[1]];
+      write(d, KIND_GIVEN, 0, tag == ZX_NUMBER || tag == ZX_BOOLEAN ? tag : TAG_UNKNOWN,
+            a[0], 0, a[1], 0);
+    } else {
+      general(d);
+    }
+    break;
+  case ZX_OP_LOCAL_GET:
+    if (d->boxed[a[1]]) {
+      general(d);
+    } else {
+      write(d, KIND_LOCAL_GET, 0, TAG_UNKNOWN, a[0], 0, a[1], 0);
+    }
+    break;
+  case ZX_OP_LOCAL_SET:
+  case ZX_OP_LOCAL_NEW:
+    if (d->boxed[a[0]] && op->op == ZX_OP_LOCAL_SET) {
+      general(d);
+    } else {
+      copy(d, KIND_LOCAL_SET, NO_REGISTER, a[1], a[0], 0);
+    }
+    break;
+  case ZX_OP_GLOBAL_GET:
+    write(d, KIND_SLOT_GET, 0, TAG_UNKNOWN, a[0], 0, a[1], a[2]);
+    break;
+  case ZX_OP_GLOBAL_SET:
+    copy(d, KIND_SLOT_SET, NO_REGISTER, a[2], a[0], a[1]);
+    break;
+  case ZX_OP_CAPTURE_GET:
+    aside(d, write(d, KIND_CAPTURE_GET, 0, TAG_UNKNOWN, a[0], 0, a[1], 0));
+    break;
+  case ZX_OP_CAPTURE_SET:
+    copy(d, KIND_CAPTURE_SET, NO_REGISTER, a[1], a[0], 0);
+    break;
+  case ZX_OP_CLEAR:
+    if (a[1] > MOST_CLEARED) {
+      general(d);
+    } else {
+      write(d, KIND_EMPTY, 0, 0, NO_REGISTER, a[0], a[1], 0);
+    }
+    for (uint32_t k = 0; k < a[1] && a[0] + k < f->registers; k++) {
+      d->facts[a[0] + k] = (Fact){.tag = TAG_VOID};
+    }
+    break;
+  case ZX_OP_ARITH:
+    if (a[1] < sizeof arithmetic) {
+      math(d, arithmetic[a[1]], a[0], a[2], a[3], 0);
+    } else if (a[1] >= 6 && a[1] <= 11) {
+      order(d, predicates[a[1] - 6], a[0], a[2], a[3], 0);
+    } else {
+      general(d);
+    }
+    break;
+  case ZX_OP_UNARY:
+    if (a[1] == 0) {
+      uint32_t bit = known(d, a[2], TAG_BOOLEAN, KNOWN_X);
+      uint32_t *words =
+          write(d, KIND_OPPOSITE, 0, bit ? TAG_BOOLEAN : TAG_UNKNOWN, a[0], a[2], 0, 0);
+      words[ITEM_KIND] |= bit;
+      aside(d, words);
+    } else if (a[1] == 1) {
+      math(d, ZX01_NEG, a[0], a[2], a[2], 0);
+    } else {
+      general(d);
+    }
+    break;
+  case ZX_OP_TYPED_UNBOX:
+    if (a[1] == ZX01_F64 || a[1] == ZX01_BOOL) {
+      uint32_t tag = a[1] == ZX01_F64 ? TAG_NUMBER : TAG_BOOLEAN;
+      uint32_t bit = known(d, a[2], tag, KNOWN_X);
+      uint32_t *words = write(d, KIND_UNBOX, tag, tag, a[0], a[2], 0, 0);
+      words[ITEM_KIND] |= bit;
+      aside(d, words);
+      d->facts[a[2]].tag = tag;
+    } else {
+      general(d);
+    }
+    break;
+  case ZX_OP_TYPED:
+    typed(d, a);
+    break;
+  case ZX_OP_TYPED_COMPARE:
+    if (a[1] == ZX01_I32 || a[1] == ZX01_I64) {
+      word(d, KIND_WORD_ORDER, a[2], a[1], TAG_BOOLEAN, a[0], a[3], a[4]);
+    } else if (a[1] == ZX01_F32 || a[1] == ZX01_F64) {
+      order(d, a[2], a[0], a[3], a[4], 1);
+    } else {
+      general(d);
+      d->facts[a[0]].tag = TAG_BOOLEAN;
+    }
+    break;
+  case ZX_OP_I32:
+    if (a[1] == ZX01_CONVERT) {
+      convert(d, a[2], ZX01_I32, ZX01_F64, a[0], a[3]);
+    } else if (a[1] == ZX01_COMPARE) {
+      word(d, KIND_WORD_ORDER, a[2], ZX01_I32, TAG_BOOLEAN, a[0], a[3], a[4]);
+    } else {
+      integer(d, a[1], ZX01_I32, a[0], a[3], a[4]);
+    }
+    break;
+  case ZX_OP_TYPED_CONVERT:
+    convert(d, a[1], a[2], a[3], a[0], a[4]);
+    break;
+  case ZX_OP_TYPED_SELECT: {
+    uint32_t tag =
+        fact(d, a[2]).tag == fact(d, a[3]).tag ? fact(d, a[2]).tag : TAG_UNKNOWN;
+    uint32_t bit = known(d, a[1], TAG_BOOLEAN, KNOWN_X);
+    uint32_t *words = write(d, KIND_CHOOSE, 0, tag, a[0], a[1], a[2], a[3]);
+    words[ITEM_KIND] |= bit;
+    aside(d, words);
+    break;
+  }
+  case ZX_OP_TYPED_LOAD:
+    if (a[1] < ZX_LOAD_VALUE) {
+      word(d, KIND_READ, a[1], ZX01_I32, a[1] == ZX_LOAD_I64 ? TAG_UNKNOWN : TAG_NUMBER,
+           a[0], a[2], NO_REGISTER);
+    } else {
+      general(d);
+    }
+    break;
+  case ZX_OP_TYPED_STORE:
+    if (a[0] < ZX_STORE_VALUE) {
+      int whole = a[0] != ZX_STORE_F32 && a[0] != ZX_STORE_F64 && a[0] != ZX_STORE_I64;
+      uint32_t address = a[1], value = whole ? a[2] : number_operand(d, a[2]);
+      uint32_t bits = word_constant(d, a[1], &address) ? KNOWN_X : 0;
+      bits |= whole && word_constant(d, a[2], &value) ? KNOWN_Y : 0;
+      write(d, KIND_WRITE, a[0], 0, NO_REGISTER, address, value, 0)[ITEM_KIND] |= bits;
+    } else {
+      general(d);
+    }
+    break;
+  case ZX_OP_GET:
+    property(d, a[2], 1);
+    break;
+  case ZX_OP_SET:
+    property(d, a[1], 0);
+    break;
+  case ZX_OP_CALL:
+    call(d, a, op->count - 2, 0);
+    break;
+  case ZX_OP_DIRECT:
+    call(d, a, op->count - 2, 1);
+    break;
+  case ZX_OP_JUMP:
+    write(d, KIND_GO, a[0] <= d->pc, 0, NO_REGISTER, a[0], d->pc, a[0]);
+    break;
+  case ZX_OP_BRANCH: {
+    uint32_t bit = known(d, a[0], TAG_BOOLEAN, KNOWN_X);
+    write(d, KIND_WHEN, a[1] <= d->pc, 0, NO_REGISTER, a[0], 0, a[1])[ITEM_KIND] |= bit;
+    break;
+  }
+  case ZX_OP_RETURN:
+    write(d, KIND_ANSWER, 0, 0, NO_REGISTER, a[0], 0, 0);
+    break;
+  default:
+    general(d);
+    break;
+  }
+}
+
+/* Forgets what the registers hold. */
+static void forget(Dynamic *d) {
+  for (uint32_t r = 0; r < d->f->registers; r++) {
+    d->facts[r] = (Fact){.tag = TAG_UNKNOWN};
+  }
+}
+
+void x86_dynamic_function(X86Plan *plan, uint32_t id) {
+  const ZxFunction *f = plan->program->functions + id;
+  uint32_t *function = x86_add(&plan->functions, FUNCTION_WORDS);
+  memset(function, 0, FUNCTION_WORDS * sizeof *function);
+  function[FUNCTION_ID] = id;
+
+  Dynamic d = {.plan = plan, .f = f};
+  uint32_t *places = calloc(f->length + (size_t)1, sizeof *places);
+  d.facts = calloc(f->registers + (size_t)1, sizeof *d.facts);
+  d.boxed = calloc(f->locals + (size_t)1, 1);
+  if (!places || !d.facts || !d.boxed) {
+    zx_error("out of memory");
+  }
+  int memory = 0;
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    const ZxInstruction *op = f->code + pc;
+    if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
+      places[op->args[op->op == ZX_OP_BRANCH]] = 1;
+    } else if (op->op == ZX_OP_CELL_LOCAL) {
+      d.boxed[op->args[1]] = 1;
+    }
+    memory |= op->op == ZX_OP_TYPED_LOAD || op->op == ZX_OP_TYPED_STORE;
+  }
+  forget(&d);
+  function[FUNCTION_HEAD] = x86_next(plan);
+  plan->line = 0;
+  x86_add_item(plan, KIND_START, 0, 0, NO_REGISTER, (uint32_t)memory, 0, 0);
+  uint32_t first = x86_next(plan);
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    if (places[pc]) {
+      forget(&d);
+    }
+    places[pc] = x86_next(plan);
+    uint32_t line = x86_line_of(f, pc);
+    plan->line = line ? line & LINE_MASK : plan->line;
+    d.pc = pc;
+    operation(&d);
+  }
+  places[f->length] = x86_next(plan);
+  x86_add_item(plan, KIND_TAIL, 0, 0, NO_REGISTER, 0, 0, 0);
+  for (uint32_t i = first; i < places[f->length]; i++) {
+    uint32_t *words = plan->items.words + i * (size_t)ITEM_WORDS;
+    uint32_t kind = words[ITEM_KIND] & 255;
+    if (kind == KIND_GO || kind == KIND_WHEN) {
+      words[ITEM_Z] = places[words[ITEM_Z]];
+    }
+  }
+  free(places);
+  free(d.facts);
+  free(d.boxed);
+}
+#else
+typedef int x86_dynamic_unused;
+#endif
