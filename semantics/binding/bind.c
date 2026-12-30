@@ -472,6 +472,18 @@ static void document_clock(Scope *scope, Node *clock) {
   }
 }
 
+/* Whether SCOPE is in the script of an indirect eval, which is written as an arrow. */
+static int global_script(Frontend *f, SourceModule *m, Scope *scope) {
+  for (; scope && scope != m->scope; scope = scope->parent) {
+    Node *fn = scope->owner;
+    if (fn && fn->kind == N_FUNCTION && (fn->flags & F_ARROW) &&
+        (scope->parent == f->builtins || scope->parent == m->scope->parent)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* An assignment to an undeclared name in sloppy code adds it to the global object. */
 static void note_new_global(Frontend *f, SourceModule *m, Scope *scope, Node *target) {
   if (target->kind == N_ARRAY || target->kind == N_OBJECT) {
@@ -582,7 +594,10 @@ static void resolve_globals(Node *n, Scope *globals) {
   if (!n) {
     return;
   }
-  if (n->kind == N_NAME && (!n->symbol || n->symbol->scope == globals->parent)) {
+  /* An indirect eval that has its scripts runs before they can replace eval. */
+  int scripts = n->items && !strcmp(n->text ? n->text : "", "eval");
+  if (n->kind == N_NAME && !scripts &&
+      (!n->symbol || n->symbol->scope == globals->parent)) {
     Symbol *cell = frontend_find(globals, n->text, 0);
     if (cell && cell->scope == globals) {
       n->symbol = cell;
@@ -694,6 +709,9 @@ static Node *add_script(Frontend *f, SourceModule *m, Node *call, Node *target,
   if (!bind_literal_call(f, m, globals, body, isolated)) {
     source_error(call->source, call->start, "cannot compile indirect eval source");
   }
+  if (!(body->a->flags & F_STRICT_BODY)) { /* Whatever the mode of its caller. */
+    body->a->flags |= F_DYNAMIC_FUNCTION;
+  }
   body->next = target->items;
   target->items = body;
   return body;
@@ -773,6 +791,10 @@ static void bind_indirect_eval(Frontend *f, SourceModule *m, Node *call) {
         (s->declaration->kind != N_FUNCTION && !(s->declaration->flags & F_VAR))) {
       continue;
     }
+    /* A built-in function of the same name is the value until the script runs. */
+    Node *name = source_node(call->source, N_NAME, call->start);
+    name->text = s->name;
+    writable_global(f, m, globals, name);
     Symbol *cell = frontend_find(globals, s->name, 0);
     if (!cell || cell->scope != globals) {
       cell = frontend_declare(f, globals, s->name, s->declaration, 0);
@@ -2327,8 +2349,12 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       // ES modules have no top-level receiver. For a website the host
       // distinguishes module scripts from classic scripts at link time.
       if (!n->symbol && !m->script && frontend_javascript(m)) {
-        n->kind = N_UNDEFINED;
-        return;
+        if (!global_script(f, m, scope)) {
+          n->kind = N_UNDEFINED;
+          return;
+        }
+        n->text = "globalThis";
+        n->symbol = frontend_find(scope, n->text, 0);
       }
     }
     if (!strcmp(n->text, "arguments")) {
