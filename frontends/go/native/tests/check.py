@@ -2,7 +2,8 @@
 """Compare programs compiled by gonative with the Go toolchain.
 
 Without options, each program beside this file must print what `go run` prints.
---zx runs them as ZX images through the SDK instead of a host C compiler.
+--zx runs them as ZX images through the SDK instead of a host C compiler, and
+--collect also makes their collector run after every 64 KB.
 --go runs Go's own language tests and fails when a program outside failing.txt
 fails; --part N/M splits them."""
 import argparse
@@ -14,6 +15,7 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 SDK = ROOT.parents[4]
+COLLECT = False
 HOST = ['clang', '-std=gnu99', '-w', '-fno-strict-aliasing', '-fwrapv']
 
 
@@ -31,6 +33,8 @@ def compiled(tool, source, folder, level):
     if code:
         return None, text
     if level is None:
+        if COLLECT:
+            c.write_text('#define GO_HEAP_MINIMUM 65536\n' + c.read_text())
         return [SDK / 'ziran', 'run', c], b''
     extra = ['-include', SDK / 'zx-runtime/src/zx/sha256.h'] if 'sha256_block' in c.read_text() else []
     code, text = run([*HOST, *extra, level, c, '-lm', '-o', program], 120)
@@ -71,16 +75,21 @@ def language(tool, source, folder, tests):
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('--zx', action='store_true')
+    options.add_argument('--collect', action='store_true')
     options.add_argument('--go', action='store_true')
     options.add_argument('--part', default='0/1')
     options.add_argument('--jobs', type=int, default=4)
     options = options.parse_args()
+    global COLLECT
+    COLLECT = options.collect
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         folder = pathlib.Path(folder)
         tool = folder / 'gonative'
         subprocess.run(['go', 'build', '-o', tool, '.'], cwd=ROOT, check=True)
         if not options.go:
             sources = sorted(HERE.glob('*.go'))
+            if not options.zx:  # A host build has no collector.
+                sources = [s for s in sources if s.stem != 'heap']
             problems = [p for p in pool.map(lambda s: compare(tool, s, folder, options.zx), sources) if p]
             print('\n'.join(problems + [f'{len(sources) - len(problems)} of {len(sources)} programs match Go']))
             raise SystemExit(bool(problems))

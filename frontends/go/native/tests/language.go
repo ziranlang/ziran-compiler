@@ -46,8 +46,9 @@ func main() {
 	m := map[string]int{"a": 1}
 	m["b"] += 4
 	for k, v := range m {
-		println(k, v)
+		println(len(k), v > 0)
 	}
+	println(m["a"], m["b"])
 	println(safe([]int{1}, 0), safe([]int{1}, 7))
 	for _, v := range gmap([]int{1, 2}, func(i int) string { return "x" + string(rune('a'+i)) }) {
 		println(v)

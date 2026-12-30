@@ -584,10 +584,11 @@ func (f *fn) loop(s *ast.ForStmt, label string) {
 		}
 		// Each iteration has its own copy of a variable that a closure kept.
 		for _, object := range own {
-			t := f.g.c(subst(object.Type(), f.with))
+			variable := subst(object.Type(), f.with)
+			t := f.g.c(variable)
 			name := strings.TrimSuffix(strings.TrimPrefix(f.names[object], "(*"), ")")
 			copied := f.next("copy")
-			f.line("%s *%s = go_new(sizeof(%s));", t, copied, t)
+			f.line("%s *%s = %s;", t, copied, f.g.allocate(variable, ""))
 			f.line("*%s = *%s;", copied, name)
 			f.line("%s = %s;", name, copied)
 		}

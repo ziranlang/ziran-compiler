@@ -1,5 +1,7 @@
 package debug
 
+import "runtime"
+
 type Module struct {
 	Path, Version, Sum string
 	Replace            *Module
@@ -13,9 +15,11 @@ type BuildInfo struct {
 }
 
 func ReadBuildInfo() (*BuildInfo, bool) { return nil, false }
-func SetGCPercent(int) int              { return 100 }
-func SetMemoryLimit(int64) int64        { return 1<<63 - 1 }
-func SetMaxStack(int) int               { return 1 << 30 }
-func FreeOSMemory()                     {}
-func Stack() []byte                     { return nil }
-func PrintStack()                       {}
+
+// SetGCPercent sets how much the heap may grow before the next collection.
+func SetGCPercent(percent int) int
+func SetMemoryLimit(int64) int64 { return 1<<63 - 1 }
+func SetMaxStack(int) int        { return 1 << 30 }
+func FreeOSMemory()              { runtime.GC() }
+func Stack() []byte              { return nil }
+func PrintStack()                {}

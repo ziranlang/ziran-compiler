@@ -13,4 +13,10 @@ int zx_service(const char *name);
  * the processor's own instructions where it has them. */
 void __c_sha256_blocks(void *state, const void *blocks, unsigned count);
 
+/* For a program that collects its own objects: finds the addresses from BOUNDS[0] up to
+ * BOUNDS[1] that functions still hold in registers, on stacks and in variables that have
+ * no address. Stores at most CAPACITY of them at TO and returns how many there are, or
+ * -1 on a host that cannot tell. Some may be numbers that only look like an address. */
+int __c_live_words(const unsigned bounds[2], unsigned *to, unsigned capacity);
+
 #endif

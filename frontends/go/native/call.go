@@ -142,9 +142,8 @@ func (f *fn) packed(t types.Type, values []string) string {
 	if len(values) == 0 {
 		return f.g.zero(t)
 	}
-	c := f.g.c(under(t).(*types.Slice).Elem())
 	name := f.next("t")
-	f.line("%s %s = {go_new(%d * (int64_t)sizeof(%s)), %d, %d};", f.g.c(t), name, len(values), c, len(values), len(values))
+	f.line("%s %s = {%s, %d, %d};", f.g.c(t), name, f.g.allocate(under(t).(*types.Slice).Elem(), fmt.Sprint(len(values))), len(values), len(values))
 	for i, v := range values {
 		f.line("%s.p[%d] = %s;", name, i, v)
 	}
@@ -367,8 +366,7 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 			t := pointee(f.t(e))
 			return f.addressOf(f.convert(arg(0), f.t(e.Args[0]), t), t)
 		}
-		c := f.g.c(pointee(f.t(e)))
-		return f.tmp(f.t(e), "go_new(sizeof("+c+"))")
+		return f.tmp(f.t(e), f.g.allocate(pointee(f.t(e)), ""))
 	case "make":
 		t := f.t(e)
 		switch u := under(t).(type) {
@@ -380,7 +378,7 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 			}
 			c := f.g.c(u.Elem())
 			f.line("GO_MAKE(%s, %s, sizeof(%s));", n, limit, c)
-			return f.tmp(t, fmt.Sprintf("(%s){go_new(%s * (int64_t)sizeof(%s)), %s, %s}", f.g.c(t), limit, c, n, limit))
+			return f.tmp(t, fmt.Sprintf("(%s){%s, %s, %s}", f.g.c(t), f.g.allocate(u.Elem(), limit), n, limit))
 		case *types.Map:
 			size := "0"
 			if len(e.Args) > 1 {
@@ -512,7 +510,7 @@ func (f *fn) append(e *ast.CallExpr) string {
 			return s
 		}
 		more := f.tmp(from, f.expr(e.Args[1]))
-		f.line("if (%s.n > %s.c - %s.n) *(GoSlice *)&%s = go_grown(*(GoSlice *)&%s, %s.n, sizeof(%s));", more, s, s, s, s, more, f.g.c(elem))
+		f.line("if (%s.n > %s.c - %s.n) *(GoSlice *)&%s = go_grown(*(GoSlice *)&%s, %s.n, sizeof(%s), %t);", more, s, s, s, s, more, f.g.c(elem), pointerless(elem))
 		f.line("go_move(%s.p + %s.n, %s.p, %s.n * (int64_t)sizeof(%s));", s, s, more, more, f.g.c(elem))
 		f.line("%s.n += %s.n;", s, more)
 		return s
@@ -529,7 +527,7 @@ func (f *fn) append(e *ast.CallExpr) string {
 	if len(values) == 0 {
 		return s
 	}
-	f.line("if (%s.n + %d > %s.c) *(GoSlice *)&%s = go_grown(*(GoSlice *)&%s, %d, sizeof(%s));", s, len(values), s, s, s, len(values), f.g.c(elem))
+	f.line("if (%s.n + %d > %s.c) *(GoSlice *)&%s = go_grown(*(GoSlice *)&%s, %d, sizeof(%s), %t);", s, len(values), s, s, s, len(values), f.g.c(elem), pointerless(elem))
 	for i, v := range values {
 		f.line("%s.p[%s.n + %d] = %s;", s, s, i, v)
 	}

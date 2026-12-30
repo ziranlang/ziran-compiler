@@ -281,7 +281,7 @@ func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
 				at, of := value, t
 				for _, step := range path {
 					if elem := pointee(of); elem != nil {
-						f.line("if (!%s) %s = go_new(sizeof(%s));", at, at, f.g.c(elem))
+						f.line("if (!%s) %s = %s;", at, at, f.g.allocate(elem, ""))
 						at, of = at+"->", elem
 					} else {
 						at += "."
@@ -325,8 +325,7 @@ func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
 		if s, ok := u.(*types.Slice); ok {
 			elem = s.Elem()
 			// Constant tables of plain numbers and text need no code.
-			c := f.g.c(elem)
-			f.line("%s %s = {go_new(%d * (int64_t)sizeof(%s)), %d, %d};", f.g.c(t), value, size, c, size, size)
+			f.line("%s %s = {%s, %d, %d};", f.g.c(t), value, f.g.allocate(elem, fmt.Sprint(size)), size, size)
 			target = value + ".p"
 		} else {
 			elem = u.(*types.Array).Elem()
@@ -386,7 +385,7 @@ func (f *fn) makeMap(u *types.Map, size string) string {
 
 func (f *fn) addressOf(value string, t types.Type) string {
 	p := f.next("p")
-	f.line("%s *%s = go_new(sizeof(%s));", f.g.c(t), p, f.g.c(t))
+	f.line("%s *%s = %s;", f.g.c(t), p, f.g.allocate(t, ""))
 	f.line("*%s = %s;", p, value)
 	return p
 }
@@ -864,8 +863,7 @@ func (f *fn) convert(value string, from, to types.Type) string {
 			return fmt.Sprintf("((GoAny){%s, (void *)%s})", d, paren(value))
 		}
 		box := f.next("p")
-		c := f.g.c(from)
-		f.line("%s *%s = go_new(sizeof(%s));", c, box, c)
+		f.line("%s *%s = %s;", f.g.c(from), box, f.g.allocate(from, ""))
 		f.line("*%s = %s;", box, value)
 		return fmt.Sprintf("((GoAny){%s, %s})", d, box)
 	}

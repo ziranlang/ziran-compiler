@@ -78,6 +78,22 @@ static int object_fields(Emit *e, CObject *o, CType *type, size_t offset) {
   return 1;
 }
 
+/* Whether an array of bytes in TYPE could hold a value of any kind. */
+static int holds_bytes(const CType *type) {
+  if (type->kind == C_ARRAY) {
+    return c99_is_arithmetic(type->base) ? c99_width(type->base) == 1
+                                         : holds_bytes(type->base);
+  }
+  if (type->kind == C_RECORD && type->record) {
+    for (const CMember *m = type->record->members; m; m = m->next) {
+      if (holds_bytes(m->type)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 /* Whether calls pass the fields of a record of this type instead of its address. */
 static int split_record(Emit *e, CType *type, CObject *fields) {
   *fields = (CObject){0};

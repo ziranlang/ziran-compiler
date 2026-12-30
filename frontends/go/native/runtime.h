@@ -138,7 +138,16 @@ static void go_fire(GoCode code, void *env, GoAny arg, uint64_t a, int64_t b);
 static GoString go_describe(GoCode code, void *data);
 static void go_trace_value(GoAny value);
 
-/* Memory comes from zeroed blocks. Nothing is returned yet. */
+#if !defined(__GNUC__)
+#define GO_ON_ZX
+#include <ziran.h>
+#endif
+
+#ifdef GO_ON_ZX
+#include "heap.h"
+#else
+/* A host C compiler only builds the tests. Memory comes from zeroed blocks there and
+ * nothing is returned. */
 static int64_t go_block, go_block_end; /* Addresses. */
 
 static void *go_new_block(int64_t size) {
@@ -162,7 +171,8 @@ static void *go_new_block(int64_t size) {
   return (void *)(uintptr_t)at;
 }
 
-static inline void *go_new(int64_t size) {
+static inline void *go_take(int64_t size, bool plain) {
+  (void)plain;
   size = (size + 7) & ~(int64_t)7;
   if (size == 0) {
     size = 8;
@@ -173,6 +183,22 @@ static inline void *go_new(int64_t size) {
   int64_t at = go_block;
   go_block += size;
   return (void *)(uintptr_t)at;
+}
+
+static void go_collect(void) {}
+static int64_t go_live, go_total, go_allocated, go_heap_limit, go_reserved, go_collections;
+static int go_heap_percent = 100;
+enum { GO_PAGE = 32768 };
+#endif
+
+/* SIZE cleared bytes that may come to hold pointers. */
+static inline void *go_new(int64_t size) {
+  return go_take(size, false);
+}
+
+/* SIZE cleared bytes that never do. */
+static inline void *go_new_plain(int64_t size) {
+  return go_take(size, true);
 }
 
 static inline void go_move(void *to, const void *from, int64_t n) {
@@ -315,7 +341,7 @@ static _Noreturn void go_make_failed(int64_t n, int64_t limit, int64_t size) {
 }
 
 static _Noreturn void go_index(int64_t i, int64_t n) {
-  char *text = go_new(96);
+  char *text = go_new_plain(96);
   if (i < 0) {
     snprintf(text, 96, "runtime error: index out of range [%lld]", (long long)i);
   } else {
@@ -326,7 +352,7 @@ static _Noreturn void go_index(int64_t i, int64_t n) {
 }
 
 static _Noreturn void go_slice_failed(int64_t low, int64_t high, int64_t size) {
-  char *text = go_new(96);
+  char *text = go_new_plain(96);
   if (high < 0 || high > size) {
     snprintf(text, 96,
              "runtime error: slice bounds out of range [:%lld] with capacity %lld",
@@ -360,7 +386,7 @@ static GoString go_concat(GoString a, GoString b) {
   if (!b.n) {
     return a;
   }
-  uint8_t *p = go_new(a.n + b.n);
+  uint8_t *p = go_new_plain(a.n + b.n);
   memcpy(p, a.p, (size_t)a.n);
   memcpy(p + a.n, b.p, (size_t)b.n);
   return (GoString){p, a.n + b.n};
@@ -430,24 +456,24 @@ static int go_encode(uint8_t *p, int64_t r) {
 }
 
 static GoString go_text_of_rune(int64_t r) {
-  uint8_t *p = go_new(4);
+  uint8_t *p = go_new_plain(4);
   return (GoString){p, go_encode(p, r)};
 }
 
 static GoString go_text_of_bytes(GoBytes b) {
-  uint8_t *p = go_new(b.n);
+  uint8_t *p = go_new_plain(b.n);
   go_copy(p, b.p, b.n);
   return (GoString){p, b.n};
 }
 
 static GoBytes go_bytes_of_text(GoString s) {
-  uint8_t *p = go_new(s.n);
+  uint8_t *p = go_new_plain(s.n);
   go_copy(p, s.p, s.n);
   return (GoBytes){p, s.n, s.n};
 }
 
 static GoString go_text_of_runes(GoRunes r) {
-  uint8_t *p = go_new(r.n * 4);
+  uint8_t *p = go_new_plain(r.n * 4);
   int64_t n = 0;
   for (int64_t i = 0; i < r.n; i++) {
     n += go_encode(p + n, r.p[i]);
@@ -456,7 +482,7 @@ static GoString go_text_of_runes(GoRunes r) {
 }
 
 static GoRunes go_runes_of_text(GoString s) {
-  int32_t *p = go_new(s.n * 4);
+  int32_t *p = go_new_plain(s.n * 4);
   int64_t n = 0, width = 0;
   for (int64_t i = 0; i < s.n; i += width) {
     p[n++] = go_decode(s, i, &width);
@@ -466,7 +492,7 @@ static GoRunes go_runes_of_text(GoString s) {
 
 /* S with room for MORE elements. A slice whose address never leaves a function can stay
    in registers there, so this returns the new one. */
-static GoSlice go_grown(GoSlice s, int64_t more, int64_t size) {
+static GoSlice go_grown(GoSlice s, int64_t more, int64_t size, bool plain) {
   int64_t need = s.n + more, c = s.c < 256 ? s.c * 2 : s.c + (s.c + 768) / 4;
   if (c < need) {
     c = need;
@@ -474,7 +500,7 @@ static GoSlice go_grown(GoSlice s, int64_t more, int64_t size) {
   if (c * size < 8) {
     c = 8 / size;
   }
-  void *p = go_new(c * size);
+  void *p = go_take(c * size, plain);
   go_copy(p, s.p, s.n * size);
   return (GoSlice){p, s.n, c};
 }
@@ -769,15 +795,39 @@ static GoMap *go_map_new(const GoType *key, const GoType *elem, int64_t size) {
   return m;
 }
 
+/* Whether a value of type T never holds a pointer. */
+static bool go_pointerless(const GoType *t) {
+  switch (t->kind) {
+  case GO_BOOL:
+  case GO_INT:
+  case GO_UINT:
+  case GO_FLOAT32:
+  case GO_FLOAT64:
+  case GO_COMPLEX:
+    return true;
+  case GO_ARRAY:
+    return go_pointerless(t->elem);
+  case GO_STRUCT:
+    for (int64_t i = 0; i < t->count; i++) {
+      if (!go_pointerless(t->fields[i].type)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
 static void go_map_rebuild(GoMap *m) {
   int64_t room = m->room < 0 ? -m->room : m->live < 4 ? 8 : m->live * 2;
   uint32_t slots = 16;
   while ((int64_t)slots * 3 < room * 4) {
     slots *= 2;
   }
-  char *entries = go_new(room * m->stride);
-  uint32_t *hashes = go_new(room * 4);
-  m->slots = go_new((int64_t)slots * 8);
+  char *entries =
+      go_take(room * m->stride, go_pointerless(m->key) && go_pointerless(m->elem));
+  uint32_t *hashes = go_new_plain(room * 4);
+  m->slots = go_new_plain((int64_t)slots * 8);
   m->mask = slots - 1;
   int64_t n = 0;
   for (int64_t i = 0; i < m->used; i++) {
@@ -965,7 +1015,7 @@ static bool go_implements(const GoType *t, const GoType *wanted) {
 static const char *go_format(const char *format, const char *a, const char *b,
                              const char *c) {
   size_t n = strlen(format) + strlen(a) + strlen(b) + strlen(c) + 1;
-  char *text = go_new((int64_t)n);
+  char *text = go_new_plain((int64_t)n);
   snprintf(text, n, format, a, b, c);
   return text;
 }
@@ -994,7 +1044,7 @@ static _Noreturn void go_assert_failed(GoAny value, const GoType *from,
 }
 
 static void go_short_slice(int64_t have, int64_t want) {
-  char *text = go_new(128);
+  char *text = go_new_plain(128);
   snprintf(text, 128,
            "runtime error: cannot convert slice with length %lld to array or pointer "
            "to array with length %lld",
@@ -1139,7 +1189,7 @@ static int64_t go_find_byte(const uint8_t *p, int64_t n, uint8_t c) {
 #define gort_internal_bytealg_IndexByteString(s, c) go_find_byte((s).p, (s).n, c)
 
 static char *go_c_path(GoString s) {
-  char *z = go_new(s.n + 1);
+  char *z = go_new_plain(s.n + 1);
   go_copy(z, s.p, s.n);
   return z;
 }
@@ -1214,6 +1264,25 @@ static void gort_time_now(int64_t *sec, int32_t *nsec, int64_t *mono) {
 #define gort_time_runtimeNow gort_time_now
 #define gort_time_runtimeIsBubbled() false
 
+#define gort_runtime_GC() go_collect()
+
+static uint64_t gort_runtime_heap(int64_t which) {
+  int64_t numbers[] = {go_live + go_allocated, go_total, go_reserved * GO_PAGE,
+                       go_live + go_heap_limit, go_collections};
+  return (uint64_t)numbers[which];
+}
+
+static int64_t gort_runtime_debug_SetGCPercent(int64_t percent) {
+  int64_t old = go_heap_percent;
+  go_heap_percent = percent < 0 ? -1 : percent > 100000 ? 100000 : (int)percent;
+  if (percent < 0) {
+    go_heap_limit = INT64_MAX;
+  } else if (go_heap_limit == INT64_MAX) {
+    go_heap_limit = go_live;
+  }
+  return old;
+}
+
 /* Reflection. */
 #define gort_internal_reflectlite_describe(v) ((void *)(v).t)
 #define gort_internal_reflectlite_dataOf(v) ((v).data)
@@ -1227,7 +1296,7 @@ static GoAny gort_internal_reflectlite_join(void *t, void *p) {
 #define gort_internal_reflectlite_equal(t, a, b) go_equal(t, a, b)
 #define gort_internal_reflectlite_implements(t, u) go_implements(t, u)
 #define gort_internal_reflectlite_grow(s, more, size)                                  \
-  (*(GoSlice *)(s) = go_grown(*(GoSlice *)(s), more, size))
+  (*(GoSlice *)(s) = go_grown(*(GoSlice *)(s), more, size, false))
 #define gort_internal_reflectlite_mapNew(k, e, n) ((void *)go_map_new(k, e, n))
 #define gort_internal_reflectlite_mapLen(m) go_map_len(m)
 #define gort_internal_reflectlite_mapFind(m, k) go_map_find(m, k)
@@ -1243,11 +1312,7 @@ static int64_t gort_internal_reflectlite_mapNext(void *m, int64_t i) {
 
 /* Goroutines share one thread and change over only where they wait. The
  * scheduler runs outside every goroutine and resumes them in turn. */
-#if !defined(__GNUC__)
-#define GO_ON_ZX
-#endif
 #ifdef GO_ON_ZX
-#include <ziran.h>
 #define go_sha256_blocks __c_sha256_blocks
 #else
 #include <sys/mman.h>

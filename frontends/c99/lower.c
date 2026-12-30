@@ -1033,6 +1033,7 @@ enum {
   SPECIAL_MALLOC,
   SPECIAL_TRIM,
   SPECIAL_SHA256,
+  SPECIAL_LIVE_WORDS,
   SPECIAL_ALLOCATION_SIZE,
   SPECIAL_CALLOC,
   SPECIAL_REALLOC,
@@ -1062,6 +1063,7 @@ static int builtin_special(const char *name) {
                {"__c_malloc", SPECIAL_MALLOC},
                {"__c_trim", SPECIAL_TRIM},
                {"__c_sha256_blocks", SPECIAL_SHA256},
+               {"__c_live_words", SPECIAL_LIVE_WORDS},
                {"__c_allocation_size", SPECIAL_ALLOCATION_SIZE},
                {"__c_calloc", SPECIAL_CALLOC},
                {"__c_realloc", SPECIAL_REALLOC},
@@ -2725,6 +2727,8 @@ static uint32_t linear_load_kind(Emit *e, CType *t) {
                       : ZX_LOAD_I32;
 }
 
+static int static_data(CExpr *x);
+
 static uint32_t linear_store_kind(Emit *e, CType *t) {
   if (linear_dynamic(t)) {
     return ZX_STORE_VALUE;
@@ -2779,9 +2783,24 @@ static uint32_t linear_load(Emit *e, uint32_t address, CType *t) {
   return TEMP(e, TYPED_LOAD, linear_load_kind(e, t), address);
 }
 
-/* Dynamic values carry their side-table entries to the destination. */
-static void linear_copy(Emit *e, uint32_t to, uint32_t from, size_t bytes) {
-  uint32_t size = linear_word_const(e, (uint32_t)bytes);
+#include "record_fields.h"
+
+/* Copies a record or an array. Dynamic values carry their side-table entries to the
+ * destination. Compiled code has to look for them, so a small record that cannot hold
+ * any moves as its fields. */
+static void linear_copy(Emit *e, uint32_t to, uint32_t from, CType *type) {
+  CObject fields = {0};
+  if (type->kind == C_RECORD && !e->m->view_unit && !e->m->page_unit &&
+      !holds_bytes(type) && object_fields(e, &fields, type, 0)) {
+    uint32_t words[FIELD_LIMIT];
+    field_values(e, from, &fields, words);
+    for (uint32_t i = 0; i < fields.count; i++) {
+      EMIT(e, TYPED_STORE, field_store(fields.fields[i].load),
+           linear_offset(e, to, fields.fields[i].offset), words[i]);
+    }
+    return;
+  }
+  uint32_t size = linear_word_const(e, (uint32_t)c99_sizeof(e->m->c, type));
   linear_memory(e, ZX_MEMORY_COPY, to, from, size);
 }
 
@@ -2792,7 +2811,7 @@ static void linear_record(Emit *e, uint32_t to, CExpr *x, CType *type) {
   uint32_t v = linear_value(e, x);
   /* A builtin function has its own storage for a record. */
   if (!placed || e->record_at) {
-    linear_copy(e, to, v, c99_sizeof(e->m->c, type));
+    linear_copy(e, to, v, type);
   }
   e->record_at = 0;
 }
@@ -2816,7 +2835,7 @@ static void linear_store(Emit *e, uint32_t address, uint32_t v, CType *t) {
     return;
   }
   if (t->kind == C_RECORD) {
-    linear_copy(e, address, v, c99_sizeof(e->m->c, t));
+    linear_copy(e, address, v, t);
     return;
   }
   if (t->kind == C_ARRAY) {
@@ -3241,7 +3260,11 @@ static uint32_t linear_assign(Emit *e, CExpr *x) {
                             member);
   }
   if (type->kind == C_RECORD) {
-    linear_copy(e, address, linear_value(e, x->b), c99_sizeof(e->m->c, type));
+    if (x->b->kind == CX_COMPOUND && static_data(x->b->b)) {
+      linear_record(e, address, x->b, type);
+    } else {
+      linear_copy(e, address, linear_value(e, x->b), type);
+    }
     return address;
   }
   uint32_t old = x->op == '=' ? 0 : linear_load(e, address, type);
@@ -3623,6 +3646,13 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
     *out = undefined_value(e);
     return 1;
   }
+  case SPECIAL_LIVE_WORDS: {
+    uint32_t bounds = linear_argument(e, args, 0, word);
+    uint32_t to = linear_argument(e, args, 1, word);
+    uint32_t capacity = linear_argument(e, args, 2, word);
+    *out = linear_memory(e, ZX_MEMORY_ROOTS, bounds, to, capacity);
+    return 1;
+  }
   case SPECIAL_ALLOCATION_SIZE: {
     /* The live length word is part of the ZX allocator, outside the C object. */
     uint32_t pointer = linear_argument(e, args, 0, word);
@@ -3850,7 +3880,6 @@ struct CJumpFlow {
 static CFn *named_function(C99 *c, CVar *var);
 static void linear_return(Emit *e, CExpr *expr);
 
-#include "record_fields.h"
 #include "inline.h"
 
 /* A numeric entry returns an exact signed or unsigned word as a double.
@@ -3951,7 +3980,7 @@ static uint32_t linear_call(Emit *e, CExpr *x) {
     }
     if (parameter->kind == C_RECORD && !new_record(item)) {
       uint32_t copy = linear_frame(e, parameter);
-      linear_copy(e, copy, v, c99_sizeof(e->m->c, parameter));
+      linear_copy(e, copy, v, parameter);
       v = copy;
     } else if (parameter->kind != C_RECORD) {
       v = typed_cast(e, v, item->type, parameter);
@@ -5015,8 +5044,6 @@ static void emit_linear_static(CModule *m, CFn *base, uint32_t index, uint32_t i
 
 /* Constant data must exist before a deferred initializer can call C code.
  * Object reads and calls are deferred; addresses and function names are data. */
-static int static_data(CExpr *x);
-
 static int static_address(CExpr *x) {
   switch (x->kind) {
   case CX_NAME:

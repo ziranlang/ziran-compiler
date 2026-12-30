@@ -42,8 +42,8 @@ func KeepAlive(any)                           {}
 func SetFinalizer(obj any, finalizer any)     {}
 func GOMAXPROCS(int) int                      { return 1 }
 func NumCPU() int                             { return 1 }
-func GC()                                     {}
-func Version() string                         { return "go1.27.4" }
+func GC()
+func Version() string { return "go1.27.4" }
 
 // errorString is a failure that the language itself reports.
 type errorString string
@@ -68,7 +68,16 @@ type MemStats struct {
 	NumGC, NumForcedGC                                                 uint32
 }
 
-func ReadMemStats(m *MemStats) { *m = MemStats{} }
+// heap gives a number about the heap: 0 the bytes in use after the last
+// collection and allocated since, 1 all bytes ever allocated, 2 the size of the
+// heap, 3 the size that starts the next collection, 4 how many there were.
+func heap(which int) uint64
+
+func ReadMemStats(m *MemStats) {
+	used, size := heap(0), heap(2)
+	*m = MemStats{Alloc: used, HeapAlloc: used, HeapInuse: used, TotalAlloc: heap(1), Sys: size, HeapSys: size,
+		HeapIdle: size - min(size, used), NextGC: heap(3), NumGC: uint32(heap(4))}
+}
 
 var MemProfileRate int
 

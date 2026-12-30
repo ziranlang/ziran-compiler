@@ -261,7 +261,12 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(*output, compile(p, main, string(header)), 0o644)
+	heap, err := os.ReadFile(filepath.Join(*root, "heap.h"))
+	if err != nil {
+		return err
+	}
+	text := strings.Replace(string(header), "#include \"heap.h\"\n", string(heap), 1)
+	return os.WriteFile(*output, compile(p, main, text), 0o644)
 }
 
 func main() {

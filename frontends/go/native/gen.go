@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"sort"
 	"strings"
 )
 
@@ -210,8 +211,30 @@ func compile(p *program, main *pkg, header string) []byte {
 	for _, s := range g.shapeOrder {
 		s.define(&out)
 	}
+	g.marks(&out)
 	out.WriteString("int main(int argc, char **argv) {\n  static GoFunc start = {K_go_main};\n  go_argc = argc;\n  go_argv = argv;\n  go_schedule(&start);\n  go_flush();\n  return 0;\n}\n")
 	return []byte(out.String())
+}
+
+// marks emits the function that shows the collector the variables of packages.
+// A pointer is passed by value, so that it can stay in a slot of its own.
+func (g *gen) marks(out *strings.Builder) {
+	var lines []string
+	for v, name := range g.globals {
+		if pointerless(v.Type()) {
+			continue
+		}
+		line := fmt.Sprintf("  go_mark_range((uint32_t)(uintptr_t)&%s, sizeof %s);\n", name, name)
+		switch under(v.Type()).(type) {
+		case *types.Pointer, *types.Map, *types.Chan, *types.Signature, *types.Basic:
+			if !isString(v.Type()) {
+				line = fmt.Sprintf("  go_mark((uint32_t)(uintptr_t)%s);\n", name)
+			}
+		}
+		lines = append(lines, line)
+	}
+	sort.Strings(lines)
+	fmt.Fprintf(out, "#ifdef GO_ON_ZX\nstatic void go_mark_globals(void) {\n%s  go_mark_range((uint32_t)(uintptr_t)go_parked, sizeof go_parked);\n}\n#endif\n\n", strings.Join(lines, ""))
 }
 
 func (g *gen) drain() {
@@ -461,7 +484,7 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 				continue
 			}
 			box := f.next("r")
-			f.line("%s *%s = go_new(sizeof(%s));", f.g.c(t), box, f.g.c(t))
+			f.line("%s *%s = %s;", f.g.c(t), box, f.g.allocate(t, ""))
 			f.results = append(f.results, "(*"+box+")")
 		}
 	}
@@ -566,6 +589,36 @@ func (f *fn) returnResults(values []string, results *types.Tuple) {
 	}
 }
 
+// pointerless tells whether the collector can skip values of type T.
+func pointerless(t types.Type) bool {
+	switch u := under(t).(type) {
+	case *types.Basic:
+		return u.Kind() != types.UnsafePointer && u.Info()&types.IsString == 0
+	case *types.Array:
+		return pointerless(u.Elem())
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if !pointerless(u.Field(i).Type()) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// allocate makes cleared memory for a T, or for COUNT of them.
+func (g *gen) allocate(t types.Type, count string) string {
+	size := "sizeof(" + g.c(t) + ")"
+	if count != "" {
+		size = count + " * (int64_t)" + size
+	}
+	if pointerless(t) {
+		return "go_new_plain(" + size + ")"
+	}
+	return "go_new(" + size + ")"
+}
+
 func ends(list []ast.Stmt) bool {
 	if len(list) == 0 {
 		return false
@@ -628,7 +681,7 @@ func (f *fn) local(object types.Object, value string) {
 		value = f.g.zero(t)
 	}
 	if f.boxed[object] {
-		f.line("%s *%s = go_new(sizeof(%s));", f.g.c(t), name, f.g.c(t))
+		f.line("%s *%s = %s;", f.g.c(t), name, f.g.allocate(t, ""))
 		f.line("*%s = %s;", name, value)
 		name = "(*" + name + ")"
 	} else {
