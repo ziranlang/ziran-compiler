@@ -1,6 +1,7 @@
 """Choose frontend tests from compiler paths, including nested repository pins."""
 import argparse
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -31,7 +32,26 @@ def affected(paths):
             selected.add(parts[1])
         else:
             return None  # Includes the driver, core, build rules and package contracts.
-    return sorted(selected) or None
+    if not selected:
+        return None
+    # A parser pin affects every consumer, including indirect consumers. A
+    # partial checkout cannot establish the graph, so request the shared checks.
+    consumers = {name: set() for name in FRONTENDS}
+    for name in FRONTENDS:
+        manifest = ROOT / 'frontends' / name / 'package.py'
+        if not manifest.is_file():
+            return None
+        package = runpy.run_path(str(manifest))
+        for dependency in (*package['REQUIRES'], *package['PORTABLE_REQUIRES']):
+            if dependency not in consumers:
+                return None
+            consumers[dependency].add(name)
+    pending = list(selected)
+    while pending:
+        added = consumers[pending.pop()] - selected
+        selected.update(added)
+        pending.extend(added)
+    return sorted(selected)
 
 
 def local_changes(repo):

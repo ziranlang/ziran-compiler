@@ -9,6 +9,13 @@ class Affected(unittest.TestCase):
         self.assertEqual(affected(['frontends/c99/parser.c', 'frontends/c99/tests/main.c']), ['c99'])
         self.assertEqual(affected(['frontends/python', 'frontends/c99']), ['c99', 'python'])
 
+    def test_parser_consumers(self):
+        consumers = ['go', 'java', 'kotlin', 'pascalscript', 'python', 'typescript']
+        for path in ['frontends/typescript', 'frontends/typescript/parser.c']:
+            self.assertEqual(affected([path]), consumers)
+        self.assertEqual(affected(['frontends/lua', 'frontends/typescript']),
+                         sorted(consumers + ['lua']))
+
     def test_shared_jvm(self):
         self.assertEqual(affected(['shared/jvm']), ['java', 'kotlin'])
         self.assertEqual(affected(['shared/jvm/jvm.c', 'frontends/java']), ['java', 'kotlin'])
