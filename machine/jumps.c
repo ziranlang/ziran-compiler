@@ -151,11 +151,13 @@ static uint32_t passes(const Jumps *j, uint32_t at) {
     }
     facts[count++] = fact;
   }
-  /* Nobody else may need what they calculate. */
+  /* Nobody else may need what they calculate. The n-th fact is from operation FIRST +
+   * n. Something that reads a register before that needs what is skipped the next time.
+   */
   uint32_t reads[MOST_OPERATIONS] = {0};
   for (uint32_t k = first; k <= at; k++) {
     const MachineOp *op = f->code + k;
-    for (int n = 0; n < count; n++) {
+    for (uint32_t n = 0; n < (uint32_t)count && first + n < k; n++) {
       if (op->op == MO_BRANCH) {
         reads[n] += op->a == facts[n].reg;
       } else if (is_simple(op)) {

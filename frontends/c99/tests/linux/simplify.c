@@ -69,6 +69,18 @@ ALONE int turns(void) {
   return all;
 }
 
+/* The first turn knows how the test at the end comes out, the next ones count on. */
+ALONE int turns_left(int stop, int *all) {
+  int left = 9;
+  do {
+    *all += left;
+    if (stop) {
+      break;
+    }
+  } while (--left);
+  return left;
+}
+
 int main(void) {
   unsigned char bytes[] = {0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8, 0x19, 0x2a};
   uint32_t words[3];
@@ -85,6 +97,9 @@ int main(void) {
     printf("%llx %llx\n", (unsigned long long)two_halves(words),
            (unsigned long long)lost_bits(words));
   }
-  printf("%d\n", turns());
+  int all = turns(), left = turns_left(0, &all);
+  printf("%d %d\n", left, all);
+  left = turns_left(1, &all);
+  printf("%d %d\n", left, all);
   return 0;
 }
