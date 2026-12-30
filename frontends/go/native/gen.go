@@ -126,6 +126,14 @@ func compile(p *program, main *pkg, header string) []byte {
 		}
 		return nil
 	}
+	// On the selected Go target, chacha8_stub.s contains a single jump
+	// to the toolchain's Go implementation. Resolve it before lowering.
+	if body := lookup("internal/chacha8rand", "block_generic"); body != nil {
+		entry, _ := body.Pkg().Scope().Lookup("block").(*types.Func)
+		if entry != nil && types.Identical(entry.Type(), body.Type()) {
+			g.linked[qualified(entry)] = body
+		}
+	}
 	for _, link := range links {
 		dot := strings.LastIndexByte(link[2], '.')
 		if dot < 0 {
