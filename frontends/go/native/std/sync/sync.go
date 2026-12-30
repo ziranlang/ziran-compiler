@@ -120,9 +120,12 @@ type Once struct {
 }
 
 func (o *Once) Do(f func()) {
-	if o.done {
-		return
+	if !o.done {
+		o.first(f)
 	}
+}
+
+func (o *Once) first(f func()) {
 	o.m.Lock()
 	defer o.m.Unlock()
 	if !o.done {

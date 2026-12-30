@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -431,7 +432,7 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 		empty := types.NewInterfaceType(nil, nil)
 		return "go_panic(" + f.convert(arg(0), f.t(e.Args[0]), empty) + ")"
 	case "recover":
-		return f.tmp(f.t(e), "go_recover()")
+		return f.tmp(f.t(e), fmt.Sprintf("go_recover(%s)", cmp.Or(f.called, "0")))
 	case "print", "println":
 		empty := types.NewInterfaceType(nil, nil)
 		for i := range e.Args {

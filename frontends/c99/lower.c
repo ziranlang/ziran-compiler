@@ -1032,6 +1032,7 @@ enum {
   SPECIAL_ASSERT_FAIL,
   SPECIAL_MALLOC,
   SPECIAL_TRIM,
+  SPECIAL_SHA256,
   SPECIAL_ALLOCATION_SIZE,
   SPECIAL_CALLOC,
   SPECIAL_REALLOC,
@@ -1060,6 +1061,7 @@ static int builtin_special(const char *name) {
                {"strncmp", SPECIAL_STRNCMP},
                {"__c_malloc", SPECIAL_MALLOC},
                {"__c_trim", SPECIAL_TRIM},
+               {"__c_sha256_blocks", SPECIAL_SHA256},
                {"__c_allocation_size", SPECIAL_ALLOCATION_SIZE},
                {"__c_calloc", SPECIAL_CALLOC},
                {"__c_realloc", SPECIAL_REALLOC},
@@ -2598,6 +2600,10 @@ static uint32_t linear_memory(Emit *e, unsigned op, uint32_t a, uint32_t b,
   case ZX_MEMORY_UNIT_DATA:
     a = linear_view(e, a, 1, &c);
     break;
+  case ZX_MEMORY_SHA256:
+    b = linear_access(e, b, 0, &c, 64);
+    a = linear_access(e, a, 1, NULL, 32);
+    break;
   case ZX_MEMORY_DATA:
     a = linear_view(e, a, 1, NULL);
     break;
@@ -3607,6 +3613,14 @@ static int linear_builtin(Emit *e, CExpr *x, CVar *var, uint32_t *out) {
   case SPECIAL_TRIM: {
     uint32_t pad = linear_argument(e, args, 0, word);
     *out = linear_memory(e, ZX_MEMORY_TRIM, pad, pad, pad);
+    return 1;
+  }
+  case SPECIAL_SHA256: {
+    uint32_t state = linear_argument(e, args, 0, word);
+    uint32_t blocks = linear_argument(e, args, 1, word);
+    uint32_t count = linear_argument(e, args, 2, word);
+    linear_memory(e, ZX_MEMORY_SHA256, state, blocks, count);
+    *out = undefined_value(e);
     return 1;
   }
   case SPECIAL_ALLOCATION_SIZE: {

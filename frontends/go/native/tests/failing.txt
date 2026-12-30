@@ -105,8 +105,6 @@ fixedbugs/issue60601.go
 fixedbugs/issue62203.go
 fixedbugs/issue73748a.go
 fixedbugs/issue73748b.go
-fixedbugs/issue73916b.go
-fixedbugs/issue73916.go
 fixedbugs/issue73917.go
 fixedbugs/issue73920.go
 fixedbugs/issue7690.go

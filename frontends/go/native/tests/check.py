@@ -32,7 +32,8 @@ def compiled(tool, source, folder, level):
         return None, text
     if level is None:
         return [SDK / 'ziran', 'run', c], b''
-    code, text = run([*HOST, level, c, '-lm', '-o', program], 120)
+    extra = ['-include', SDK / 'zx-runtime/src/zx/sha256.h'] if 'sha256_block' in c.read_text() else []
+    code, text = run([*HOST, *extra, level, c, '-lm', '-o', program], 120)
     return (None, text) if code else ([program], b'')
 
 

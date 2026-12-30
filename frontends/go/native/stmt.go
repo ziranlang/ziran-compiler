@@ -87,10 +87,20 @@ func (f *fn) stmt(s ast.Stmt) {
 	case *ast.BranchStmt:
 		f.branch(s)
 	case *ast.DeferStmt:
-		closure := f.later(s.Call)
-		f.line("go_defer(%s, %s);", f.frame, closure)
+		once := f.over == nil && !f.again
+		for _, at := range f.scopes {
+			once = once && !at.loop
+		}
+		closure := f.later(s.Call, once)
+		record := "go_new(sizeof(GoDeferred))"
+		if once {
+			name := f.next("record")
+			f.hoisted = append(f.hoisted, fmt.Sprintf("GoDeferred %s;", name))
+			record = "&" + name
+		}
+		f.line("go_defer(%s, %s, %s, %t);", f.frame, record, closure, f.recovers(s.Call))
 	case *ast.GoStmt:
-		f.line("go_start(%s);", f.later(s.Call))
+		f.line("go_start(%s);", f.later(s.Call, false))
 	case *ast.SendStmt:
 		elem := under(f.t(s.Chan)).(*types.Chan).Elem()
 		c := f.tmp(f.t(s.Chan), f.expr(s.Chan))
@@ -399,6 +409,27 @@ func (f *fn) finish(values []string, bare bool) {
 		return
 	}
 	if !f.deferred {
+		if f.named && !bare {
+			// A closure that uses the results sees what is returned.
+			var stores []string
+			for i := range results.Len() {
+				if f.boxed[f.sig.Results().At(i)] {
+					stores = append(stores, f.results[i])
+				} else {
+					stores = append(stores, "")
+				}
+			}
+			if strings.Join(stores, "") != "" {
+				for i := range values {
+					values[i] = f.tmp(results.At(i).Type(), values[i])
+				}
+				for i, to := range stores {
+					if to != "" {
+						f.line("%s = %s;", to, values[i])
+					}
+				}
+			}
+		}
 		f.returnResults(values, results)
 		return
 	}
@@ -799,9 +830,11 @@ func (f *fn) typeSwitch(s *ast.TypeSwitchStmt, label string) {
 	f.line("}")
 }
 
-// later makes a closure that performs CALL with its operands evaluated now.
-func (f *fn) later(call *ast.CallExpr) string {
+// later makes a closure that performs CALL with its operands evaluated now. It
+// lives in the function itself when it runs at most ONCE before the end of it.
+func (f *fn) later(call *ast.CallExpr, once bool) string {
 	if literal, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok && len(call.Args) == 0 && f.sigOf(call.Fun).Results().Len() == 0 {
+		f.onStack = once
 		return f.expr(literal)
 	}
 	name := f.next("deferred")
@@ -827,6 +860,7 @@ func (f *fn) later(call *ast.CallExpr) string {
 		if value := inner.call(&plainCall, true); value != "" {
 			inner.line("%s;", value)
 		}
+		f.onStack = once
 		f.closure(name, env, fields, stores, "void", nil, inner.text())
 		return "(GoFunc *)" + env
 	}
@@ -839,6 +873,7 @@ func (f *fn) later(call *ast.CallExpr) string {
 	}
 	body := f.callWith(call, keep, inner)
 	inner.line("%s;", body)
+	f.onStack = once
 	f.closure(name, env, fields, stores, "void", nil, inner.text())
 	return "(GoFunc *)" + env
 }
@@ -850,7 +885,13 @@ func (f *fn) closure(name, env string, fields, stores []string, result string, p
 	fmt.Fprintf(&f.g.prototypes, "struct %s;\nstatic %s %s(%s);\n", kind, result, name, strings.Join(append([]string{"struct " + kind + " *env"}, params...), ", "))
 	fmt.Fprintf(&f.g.data, "struct %s {\n  GoFunc head;\n  %s\n};\n", kind, strings.Join(fields, "\n  "))
 	fmt.Fprintf(&f.g.code, "static %s %s(%s) {\n%s}\n\n", result, name, strings.Join(append([]string{"struct " + kind + " *env"}, params...), ", "), body)
-	f.line("struct %s *%s = go_new(sizeof(struct %s));", kind, env, kind)
+	if f.onStack {
+		f.onStack = false
+		f.hoisted = append(f.hoisted, fmt.Sprintf("struct %s %s_at;", kind, env))
+		f.line("struct %s *%s = &%s_at;", kind, env, env)
+	} else {
+		f.line("struct %s *%s = go_new(sizeof(struct %s));", kind, env, kind)
+	}
 	f.line("%s->head.code = K_%s;", env, name)
 	kinds := make([]string, len(params))
 	for i, p := range params {
@@ -903,6 +944,10 @@ func (f *fn) rangeFunction(s *ast.RangeStmt, over *types.Signature, label string
 	fields, stores = append(fields, "int32_t *exit;"), append(stores, fmt.Sprintf("%s->exit = %s;", env, exit))
 	if f.frame != "" {
 		fields, stores = append(fields, "GoFrame *frame;"), append(stores, fmt.Sprintf("%s->frame = %s;", env, f.frame))
+	}
+	if f.called != "" {
+		inner.called = "env->called"
+		fields, stores = append(fields, "GoFrame *called;"), append(stores, fmt.Sprintf("%s->called = %s;", env, f.called))
 	}
 	for i, e := range []ast.Expr{s.Key, s.Value} {
 		if e != nil {

@@ -57,10 +57,15 @@ type fn struct {
 	results  []string
 	named    bool
 	deferred bool
+	catches  bool     // A deferred call may recover from a panic.
+	again    bool     // A goto may repeat any statement.
+	hoisted  []string // Declarations for the start of the function.
+	onStack  bool     // The next closure lives as long as the function.
 	out      []string
 	scopes   []*scope
 	label    string
 	frame    string  // The frame that owns deferred calls.
+	called   string  // The frame that called this function, if it can recover.
 	over     *yields // Set in the body of a loop over a function.
 }
 
@@ -279,6 +284,7 @@ func (g *gen) wrapper(t types.Type, chosen *types.Selection) string {
 
 var builtIn = map[string]bool{
 	"crypto/internal/constanttime.boolToUint8": true,
+	"crypto/internal/fips140/sha256.block":     true,
 }
 
 // receiverArgs binds the type parameters of a method's receiver.
@@ -404,11 +410,14 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 		}
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
-		switch n.(type) {
+		switch n := n.(type) {
 		case *ast.FuncLit:
 			return false
+		case *ast.BranchStmt:
+			f.again = f.again || n.Tok == token.GOTO
 		case *ast.DeferStmt:
 			f.deferred = true
+			f.catches = f.catches || f.recovers(n.Call)
 		}
 		return true
 	})
@@ -422,13 +431,17 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 					f.results = append(f.results, t)
 					continue
 				}
-				if f.deferred {
+				if f.catches {
 					f.boxed[object] = true
 				}
 				f.local(object, "")
 				f.results = append(f.results, f.names[object])
 			}
 		}
+	}
+	if recovering(f.info, body) {
+		f.called = "called"
+		f.line("GoFrame *called = go_take_called();")
 	}
 	results := subst(f.sig.Results(), f.with).(*types.Tuple)
 	if !f.deferred {
@@ -443,6 +456,10 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 	if !f.named {
 		for i := range results.Len() {
 			t := results.At(i).Type()
+			if !f.catches {
+				f.results = append(f.results, f.tmp(t, f.g.zero(t)))
+				continue
+			}
 			box := f.next("r")
 			f.line("%s *%s = go_new(sizeof(%s));", f.g.c(t), box, f.g.c(t))
 			f.results = append(f.results, "(*"+box+")")
@@ -450,15 +467,85 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 	}
 	f.line("GoFrame frame;")
 	f.frame = "&frame"
-	f.line("go_enter(&frame);")
-	f.line("if (_setjmp(frame.jump) == 0) {")
-	f.block(body.List)
-	f.line("goto done;")
-	f.line("}")
-	f.line("frame.panicking = 1;")
+	if f.catches {
+		f.line("jmp_buf jump;")
+	}
+	start := len(f.out)
+	inside := f.apart(func() {
+		if f.catches {
+			f.line("go_enter(&frame, &jump);")
+			f.line("if (_setjmp(jump) == 0) {")
+		} else {
+			f.line("go_enter(&frame, 0);")
+			f.line("{")
+		}
+		f.block(body.List)
+		f.line("goto done;")
+		f.line("}")
+	})
+	f.out = append(append(f.out[:start], f.hoisted...), inside...)
 	f.line("done:;")
 	f.line("go_run_deferred(&frame);")
 	f.returnResults(f.results, results)
+}
+
+// recovers tells whether the deferred CALL may recover from a panic. Only the
+// deferred function itself can, not one that it calls.
+func (f *fn) recovers(call *ast.CallExpr) bool {
+	var body *ast.BlockStmt
+	info := f.info
+	fun := ast.Unparen(call.Fun)
+	if index, ok := fun.(*ast.IndexExpr); ok {
+		fun = ast.Unparen(index.X)
+	}
+	switch fun := fun.(type) {
+	case *ast.FuncLit:
+		body = fun.Body
+	case *ast.Ident, *ast.SelectorExpr:
+		name, ok := fun.(*ast.Ident)
+		if !ok {
+			name = fun.(*ast.SelectorExpr).Sel
+		}
+		if _, ok := info.Uses[name].(*types.Builtin); ok {
+			return false
+		}
+		callee, ok := info.Uses[name].(*types.Func)
+		if !ok {
+			return true
+		}
+		callee = callee.Origin()
+		if recv := callee.Signature().Recv(); recv != nil && isInterface(recv.Type()) {
+			return true
+		}
+		decl := f.g.declared[callee]
+		if decl == nil {
+			return true
+		}
+		if decl.Body == nil {
+			return false
+		}
+		body, info = decl.Body, f.g.home[callee.Pkg()].info
+	default:
+		return true
+	}
+	return recovering(info, body)
+}
+
+// recovering tells whether BODY itself calls recover.
+func recovering(info *types.Info, body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.Ident:
+			if b, ok := info.Uses[n].(*types.Builtin); ok && b.Name() == "recover" {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func (f *fn) zeroResult(results *types.Tuple) string {

@@ -9,4 +9,8 @@ void zx_print(const char *text);
 /* Calls a host service by name with a request value. */
 int zx_service(const char *name);
 
+/* Hashes COUNT 64-byte blocks into the eight 32-bit words of a SHA-256 state, with
+ * the processor's own instructions where it has them. */
+void __c_sha256_blocks(void *state, const void *blocks, unsigned count);
+
 #endif

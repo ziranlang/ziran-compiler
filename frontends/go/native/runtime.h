@@ -193,48 +193,82 @@ static inline void go_zero(void *to, int64_t n) {
   }
 }
 
-/* Panics and deferred calls. */
+/* Panics and deferred calls. A panic calls what is deferred on top of the function
+ * that panicked. Only a function that defers a call which may recover needs a place to
+ * jump back to. */
 typedef struct GoDeferred {
   GoFunc *call;
   struct GoDeferred *next;
+  bool recovers; /* The deferred function itself may call recover. */
 } GoDeferred;
 
 typedef struct GoFrame {
-  jmp_buf jump;
   struct GoFrame *outer;
   GoDeferred *deferred;
-  int panicking, recovered;
+  jmp_buf *jump; /* Zero when no deferred call can recover. */
+  bool panicking, recovered;
   GoAny value;
 } GoFrame;
 
-static GoFrame *go_frame;   /* Functions with deferred calls. */
-static GoFrame *go_running; /* The frame whose deferred calls run. */
+static GoFrame *go_frame; /* Functions with deferred calls. */
+/* The frame that calls a deferred function, for that function to take when it starts.
+ */
+static GoFrame *go_called;
 
-static void go_enter(GoFrame *f) {
+static inline void go_enter(GoFrame *f, jmp_buf *jump) {
   f->outer = go_frame;
   f->deferred = 0;
-  f->panicking = f->recovered = 0;
-  f->value = (GoAny){0};
+  f->jump = jump;
+  f->panicking = f->recovered = false;
   go_frame = f;
 }
 
-static void go_defer(GoFrame *f, GoFunc *call) {
-  GoDeferred *d = go_new(sizeof *d);
+static inline void go_defer(GoFrame *f, GoDeferred *d, GoFunc *call, bool recovers) {
   d->call = call;
+  d->recovers = recovers;
   d->next = f->deferred;
   f->deferred = d;
 }
 
-static _Noreturn void go_panic(GoAny value) {
-  if (!go_frame) {
-    go_flush();
-    fputs("panic: ", stderr);
-    go_trace_value(value);
-    fputs("\n\ngoroutine 1 [running]:\n", stderr);
-    exit(2);
+static inline void go_run_one(GoFrame *f) {
+  GoDeferred *d = f->deferred;
+  f->deferred = d->next;
+  if (d->recovers) {
+    go_called = f;
+    go_call_plain(d->call->code, d->call);
+    go_called = 0;
+  } else {
+    go_call_plain(d->call->code, d->call);
   }
-  go_frame->value = value;
-  _longjmp(go_frame->jump, 1);
+}
+
+static inline void go_run_deferred(GoFrame *f) {
+  while (f->deferred) {
+    go_run_one(f);
+  }
+  go_frame = f->outer;
+}
+
+static _Noreturn void go_panic(GoAny value) {
+  while (go_frame) {
+    /* The panic replaces one whose deferred calls were running. */
+    GoFrame *f = go_frame;
+    f->value = value;
+    f->panicking = true;
+    f->recovered = false;
+    while (f->deferred) {
+      go_run_one(f);
+      if (f->recovered) {
+        _longjmp(*f->jump, 1);
+      }
+    }
+    go_frame = f->outer;
+  }
+  go_flush();
+  fputs("panic: ", stderr);
+  go_trace_value(value);
+  fputs("\n\ngoroutine 1 [running]:\n", stderr);
+  exit(2);
 }
 
 static const GoType *const go_error_type; /* runtime.errorString */
@@ -252,32 +286,18 @@ static _Noreturn void go_fatal(const char *text) {
   exit(2);
 }
 
-static GoAny go_recover(void) {
-  if (!go_running || !go_running->panicking || go_running->recovered) {
-    return (GoAny){0};
-  }
-  go_running->recovered = 1;
-  return go_running->value;
+static inline GoFrame *go_take_called(void) {
+  GoFrame *called = go_called;
+  go_called = 0;
+  return called;
 }
 
-static void go_run_deferred(GoFrame *f) {
-  GoFrame *running = go_running;
-  /* A deferred call that panics replaces the panic and the rest still run. */
-  if (_setjmp(f->jump)) {
-    f->panicking = 1;
-    f->recovered = 0;
+static GoAny go_recover(GoFrame *called) {
+  if (!called || !called->panicking || called->recovered) {
+    return (GoAny){0};
   }
-  while (f->deferred) {
-    GoDeferred *d = f->deferred;
-    f->deferred = d->next;
-    go_running = f;
-    go_call_plain(d->call->code, d->call);
-  }
-  go_running = running;
-  go_frame = f->outer;
-  if (f->panicking && !f->recovered) {
-    go_panic(f->value);
-  }
+  called->recovered = true;
+  return called->value;
 }
 
 static void go_unreachable(void) {
@@ -1228,10 +1248,17 @@ static int64_t gort_internal_reflectlite_mapNext(void *m, int64_t i) {
 #endif
 #ifdef GO_ON_ZX
 #include <ziran.h>
+#define go_sha256_blocks __c_sha256_blocks
 #else
 #include <sys/mman.h>
 #include <ucontext.h>
+#define go_sha256_blocks                                                               \
+  zx_sha256_blocks /* zx/sha256.h, which the host build includes. */
 #endif
+
+/* The state is the first field of the digest. */
+#define gort_crypto_internal_fips140_sha256_block(digest, bytes)                       \
+  go_sha256_blocks(digest, (bytes).p, (size_t)((bytes).n / 64))
 
 /* A waiting goroutine owns one record for each channel it waits on. */
 typedef struct GoWait {
@@ -1254,7 +1281,7 @@ typedef struct GoRoutine {
   GoSelect select;
   uint64_t item[4];
   GoFunc *start;
-  GoFrame *frame, *running;
+  GoFrame *frame, *called;
   const void *key; /* What a parked goroutine waits for. */
   bool done;
 #ifdef GO_ON_ZX
@@ -1470,10 +1497,10 @@ static void go_schedule(GoFunc *start) {
     }
     go_current = g;
     go_frame = g->frame;
-    go_running = g->running;
+    go_called = g->called;
     go_resume(g);
     g->frame = go_frame;
-    g->running = go_running;
+    g->called = go_called;
     if (g->done) {
       go_alive--;
       if (g == first) {
