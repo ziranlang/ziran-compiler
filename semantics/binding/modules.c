@@ -2681,6 +2681,30 @@ static void refuse_module(SourceModule *m) {
   m->link_error = m->source.arena->module_error;
 }
 
+/* A module that is already loaded from another copy of the same package, or NULL. A
+ * project can lock a package that the compiler's own SDK also supplies, such as the
+ * library behind every Lua program. Both copies have one identity, and an image holds
+ * each identity once, so the copy that was loaded first serves both. */
+static SourceModule *same_package_file(Frontend *f, const char *path, int file_only) {
+  const char *name = strrchr(path, '/'), *id = NULL;
+  for (SourceModule *m = f->modules; name && m; m = m->next) {
+    const char *other = strrchr(m->path, '/');
+    if (m->file_only != file_only || !other || strcmp(other, name)) {
+      continue;
+    }
+    if (!id) {
+      id = module_id(f, path);
+      if (strncmp(id, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
+        return NULL;
+      }
+    }
+    if (!strcmp(module_id(f, m->path), id)) {
+      return m;
+    }
+  }
+  return NULL;
+}
+
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
   return load_sources(f, path, builtins, runtime, inline_source, NULL, 0, NULL);
@@ -2712,6 +2736,11 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       m->state = 1;
       goto imports;
     }
+  }
+  SourceModule *same = same_package_file(f, path, file_only);
+  if (same) {
+    return load_sources(f, same->path, builtins, runtime, inline_source, files, count,
+                        c_input);
   }
   ModuleEntry *entry = source_alloc(&f->arena, sizeof *entry);
   m = &entry->module;
