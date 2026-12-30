@@ -1,8 +1,11 @@
 /* Writes test programs as C or as an object file, for tools/test_machine_c.py.
  *
  *   machine_test operations | random SEED SIZE  [inline LEVEL] [objects] [loops]
- *                                                [text]
- *   machine_test operations | random SEED SIZE  code | gpu LEVEL */
+ *                                                [part N] [text]
+ *   machine_test operations | random SEED SIZE  [part N] code | gpu LEVEL
+ *
+ * Part 0 has every second function and the data, part 1 the other functions. Linked
+ * together they are the program, whoever compiled each. */
 #include "../gpu/device.h"
 #include "../machine/inline.h"
 #include "../machine/machine.h"
@@ -64,6 +67,39 @@ static void move_out_of_loops(MachineUnit *u) {
   machine_release(&memory);
 }
 
+/* Leaves out what is in the other part. All names are global then. */
+static void take_part(MachineUnit *u, size_t part) {
+  static char names[4096][16];
+  size_t kept = 0;
+  MachineUnit *others = calloc(1, sizeof *others);
+  others->functions = calloc(u->function_count, sizeof *others->functions);
+  for (size_t k = 0; k < u->symbol_count && k < sizeof names / sizeof *names; k++) {
+    MachineSymbol *s = u->symbols + k;
+    if (!s->name) {
+      snprintf(names[k], sizeof names[k], "data%u", (unsigned)k);
+      s->name = names[k];
+    }
+    s->binding = MB_GLOBAL;
+    if (s->place != MD_CODE && part) {
+      s->place = MD_UNDEFINED;
+      s->address_count = 0;
+    }
+  }
+  for (size_t k = 0; k < u->function_count; k++) {
+    MachineFunction *f = u->functions[k];
+    MachineSymbol *s = u->symbols + f->symbol;
+    if (k % 2 == part) {
+      s->function = (uint32_t)kept;
+      u->functions[kept++] = f;
+    } else {
+      s->place = MD_UNDEFINED;
+      others->functions[others->function_count++] = f;
+    }
+  }
+  u->function_count = kept;
+  machine_free(others);
+}
+
 int main(int argc, char **argv) {
   MachineUnit *u = NULL;
   if (argc >= 2 && !strcmp(argv[1], "operations")) {
@@ -73,7 +109,7 @@ int main(int argc, char **argv) {
                        (unsigned)strtoul(argv[3], NULL, 10));
   } else {
     zx_error("usage: machine_test operations | random SEED SIZE  [inline LEVEL] "
-             "[objects] [loops] [text] | code LEVEL | gpu LEVEL");
+             "[objects] [loops] [part N] [text] | code LEVEL | gpu LEVEL");
   }
   for (int i = 2; i + 1 < argc; i++) {
     if (!strcmp(argv[i], "inline")) {
@@ -85,6 +121,8 @@ int main(int argc, char **argv) {
       machine_objects(u);
     } else if (!strcmp(argv[i], "loops")) {
       move_out_of_loops(u);
+    } else if (!strcmp(argv[i], "part") && i + 1 < argc) {
+      take_part(u, (size_t)atoi(argv[i + 1]));
     }
   }
   const char *wrong = machine_check(u);
