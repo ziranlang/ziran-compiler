@@ -323,6 +323,7 @@ static void write_web_image(Driver *d, const char *path) {
 }
 
 #include "web_publish.h"
+#include "web_inputs.h"
 
 /* Builds with the same output replace the same files, one after the other. */
 static HostLock *lock_web_output(Driver *d, const char *output) {
@@ -346,14 +347,15 @@ static HostLock *lock_web_output(Driver *d, const char *output) {
 /* A web build whose engine is compiled for the app links the listed functions
  * into it. Their slots and constants must be the finished image's, so they come
  * from that image. A preview changes its image too often and interprets all. */
-static void write_compiled_functions(Driver *d, const char *scratch) {
+static int write_compiled_functions(Driver *d, const char *scratch) {
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
   if (preview && *preview) {
-    return;
+    return 0;
   }
   ZxRuntime image = {0};
   zx_load(&image, d->web_image.data, d->web_image.length);
   zx_raise_runtime(d->runtime);
+  int inputs = write_web_inputs(d, &image, scratch);
   int own;
   unsigned char *selected = driver_compiled_functions(d, &image.program, &own);
   if (selected) {
@@ -366,6 +368,7 @@ static void write_compiled_functions(Driver *d, const char *scratch) {
   }
   compiler_dispose(&image);
   zx_raise_runtime(d->runtime);
+  return inputs;
 }
 
 int driver_web(Driver *d, const char *output) {
@@ -417,6 +420,7 @@ int driver_web(Driver *d, const char *output) {
   HostLock *published = lock_web_output(d, output);
   const char *scratch = driver_build_scratch(d);
   write_web_image(d, driver_path(d, scratch, "app.zx"));
+  int inputs = 0;
   if (site) {
     Arena arena = {0};
     ZxProgram scripts = frontend_website_scripts(&arena, d->runtime);
@@ -425,11 +429,11 @@ int driver_web(Driver *d, const char *output) {
     }
     source_free(&arena);
   } else {
-    write_compiled_functions(d, scratch);
+    inputs = write_compiled_functions(d, scratch);
   }
   driver_argument(d, "node");
   driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
-  driver_argument(d, "--stage");
+  driver_argument(d, inputs ? "--stage-engine" : "--stage");
   driver_argument(d, scratch);
   driver_argument(d, output);
   driver_argument(d, services);
