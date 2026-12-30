@@ -6,7 +6,12 @@ import (
 )
 
 func main() {
-	p := syscall.ProcAttr{Sys: &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 17}, UidMappings: []syscall.SysProcIDMap{{Size: 8}}}}
+	var conn syscall.RawConn
+	println(conn == nil, syscall.AF_INET != syscall.AF_INET6, syscall.MSG_PEEK != 0)
+	p := syscall.ProcAttr{Sys: &syscall.SysProcAttr{
+		Credential:  &syscall.Credential{Uid: 17},
+		UidMappings: []syscall.SysProcIDMap{{Size: 8}},
+	}}
 	println(p.Sys.Credential.Uid, p.Sys.UidMappings[0].Size, os.Getpagesize() == syscall.Getpagesize())
 	os.Clearenv()
 	println(len(os.Environ()), os.Setenv("TEST", "first=value") == nil)

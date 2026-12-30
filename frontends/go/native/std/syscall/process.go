@@ -1,51 +1,5 @@
 package syscall
 
-// Linux process attributes shared with packages such as x/sys/unix.
-type Credential struct {
-	Uid         uint32
-	Gid         uint32
-	Groups      []uint32
-	NoSetGroups bool
-}
-
-type SysProcIDMap struct {
-	ContainerID int
-	HostID      int
-	Size        int
-}
-
-type SysProcAttr struct {
-	Chroot                     string
-	Credential                 *Credential
-	Ptrace                     bool
-	Setsid                     bool
-	Setpgid                    bool
-	Setctty                    bool
-	Noctty                     bool
-	Ctty                       int
-	Foreground                 bool
-	Pgid                       int
-	Pdeathsig                  Signal
-	Cloneflags                 uintptr
-	Unshareflags               uintptr
-	UidMappings                []SysProcIDMap
-	GidMappings                []SysProcIDMap
-	GidMappingsEnableSetgroups bool
-	AmbientCaps                []uintptr
-	UseCgroupFD                bool
-	CgroupFD                   int
-	PidFD                      *int
-}
-
-type ProcAttr struct {
-	Dir   string
-	Env   []string
-	Files []uintptr
-	Sys   *SysProcAttr
-}
-
-type Rlimit struct{ Cur, Max uint64 }
-
 func Getpagesize() int
 func setenv(key, value string) int
 func unsetenv(key string) int

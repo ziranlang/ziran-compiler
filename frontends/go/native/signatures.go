@@ -5,7 +5,9 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"path/filepath"
+	"strings"
 )
 
 // syscall clients often define wrappers for many more system calls than a
@@ -13,7 +15,13 @@ import (
 // Keep these declarations out of item.files: they have no implementation on
 // ZX, so reaching one must fail in gen.function, never emit a runtime call.
 func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
-	known := make(map[string]bool)
+	// These records and interfaces have no platform implementation of their
+	// own. Use the declarations from the same toolchain as their callers.
+	records := map[string]bool{
+		"Credential": true, "SysProcIDMap": true, "ProcAttr": true, "SysProcAttr": true,
+		"Rlimit": true, "Conn": true, "RawConn": true,
+	}
+	known := maps.Clone(records)
 	for _, file := range item.files {
 		for _, d := range file.Decls {
 			switch d := d.(type) {
@@ -38,6 +46,12 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 		}
 		var declarations []ast.Decl
 		for _, d := range file.Decls {
+			if group, ok := d.(*ast.GenDecl); ok {
+				if selectSyscallData(group, records) {
+					declarations = append(declarations, group)
+				}
+				continue
+			}
 			fn, ok := d.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil || !fn.Name.IsExported() || known[fn.Name.Name] || fn.Type.TypeParams != nil {
 				continue
@@ -54,6 +68,33 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 		}
 	}
 	return files, nil
+}
+
+// Select only independent declarations. In particular, removing another
+// constant from a group must never change the value of an iota expression.
+func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
+	var specs []ast.Spec
+	for _, spec := range group.Specs {
+		switch x := spec.(type) {
+		case *ast.TypeSpec:
+			if records[x.Name.Name] {
+				specs = append(specs, x)
+			}
+		case *ast.ValueSpec:
+			if group.Tok != token.CONST || len(x.Names) != 1 || len(x.Values) != 1 || x.Type != nil {
+				continue
+			}
+			if _, literal := x.Values[0].(*ast.BasicLit); !literal {
+				continue
+			}
+			key := x.Names[0].Name
+			if strings.HasPrefix(key, "SYS_") || strings.HasPrefix(key, "MSG_") || strings.HasPrefix(key, "AF_") {
+				specs = append(specs, x)
+			}
+		}
+	}
+	group.Specs = specs
+	return len(specs) != 0
 }
 
 // Only use types already defined in the overlay or the Go universe. Importing
