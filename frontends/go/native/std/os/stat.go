@@ -50,7 +50,7 @@ func (f *File) Stat() (FileInfo, error) {
 		return nil, err
 	}
 	var fs fileStat
-	if err := ignoringEINTR(func() error { return syscall.Fstat(f.fd, &fs.sys) }); err != nil {
+	if err := ignoringEINTR(func() error { return syscall.Fstat(f.pfd.fd, &fs.sys) }); err != nil {
 		return nil, f.wrapErr("stat", err)
 	}
 	fillFileStatFromSys(&fs, f.name)

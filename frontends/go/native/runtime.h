@@ -1245,6 +1245,7 @@ static void go_trace_value(GoAny v) {
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <time.h>
 #include <unistd.h>
@@ -1289,6 +1290,8 @@ static int64_t go_read_file(int64_t fd, uint8_t *p, int64_t n) {
   return go_or_error(read((int)fd, p, (size_t)n));
 }
 
+#define gort_syscall_getdents(fd, b)                                                   \
+  go_or_error(syscall(SYS_getdents64, (int)(fd), (b).p, (size_t)(b).n))
 #define gort_syscall_read(fd, b) go_read_file(fd, (b).p, (b).n)
 #define gort_syscall_write(fd, b) go_write_file(fd, (b).p, (b).n)
 #define gort_syscall_open(path, mode, perm)                                            \

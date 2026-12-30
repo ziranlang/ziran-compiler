@@ -49,6 +49,7 @@ func (s Signal) String() string {
 }
 
 // Each of these returns a negative error number on failure.
+func getdents(fd int, b []byte) int
 func open(path string, mode int, perm uint32) int
 func read(fd int, b []byte) int
 func write(fd int, b []byte) int
@@ -70,10 +71,11 @@ func Open(path string, mode int, perm uint32) (int, error) {
 	}
 	return check(open(path, mode, perm))
 }
-func Read(fd int, b []byte) (int, error)  { return check(read(fd, b)) }
-func Write(fd int, b []byte) (int, error) { return check(write(fd, b)) }
-func Fsync(fd int) error                  { _, err := check(syncFile(fd)); return err }
-func Close(fd int) error                  { _, err := check(closeFile(fd)); return err }
+func Read(fd int, b []byte) (int, error)       { return check(read(fd, b)) }
+func Write(fd int, b []byte) (int, error)      { return check(write(fd, b)) }
+func ReadDirent(fd int, b []byte) (int, error) { return check(getdents(fd, b)) }
+func Fsync(fd int) error                       { _, err := check(syncFile(fd)); return err }
+func Close(fd int) error                       { _, err := check(closeFile(fd)); return err }
 func Seek(fd int, offset int64, whence int) (int64, error) {
 	n, err := check(int(seek(fd, offset, whence)))
 	return int64(n), err

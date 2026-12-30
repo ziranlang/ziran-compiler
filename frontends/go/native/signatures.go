@@ -20,7 +20,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	records := map[string]bool{
 		"Credential": true, "SysProcIDMap": true, "ProcAttr": true, "SysProcAttr": true,
 		"Timeval": true, "Rusage": true, "WaitStatus": true,
-		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true,
+		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true, "Dirent": true,
 	}
 	known := maps.Clone(records)
 	for _, file := range item.files {
@@ -89,7 +89,7 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 				continue
 			}
 			key := x.Names[0].Name
-			if strings.HasPrefix(key, "SYS_") || strings.HasPrefix(key, "MSG_") || strings.HasPrefix(key, "AF_") {
+			if strings.HasPrefix(key, "SYS_") || strings.HasPrefix(key, "MSG_") || strings.HasPrefix(key, "AF_") || strings.HasPrefix(key, "DT_") {
 				specs = append(specs, x)
 			}
 		}

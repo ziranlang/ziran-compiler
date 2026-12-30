@@ -55,7 +55,7 @@ func (f *File) check(op string) error {
 	if f == nil {
 		return ErrInvalid
 	}
-	if f.fd < 0 {
+	if f.pfd.fd < 0 {
 		return &PathError{Op: op, Path: f.name, Err: ErrClosed}
 	}
 	return nil
@@ -65,8 +65,9 @@ func (f *File) Close() error {
 	if err := f.check("close"); err != nil {
 		return err
 	}
-	fd := f.fd
-	f.fd = -1
+	f.resetDir()
+	fd := f.pfd.fd
+	f.pfd.fd = -1
 	if err := syscall.Close(fd); err != nil {
 		return &PathError{Op: "close", Path: f.name, Err: err}
 	}
@@ -77,7 +78,8 @@ func (f *File) Seek(offset int64, whence int) (int64, error) {
 	if err := f.check("seek"); err != nil {
 		return 0, err
 	}
-	n, err := syscall.Seek(f.fd, offset, whence)
+	f.resetDir()
+	n, err := syscall.Seek(f.pfd.fd, offset, whence)
 	if err != nil {
 		return 0, &PathError{Op: "seek", Path: f.name, Err: err}
 	}
@@ -88,7 +90,7 @@ func (f *File) Sync() error {
 	if err := f.check("sync"); err != nil {
 		return err
 	}
-	if err := syscall.Fsync(f.fd); err != nil {
+	if err := syscall.Fsync(f.pfd.fd); err != nil {
 		return &PathError{Op: "sync", Path: f.name, Err: err}
 	}
 	return nil
