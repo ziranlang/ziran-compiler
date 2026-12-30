@@ -10,6 +10,7 @@
 
 enum {
   VECTOR = 16,          /* bytes */
+  PARTS = 2,            /* vectors in a turn of the new loop */
   MOST_OPERATIONS = 64, /* of a loop */
   MOST_ACCESSES = 12,   /* to memory in it */
   MOST_TESTS = 4,       /* of two addresses in front of it */
@@ -641,16 +642,60 @@ static uint32_t vector_of(const Vectors *v, uint32_t r) {
   return is_lanes(v, r) ? v->copy[r] - 1 : v->splat[r] - 1;
 }
 
+/* Writes what vector number PART of a turn of the new loop does. */
+static void write_vectors(Vectors *v, uint32_t turn, unsigned part) {
+  MachineFunction *f = v->f;
+  for (uint32_t k = 0; k + 1 < v->count; k++) {
+    MachineOp op = *op_at(v, k);
+    if (op.op == MO_COMPARE || op.to == v->turn) {
+      continue;
+    }
+    if (op.op == MO_STORE) {
+      MachineOp *made = machine_op(f, MO_STORE, MT_V128, MACHINE_NONE, copy_of(v, op.a),
+                                   vector_of(v, op.b));
+      made->kind = MS_V128;
+      made->value = op.value + VECTOR * part;
+      made->aliases = 1;
+      continue;
+    }
+    if (v->values[k].kind != LANES) {
+      if (has_step(v, k) && !part) {
+        copy_scalar(v, k, turn);
+      }
+      continue;
+    }
+    if (op.op == MO_COPY) {
+      v->copy[op.to] = v->copy[op.a];
+      continue;
+    }
+    uint32_t to = machine_register(f, MT_V128);
+    if (op.op == MO_LOAD) {
+      MachineOp *made =
+          machine_op(f, MO_LOAD, MT_V128, to, copy_of(v, op.a), MACHINE_NONE);
+      made->kind = ML_V128;
+      made->value = op.value + VECTOR * part;
+      made->aliases = 1;
+    } else {
+      /* The result can take the place of a vector that nothing else needs. */
+      int swaps = commutes(&op) && !is_lanes(v, op.a);
+      uint32_t a = vector_of(v, op.a), b = vector_of(v, op.b);
+      machine_op(f, MO_VECTOR, MT_V128, to, swaps ? b : a, swaps ? a : b)->kind =
+          (unsigned char)vector_kind(&op);
+    }
+    v->copy[op.to] = to + 1;
+  }
+}
+
 /* Writes the tests and the loop on vectors. LABEL is that of the old loop. */
 static void write_loop(Vectors *v, uint32_t label) {
   MachineFunction *f = v->f;
   uint32_t count = v->count, bound;
-  unsigned type = f->types[v->turn], lanes = VECTOR / v->lane;
+  unsigned type = f->types[v->turn], lanes = PARTS * VECTOR / v->lane;
   copy_all(v, 0, MACHINE_NONE);
   bound = copy_of(v, v->bound);
   need(f, v->compare, type, v->turn, bound, label);
   need(f, MC_UGT, type, calculated(f, MO_SUB, type, bound, v->turn),
-       number(f, type, 2 * lanes), label);
+       number(f, type, lanes + VECTOR / v->lane), label);
   if (v->most) {
     int64_t end = v->compare == MC_LT ? INT32_MAX : UINT32_MAX;
     need(f, v->compare == MC_LT ? MC_LE : MC_ULE, type, bound,
@@ -696,44 +741,8 @@ static void write_loop(Vectors *v, uint32_t label) {
   }
   uint32_t head = machine_label(f);
   machine_place(f, head);
-  for (uint32_t k = 0; k + 1 < count; k++) {
-    MachineOp op = *op_at(v, k);
-    if (op.op == MO_COMPARE || op.to == v->turn) {
-      continue;
-    }
-    if (op.op == MO_STORE) {
-      MachineOp *made = machine_op(f, MO_STORE, MT_V128, MACHINE_NONE, copy_of(v, op.a),
-                                   vector_of(v, op.b));
-      made->kind = MS_V128;
-      made->value = op.value;
-      made->aliases = 1;
-      continue;
-    }
-    if (v->values[k].kind != LANES) {
-      if (has_step(v, k)) {
-        copy_scalar(v, k, turn);
-      }
-      continue;
-    }
-    if (op.op == MO_COPY) {
-      v->copy[op.to] = v->copy[op.a];
-      continue;
-    }
-    uint32_t to = machine_register(f, MT_V128);
-    if (op.op == MO_LOAD) {
-      MachineOp *made =
-          machine_op(f, MO_LOAD, MT_V128, to, copy_of(v, op.a), MACHINE_NONE);
-      made->kind = ML_V128;
-      made->value = op.value;
-      made->aliases = 1;
-    } else {
-      /* The result can take the place of a vector that nothing else needs. */
-      int swaps = commutes(&op) && !is_lanes(v, op.a);
-      uint32_t a = vector_of(v, op.a), b = vector_of(v, op.b);
-      machine_op(f, MO_VECTOR, MT_V128, to, swaps ? b : a, swaps ? a : b)->kind =
-          (unsigned char)vector_kind(&op);
-    }
-    v->copy[op.to] = to + 1;
+  for (unsigned part = 0; part < PARTS; part++) {
+    write_vectors(v, turn, part);
   }
   machine_op(f, MO_ADD, MT_I64, turn, turn, number(f, MT_I64, lanes));
   uint32_t flag = machine_register(f, MT_I32), end = machine_label(f);
