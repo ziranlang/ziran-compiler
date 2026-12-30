@@ -38,6 +38,7 @@ typedef struct Language Language;
 const Language *language_of(const char *path);
 /* File recognition also works when a parser is omitted from the build. */
 int language_extension(const char *suffix);
+int language_assembly(const char *suffix);
 int language_package_pair(const char *entry, const char *other);
 /* Calls every record's finish, or its wait. */
 void languages_finish(Arena *);

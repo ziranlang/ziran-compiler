@@ -76,6 +76,8 @@ def sources(languages=LANGUAGES):
     if 'typescript' not in languages:
         left_out += tuple(f'src/compiler/{name}' for name in TREES)
     paths = [path for path in paths if not path.startswith(left_out)]
+    if 'c99' in languages:
+        paths += ['modules/asm/ziran_asm.c', 'modules/elf/ziran_elf.c']
     paths += [f'src/compiler/core/without_{name}.c' for name in ('typescript', 'c99')
               if name not in languages]
     seen = set()

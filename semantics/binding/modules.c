@@ -14,6 +14,7 @@
 #include "../../frontends/typescript/namespace.h"
 #include "../../frontends/typescript/parser.h"
 #include "../../frontends/c99/c99.h"
+#include "../../../../modules/asm/ziran_asm.h"
 #include "../../frontends/lua/lua.h"
 #include "../../frontends/python/parser.h"
 #include "../../driver/packages/packages.h"
@@ -2644,7 +2645,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   m->source = (Source){m->path, NULL, 0, &f->arena};
   /* C resolves its own names. Populate the shared parent on the first
    * other module, including imports reached through a C entry point. */
-  if (!builtins->symbols && !ends(path, ".c")) {
+  int assembly = language_assembly(strrchr(path, '.'));
+  if (!builtins->symbols && !assembly && !ends(path, ".c")) {
     declare_core(f, builtins);
   }
   m->scope = frontend_scope(f, builtins, NULL);
@@ -2705,8 +2707,22 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     m->state = 2;
     return m;
   }
-  if (ends(path, ".c")) {
+  if (assembly || ends(path, ".c")) {
     m->source.text = frontend_read_source(f, path, &m->source.length);
+    if (assembly) {
+#ifdef ZIRAN_WITHOUT_C99
+      zx_error("%s: this compiler has no assembly support", path);
+#else
+      char *text, error[384] = {0};
+      if (!ziran_asm_lower_x86_64(m->source.text, m->source.length, ends(path, ".asm"),
+                                  &text, error, sizeof error)) {
+        zx_error("%s: %s", path, *error ? error : "cannot lower assembly to ZX");
+      }
+      m->source.length = strlen(text);
+      m->source.text = source_text(&f->arena, text, m->source.length);
+      free(text);
+#endif
+    }
     if (runtime && !strcmp(module_id(f, path), PACKAGE_ID "ziran/lua/lua.c")) {
       /* A module written in C can return Lua tables without any Lua source. */
       f->lua_tables = m;

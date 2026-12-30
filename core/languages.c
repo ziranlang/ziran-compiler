@@ -85,8 +85,15 @@ static size_t language_index(const char *found) {
 /* C uses the built-in reader and supports multi-file packages. */
 static const char c_ending[] = ".c";
 
+/* The assembler shares the C99 reader and typed ZX lowering. */
+int language_assembly(const char *suffix) {
+  return suffix && (!strcmp(suffix, ".s") || !strcmp(suffix, ".asm"));
+}
+
 int language_extension(const char *suffix) {
-  return suffix && (!strcmp(suffix, c_ending) || language_index(suffix) != LANGUAGE_COUNT);
+  return language_assembly(suffix) ||
+         (suffix &&
+          (!strcmp(suffix, c_ending) || language_index(suffix) != LANGUAGE_COUNT));
 }
 
 int language_package_pair(const char *entry, const char *other) {
@@ -95,8 +102,8 @@ int language_package_pair(const char *entry, const char *other) {
     return 0;
   }
   size_t i = language_index(a);
-  return !strcmp(a, c_ending) ||
-         (i != LANGUAGE_COUNT && languages[i].package && !strcmp(a, languages[i].endings[0]));
+  return !strcmp(a, c_ending) || (i != LANGUAGE_COUNT && languages[i].package &&
+                                  !strcmp(a, languages[i].endings[0]));
 }
 
 const Language *language_of(const char *path) {

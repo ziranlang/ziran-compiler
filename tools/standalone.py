@@ -250,6 +250,7 @@ def main():
         archives = [str(output / packages[name].ARCHIVE) for name in tools.link_order(packages)]
         core = [f"src/zx/{name}.c" for name in CORE] + ["src/pcre2.c"]
         sources += ["src/zx/execute.c", "modules/json/host.c", *core]
+        sources += ["modules/asm/ziran_asm.c"]
         sources += [f"modules/elf/{name}.c" for name in ELF]
         sources += [f"src/{name}.c" for name in HOST]
         sources += [f"src/ui/html/{name}.c" for name in HTML]
