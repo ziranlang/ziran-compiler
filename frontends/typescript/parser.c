@@ -1548,8 +1548,11 @@ static Node *literal_accessors(Node *object, Node *prototype) {
  * parsing, where evaluating either argument may have side effects. */
 static int literal_import(Parser *p) {
   Lexer look = p->lex;
-  if (!token_take(&look, "import") || !token_take(&look, "(") ||
-      look.token.kind != TOK_STRING) {
+  if (!token_take(&look, "import") || !token_take(&look, "(")) {
+    return 0;
+  }
+  if (look.token.kind != TOK_STRING) {
+    p->computed_import = 1;
     return 0;
   }
   /* A data URL is a host module request, even when its entire specifier is
@@ -2460,6 +2463,15 @@ static Node *primary(Parser *p) {
     return n;
   }
   if (l->token.kind == TOK_STRING || l->token.kind == TOK_BIGINT) {
+    if (l->token.kind == TOK_STRING && !p->website &&
+        frontend_javascript_source(l->source) &&
+        frontend_relative_script(l->token.text)) {
+      Node *request = source_node(l->source, N_IMPORT, l->token.start);
+      request->text = l->token.text;
+      request->flags = F_ASYNC;
+      request->next = p->script_paths;
+      p->script_paths = request;
+    }
     n->kind = l->token.kind == TOK_BIGINT ? N_BIGINT : N_STRING;
     if (n->kind == N_BIGINT && !frontend_javascript_source(l->source)) {
       /* Match the exact decimal spelling used by bigint literal types. */
@@ -6233,6 +6245,14 @@ Node *source_parse_unit(Source *s, int website, unsigned unit) {
     source_finish_diagnostics(s->arena);
   }
   parse_append(&root->items, &tail, p.synthetic_imports);
+  if (p.computed_import) {
+    /* The program computes which module it imports, so each script that it names can be
+     * one. A path without a file is left out. */
+    while (tail && tail->next) {
+      tail = tail->next;
+    }
+    parse_append(&root->items, &tail, p.script_paths);
+  }
   if (p.json_members) {
     Node *last = p.json_members;
     while (last->next) {
