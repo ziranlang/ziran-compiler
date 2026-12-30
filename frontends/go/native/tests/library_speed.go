@@ -52,8 +52,39 @@ func main() {
 		rows = append(rows, row{fmt.Sprintf("row-%d", i), int64(i) << 20, []string{"a", "bcd"}, hex.EncodeToString(h[:])})
 	}
 	var data []byte
-	timed("marshal", func() int { data, _ = json.Marshal(rows); return len(data) })
-	timed("unmarshal", func() int { var r []row; json.Unmarshal(data, &r); return len(r) })
+	timed("marshal", func() int {
+		var err error
+		data, err = json.Marshal(rows)
+		if err != nil {
+			panic(err)
+		}
+		return len(data)
+	})
+	var decoded []row
+	timed("unmarshal", func() int {
+		var r []row
+		if err := json.Unmarshal(data, &r); err != nil {
+			panic(err)
+		}
+		decoded = r
+		return len(r)
+	})
+	// Check all fields outside the timed region. Equal lengths alone can hide
+	// a broken field lookup, string conversion or pointer assignment.
+	if len(decoded) != len(rows) {
+		panic("JSON row count")
+	}
+	for i, want := range rows {
+		got := decoded[i]
+		if got.ID != want.ID || got.Size != want.Size || got.Hash != want.Hash || len(got.Names) != len(want.Names) {
+			panic("JSON row mismatch")
+		}
+		for j, name := range want.Names {
+			if got.Names[j] != name {
+				panic("JSON name mismatch")
+			}
+		}
+	}
 	timed("map", func() int {
 		m := map[string]int{}
 		for i := range 50000 {
