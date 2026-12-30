@@ -103,7 +103,7 @@ func (f *fn) stmt(s ast.Stmt) {
 		for _, at := range f.scopes {
 			once = once && !at.loop
 		}
-		closure := f.later(s.Call, once)
+		closure := f.later(s.Call, once, true)
 		record := "go_new(sizeof(GoDeferred))"
 		if once {
 			name := f.next("record")
@@ -112,7 +112,7 @@ func (f *fn) stmt(s ast.Stmt) {
 		}
 		f.line("go_defer(%s, %s, %s, %t);", f.frame, record, closure, f.recovers(s.Call))
 	case *ast.GoStmt:
-		f.line("go_start(%s);", f.later(s.Call, false))
+		f.line("go_start(%s);", f.later(s.Call, false, false))
 	case *ast.SendStmt:
 		elem := under(f.t(s.Chan)).(*types.Chan).Elem()
 		c := f.tmp(f.t(s.Chan), f.expr(s.Chan))
@@ -866,7 +866,7 @@ func (f *fn) typeSwitch(s *ast.TypeSwitchStmt, label string) {
 
 // later makes a closure that performs CALL with its operands evaluated now. It
 // lives in the function itself when it runs at most ONCE before the end of it.
-func (f *fn) later(call *ast.CallExpr, once bool) string {
+func (f *fn) later(call *ast.CallExpr, once, deferred bool) string {
 	if literal, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok && len(call.Args) == 0 && f.sigOf(call.Fun).Results().Len() == 0 {
 		f.onStack = once
 		return f.expr(literal)
@@ -877,8 +877,19 @@ func (f *fn) later(call *ast.CallExpr, once bool) string {
 	if tv := f.info.Types[ast.Unparen(call.Fun)]; tv.IsBuiltin() {
 		// Each operand becomes a variable of the closure.
 		plainCall := *call
+		// Builtins such as recover still need their result type when the
+		// synthetic call discards it in a deferred closure.
+		f.info.Types[&plainCall] = f.info.Types[call]
 		plainCall.Args = append([]ast.Expr(nil), call.Args...)
 		var fields, stores []string
+		// A deferred recover runs at the level of the function containing
+		// the defer. It can see its caller's panic only on a normal return
+		// (including a return after recovering a nested panic).
+		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); deferred && ok && id.Name == "recover" && f.called != "" {
+			fields = append(fields, "GoFrame *caller;", "GoFrame *owner;")
+			stores = append(stores, fmt.Sprintf("%s->caller = %s;", env, f.called), fmt.Sprintf("%s->owner = %s;", env, f.frame))
+			inner.called = "(env->owner->panicking && !env->owner->recovered ? 0 : env->caller)"
+		}
 		for i, a := range call.Args {
 			if tv := f.info.Types[a]; tv.IsType() || tv.Value != nil || isNil(tv.Type) {
 				continue

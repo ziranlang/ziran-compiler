@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -32,6 +33,17 @@ func find(want string) (int, error) {
 }
 
 func main() {
+	ready := make(chan struct{})
+	go func() { close(ready) }()
+wait:
+	for {
+		select {
+		case <-ready:
+			break wait
+		default:
+			runtime.GC()
+		}
+	}
 	c := make(chan int)
 	done := make(chan struct{})
 	go func() {

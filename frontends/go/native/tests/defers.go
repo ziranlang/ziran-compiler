@@ -135,7 +135,35 @@ func over(l *log) int {
 	return 0
 }
 
+func deferredRecover(innerFirst bool) {
+	defer func() { fmt.Println("outer", recover()) }()
+	defer func() {
+		if innerFirst {
+			defer recover()
+		}
+		defer func() { fmt.Println("inner", recover()) }()
+		if !innerFirst {
+			defer recover()
+		}
+		panic(3)
+	}()
+	panic(2)
+}
+
+func indirect() { fmt.Println("helper", helper()) }
+
+func through(f func()) {
+	defer func() { fmt.Println("direct", recover()) }()
+	defer f()
+	defer recover()
+	panic(4)
+}
+
 func main() {
+	deferredRecover(true)
+	deferredRecover(false)
+	through(indirect)
+	through(func() { indirect() })
 	l := &log{}
 	fmt.Println(outer(l, false))
 	fmt.Println(outer(l, true))

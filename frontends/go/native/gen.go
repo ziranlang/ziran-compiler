@@ -329,6 +329,9 @@ func (g *gen) wrapper(t types.Type, chosen *types.Selection) string {
 		params = append(params, fmt.Sprintf("%s a%d", g.c(sig.Params().At(i).Type()), i))
 		args = append(args, fmt.Sprintf("a%d", i))
 	}
+	if !g.canRecover(chosen.Obj().(*types.Func)) {
+		f.line("go_called = 0;")
+	}
 	call := f.callMethod(token.NoPos, receiver, t, chosen, nil, args)
 	if sig.Results().Len() > 0 {
 		call = "return " + call
@@ -600,22 +603,23 @@ func (f *fn) recovers(call *ast.CallExpr) bool {
 		if !ok {
 			return true
 		}
-		callee = callee.Origin()
-		if recv := callee.Signature().Recv(); recv != nil && isInterface(recv.Type()) {
-			return true
-		}
-		decl := f.g.declared[callee]
-		if decl == nil {
-			return true
-		}
-		if decl.Body == nil {
-			return false
-		}
-		body, info = decl.Body, f.g.home[callee.Pkg()].info
+		return f.g.canRecover(callee)
 	default:
 		return true
 	}
 	return recovering(info, body)
+}
+
+// An indirect deferred call offers its frame to the concrete callee. If
+// that body has no recover, discard the frame before calling any helpers.
+// Interface forwarding and synthetic wrappers must preserve it.
+func (g *gen) canRecover(callee *types.Func) bool {
+	callee = callee.Origin()
+	if recv := callee.Signature().Recv(); recv != nil && isInterface(recv.Type()) {
+		return true
+	}
+	decl := g.declared[callee]
+	return decl == nil || decl.Body != nil && recovering(g.home[callee.Pkg()].info, decl.Body)
 }
 
 // recovering tells whether BODY itself calls recover.

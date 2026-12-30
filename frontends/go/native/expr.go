@@ -225,6 +225,9 @@ func (f *fn) function(e ast.Expr) string {
 	if sig.Results().Len() > 0 {
 		body = "return " + body
 	}
+	if !f.g.canRecover(object) {
+		body = "go_called = 0;\n  " + body
+	}
 	head := fmt.Sprintf("static %s %s(%s)", f.g.result(sig), enter, strings.Join(append([]string{"void *env"}, params...), ", "))
 	fmt.Fprintf(&f.g.prototypes, "%s;\n", head)
 	fmt.Fprintf(&f.g.code, "%s {\n  (void)env;\n  %s;\n}\n\n", head, body)
@@ -240,6 +243,9 @@ func (f *fn) literalFunction(e *ast.FuncLit) string {
 	name, env := f.next("func"), f.next("env")
 	inner := &fn{g: f.g, info: f.info, with: f.with, sig: f.info.TypeOf(e).(*types.Signature), names: map[types.Object]string{}, boxed: f.boxed}
 	fields, stores := f.captured(inner, e.Body, env)
+	if !recovering(f.info, e.Body) {
+		inner.line("go_called = 0;")
+	}
 	inner.body(e.Type, e.Body)
 	params, _ := f.g.params(sig)
 	f.closure(name, env, fields, stores, f.g.result(sig), params, inner.text())
@@ -438,6 +444,9 @@ func (f *fn) method(e *ast.SelectorExpr, sig *types.Signature) string {
 	if s.Kind() == types.MethodExpr {
 		recv := subst(s.Recv(), f.with)
 		chosen := f.lookup(recv, s.Obj().(*types.Func), e.Pos())
+		if !f.g.canRecover(chosen.Obj().(*types.Func)) {
+			inner.line("go_called = 0;")
+		}
 		body = inner.callMethod(e.Pos(), args[0], recv, chosen, f.chosenTypes(e.Sel, chosen), args[1:])
 	} else {
 		// The receiver is evaluated now, not when the value is called.
@@ -464,6 +473,9 @@ func (f *fn) method(e *ast.SelectorExpr, sig *types.Signature) string {
 			value, at = "*"+value, pointee(at)
 		}
 		fields, stores = []string{f.g.c(at) + " a0;"}, []string{fmt.Sprintf("%s->a0 = %s;", env, value)}
+		if !f.g.canRecover(method) {
+			inner.line("go_called = 0;")
+		}
 		body = inner.callMethod(e.Pos(), "env->a0", at, f.lookupOn(at, method, e.Pos()), with, args)
 	}
 	if sig.Results().Len() > 0 {

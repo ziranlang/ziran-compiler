@@ -1966,8 +1966,6 @@ static void gort_time_now(int64_t *sec, int32_t *nsec, int64_t *mono) {
 #define gort_time_runtimeNow gort_time_now
 #define gort_time_runtimeIsBubbled() false
 
-#define gort_runtime_GC() go_collect()
-
 static uint64_t gort_runtime_heap(int64_t which) {
   int64_t numbers[] = {go_live + go_allocated, go_total, go_reserved * GO_PAGE,
                        go_live + go_heap_limit, go_collections};
@@ -2146,6 +2144,11 @@ static void go_resume(GoRoutine *g) {
 }
 #else
 static ucontext_t go_root;
+
+/* Reserve address space lazily. Deep calls must fit even before the host C
+ * compiler has optimized their frames. Pages are committed on first use. */
+enum { GO_WORKER_STACK = 8 << 20 };
+
 static void *go_free_stack;
 
 static void go_entry(void) {
@@ -2158,7 +2161,7 @@ static void go_yield(void) {
 }
 
 static void go_begin(GoRoutine *g) {
-  g->stack_size = go_alive ? 262144 : 1u << 28;
+  g->stack_size = go_alive ? GO_WORKER_STACK : 1u << 28;
   if (go_alive && go_free_stack) {
     g->stack = go_free_stack;
     go_free_stack = *(void **)go_free_stack;
@@ -2178,7 +2181,7 @@ static void go_begin(GoRoutine *g) {
 
 static void go_resume(GoRoutine *g) {
   swapcontext(&go_root, &g->context);
-  if (g->done && g->stack_size == 262144) {
+  if (g->done && g->stack_size == GO_WORKER_STACK) {
     *(void **)g->stack = go_free_stack;
     go_free_stack = g->stack;
   }
@@ -2441,6 +2444,14 @@ static void go_wake(const void *key, bool all) {
 static void gort_runtime_Gosched(void) {
   go_ready(go_current);
   go_yield();
+}
+
+/* A goroutine requesting consecutive explicit collections must allow other
+ * runnable goroutines to make progress between them. Automatic allocation
+ * collections cannot switch stacks in the middle of a runtime operation. */
+static void gort_runtime_GC(void) {
+  go_collect();
+  gort_runtime_Gosched();
 }
 
 static uint32_t gort_os_signal_signal_recv(void) {
