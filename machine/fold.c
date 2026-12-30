@@ -227,8 +227,8 @@ static int64_t bytes_of(const MachineOp *op) {
       [ML_U8] = 1,  [ML_S8] = 1,  [ML_U16] = 2, [ML_S16] = 2,  [ML_I32] = 4,
       [ML_F32] = 4, [ML_I64] = 8, [ML_F64] = 8, [ML_V128] = 16};
   static const unsigned char stores[MS_KINDS] = {
-      [MS_I8] = 1,  [MS_I16] = 2, [MS_I32] = 4,
-      [MS_F32] = 4, [MS_I64] = 8, [MS_F64] = 8};
+      [MS_I8] = 1,  [MS_I16] = 2, [MS_I32] = 4,  [MS_F32] = 4,
+      [MS_I64] = 8, [MS_F64] = 8, [MS_V128] = 16};
   return op->op == MO_LOAD ? loads[op->kind] : stores[op->kind];
 }
 

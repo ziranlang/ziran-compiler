@@ -435,7 +435,9 @@ static void memory_statement(Maker *m) {
 static void vector_statement(Maker *m) {
   static const unsigned char pairs[] = {MX_EQUAL_8, MX_OR,     MX_AND,    MX_XOR,
                                         MX_ADD_32,  MX_ADD_64, MX_LOW_64, MX_HIGH_64};
-  int64_t value;
+  static const unsigned char sizes[ML_V128] = {1, 1, 2, 2, 4, 8, 4, 8};
+  int64_t value, from;
+  unsigned part;
   uint32_t at, a = any(m, MT_V128), b = any(m, MT_V128), to;
   MachineOp *op;
   switch (pick(m, 6)) {
@@ -445,7 +447,17 @@ static void vector_statement(Maker *m) {
     break;
   case 1:
     at = place(m, 16, &value);
+    part = pick(m, ML_V128);
+    from = value + sizes[part] * pick(m, 16 / sizes[part]);
+    if (pick(m, 2)) {
+      to = load(m, part, at, from);
+      put(m, m->f->types[to], to);
+    }
     store(m, MS_V128, at, value, a);
+    if (pick(m, 2)) {
+      to = load(m, part, at, from);
+      put(m, m->f->types[to], to);
+    }
     break;
   case 2:
     to = new_register(m, MT_I32);
