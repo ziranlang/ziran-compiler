@@ -4,7 +4,7 @@
 - GPU builds reuse Vulkan pipelines, verified AOT libraries and unchanged function encodings after edits. Concurrent Linux builds share worker slots. Linux users can make GPU compilation the default for AOT and package builds with `~/.config/ziran/gpu-aot` and override it with `--no-gpu`.
 - `Crypto`, `CryptoKey`, `SubtleCrypto`, `Storage`, `Lock` and `LockManager` are global names.
 - Classes with thousands of private fields compile.
-- The type checker indexes earlier assignments so long files compile faster.
+- The type checker indexes earlier assignments, shares repeated numeric types and skips unnecessary member checks in long files.
 - `await import("./file.c")` works; the compiler refused such programs.
 - Web apps no longer stop with `unreachable` when one C or Go file calls a typed function of another.
 - A TypeScript program that uses the same generic types thousands of times needs less memory to compile, 4.0 GB instead of 7.1 GB for one of 27 MB.

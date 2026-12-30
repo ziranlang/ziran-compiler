@@ -473,7 +473,45 @@ static Type *literal_base(Frontend *f, Type *t) {
                                    : t;
 }
 
+/* Arithmetic results and numeric comparison targets have no declaration or
+ * mutable signature. Keep them separate from frontend_primitive, whose callers
+ * can attach syntax, properties or a name. Only cache written literals here,
+ * so a declared literal or a const context keeps its own widening rules. */
+enum { NUMBER_SLOT_BITS = 10 };
+
+struct CheckedNumbers {
+  Type *number;
+
+  struct {
+    uint64_t bits;
+    Type *type;
+  } literals[1u << NUMBER_SLOT_BITS];
+};
+
+static struct CheckedNumbers *checked_numbers(Check *c) {
+  Frontend *f = c->frontend;
+  if (!f->checked_numbers) {
+    f->checked_numbers = source_alloc(&f->arena, sizeof *f->checked_numbers);
+    f->checked_numbers->number = primitive(c, ZX_NUMBER);
+  }
+  return f->checked_numbers;
+}
+
 static Type *literal(Check *c, Node *n, int kind) {
+  if (!c->const_context && kind == ZX_NUMBER) {
+    uint64_t bits;
+    memcpy(&bits, &n->number, sizeof bits);
+    /* Compare all bits, including the sign of zero. A collision simply
+     * replaces the cache entry, never a type referenced by the tree. */
+    size_t slot = ((bits ^ (bits >> 32)) * UINT64_C(11400714819323198485)) >>
+                  (64 - NUMBER_SLOT_BITS);
+    struct CheckedNumbers *cache = checked_numbers(c);
+    if (!cache->literals[slot].type || cache->literals[slot].bits != bits) {
+      cache->literals[slot].bits = bits;
+      cache->literals[slot].type = frontend_written_literal(c->frontend, n, kind);
+    }
+    return cache->literals[slot].type;
+  }
   return c->const_context ? frontend_literal(c->frontend, n, kind)
                           : frontend_written_literal(c->frontend, n, kind);
 }
@@ -644,7 +682,7 @@ static int numeric_operand(Check *c, Type *type) {
   if (type->kind == TYPE_UNION) {
     return numeric_operand(c, type->element) && numeric_operand(c, type->result);
   }
-  return contains_bigint(type) || check_assignable(type, primitive(c, ZX_NUMBER), 0);
+  return contains_bigint(type) || check_assignable(type, checked_numbers(c)->number, 0);
 }
 
 /* Symbol and Symbol.for calls acquire the unique identity of their
@@ -1056,7 +1094,7 @@ static Type *arithmetic(Check *c, Node *n, Type *a, Type *b) {
     }
     return primitive(c, TYPE_ANY);
   }
-  return primitive(c, ZX_NUMBER);
+  return checked_numbers(c)->number;
 }
 
 static int can_be_nullish(const Type *type) {

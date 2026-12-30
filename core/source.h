@@ -928,6 +928,7 @@ struct Frontend {
   char *entry_dir;
   SourceAsset *assets;
   struct FrontendStringPool *string_pool;
+  struct CheckedNumbers *checked_numbers;
   /* Optional parallel byte-set scan. Each output word covers 32 source bytes. */
   void (*mark_source)(const char *, size_t, const char *, uint32_t *);
 };

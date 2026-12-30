@@ -719,6 +719,10 @@ static int primitive_shape(Type *from, Type *to, unsigned depth, const TypePair 
       field->type = member;
       field->next = shape.properties;
       shape.properties = field;
+    } else if (!p->optional && strcmp(p->name, "toString")) {
+      /* No later property can supply this missing name. Leave the final
+       * decision to assignable, including its recursion and depth rules. */
+      break;
     }
   }
   if (from->kind == ZX_STRING) {
