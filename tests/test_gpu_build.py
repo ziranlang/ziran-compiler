@@ -9,6 +9,7 @@ ZIRAN_GPU names the device. --large adds Ziran's own compiler, 67 C files.
 
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +30,7 @@ class Builds:
     def __init__(self, compiler, folder):
         self.compiler, self.folder = compiler, folder
         self.env = {key: value for key, value in os.environ.items() if key != "ZIRAN_COMPILER_PROFILE"}
+        self.env.pop("ZIRAN_GPU_C99_BYTES", None)
         self.env["ZIRAN_ROOT"] = str(ROOT)
 
     def run(self, *arguments, **settings):
@@ -64,11 +66,33 @@ def main():
             with_gpu, report = builds.image("gpu.zx", arguments, "--gpu")
             assert "gpu:" not in quiet, quiet
             assert report.startswith("gpu: ") or "\ngpu: " in report, report
+            if arguments == ["examples/python-libs/main.c"]:
+                groups = re.search(r"paired brackets in (\d+) C inputs across (\d+) batches", report)
+                assert groups and int(groups[1]) > int(groups[2]) > 0, report
+                assert "C tokens" in report and "C brackets" in report, report
             if plain != with_gpu:
                 sys.exit(f"{arguments[0]}: --gpu changes the image")
             print(f"{arguments[0]}: {len(plain)} bytes, the same with --gpu")
             if not index:
                 print(report.rstrip())
+
+        # Duplicate and nested imports consume each prepared sibling only once.
+        entry = folder / "main.c"
+        entry.write_text('#include <zx.h>\nint main(void) { zx_load("./a.c"); '
+                         'zx_load("./b.c"); zx_load("./a.c"); return 0; }\n')
+        for name in ("a", "b"):
+            (folder / f"{name}.h").write_text('#define FIRST(a, b) (a)\n')
+            nested = 'zx_load("./b.c");' if name == "a" else ''
+            (folder / f"{name}.c").write_text(
+                f'#include "{name}.h"\n#include <zx.h>\n#if 0\n#include "unused.h"\n#endif\n'
+                f'int {name}(int x) {{ {nested} return FIRST((x + 1), (2, 3)); }}\n')
+        (folder / "unused.h").write_text('/* unterminated')
+        plain, _ = builds.image("plain.zx", [str(entry)])
+        batched, report = builds.image("gpu.zx", [str(entry)], "--gpu")
+        assert plain == batched and "paired brackets in 4 C inputs across 2 batches" in report, report
+        (folder / "b.h").write_text('/* unterminated')
+        for flags in ([], ["--gpu"]):
+            builds.refuse("unterminated comment", "build", entry, "-o", folder / "bad.zx", *flags)
 
         # A folder builds every entry with the same option.
         project = folder / "project"

@@ -11,10 +11,13 @@ compute shaders, so AMD, Intel and NVIDIA cards work alike.
   build if it fails and reports its stages. The option is described in the SDK's
   [command line guide](https://git.waozi.xyz/ziran/ziran/src/branch/master/docs/cli.md).
 - [c99_tokens.h](c99_tokens.h) splits C into the same tokens as
-  [the C reader](../frontends/c99/lexer.c) and pairs brackets, which nothing uses yet. A
-  build gives it only files of 1 MB and more, because smaller ones gain little.
-  `ZIRAN_GPU_C99_BYTES` changes the limit; 0 sends it every C file. Large files gain when
-  their names repeat, and lose when most of them are different strings.
+  [the C reader](../frontends/c99/lexer.c). Sibling C imports and their unconditional
+  quoted headers share GPU dispatches and spelling tables. GPU bracket pairs let the
+  preprocessor skip nested argument groups and the parser recognize single arguments.
+  Macro expansion, type checks and module initialization keep their source order.
+  The default minimum is 1 MiB for isolated texts and zero for groups of two or more.
+  `ZIRAN_GPU_C99_BYTES` sets the minimum for both, applied to the sum of joined bytes
+  in each group. Set it to 0 to include isolated small files too.
 - [x86.h](x86.h) writes the x86-64 machine code of a program's functions for
   `ziran build --target native --gpu`, `ziran build app.zx --target aot --gpu -o program.so`
   and `ziran package app.c --gpu -o app`. AOT and packages compile every function, including

@@ -14,6 +14,10 @@
 #include "../../frontends/typescript/namespace.h"
 #include "../../frontends/typescript/parser.h"
 #include "../../frontends/c99/c99.h"
+#include "../../gpu/c99_tokens.h"
+#if defined(ZIRAN_GPU) && !defined(ZIRAN_WITHOUT_C99)
+#define BATCH_C_IMPORTS 1
+#endif
 #include "../../../../modules/asm/ziran_asm.h"
 #include "../../frontends/lua/lua.h"
 #include "../../frontends/python/parser.h"
@@ -425,7 +429,19 @@ typedef struct ModuleEntry {
   struct ModuleEntry *next, *next_source;
 } ModuleEntry;
 
+#ifdef BATCH_C_IMPORTS
+typedef struct PendingC {
+  C99BatchInput *input;
+  char *text;
+  size_t length;
+  struct PendingC *next;
+} PendingC;
+#endif
+
 typedef struct ImportCache {
+#ifdef BATCH_C_IMPORTS
+  PendingC *pending[256];
+#endif
   const char *project;
   int searched_project;
   int has_records;
@@ -2557,6 +2573,67 @@ static void declare_core(Frontend *f, Scope *scope);
 
 #include "library_record.h"
 
+#ifdef BATCH_C_IMPORTS
+static const char *c_import_path(Frontend *, SourceModule *, const char *);
+static SourceModule *load_c_import(Frontend *, SourceModule *, const char *);
+
+static PendingC **pending_c(Frontend *f, const char *path) {
+  PendingC **slot = &f->import_cache->pending[import_hash(path) % 256];
+  while (*slot && strcmp((*slot)->input->path, path)) {
+    slot = &(*slot)->next;
+  }
+  return slot;
+}
+
+/* Only the lexer runs ahead. Keep pending siblings visible to nested imports,
+ * and enter each module in the ordinary depth-first order, including cycles. */
+static void batch_imports(Frontend *f, SourceModule *from, CImportCall *calls) {
+  size_t count = 0;
+  for (CImportCall *item = calls; item; item = item->next) {
+    item->name = c_import_path(f, from, item->name);
+    count += ends(item->name, ".c");
+  }
+  C99BatchInput *inputs =
+      count ? source_alloc(&f->arena, count * sizeof *inputs) : NULL;
+  size_t n = 0;
+  for (CImportCall *item = calls; item && count > 1; item = item->next) {
+    const char *path = item->name;
+    if (!ends(path, ".c")) {
+      continue;
+    }
+    ModuleEntry *e = *module_bucket(f, path);
+    while (e && strcmp(e->module.path, path)) {
+      e = e->next;
+    }
+    PendingC **slot = pending_c(f, path);
+    if (e || *slot) {
+      continue;
+    }
+    PendingC *pending = *slot = source_alloc(&f->arena, sizeof *pending);
+    C99BatchInput *input = pending->input = &inputs[n++];
+    input->path = path;
+    C99 *c = input->unit = source_alloc(&f->arena, sizeof *c);
+    c->frontend = f;
+    c99_frontend(c);
+    pending->text = frontend_read_source(f, path, &pending->length);
+    input->source.length = pending->length;
+    input->source.text = c99_logical_lines(c, pending->text, &input->source.length);
+  }
+  if (n) {
+    CompilerProfile phase;
+    compiler_profile_enter(&phase, "c99.lex.batch", from->path);
+    c99_gpu_batch(inputs, n);
+    if (n > 1 && inputs[0].read == C99_TEXT_READ) {
+      c99_batch_headers(inputs, n, c99_gpu_batch);
+    }
+    compiler_profile_leave(&phase);
+  }
+  for (CImportCall *item = calls; item; item = item->next) {
+    item->call->import = load_c_import(f, from, item->name);
+  }
+}
+#endif
+
 static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
                                   int runtime, const char *inline_source,
                                   const char **files, size_t count,
@@ -2708,7 +2785,20 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     return m;
   }
   if (assembly || ends(path, ".c")) {
-    m->source.text = frontend_read_source(f, path, &m->source.length);
+    C99 *c = NULL;
+#ifdef BATCH_C_IMPORTS
+    PendingC **slot = pending_c(f, path);
+    PendingC *pending = *slot;
+    if (pending) {
+      *slot = pending->next;
+      c = pending->input->unit;
+      m->source.text = pending->text;
+      m->source.length = pending->length;
+    } else
+#endif
+    {
+      m->source.text = frontend_read_source(f, path, &m->source.length);
+    }
     if (assembly) {
 #ifdef ZIRAN_WITHOUT_C99
       zx_error("%s: this compiler has no assembly support", path);
@@ -2728,16 +2818,30 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       f->lua_tables = m;
     }
     if (read_library(f, m)) {
+      if (c) {
+        free(c->tokens);
+      }
       return m;
     }
-    C99 *c = source_alloc(&f->arena, sizeof *c);
-    c->frontend = f;
-    c->module = m;
-    c99_frontend(c);
     CompilerProfile phase;
     compiler_profile_enter(&phase, "c99.lex", m->path);
-    c99_lex(c, c_input ? c_source_name(f, c_input, m->path) : m->path, m->source.text,
-            m->source.length);
+#ifdef BATCH_C_IMPORTS
+    if (pending) {
+      C99BatchInput *input = pending->input;
+      c->module = m;
+      c->file = m->path;
+      c99_lex_joined(c, m->path, input->source.text, input->source.length, input->read);
+      c->file = NULL;
+    } else
+#endif
+    {
+      c = source_alloc(&f->arena, sizeof *c);
+      c->frontend = f;
+      c->module = m;
+      c99_frontend(c);
+      c99_lex(c, c_input ? c_source_name(f, c_input, m->path) : m->path, m->source.text,
+              m->source.length);
+    }
     compiler_profile_leave(&phase);
     compiler_profile_count("c99.tokens.lexed", c->count);
     compiler_profile_enter(&phase, "c99.preprocess", m->path);
@@ -2745,7 +2849,19 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     compiler_profile_leave(&phase);
     compiler_profile_count("c99.tokens.preprocessed", c->count);
     compiler_profile_enter(&phase, "c99.parse", m->path);
+#ifdef BATCH_C_IMPORTS
+    CImportCall *calls = NULL;
+    if (c99_text_reader && !getenv("ZIRAN_PRELINK_READ")) {
+      c->import_tail = &calls;
+    }
+#endif
     c99_parse(c);
+#ifdef BATCH_C_IMPORTS
+    c->import_tail = NULL;
+    if (calls) {
+      batch_imports(f, m, calls);
+    }
+#endif
     compiler_profile_leave(&phase);
     compiler_profile_count("c99.modules.parsed", 1);
     if (!count && !m->next && (m->tree = c99_print_program(c))) {
@@ -3765,14 +3881,21 @@ static void link_javascript(Frontend *f) {
 }
 
 /* C imports share package and resource resolution with static TS imports. */
-SourceModule *frontend_import(Frontend *f, SourceModule *from, const char *name) {
+static const char *c_import_path(Frontend *f, SourceModule *from, const char *name) {
   Node *node = source_node(&from->source, N_IMPORT, 0);
-  const char *path = resolve_path(f, from, node, name, !ends(name, ".css"));
+  return resolve_path(f, from, node, name, !ends(name, ".css"));
+}
+
+static SourceModule *load_c_import(Frontend *f, SourceModule *from, const char *path) {
   SourceModule *target = load_module(f, path, f->builtins, 1, NULL);
   ModuleImport *edge = source_alloc(&f->arena, sizeof *edge);
   *edge = (ModuleImport){.target = target, .next = from->c99_imports};
   from->c99_imports = edge;
   return target;
+}
+
+SourceModule *frontend_import(Frontend *f, SourceModule *from, const char *name) {
+  return load_c_import(f, from, c_import_path(f, from, name));
 }
 
 static int binding_call(CExpr *e, const char *name) {

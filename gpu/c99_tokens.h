@@ -12,10 +12,7 @@
 
 typedef struct C99Gpu C99Gpu;
 
-typedef struct {
-  const char *text; /* after joining lines */
-  size_t length;
-} C99GpuText;
+typedef C99Text C99GpuText;
 
 /* Below this many bytes the GPU saves a millisecond at best (AMD RX 570, NVIDIA RTX
  * 5060 Ti). Above it takes half the time of c99_lex for C that repeats its names, and
@@ -39,16 +36,18 @@ int c99_gpu_tokens(C99Gpu *, C99 *c, size_t text, const char *path);
 /* Writes for each token of the last split, of all texts together, the number of the
  * bracket that belongs to it, or UINT32_MAX for other tokens and for brackets without
  * a partner. Brackets nest whatever their shape, and two of different shapes are no
- * pair. Nothing in the compiler needs this yet. Returns 0 after a failure. */
+ * pair. Returns 0 after a failure. */
 int c99_gpu_pair(C99Gpu *, uint32_t *pairs);
 size_t c99_gpu_split_tokens(const C99Gpu *);
 /* The number of the first token after those of the last c99_gpu_tokens. */
 size_t c99_gpu_next_token(const C99Gpu *);
+/* Split joined translation units together. The threshold applies to their sum.
+ * Each unit gets its own token array and file coordinates. */
+void c99_gpu_batch(C99BatchInput *, size_t count);
 /* Makes c99_lex use the GPU for texts of at least `bytes`, until c99_gpu_close. */
 void c99_gpu_serve(C99Gpu *, size_t bytes);
-/* For `ziran build --gpu`: serves texts of C99_GPU_BYTES and more, or of as many bytes
- * as the environment's ZIRAN_GPU_C99_BYTES says, until c99_gpu_finish. That says on
- * standard error how much C the GPU has read. */
+/* For `ziran build --gpu`: serves batches and single texts of C99_GPU_BYTES or
+ * more. ZIRAN_GPU_C99_BYTES sets both thresholds. c99_gpu_finish reports totals. */
 void c99_gpu_start(GpuDevice *);
 void c99_gpu_finish(void);
 #endif

@@ -39,8 +39,8 @@ struct C99Gpu {
   size_t known_capacity, known_count;
   uint32_t *places;
   size_t places_capacity;
-  size_t least;
-  size_t served, served_bytes, small, small_bytes;
+  size_t least, batch_least;
+  size_t served, served_bytes, small, small_bytes, batches, batched;
 };
 
 static void make_tables(uint32_t table[C99_TABLE_WORDS]) {
@@ -517,6 +517,77 @@ int c99_gpu_tokens(C99Gpu *g, C99 *c, size_t index, const char *path) {
   return 1;
 }
 
+/* A mismatched bracket inside a pair can change parenthesis depth. Only
+ * expose spans with a fully matched interior to macro argument parsing. */
+static void macro_groups(C99 *c, const uint32_t *pairs, size_t first) {
+  size_t valid = c->count;
+  for (size_t i = c->count; i--;) {
+    int k = c->tokens[i].kind;
+    uint32_t other = pairs[first + i];
+    if (other == UINT32_MAX) {
+      if (k == '(' || k == ')' || k == '[' || k == ']' || k == '{' || k == '}') {
+        valid = i;
+      }
+    } else if (k == '(' && other < first + valid) {
+      c->tokens[i].value.group = other - (first + i);
+    }
+  }
+}
+
+void c99_gpu_batch(C99BatchInput *inputs, size_t count) {
+  C99Gpu *g = serving;
+  size_t total = 0;
+  for (size_t i = 0; i < count; i++) {
+    total += inputs[i].source.length;
+  }
+  if (total < (count > 1 ? g->batch_least : g->least)) {
+    g->small += count;
+    g->small_bytes += total;
+    return;
+  }
+  C99GpuText *texts = malloc(count * sizeof *texts);
+  if (!texts) {
+    zx_error("out of memory");
+  }
+  while (count) {
+    size_t n = 0, bytes = 0;
+    do {
+      texts[n] = inputs[n].source;
+      bytes += (texts[n].length + g->chunk - 1) / g->chunk * g->chunk;
+      n++;
+    } while (n < count && bytes <= g->limit &&
+             inputs[n].source.length <= g->limit - bytes);
+    if (!c99_gpu_split(g, texts, n)) {
+      zx_error("--gpu failed: %s", gpu_error(g->gpu));
+    }
+    uint32_t *pairs = malloc((g->result_count + 1) * sizeof *pairs);
+    if (!pairs) {
+      zx_error("out of memory");
+    }
+    if (!c99_gpu_pair(g, pairs)) {
+      zx_error("--gpu failed: %s", gpu_error(g->gpu));
+    }
+    for (size_t i = 0; i < n; i++) {
+      size_t first = g->next;
+      C99 *c = inputs[i].unit;
+      if (c99_gpu_tokens(g, c, i, inputs[i].path)) {
+        macro_groups(c, pairs, first);
+        inputs[i].read = C99_TEXT_READ;
+      } else {
+        inputs[i].read = C99_TEXT_BROKEN;
+      }
+    }
+    free(pairs);
+    g->batches++;
+    g->batched += n;
+    g->served += n;
+    inputs += n;
+    count -= n;
+  }
+  free(texts);
+  g->served_bytes += total;
+}
+
 static int serve(C99 *c, const char *path, const char *text, size_t length) {
   C99Gpu *g = serving;
   if (length < g->least) {
@@ -533,7 +604,7 @@ static int serve(C99 *c, const char *path, const char *text, size_t length) {
 }
 
 void c99_gpu_serve(C99Gpu *g, size_t bytes) {
-  g->least = bytes;
+  g->least = g->batch_least = bytes;
   serving = g;
   c99_text_reader = serve;
 }
@@ -549,6 +620,10 @@ void c99_gpu_start(GpuDevice *gpu) {
     }
   }
   c99_gpu_serve(c99_gpu_open(gpu, 0), bytes);
+  if (!setting) {
+    /* Sibling imports share a dispatch and spelling table. */
+    serving->batch_least = 0;
+  }
 }
 
 void c99_gpu_finish(void) {
@@ -559,6 +634,10 @@ void c99_gpu_finish(void) {
   if (g->served) {
     fprintf(stderr, "gpu: split %zu C files (%zu bytes) into tokens\n", g->served,
             g->served_bytes);
+  }
+  if (g->batches) {
+    fprintf(stderr, "gpu: paired brackets in %zu C inputs across %zu batches\n",
+            g->batched, g->batches);
   }
   if (g->small) {
     fprintf(
