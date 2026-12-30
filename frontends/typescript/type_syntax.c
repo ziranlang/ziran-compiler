@@ -86,9 +86,10 @@ void parse_reserved(Parser *p, const char *name, size_t at) {
                  name);
   }
   if (p->class_field && !strcmp(name, "arguments")) {
-    source_error(s, at,
-                 "TS2815: 'arguments' cannot be referenced in property initializers or "
-                 "class static initialization blocks.");
+    source_syntax_error(
+        s, at,
+        "TS2815: 'arguments' cannot be referenced in property initializers or "
+        "class static initialization blocks.");
   }
 }
 

@@ -203,27 +203,19 @@ static Node *literal_script(Node *call, Node *body, unsigned flags) {
     arena->script_syntax = outer;
     return fn;
   }
-  Parser p = {.lex = {.source = s},
-              .script_literal = 1,
-              .strict = !!(call->flags & F_STRICT_EVAL)};
-  lex_next(&p.lex);
-  Node *fn = source_node(s, N_FUNCTION, 0);
-  fn->a = source_node(s, N_BLOCK, 0);
-  Node *tail = NULL;
-  int prologue = 1;
-  while (p.lex.token.kind != TOK_END) {
-    Node *item = parse_statement(&p);
-    prologue = prologue && parse_directive(&p, item);
-    if (item->kind == N_IMPORT || item->kind == N_EXPORT || (item->flags & F_EXPORT) ||
-        item->kind == N_RETURN) {
-      source_error(s, item->start, "TS1128: Invalid statement in script.");
-    }
-    parse_append(&fn->a->items, &tail, item);
+  Node *fn = body ? body->b : NULL;
+  if (!fn) {
+    Parser p = {.lex = {.source = s}, .strict = !!(call->flags & F_STRICT_EVAL)};
+    fn = parse_script_literal(&p);
+  } else if (fn->source->literal == 2) {
+    arena->script_syntax = outer;
+    return NULL;
   }
-  repeated_parameters(fn->a->items, p.strict, 0, 0);
+  repeated_parameters(fn->a->items, !!(fn->flags & F_STRICT_BODY), 0, 0);
   arena->script_syntax = outer;
-  if (p.strict) {
-    fn->flags |= F_STRICT_BODY;
+  Node *tail = fn->a->items;
+  while (tail && tail->next) {
+    tail = tail->next;
   }
   /* Direct eval sees local bindings. Its value is that of the last expression
    * statement which ran. */

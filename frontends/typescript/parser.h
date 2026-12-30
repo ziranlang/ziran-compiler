@@ -62,6 +62,7 @@ void parse_resolution_mode(Parser *, const char *);
 Node *parse_expression(Parser *, int);
 Node *parse_statement(Parser *);
 int parse_directive(Parser *, Node *);
+Node *parse_script_literal(Parser *);
 Node *parse_function_literal(Source *, Node *parameters, unsigned flags);
 Node *parse_type(Parser *);
 

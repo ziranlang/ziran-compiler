@@ -51,6 +51,7 @@ struct Source {
   size_t length;
   Arena *arena;
   int evaluates; /* 2 when the text can call eval, 1 when not, 0 when unknown. */
+  int literal;   /* 1 for the text of a direct eval inside a member, 2 when invalid. */
 };
 
 /* A recoverable type error still rejects the module before lowering. */

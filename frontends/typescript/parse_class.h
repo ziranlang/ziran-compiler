@@ -469,6 +469,29 @@ static PrivateSlot *private_slot(Parser *p, const char *name) {
   return slot;
 }
 
+/* The uses of each private name so far, to forget those of an invalid text. */
+struct PrivateUses {
+  PrivateSlot *slot;
+  Node *uses;
+  struct PrivateUses *next;
+};
+
+static struct PrivateUses *private_uses(Parser *p) {
+  struct PrivateUses *saved = NULL;
+  for (PrivateSlot *slot = p->private_slots; slot; slot = slot->next) {
+    struct PrivateUses *entry = source_alloc(p->lex.source->arena, sizeof *entry);
+    *entry = (struct PrivateUses){slot, slot->uses, saved};
+    saved = entry;
+  }
+  return saved;
+}
+
+static void private_uses_restore(struct PrivateUses *saved) {
+  for (; saved; saved = saved->next) {
+    saved->slot->uses = saved->uses;
+  }
+}
+
 /* Find an existing declaration without adding an enclosing placeholder. */
 static PrivateSlot *private_find_slot(PrivateSlot *slots, const char *name) {
   for (PrivateSlot *slot = slots; slot; slot = slot->next) {
@@ -797,8 +820,15 @@ static void private_finish(Parser *p, PrivateSlot *slots, Node **keys, Node **la
         continue;
       }
       if (js_class) {
-        source_syntax_error(slot->uses->source, slot->uses->a->name_start,
-                            "TS2339: undeclared private member %s", slot->name);
+        /* A text that eval runs fails when it runs. */
+        for (Node *use = slot->uses; use; use = use->next) {
+          if (!use->a->source->literal) {
+            source_syntax_error(use->a->source, use->a->name_start,
+                                "TS2339: undeclared private member %s", slot->name);
+          }
+          use->a->source->literal = 2;
+        }
+        continue;
       }
       /* Resolve the receiver before distinguishing an inaccessible name
        * from an undeclared one. Keep all uses for independent diagnostics. */
@@ -1353,6 +1383,33 @@ static void error_base_parameters(Node *factory, Node *base, Node **arguments) {
   }
 }
 
+static Node *single_super_call(Node *);
+
+/* Makes the reads of this in N fail while super() has not returned. */
+static void derived_receivers(Node *n, unsigned depth) {
+  if (!n || depth > 512 || (n->kind == N_FUNCTION && !(n->flags & F_ARROW)) ||
+      (n->kind == N_UNARY && n->text && !strcmp(n->text, "[[DerivedThis]]"))) {
+    return;
+  }
+  if (n->kind == N_NAME) {
+    if (n->text && !strcmp(n->text, "this")) {
+      n->a = class_node(n, N_NAME, "this");
+      n->kind = N_UNARY;
+      n->text = "[[DerivedThis]]";
+    }
+    return;
+  }
+  if (n->kind != N_BIND || n->a->kind != N_NAME) {
+    derived_receivers(n->a, depth + 1);
+  }
+  derived_receivers(n->b, depth + 1);
+  derived_receivers(n->c, depth + 1);
+  derived_receivers(n->d, depth + 1);
+  for (Node *item = n->items; item; item = item->next) {
+    derived_receivers(item, depth + 1);
+  }
+}
+
 /* A derived constructor may initialize this inside an expression or finally
  * block. Run the base allocation and field initializers at that exact call.
  * The constructor's return completion is handled after its finally blocks. */
@@ -1389,6 +1446,16 @@ static void derived_constructor(Node *factory, Node *receiver, Node *constructor
   result->a = class_node(factory, N_NAME, "this");
   parse_append(steps, &end, result);
   parse_append(items, tail, class_binding(class_node(factory, N_NAME, "super"), super));
+  /* Statements after a super() of their own list always have a receiver. */
+  for (Node *item = frontend_javascript_source(factory->source) && constructor
+                        ? constructor->items
+                        : NULL;
+       item; item = item->next) {
+    derived_receivers(item, 0);
+    if (item->kind == N_EXPR && single_super_call(item)) {
+      break;
+    }
+  }
   Node *invoke = class_node(factory, N_CALL, NULL);
   invoke->a = class_node(factory, N_FUNCTION, NULL);
   invoke->a->flags = F_ARROW;
@@ -2364,7 +2431,15 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
       p->static_block = p->class_field = 1;
       p->loop_depth = p->switch_depth = 0;
       p->jump_depth++;
+      Node *outer_constructor = p->constructor;
+      int outer_unconstructed = p->unconstructed;
+      if (js_class) {
+        p->constructor = NULL;
+        p->unconstructed = 1;
+      }
       Node *block = parse_statement(p);
+      p->constructor = outer_constructor;
+      p->unconstructed = outer_unconstructed;
       p->jump_depth--;
       p->static_block = outer_static_block;
       p->class_field = outer_field;
@@ -3201,10 +3276,16 @@ static Node *parse_class_impl(Parser *p, int declaration, int abstract,
         int outer_async = p->async_body;
         p->static_block = 0;
         p->class_field = 1;
+        Node *outer_constructor = p->constructor;
+        int outer_unconstructed = p->unconstructed;
         if (js_class) {
           p->async_body = 0; /* A field is a function of its own. */
+          p->constructor = NULL;
+          p->unconstructed = 1;
         }
         member->b = parse_expression(p, 2);
+        p->constructor = outer_constructor;
+        p->unconstructed = outer_unconstructed;
         p->async_body = outer_async;
         p->class_field = outer_field;
         p->static_block = outer_static;

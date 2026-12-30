@@ -1240,6 +1240,8 @@ static void call_arguments(Parser *, Node *);
 #include "parse_jsdoc.h"
 #include "parse_class.h"
 
+static void contextual_eval(Parser *, Node *call);
+
 /* Web scripts have a host-supplied global environment and no TS declaration
  * file. Module scripts additionally have a per-script import.meta binding. */
 static int web_script(Source *s) {
@@ -1864,8 +1866,8 @@ static Node *primary(Parser *p) {
       }
       if (!p->constructor) {
         if (frontend_javascript_source(l->source)) {
-          source_error(l->source, n->start,
-                       "TS17013: new.target requires a constructor");
+          source_syntax_error(l->source, n->start,
+                              "TS17013: new.target requires a constructor");
         }
         source_diagnostic(
             l->source, n->start,
@@ -2235,7 +2237,7 @@ static Node *primary(Parser *p) {
         p->this_type_context = outer_this;
         p->constructor = outer_constructor;
         if (method->a->kind != N_BLOCK) {
-          source_error(l->source, method->start, "expected a method body");
+          source_syntax_error(l->source, method->start, "expected a method body");
         }
         if (generator) {
           generator_body(method);
@@ -2574,8 +2576,9 @@ static Node *primary(Parser *p) {
     n->flags |= F_NAMESPACE;
   }
   if (token_is(l, "super") && p->computed_name) {
-    source_error(l->source, n->start,
-                 "TS2466: 'super' cannot be referenced in a computed property name.");
+    source_syntax_error(
+        l->source, n->start,
+        "TS2466: 'super' cannot be referenced in a computed property name.");
   }
   if (token_is(l, "super") && p->home &&
       (frontend_javascript_source(l->source) || p->home->annotation ||
@@ -3565,6 +3568,7 @@ Node *parse_expression(Parser *p, int minimum) {
         call->items = import_arguments(p);
       } else {
         call_arguments(p, call);
+        contextual_eval(p, call);
       }
       left = call;
       continue;
@@ -3917,6 +3921,79 @@ static Node *using_scope(Node *block) {
   }
   guard->d->items->a = dispose;
   return scope;
+}
+
+/* Parses the statements of a text that direct eval runs. */
+Node *parse_script_literal(Parser *p) {
+  Source *s = p->lex.source;
+  p->script_literal = 1;
+  lex_next(&p->lex);
+  Node *fn = source_node(s, N_FUNCTION, 0);
+  fn->a = source_node(s, N_BLOCK, 0);
+  Node *tail = NULL;
+  int prologue = 1;
+  while (p->lex.token.kind != TOK_END) {
+    Node *item = parse_statement(p);
+    prologue = prologue && parse_directive(p, item);
+    if (item->kind == N_IMPORT || item->kind == N_EXPORT || (item->flags & F_EXPORT) ||
+        item->kind == N_RETURN) {
+      source_error(s, item->start, "TS1128: Invalid statement in script.");
+    }
+    parse_append(&fn->a->items, &tail, item);
+  }
+  if (p->strict) {
+    fn->flags |= F_STRICT_BODY;
+  }
+  return fn;
+}
+
+/* The text of a direct eval can use the private names, super and new.target of the
+ * member around it, which only the parser of that member knows. */
+static void contextual_eval(Parser *p, Node *call) {
+  Node *text = call->items;
+  if (!frontend_javascript_source(p->lex.source) || (call->flags & F_OPTIONAL) ||
+      call->a->kind != N_NAME || !call->a->text || strcmp(call->a->text, "eval") ||
+      !text || text->next || text->kind != N_STRING || !text->text ||
+      !(p->home || p->class_depth || p->constructor || p->unconstructed)) {
+    return;
+  }
+  static const char *const words[] = {"super", "#",         "target",
+                                      "eval",  "arguments", "this"};
+  int found = 0;
+  for (size_t i = 0; i < sizeof words / sizeof *words; i++) {
+    found |= !!strstr(text->text, words[i]);
+  }
+  if (!found) {
+    return;
+  }
+  Arena *arena = p->lex.source->arena;
+  Source *s = source_alloc(arena, sizeof *s);
+  *s = (Source){p->lex.source->path, text->text, text->text_length, arena, 0, 1};
+  Parser *inner = source_alloc(arena, sizeof *inner);
+  *inner = (Parser){.lex = {.source = s},
+                    .strict = p->strict,
+                    .home = p->home,
+                    .constructor = p->constructor,
+                    .unconstructed = p->unconstructed,
+                    .derived = p->derived,
+                    .class_depth = p->class_depth,
+                    .class_field = p->class_field,
+                    .function_depth = p->function_depth,
+                    .private_slots = p->private_slots};
+  struct PrivateUses *uses = private_uses(p);
+  jmp_buf syntax;
+  jmp_buf *outer = arena->script_syntax;
+  arena->script_syntax = &syntax;
+  if (setjmp(syntax)) {
+    private_uses_restore(uses);
+    s->literal = 2;
+    text->b = source_node(s, N_FUNCTION, 0);
+  } else {
+    text->b = parse_script_literal(inner);
+    text->b->flags |= F_ARROW;
+    p->private_slots = inner->private_slots;
+  }
+  arena->script_syntax = outer;
 }
 
 /* Dynamic functions parse their parameter list and body as separate inputs.
