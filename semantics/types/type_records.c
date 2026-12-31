@@ -6,7 +6,7 @@
  * image can carry beside each export in any consumer language. Optional
  * parameters outside the single mask word cannot be encoded. */
 #include "type_records.h"
-#include "type_views.h"
+#include "view_internal.h"
 #include "../../core/frontend.h"
 #include "../../frontends/c99/c99.h"
 #include <ctype.h>
@@ -14,7 +14,6 @@
 #include <string.h>
 
 #define TYPE_RECORD_MAX_DEPTH 128
-#define TYPE_RECORD_TAG_MASK 0xffffu
 #define PRINT_BUDGET 65536u
 
 typedef struct ParameterScope {
@@ -2116,14 +2115,10 @@ static void decl_declaration(DeclParser *d, Node *n) {
   decl_register(d, n->text, at);
 }
 
-void type_records_source(TypeRecorder *r, Frontend *f, SourceModule *m,
-                         const char *text) {
+void type_records_tree(TypeRecorder *r, Frontend *f, SourceModule *m, Node *tree) {
   r->f = f;
   r->module = m;
-  Source *source = source_alloc(&f->arena, sizeof *source);
-  *source = (Source){"#types.d.ts", source_text(&f->arena, text, strlen(text)),
-                     strlen(text), &f->arena};
-  DeclParser d = {.r = r, .f = f, .tree = source_parse(source, 0)};
+  DeclParser d = {.r = r, .f = f, .tree = tree};
   /* Another module may have declared the same names. */
   for (uint32_t i = 0; i < r->decl_count; i++) {
     if (decl_find_node(&d, r->decl_names[i])) {

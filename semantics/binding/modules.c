@@ -5,6 +5,7 @@
 #include "../../../zx/link_strings.h"
 #include "../../../zx/ops01.h"
 #include "../../core/frontend.h"
+#include "../../core/declaration_nodes.h"
 #include "../../core/profile.h"
 #include "../../core/methods.h"
 #include "../../codegen/encode.h"
@@ -555,6 +556,8 @@ typedef struct ModuleEntry {
   void (*lower)(Frontend *, SourceModule *);
   uint32_t reserved;
   struct LibraryRecord *library;
+  DeclarationBytes saved_declarations;
+  Node *declarations; /* Explicit C declarations, parsed once at discovery. */
   struct ModuleEntry *next, *next_source;
 } ModuleEntry;
 
@@ -1631,25 +1634,13 @@ static void binary_module(Frontend *f, SourceModule *m, ZxRuntime *given) {
 
 static SourceModule *load_module(Frontend *, const char *, Scope *, int, const char *);
 
-/* A declared-public C module's public types as TypeScript text: the same
-   declared walk that fills the descriptor table, printed from the finished
-   records with the module's own declared types as roots. The synthetic
-   "#types" module then loads from this text, so the hand-written
-   zxv_type_source text disappears and the C declarations stay the single
-   source of truth. open_memstream does not exist on Windows, so that build
-   formats through a temporary file. Returns NULL when the module declares
-   no public types at all. */
-static char *declared_types_text(Frontend *f, SourceModule *m, C99 *c) {
+/* Keep discovery interning in the same order for tree and direct emitters. */
+static Node *declared_types(Frontend *f, SourceModule *m, C99 *c, Source *source) {
   ZxRuntime *runtime = f->runtime;
-  /* The recorder interns into the program's shared descriptor table and
-     the walk's descriptors stay interned: the synthetic module this text
-     loads declares symbols that ride on them, so rolling the count back
-     would let a later walk re-intern over the range and leave those
-     references dangling. A later walk interns the same shapes again and
-     the table simply carries both copies. */
   TypeRecorder *records = type_records_start(runtime);
-  if (c->type_source) {
-    type_records_source(records, f, m, c->type_source);
+  Node *tree = ((ModuleEntry *)m)->declarations;
+  if (tree) {
+    type_records_tree(records, f, m, tree);
   }
   type_records_c99(records, f, m, c);
   uint32_t root_count = 0;
@@ -1671,52 +1662,19 @@ static char *declared_types_text(Frontend *f, SourceModule *m, C99 *c) {
     free(roots);
     return NULL;
   }
-#ifdef ZIRAN_WITHOUT_TREE
-  /* Preserve descriptor and string interning order across selections. Direct
-   * emitters publish the signatures during image construction and have no
-   * source checker that needs a synthetic declaration scope. */
-  free(public.exports);
-  free(roots);
-  return NULL;
-#else
-  /* Project this module's descriptors before its exports join the live root. */
+  Node *result = NULL;
+#ifndef ZIRAN_WITHOUT_TREE
   ZxRuntime view = {.program = runtime->program};
   view.program.modules = &public;
   view.program.module_count = 1;
   view.program.root = 0;
-  char *text = NULL;
-  size_t length = 0;
-  FILE *out;
-#ifndef _WIN32
-  out = open_memstream(&text, &length);
-  if (!out) {
-    zx_error("cannot format the module's declared public types");
-  }
-  type_views_ts_roots(&view, out, roots, root_count);
-  fclose(out);
+  result = type_records_declarations(f, &view, roots, root_count, source);
 #else
-  out = tmpfile();
-  if (!out) {
-    zx_error("cannot format the module's declared public types");
-  }
-  type_views_ts_roots(&view, out, roots, root_count);
-  long size = ftell(out);
-  if (size < 0) {
-    zx_error("cannot size the module's declared public types");
-  }
-  fseek(out, 0, SEEK_SET);
-  text = malloc((size_t)size + 1);
-  if (!text) {
-    zx_error("cannot store the module's declared public types");
-  }
-  length = fread(text, 1, (size_t)size, out);
-  text[length] = 0;
-  fclose(out);
+  (void)source;
 #endif
   free(public.exports);
   free(roots);
-  return text;
-#endif
+  return result;
 }
 
 /* A binary import binds its types from the image's descriptor table: the
@@ -2729,6 +2687,11 @@ static const char *c_source_name(Frontend *f, const char *input,
 
 static void declare_core(Frontend *f, Scope *scope);
 
+static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
+                                  int runtime, const char *inline_source,
+                                  const char **files, size_t count, const char *c_input,
+                                  Node *declarations);
+
 #include "library_record.h"
 
 #ifdef BATCH_C_IMPORTS
@@ -2791,11 +2754,6 @@ static void batch_imports(Frontend *f, SourceModule *from, CImportCall *calls) {
   }
 }
 #endif
-
-static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
-                                  int runtime, const char *inline_source,
-                                  const char **files, size_t count,
-                                  const char *c_input);
 
 /* Runs STEP for M. An error in the text of a file that only import() loads gives 0: the
  * import then fails when the program runs. */
@@ -2868,13 +2826,13 @@ static SourceModule *same_package_file(Frontend *f, const char *path, int file_o
 
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
-  return load_sources(f, path, builtins, runtime, inline_source, NULL, 0, NULL);
+  return load_sources(f, path, builtins, runtime, inline_source, NULL, 0, NULL, NULL);
 }
 
 static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
                                   int runtime, const char *inline_source,
-                                  const char **files, size_t count,
-                                  const char *c_input) {
+                                  const char **files, size_t count, const char *c_input,
+                                  Node *declarations) {
   SourceModule *m = NULL;
   const Language *language = language_of(path);
   int file_only = language && language->file_only && language->file_only(f);
@@ -2902,7 +2860,7 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   SourceModule *same = same_package_file(f, path, file_only);
   if (same) {
     return load_sources(f, same->path, builtins, runtime, inline_source, files, count,
-                        c_input);
+                        c_input, declarations);
   }
   ModuleEntry *entry = source_alloc(&f->arena, sizeof *entry);
   m = &entry->module;
@@ -3078,23 +3036,32 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
                    "this compiler has no TypeScript support");
     }
 #endif
-    char *generated = NULL;
-    if (c->declared_public) {
-      /* A converting module's own declarations win: the synthetic module
-         generates from the declared walk instead of the hand-written
-         text, exactly as the descriptor table does on the bindings side. */
-      types_text = generated = declared_types_text(f, m, c);
-    }
-    if (types_text) {
-      /* The module's public types load as a synthetic TypeScript module
-         beside the module itself. Source consumers then bind the declared
-         shapes with full declaration semantics, matching the descriptor
-         table a build records into the image. */
+    if (c->declared_public || types_text) {
       char *id = source_alloc(&f->arena, strlen(m->path) + sizeof "#types");
       sprintf(id, "%s#types", m->path);
-      types = load_module(f, id, builtins, 0, types_text);
-      /* load_module copied the text into the frontend's arena. */
-      free(generated);
+      SourceModule *input = source_alloc(&f->arena, sizeof *input);
+      Source *source = &input->source;
+      *source = (Source){id, types_text ? types_text : "",
+                         types_text ? strlen(types_text) : 0, &f->arena};
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+      if (types_text) {
+        /* Only a user's explicit zxv_type_source needs the source grammar. */
+        parse_module(f, input);
+        entry->declarations = input->tree;
+      }
+#endif
+      Node *tree =
+          c->declared_public ? declared_types(f, m, c, source) : entry->declarations;
+      if (tree) {
+#ifndef ZIRAN_COMPILER_ZX
+        if (record_path(f, m, "ZIRAN_PRELINK_WRITE")) {
+          declaration_write(&entry->saved_declarations, tree, 0);
+        }
+#endif
+        types = load_sources(f, id, builtins, 0, source->text, NULL, 0, NULL, tree);
+      }
+    }
+    if (types) {
       for (Node *n = types->tree->items; n; n = n->next) {
         /* An ambient `declare function` parses as a variables binding whose
            annotation carries the signature. */
@@ -3225,7 +3192,7 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       if (!strcmp(unit, m->path)) {
         zx_error("repeated C entry source: %s", files[i]);
       }
-      load_sources(f, unit, builtins, 1, NULL, NULL, 0, files[i]);
+      load_sources(f, unit, builtins, 1, NULL, NULL, 0, files[i], NULL);
       free(unit);
     }
     append_module(f, m);
@@ -3252,6 +3219,10 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   }
   m->script = f->website && (frontend_script_kind(path) & (SCRIPT_JS | SCRIPT_MJS));
   m->inline_script = inline_source != NULL;
+  if (declarations) {
+    m->tree = declarations;
+    goto parsed;
+  }
   if (ends(path, ".json")) {
     compiler_json_read(f->runtime,
                        zx_utf8_bytes(f->runtime, m->source.text, m->source.length),
@@ -4230,7 +4201,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   if (count && !language_package_pair(input, resolved)) {
     zx_error("entry source language changed after resolving %s", input);
   }
-  f.entry = load_sources(&f, resolved, builtins, 1, NULL, files, count, input);
+  f.entry = load_sources(&f, resolved, builtins, 1, NULL, files, count, input, NULL);
   frontend_website(&f);
 #ifndef ZIRAN_WITHOUT_TREE
   link_javascript(&f);
@@ -4275,8 +4246,8 @@ static int compile_source(ZxRuntime *runtime, const char *input,
      the shapes that reference them, and a declared signature overrides
      what inference alone reached. A type both forms name is the C one; an
      export both declare keeps the text's signature. */
-  if (f.entry->c99 && ((C99 *)f.entry->c99)->type_source) {
-    type_records_source(records, &f, f.entry, ((C99 *)f.entry->c99)->type_source);
+  if (((ModuleEntry *)f.entry)->declarations) {
+    type_records_tree(records, &f, f.entry, ((ModuleEntry *)f.entry)->declarations);
   }
   if (f.entry->c99 && ((C99 *)f.entry->c99)->declared_public) {
     type_records_c99(records, &f, f.entry, f.entry->c99);
@@ -4369,8 +4340,8 @@ static int compile_source(ZxRuntime *runtime, const char *input,
     }
     ZxModule *zm = &p->modules[sm->index];
     type_records_module(records);
-    if (sm->c99 && ((C99 *)sm->c99)->type_source) {
-      type_records_source(records, &f, sm, ((C99 *)sm->c99)->type_source);
+    if (((ModuleEntry *)sm)->declarations) {
+      type_records_tree(records, &f, sm, ((ModuleEntry *)sm)->declarations);
     }
     if (sm->c99 && ((C99 *)sm->c99)->declared_public) {
       type_records_c99(records, &f, sm, sm->c99);

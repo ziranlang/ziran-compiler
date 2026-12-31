@@ -26,7 +26,6 @@ struct LibraryRecord {
   LibraryName *names, *tentative;
   uint32_t initializer;
   uint32_t json_module;
-  const char *type_source;
   LibraryImport *imports;
   int uses_value_api;
 };
@@ -248,7 +247,7 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   C99 *c = m->c99;
   char source_digest[65];
   zx_sha256_hex(m->source.text, m->source.length, source_digest);
-  if (record_word(r, 0x5a4c5205) != 0x5a4c5205 ||
+  if (record_word(r, 0x5a4c5206) != 0x5a4c5206 ||
       strcmp(record_name(r, source_digest), source_digest) ||
       strcmp(record_name(r, strrchr(m->path, '/') + 1), strrchr(m->path, '/') + 1) ||
       strcmp(record_name(r, library_id(f, m->path)), library_id(f, m->path))) {
@@ -262,10 +261,10 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
     require_javascript_library(f, m, f->builtins, &m->javascript_json,
                                "javascript/json");
   }
-  /* Preserve the public declarations already projected by the C mapper.
-   * Replay the same synthetic type module alongside inferred exports. */
+  /* Restore the unbound declaration tree alongside inferred exports. */
   SourceModule *types = NULL;
-  if (record_word(r, c && (c->type_source || c->declared_public))) {
+  DeclarationBytes *saved = &((ModuleEntry *)m)->saved_declarations;
+  if (record_word(r, saved->length != 0)) {
     char *path = source_alloc(&f->arena, strlen(m->path) + sizeof "#types");
     sprintf(path, "%s#types", m->path);
     if (c) {
@@ -275,7 +274,7 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       if (!types) {
         zx_error("missing library declarations for %s", m->path);
       }
-      /* declared_types_text interns public names during discovery, before
+      /* declared_types interns public names during discovery, before
        * appending the synthetic module and before any function lowering. */
       for (CExport *e = c->declared_public ? c->exports : NULL; e; e = e->next) {
         if (library_declared_type(types, e->name)) {
@@ -283,14 +282,30 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
         }
       }
       record_name(r, "");
-      record_name(r, types->source.text);
+      record_word(r, (uint32_t)saved->length);
+      record_bytes(r, saved->data, saved->length);
+      free(saved->data);
+      *saved = (DeclarationBytes){0};
     } else {
       const char *name;
       while (*(name = record_name(r, NULL))) {
         frontend_name(f, name);
       }
-      r->type_source = record_name(r, NULL);
-      types = load_module(f, path, f->builtins, 0, r->type_source);
+      uint32_t size = record_word(r, 0);
+      if (size > r->size - r->at) {
+        zx_error("short library declarations");
+      }
+      Source *source = source_alloc(&f->arena, sizeof *source);
+      *source = (Source){path, "", 0, &f->arena};
+      const unsigned char *data = (const unsigned char *)r->data + r->at;
+      DeclarationReader reader = {data, data + size, source};
+      Node *tree = declaration_read(&reader, 0);
+      if (reader.at != reader.end || tree->kind != N_BLOCK || tree->next) {
+        zx_error("invalid library declarations");
+      }
+      r->at += size;
+      ((ModuleEntry *)m)->declarations = tree;
+      types = load_sources(f, path, f->builtins, 0, "", NULL, 0, NULL, tree);
       frontend_check(f, types);
       m->scope->parent = types->scope;
     }
@@ -407,7 +422,6 @@ static int read_library(Frontend *f, SourceModule *m) {
   unit->frontend = f;
   unit->module = m;
   unit->uses_value_api = r->uses_value_api;
-  unit->type_source = r->type_source;
   unit->file_scope = source_alloc(&f->arena, sizeof *unit->file_scope);
   append_module(f, m);
   m->state = 2;

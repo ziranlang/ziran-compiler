@@ -103,7 +103,29 @@ def check_cache(folder):
     assert record.read_bytes() == original
 
 
+def check_declarations(folder):
+    # These packages use explicit C type declarations. Replay must bind the
+    # saved nodes and preserve both the checked types and the linked program.
+    groups = groups_for({'typescript'})
+    for group, record in [('schedule', 'process-schedule'), ('text', 'text-utf8')]:
+        for name, text in groups[group][0].items():
+            source = folder / name
+            source.write_text(text)
+            baseline, replay = folder / 'written.zx', folder / 'replayed.zx'
+            parsed, types, before = build(source, baseline, ZIRAN_PRELINK_WRITE=str(folder))
+            data = (folder / (record + '.c.zlib')).read_bytes()
+            assert b'export declare ' not in data, name
+            remaining, restored, after = build(source, replay, ZIRAN_PRELINK_READ=str(folder))
+            assert parsed and not remaining and not after['c99.modules.parsed'], name
+            assert before['c99.modules.parsed'] == after['library.records.read'], name
+            assert types == restored and baseline.read_bytes() == replay.read_bytes(), name
+    source.write_text('import { byteLength } from "ziran/text/utf8"; byteLength(42);')
+    build(source, folder / 'bad.zx', error='TS2345', ZIRAN_PRELINK_READ=str(folder))
+
+
 def main(folder):
+    with tempfile.TemporaryDirectory(prefix='declarations-') as tmp:
+        check_declarations(Path(tmp))
     check_cache(folder)
     # Lua and JavaScript both export json.c, with distinct records and symbols.
     source = folder / 'decode.lua'

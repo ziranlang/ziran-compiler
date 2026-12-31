@@ -289,3 +289,62 @@ static Node *read_declaration(TypeViews *r, uint32_t at) {
   alias->annotation = descriptor_syntax(r, d[3 + d[2]]);
   return alias;
 }
+
+#ifndef ZIRAN_WITHOUT_TREE
+/* Reuse the editor's reachability walk, but bind its records as declarations.
+ * Qualified names are the aliases a type-only namespace makes visible. */
+Node *type_records_declarations(Frontend *f, ZxRuntime *runtime, const uint32_t *roots,
+                                uint32_t count, Source *source) {
+  Views view;
+  if (!view_start(&view, runtime, roots, count)) {
+    return NULL;
+  }
+  TypeViews reader = {.f = f,
+                      .runtime = runtime,
+                      .p = view.p,
+                      .records = view.found,
+                      .source = source,
+                      .syntax_left = TYPE_VIEWS_TEXT};
+  TypeViews *r = &reader;
+  Node *tree = syntax_node(r, N_BLOCK, NULL);
+  Node **tail = &tree->items;
+  for (uint32_t i = 0; i < view.count; i++) {
+    NamedRecord *record = &view.records[i];
+    const uint32_t *d = view.p->descriptors + record->at;
+    const char *name = syntax_text(r, d[1]);
+    view_check_type_name(name);
+    Node *n;
+    if (record->tag == ZX_TYPE_TEMPLATE) {
+      n = read_declaration(r, record->at);
+    } else if (record->tag == ZX_TYPE_ALIAS) {
+      n = syntax_node(r, N_TYPE, name);
+      n->annotation = descriptor_syntax(r, d[2]);
+    } else {
+      n = syntax_node(r, N_INTERFACE, name);
+      n->annotation = syntax_object(r, d);
+    }
+    n->flags = strchr(name, '.') ? F_NAMESPACE : F_EXPORT;
+    if (!strcmp(name, "default")) {
+      n->text = "_kw_default";
+      n->flags = 0;
+    }
+    *tail = n;
+    tail = &n->next;
+  }
+  ZxModule *module = &view.p->modules[view.p->root];
+  for (uint32_t i = 0; i < module->export_count; i++) {
+    ZxExport *e = &module->exports[i];
+    const char *name = syntax_text(r, e->name);
+    Node *vars = *tail = syntax_node(r, N_VARIABLES, "const");
+    vars->flags = F_CONST | F_AMBIENT | F_EXPORT;
+    Node *binding = vars->items = syntax_node(r, N_BIND, NULL);
+    binding->flags = F_CONST | F_AMBIENT;
+    binding->a =
+        syntax_node(r, N_NAME, !strcmp(name, "default") ? "_kw_default" : name);
+    binding->annotation = descriptor_syntax(r, e->descriptor);
+    tail = &vars->next;
+  }
+  view_finish(&view);
+  return tree;
+}
+#endif

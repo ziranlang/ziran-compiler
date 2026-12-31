@@ -49,8 +49,9 @@ void type_records_module(TypeRecorder *);
  * into named entries: interfaces with flattened extends, type aliases,
  * unions with literals and function signatures. Declarations whose base or
  * referenced shape was not captured earlier fail with the exact name. */
-void type_records_source(TypeRecorder *, Frontend *, SourceModule *module,
-                         const char *text);
+void type_records_tree(TypeRecorder *, Frontend *, SourceModule *, Node *tree);
+Node *type_records_declarations(Frontend *, ZxRuntime *, const uint32_t *roots,
+                                uint32_t count, Source *source);
 
 /* Captures the declared public types a C99 module spells in its own
    declarations: typed prototypes and extern const declarations for the
