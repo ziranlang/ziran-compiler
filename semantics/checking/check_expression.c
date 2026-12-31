@@ -9266,9 +9266,9 @@ void check_binding(Check *c, Node *n) {
         n->a->text);
     binding_annotation(n)->type = n->a->symbol->type = primitive(c, TYPE_ANY);
   }
-  int heritage =
-      (n->flags & F_AMBIENT) && n->declaring_class && n->b && n->b->kind == N_CALL;
-  if (heritage) {
+  int heritage = (n->flags & F_AMBIENT) && n->declaring_class && n->b &&
+                 (n->b->kind == N_CALL || n->b->kind == N_NAME);
+  if (heritage && n->b->kind == N_CALL) {
     check_heritage_arguments(c, n);
   }
   Type *declared = n->annotation ? binding_type(c, n->annotation) : NULL,
