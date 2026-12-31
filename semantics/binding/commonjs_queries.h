@@ -286,6 +286,33 @@ static Node *commonjs_indicator(SourceModule *m) {
   return NULL;
 }
 
+/* Property keys in require patterns and CommonJS exports do not introduce
+ * locals. Collect bare reads before indexing sibling scripts, then use the
+ * same lexical and project lookup as checked assignment targets. */
+static void collect_commonjs_reads(SourceModule *m) {
+  Source *source = m->tree->source;
+  Lexer first = {.source = source, .js_mode = JS_CHECKED};
+  lex_next(&first);
+  if (first.js_mode != JS_CHECKED || !commonjs_indicator(m)) {
+    return;
+  }
+  for (Node *stmt = m->tree->items; stmt; stmt = stmt->next) {
+    Node *name = stmt->kind == N_EXPR ? stmt->a : NULL;
+    if (name && name->kind == N_CALL) {
+      name = name->a;
+    }
+    if (!name || name->kind != N_NAME || !strcmp(name->text, "require") ||
+        !strcmp(name->text, "exports") || !strcmp(name->text, "module") ||
+        !strcmp(name->text, "this") || !strcmp(name->text, "globalThis")) {
+      continue;
+    }
+    Node *ref = class_node(name, N_NAME, name->text);
+    ref->a = name;
+    ref->next = source->jsdoc_references;
+    source->jsdoc_references = ref;
+  }
+}
+
 static void bind_commonjs_exports(Frontend *f, SourceModule *m) {
   Symbol *binding = NULL;
   for (Node *ref = m->tree->source->jsdoc_references; ref; ref = ref->next) {

@@ -4333,6 +4333,10 @@ imports:
         f->arena.diagnostic_root && frontend_script_kind(m->path) == SCRIPT_TYPED
             ? import_export_slots(f, m)
             : NULL;
+    if (f->arena.check_js && f->import_cache->no_emit &&
+        frontend_script_kind(m->path) == SCRIPT_JS) {
+      collect_commonjs_reads(m);
+    }
     import_js_project_roots(f, m);
     frontend_bind(f, m);
     if (f->import_cache->no_emit && frontend_script_kind(m->path) == SCRIPT_TYPED) {

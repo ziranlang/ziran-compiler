@@ -39,6 +39,15 @@ def main():
     checked('const {part} = require("./lib"); part.ok;',
             {'lib.js': 'module.exports = {part: {ok: true}};'})
     checked(use, error=['TS2307:'])
+    props = {'lib.js': 'module.exports.color = {grey: {}};'}
+    nested = 'const {color: {grey}} = require("./lib");\ngrey;\n'
+    checked(nested, props)
+    checked(nested + 'color;', props, [':3:1: TS2304:'])
+    checked('const color = {}; ' + nested + 'color;', props)
+    checked(nested + 'color;', {**props, 'globals.js': 'var color = {};'})
+    checked('module.exports.Item = class {}; new Item();', error=['TS2304:'])
+    checked('class Item {} module.exports.Item = Item; new Item();')
+    checked('// @ts-nocheck\nmodule.exports.Item = class {}; new Item();')
     print('CommonJS export shape checks passed')
 
 
