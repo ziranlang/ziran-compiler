@@ -72,6 +72,8 @@ if __name__ == '__main__':
     elif args.group == 'python':
         selected({'python', 'typescript'}, {
             'main.py': ROOT / 'src/compiler/frontends/python/tests/main.py',
+            'points.py': "s = 'a😀b'\nprint(s[1])",
+            'methods.py': "import struct\ns = ' a😀b '\nprint(s.strip()[1])",
             'comprehension.py': 'print([i for i in range(4)])',
             'bytes.py': 'print(bytearray([2, 3]))',
             'formatted.py': 'print("{}".format(2))',
