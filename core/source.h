@@ -71,6 +71,7 @@ typedef struct {
   size_t diagnostic_count;
   /* TypeScript project options. */
   int check_js, no_implicit_this, no_implicit_any, strict_null_checks;
+  int jsx_preserve; /* Standalone TypeScript project with jsx: preserve. */
 } Arena;
 
 void *source_alloc(Arena *, size_t);
@@ -859,7 +860,6 @@ struct Frontend {
   Symbol *jsx_renderer;
   int jsx_components; /* 0 unresolved, 1 elements, -1 direct calls */
   int jsx_resolved;
-  int jsx_preserve; /* Standalone TypeScript project with jsx: preserve. */
   struct JsxIgnored *jsx_ignored; /* Properties already warned about. */
   int lua_bridge_scheduled;
   /* The rules for operators on anything but two numbers or two strings, linked

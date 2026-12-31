@@ -4258,7 +4258,12 @@ static void typescript_options(Frontend *f, const char *entry) {
                !strcmp(l.token.text, "jsx")) {
       lex_next(&l);
       if (token_take(&l, ":") && l.token.kind == TOK_STRING) {
-        f->jsx_preserve = !strcmp(l.token.text, "preserve");
+        /* Native projects retain their host adapters when their editor
+         * configuration asks TypeScript to leave JSX intact. */
+        const char *root = package_import_root(f);
+        f->arena.jsx_preserve =
+            !strcmp(l.token.text, "preserve") &&
+            !(root && package_exists(package_path(&f->arena, root, PACKAGE_MANIFEST)));
       }
     } else if (options && depth == 2 && l.token.kind == TOK_STRING &&
                !strcmp(l.token.text, "lib")) {

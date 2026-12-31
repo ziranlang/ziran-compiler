@@ -5712,7 +5712,8 @@ static Type *jsx(Check *c, Node *n) {
   Symbol *form_event = renderer ? NULL : frontend_jsx_form_event(c->frontend);
   int intrinsic = !n->b && (!n->text[0] || strchr(n->text, ':') ||
                             (n->text[0] >= 'a' && n->text[0] <= 'z'));
-  const char *tag = intrinsic && *n->text ? n->text : NULL;
+  int named_intrinsic = intrinsic && *n->text;
+  const char *tag = named_intrinsic ? n->text : NULL;
   if (!intrinsic) {
     Type *fn;
     if (n->b) {
@@ -5783,11 +5784,11 @@ static Type *jsx(Check *c, Node *n) {
     }
   }
   Symbol *elements = tag ? jsx_interface(c, n, "JSX.IntrinsicElements") : NULL;
-  int preserve = !renderer && c->frontend->jsx_preserve;
+  int preserve = !renderer && c->frontend->arena.jsx_preserve;
   if (tag && preserve) {
     n->flags |= F_JSX_ELEMENT;
   }
-  if (tag && !elements && c->frontend->arena.no_implicit_any &&
+  if (named_intrinsic && !elements && c->frontend->arena.no_implicit_any &&
       (preserve || jsx_interface(c, n, "JSX.Element"))) {
     source_diagnostic(n->source, n->start,
                       "TS7026: JSX element implicitly has type 'any' because no "

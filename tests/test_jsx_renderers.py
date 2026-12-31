@@ -43,5 +43,16 @@ def test_augmentation():
                    'view.tsx': header + '<box n={1} />'}, {'view.tsx': 'TS7026'})
 
 
+def test_imported_base():
+    prefix = 'import * as UI from "ui"; export class View extends UI.Base<{}> { '
+    body = 'tag: "span" = "span"; render() { return '
+    check_project({
+        'ui.d.ts': 'declare module "ui" { class Base<T> {} }',
+        'view.tsx': prefix + body + '<this.tag />; } }',
+        'invalid.tsx': prefix + body + '<this />; } }',
+    }, {'view.tsx': None, 'invalid.tsx': 'TS2604'})
+
+
 if __name__ == '__main__':
+    test_imported_base()
     test_augmentation()
