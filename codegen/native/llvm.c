@@ -4275,6 +4275,11 @@ static uint32_t typed_convert(TypedEmitter *t, uint32_t mode, uint32_t from,
   static const char *const casts[] = {"trunc", "sext", "zext",  "sitofp",  "uitofp",
                                       "",      "",     "fpext", "fptrunc", "bitcast"};
   uint32_t result = typed_temp(t);
+  if (from == ZX01_I64 && to == ZX01_F64 && (mode == 3 || mode == 4)) {
+    typed_printf(t->out, "  %%t%u = call double @zx_%swide_number(i64 %%t%u)\n", result,
+                 mode == 3 ? "" : "u", x);
+    return result;
+  }
   typed_printf(t->out, "  %%t%u = %s %s %%t%u to %s\n", result, casts[mode],
                typed_ir(from), x, typed_ir(to));
   if (from == ZX01_I32 && to == ZX01_I64 && wide_value(t, x)->kind == WIDE_CONST) {
@@ -6311,6 +6316,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
   context_reads(out, calls);
   remainder_helper(out);
   integer_remainder_helpers(out);
+  wide_number_helpers(out);
   heap_query(out, "byte_string", ZX_STRING, ZX_HEAP_BYTES);
   heap_query(out, "closure", ZX_FUNCTION, ZX_HEAP_CLOSURE);
   /* Compare immutable short keys without constructing a builtin call. The

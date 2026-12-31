@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Call saved ZX typed bodies from separately compiled, freestanding C."""
+import platform
+from pathlib import Path
+import random
+import re
+import subprocess
+import tempfile
+
+from test_assembly_targets import CLANG, START, TARGETS, ZIRAN
+
+# Ten doubles and six integers exhaust both ARM argument register banks.
+SOURCE = '''
+double mix(int a, double b, long long c, double d, unsigned e, double f,
+           unsigned long long g, double h, int i, double j, int k, double l,
+           double m, double n, double o, double p) {
+  return a - b + (double)c + d - e + f + (double)g - h + i + j - k + l - m + n - o + p;
+}
+unsigned long long bits(unsigned long long x, int i, long long y, int j, unsigned k) {
+  return (x << i) ^ (y >> j) ^ (x >> k);
+}
+int main(void) {
+  return (int)mix(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16) + bits(1,2,3,4,5);
+}
+'''
+ENTRY = '''
+typedef unsigned long long U;
+typedef long long S;
+extern double MIX(unsigned, void *, void *, int, double, S, double, unsigned, double,
+                  U, double, int, double, int, double, double, double, double, double);
+extern U BITS(unsigned, void *, void *, U, int, S, int, unsigned);
+static const struct { U x, y; int i, j; unsigned k; U bits; double mixed; } cases[] = {
+#include "cases.inc"
+};
+static int checks(void) {
+  for (unsigned t = 0; t < sizeof cases / sizeof *cases; ++t) {
+    U x = cases[t].x;
+    S y = cases[t].y;
+    if (BITS(32, 0, 0, x, cases[t].i, y, cases[t].j, cases[t].k) != cases[t].bits) return 1;
+    if (MIX(32, 0, 0, -17, 0.5, y, 3.25, 0x80000001u, 4.75, x, 6.5, -19, 1.25,
+            22, 8.125, 31.5, 0.25, 16.75, 61.375) != cases[t].mixed) return 2;
+  }
+  return 0;
+}
+'''
+
+
+def vectors():
+    rng = random.Random(1031)
+    mask = 2**64 - 1
+    counts = [0, 1, 31, 32, 33, 63, 64, 65, 127, -1]
+    edges = [0, 1, 2**32-1, 2**53+1, 2**53+3, 2**63-1, 2**63, mask]
+    pairs = [(x, y) for x in edges for y in edges]
+    pairs += [(rng.getrandbits(64), rng.getrandbits(64)) for _ in range(128)]
+    for t, (x, raw) in enumerate(pairs):
+        y = raw if raw < 2**63 else raw - 2**64
+        i, j, k = (counts[(t + n) % len(counts)] for n in (0, 3, 7))
+        bits = ((x << (i & 63)) ^ (y >> (j & 63)) ^ (x >> (k & 63))) & mask
+        mixed = (-17 - 0.5 + float(y) + 3.25 - 0x80000001 + 4.75 + float(x) - 6.5
+                 - 19 + 1.25 - 22 + 8.125 - 31.5 + 0.25 - 16.75 + 61.375)
+        yield f'{{{x}ULL, {raw}ULL, {i}, {j}, {k & 0xffffffff}u, {bits}ULL, {mixed.hex()}}},\n'
+
+
+def check(work):
+    def run(*args):
+        subprocess.run(args, cwd=work, check=True, timeout=30)
+
+    src = work / 'mix.c'
+    src.write_text(SOURCE)
+    run(ZIRAN, 'build', src.name, '-o', 'app.zx')
+    src.unlink()
+    run(ZIRAN, 'emit-native', 'app.zx', '-o', 'app.ll')
+    ir = (work / 'app.ll').read_text()
+    entries = {}
+    for name, result, last in [('MIX', 'double', 15), ('BITS', 'i64', 4)]:
+        entries[name], = re.findall(rf'define internal {result} @zx_t(\d+)\(.* %a{last}\)', ir)
+    data = list(vectors())
+    (work / 'cases.inc').write_text(''.join(data))
+    (work / 'entry.c').write_text(ENTRY + START)
+    for triple, emulator, names in TARGETS:
+        run(ZIRAN, 'build', 'app.zx', '--target', 'asm', '--arch', names[0], '-o', 'app.s')
+        listing = (work / 'app.s').read_text()
+        target = '--target=' + triple
+        run(CLANG, target, '-c', 'app.s', '-o', 'app.o')
+        flags = []
+        for name, index in entries.items():
+            symbol, = re.findall(r'^(zx_tu_[0-9a-f]+_' + index + '):', listing, re.M)
+            flags.append(f'-D{name}={symbol}')
+        run(CLANG, target, '-fuse-ld=lld', '-ffreestanding', '-nostdlib', '-static',
+            '-Wl,--gc-sections', '-O2', *flags, 'entry.c', 'app.o', '-o', 'check')
+        runner = [] if platform.machine() in names else [emulator]
+        run(*runner, './check')
+        print(names[0], len(data), 'ABI inputs passed')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as folder:
+        check(Path(folder))

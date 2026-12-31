@@ -132,7 +132,7 @@ static void builtin_helpers(FILE *out) {
 /* The caller checks the divisor before entry. On 32-bit targets align its
  * top bit with the dividend, then subtract at most once per bit. Unsigned
  * magnitudes include |INT64_MIN|. Retain native division on 64-bit targets.
- * A wide loop value converts in two exact halves with one final rounding. */
+ */
 static void integer_remainder_helpers(FILE *out) {
   fputs("declare i64 @llvm.ctlz.i64(i64, i1 immarg)\n"
         "define internal i64 @zx_urem64(i64 %a, i64 %b) alwaysinline nounwind {\n"
@@ -186,25 +186,34 @@ static void integer_remainder_helpers(FILE *out) {
         "  %nr = sub i64 0, %r\n"
         "  %result = select i1 %negative, i64 %nr, i64 %r\n"
         "  ret i64 %result\n"
-        "}\n"
-        "define internal double @zx_wide_number(i64 %x) alwaysinline nounwind {\n"
-        "  %wide = icmp eq i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to "
-        "i64), 8\n"
-        "  br i1 %wide, label %native, label %split\n"
-        "native:\n"
-        "  %direct = sitofp i64 %x to double\n"
-        "  ret double %direct\n"
-        "split:\n"
-        "  %head = lshr i64 %x, 32\n"
-        "  %hi = trunc i64 %head to i32\n"
-        "  %lo = trunc i64 %x to i32\n"
-        "  %signed = sitofp i32 %hi to double\n"
-        "  %unsigned = uitofp i32 %lo to double\n"
-        "  %scaled = fmul double %signed, 4294967296.0\n"
-        "  %result = fadd double %scaled, %unsigned\n"
-        "  ret double %result\n"
         "}\n",
         out);
+}
+
+/* Both halves convert exactly. Only the final sum rounds to binary64. */
+static void wide_number_helpers(FILE *out) {
+  for (int sign = 0; sign <= 1; ++sign) {
+    fprintf(
+        out,
+        "define internal double @zx_%swide_number(i64 %%x) alwaysinline nounwind {\n"
+        "  %%wide = icmp eq i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to "
+        "i64), 8\n"
+        "  br i1 %%wide, label %%native, label %%split\n"
+        "native:\n"
+        "  %%direct = %citofp i64 %%x to double\n"
+        "  ret double %%direct\n"
+        "split:\n"
+        "  %%head = lshr i64 %%x, 32\n"
+        "  %%hi = trunc i64 %%head to i32\n"
+        "  %%lo = trunc i64 %%x to i32\n"
+        "  %%upper = %citofp i32 %%hi to double\n"
+        "  %%unsigned = uitofp i32 %%lo to double\n"
+        "  %%scaled = fmul double %%upper, 4294967296.0\n"
+        "  %%result = fadd double %%scaled, %%unsigned\n"
+        "  ret double %%result\n"
+        "}\n",
+        sign ? "" : "u", sign ? 's' : 'u', sign ? 's' : 'u');
+  }
 }
 
 static void remainder_helper(FILE *out) {
