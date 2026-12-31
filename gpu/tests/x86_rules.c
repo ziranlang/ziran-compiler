@@ -93,6 +93,7 @@ static void rules_generate(const X86Plan *plan, X86Code *result) {
   }
   result->words = code;
   result->entries = zeros(function_count);
+  result->entries[function_count] = code_base + sizes[item_count];
   for (size_t f = 0; f < function_count; f++) {
     if (facts[f * FACT_WORDS + FACT_ERROR]) {
       uint i = facts[f * FACT_WORDS + FACT_ERROR] - 1;
@@ -152,7 +153,7 @@ static int compare(GpuDevice *gpu, const char *path, int timed) {
   int same =
       !functions_done ||
       (here.bytes == there.bytes && !memcmp(here.words, there.words, here.bytes) &&
-       !memcmp(here.entries, there.entries, functions_done * sizeof(uint32_t)));
+       !memcmp(here.entries, there.entries, (functions_done + 1) * sizeof(uint32_t)));
   if (!same) {
     printf("%s: the GPU wrote other bytes than the processor\n", path);
   }

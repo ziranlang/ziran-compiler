@@ -48,7 +48,7 @@ typedef struct {
 typedef struct {
   uint32_t *words;
   size_t bytes;
-  uint32_t *entries; /* Where the entry of each planned function is in the section. */
+  uint32_t *entries; /* Function offsets followed by the end of the main code, before cold paths. */
 } X86Code;
 
 /* The push constants of every shader of this stage. */

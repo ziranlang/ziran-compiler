@@ -143,7 +143,7 @@ int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
     work.buffers[SIZES] = work.buffers[NEW_SIZES];
     work.buffers[NEW_SIZES] = spare;
   }
-  uint32_t bytes = 0;
+  uint32_t bytes = 0, main_bytes = 0;
   BodyCache cache = {.count = function_count, .items = item_count};
   size_t size_bytes = (2 * (size_t)item_count + 1) * 4;
   if (plan->body_cache && size_bytes <= BODY_LIMIT) {
@@ -153,22 +153,25 @@ int x86_generate(GpuDevice *gpu, const X86Plan *plan, X86Code *code) {
     }
     gpu_read(gpu, work.buffers[SIZES], 0, cache.sizes, size_bytes);
   } else {
+    gpu_read(gpu, work.buffers[SIZES], (size_t)item_count * 4, &main_bytes, 4);
     gpu_read(gpu, work.buffers[SIZES], size_bytes - 4, &bytes, 4);
   }
   int done = gpu_submit(gpu);
   uint32_t *facts = NULL;
   if (done) {
     if (cache.sizes) {
+      main_bytes = cache.sizes[item_count];
       bytes = cache.sizes[2 * (size_t)item_count];
       body_load(&cache, plan, bytes);
     }
     size_t words = bytes / 4 + (size_t)1;
     code->words = malloc(words * 4);
-    code->entries = malloc(function_count * sizeof *code->entries);
+    code->entries = malloc((function_count + (size_t)1) * sizeof *code->entries);
     facts = malloc(function_count * (size_t)FACT_WORDS * 4);
     if (!code->words || !code->entries || !facts) {
       zx_error("out of memory");
     }
+    code->entries[function_count] = work.push.code_base + main_bytes;
     code->bytes = bytes;
     gpu_stage(gpu, "code: write");
     gpu_release(gpu, work.buffers[CODE]);
