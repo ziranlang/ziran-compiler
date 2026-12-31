@@ -79,11 +79,62 @@ static int captured_calls(ZxValue saved[2]) {
   return 0;
 }
 
+/* Re-enter the emitted closure from a native called by the managed bridge.
+ * Its captured cell is live through the generated frame during collection. */
+static ZxValue reenter(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t n) {
+  ZxFrame *caller = r->frame;
+  unsigned depth = r->depth;
+  if (r != &runtime || !caller || !caller->native ||
+      caller->closure.heap->function != BRIDGE || self.type != ZX_FUNCTION || n != 10 ||
+      args[0].type != ZX_FUNCTION || !compiled(args[0].heap->function) ||
+      args[1].type != ZX_NUMBER || args[1].number != input.number ||
+      args[2].type != ZX_BOOLEAN || !args[2].number || args[3].type != ZX_STRING ||
+      args[4].type != ZX_NUMBER || args[4].number != -2.25 ||
+      args[5].type != ZX_NUMBER || args[5].number != 5 || args[6].type != ZX_BOOLEAN ||
+      args[6].number || args[7].type != ZX_NUMBER || args[7].number != 7 ||
+      args[8].type != ZX_NUMBER || args[8].number != 8 || args[9].type != ZX_NUMBER ||
+      args[9].number != input.number + 9.5) {
+    abort();
+  }
+  ++calls;
+  zx_collect(r);
+  ZxValue first = zx_call(r, args[0], args + 4, 1);
+  zx_collect(r);
+  ZxValue second = zx_call(r, args[0], args + 9, 1);
+  if (r->frame != caller || r->depth != depth || !caller->native ||
+      first.type != ZX_NUMBER || first.number != input.number - 2.25 ||
+      zx_string_order(args[3], zx_utf8(r, "ZX"))) {
+    abort();
+  }
+  return second;
+}
+
+static int native_calls(void) {
+  ZxValue args[] = {zx_native_closure(&runtime, reenter, NULL, 0), zx_void()};
+  ZxRoots roots = {runtime.roots, args, 2};
+  runtime.roots = &roots;
+  int status = 0;
+  for (unsigned i = 0; i < 32; ++i) {
+    input.number = i * 0.75 - 13;
+    args[1] = zx_number(input.number);
+    calls = 0;
+    ZxValue result = zx_call_direct(&runtime, BRIDGE, args, 2);
+    if (calls != 1 || result.type != ZX_NUMBER ||
+        result.number != 2 * input.number + 7.25 || runtime.frame || runtime.depth ||
+        runtime.roots != &roots) {
+      status = 6;
+      break;
+    }
+  }
+  runtime.roots = roots.parent;
+  return status;
+}
+
 int main(void) {
   zx_load(&runtime, zx_image, zx_image_size);
   zx_native_bind(&runtime);
   zx_initialize(&runtime);
-  const unsigned ids[] = {ADD, SUB, APPLY, COUNTER};
+  const unsigned ids[] = {ADD, SUB, APPLY, COUNTER, BRIDGE};
   for (unsigned i = 0; i < sizeof ids / sizeof *ids; i++) {
     if (!compiled(ids[i])) {
       return 1;
@@ -108,6 +159,9 @@ int main(void) {
   runtime.roots = &roots;
   int status = captured_calls(saved);
   runtime.roots = roots.parent;
+  if (!status) {
+    status = native_calls();
+  }
   zx_dispose(&runtime);
   return status;
 }

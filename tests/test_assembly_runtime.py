@@ -20,6 +20,12 @@ function counter(seed: number): (x: number) => number {
   return (x: number) => { total += x; return total; };
 }
 apply(counter(0), 1);
+type Host = (fn: (x: number) => number, x: number, flag: boolean, text: string,
+             delta: number, a: number, b: boolean, c: number, d: number, e: number) => number;
+export function bridge(host: Host, x: number): number {
+  const callback = counter(x);
+  return host(callback, x, true, "ZX", -2.25, 5, false, 7, 8, x + 9.5);
+}
 '''
 
 
@@ -30,8 +36,8 @@ def check(work):
     run(ZIRAN, 'build', src, '-o', image)
     src.unlink()
     info = json.loads(run(ZIRAN, 'inspect', image, '--details').stdout)
-    ids = {f['name']: i for i, f in enumerate(info['functionTable']) if f['module'] == 0}
-    defines = [f'-D{name.upper()}={ids[name]}' for name in ('apply', 'add', 'sub', 'counter')]
+    ids = {f['name']: i for i, f in enumerate(info['functionTable']) if f['module'] == info['root']}
+    defines = [f'-D{name.upper()}={ids[name]}' for name in ('apply', 'add', 'sub', 'counter', 'bridge')]
     rows = callback_rows()
     (work / 'cases.inc').write_text(''.join(rows))
     runtimes = {}
@@ -48,7 +54,7 @@ def check(work):
             '-Wl,--wrap=zx_ir_call', *defines, '-I', work, HERE / 'assembly_runtime.c',
             obj, *objects, '-lm', '-pthread', '-o', exe)
         run(*TARGETS[arch][1], exe, expected=0)
-        print(target, len(rows) * 2, 'direct-closure and 64 captured calls passed', flush=True)
+        print(target, len(rows) * 2, 'direct-closure, 64 captured and 32 reentrant calls passed', flush=True)
 
 
 if __name__ == '__main__':
