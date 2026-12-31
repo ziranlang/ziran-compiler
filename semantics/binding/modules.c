@@ -2733,20 +2733,14 @@ static void batch_imports(Frontend *f, SourceModule *from, CImportCall *calls) {
     PendingC *pending = *slot = source_alloc(&f->arena, sizeof *pending);
     C99BatchInput *input = pending->input = &inputs[n++];
     input->path = path;
-    C99 *c = input->unit = source_alloc(&f->arena, sizeof *c);
-    c->frontend = f;
-    c99_frontend(c);
     pending->text = frontend_read_source(f, path, &pending->length);
     input->source.length = pending->length;
-    input->source.text = c99_logical_lines(c, pending->text, &input->source.length);
+    input->source.text = pending->text;
   }
   if (n) {
     CompilerProfile phase;
     compiler_profile_enter(&phase, "c99.lex.batch", from->path);
-    c99_gpu_batch(inputs, n);
-    if (n > 1 && inputs[0].read == C99_TEXT_READ) {
-      c99_batch_headers(inputs, n, c99_gpu_batch);
-    }
+    c99_batch_start(f, inputs, n, c99_gpu_batch);
     compiler_profile_leave(&phase);
   }
   for (CImportCall *item = calls; item; item = item->next) {
@@ -2973,11 +2967,7 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     compiler_profile_enter(&phase, "c99.lex", m->path);
 #ifdef BATCH_C_IMPORTS
     if (pending) {
-      C99BatchInput *input = pending->input;
-      c->module = m;
-      c->file = m->path;
-      c99_lex_joined(c, m->path, input->source.text, input->source.length, input->read);
-      c->file = NULL;
+      c99_batch_finish(pending->input, m);
     } else
 #endif
     {
