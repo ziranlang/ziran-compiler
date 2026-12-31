@@ -5599,11 +5599,33 @@ static int lazy_children(const Type *t) {
          !t->element->arity;
 }
 
+static Type *jsx_spread_type(Frontend *f, Type *t) {
+  while (t && t->syntax && t->syntax->kind == N_TYPE_PARAMETER && t->element) {
+    t = frontend_expand_application(f, t->element);
+  }
+  return t;
+}
+
+static int jsx_has_attribute(Frontend *f, Node *n, const char *name) {
+  for (Node *p = n->items; p; p = p->next) {
+    if (p->flags & F_SPREAD) {
+      Type *t = jsx_spread_type(f, p->a->type);
+      if (t && (t->kind == TYPE_ANY || check_declared_member(t, name))) {
+        return 1;
+      }
+    } else if (!strcmp(p->text, name)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static Type *jsx(Check *c, Node *n) {
   Type *props = NULL;
   Symbol *renderer = frontend_jsx_runtime(c->frontend);
   Symbol *form_event = renderer ? NULL : frontend_jsx_form_event(c->frontend);
   int intrinsic = !n->b && (!n->text[0] || (n->text[0] >= 'a' && n->text[0] <= 'z'));
+  const char *tag = intrinsic && *n->text ? n->text : NULL;
   if (!intrinsic) {
     Type *fn;
     if (n->b) {
@@ -5611,14 +5633,16 @@ static Type *jsx(Check *c, Node *n) {
     } else {
       Symbol *symbol = frontend_find(n->scope, n->text, 0);
       if (!symbol) {
-        source_error(n->source, n->start, "unknown component %s", n->text);
+        source_error(n->source, n->start, "TS2304: unknown component %s", n->text);
       }
       fn = frontend_symbol_type(c->frontend, symbol);
     }
     // A renderer receives the tag as a value. A local binding such as
     // const Row = linked ? "a" : "div" is an intrinsic at render time.
-    if (renderer && frontend_kind(fn) == ZX_STRING) {
+    if (frontend_kind(fn) == ZX_STRING) {
       intrinsic = 1;
+      n->flags |= F_JSX_ELEMENT;
+      tag = fn->kind == TYPE_LITERAL ? fn->name : NULL;
       /* As in TypeScript, a tag with a dynamic type is a component whose
          props cannot be checked: `const Row: any = component(render)`. */
     } else if (fn->kind != ZX_FUNCTION && fn->kind != TYPE_ANY &&
@@ -5666,9 +5690,25 @@ static Type *jsx(Check *c, Node *n) {
       }
     }
   }
+  Symbol *elements = tag ? frontend_find(n->scope, "JSX.IntrinsicElements", 1) : NULL;
+  if (elements) {
+    Type *tags = frontend_symbol_type(c->frontend, elements);
+    props = check_property(c->frontend, tags, tag);
+    if (!props) {
+      source_diagnostic(n->source, n->start,
+                        "TS2339: Property '%s' does not exist on JSX.IntrinsicElements.",
+                        tag);
+    }
+    n->flags |= F_JSX_ELEMENT;
+  }
   for (Node *p = n->items; p; p = p->next) {
     if (p->flags & F_SPREAD) {
-      Type *spread = check_expression(c, p->a, NULL);
+      /* Contextualize callbacks without requiring a complete props object. */
+      Check source = *c;
+      source.context_only = props;
+      Type *spread = check_expression(&source, p->a, props);
+      spread = jsx_spread_type(c->frontend, spread);
+      c->flow = source.flow;
       if (spread->kind != TYPE_ANY && frontend_kind(spread) != ZX_OBJECT) {
         source_error(p->source, p->start, "TS2698: JSX spread requires an object type");
       }
@@ -5688,10 +5728,16 @@ static Type *jsx(Check *c, Node *n) {
       continue;
     }
     Type *expected = props ? check_property(c->frontend, props, p->text) : NULL;
+    if (elements && props && !expected && !strchr(p->text, '-')) {
+      source_diagnostic(p->source, p->start,
+                        "TS2322: Property '%s' does not exist on attributes for '%s'.",
+                        p->text, tag);
+    }
     if (!intrinsic) {
       frontend_jsx_ignored(c->frontend, n, p);
     }
-    if (intrinsic && frontend_jsx_event(p)) {
+    int event = intrinsic && !elements && frontend_jsx_event(p);
+    if (event) {
       Type *handler = primitive(c, ZX_FUNCTION);
       handler->arity = handler->required =
           (!strcmp(p->text, "onCancel") || !strcmp(p->text, "onDismiss") ||
@@ -5749,10 +5795,20 @@ static Type *jsx(Check *c, Node *n) {
       expected = handler;
     }
     Type *value = check_expression(c, p->a, expected);
-    if (intrinsic && frontend_jsx_event(p)) {
+    if (event) {
       expected = check_union(c->frontend, expected, primitive(c, ZX_VOID));
     }
     require_type(p, value, expected);
+  }
+  if (elements && props && props->kind == ZX_OBJECT) {
+    for (Symbol *field = props->properties; field; field = field->next) {
+      if (!field->optional && !jsx_has_attribute(c->frontend, n, field->name)) {
+        source_diagnostic(n->source, n->start,
+                          "TS2741: Property '%s' is missing in attributes for '%s'.",
+                          field->name, tag);
+        break;
+      }
+    }
   }
   for (Node *child = n->a; child; child = child->next) {
     check_expression(c, child->kind == N_JSX_EXPR ? child->a : child, NULL);

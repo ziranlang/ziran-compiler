@@ -3787,7 +3787,7 @@ static uint32_t jsx_binding(Function *f, Node *node) {
 
 static uint32_t jsx(Function *f, Node *n) {
   const char *tag_name = n->text;
-  int preserve = frontend_jsx_runtime(f->frontend) != NULL;
+  int preserve = (n->flags & F_JSX_ELEMENT) || frontend_jsx_runtime(f->frontend);
   int fragment = !tag_name[0];
   int intrinsic = !n->b && (fragment || (n->text[0] >= 'a' && n->text[0] <= 'z'));
   /* A component tag that makes an element takes its children as they are. */
@@ -3800,7 +3800,9 @@ static uint32_t jsx(Function *f, Node *n) {
   // in an HTML document. Keep JSX validation for authored application views.
   if (!preserve && intrinsic && !fragment && !intrinsic_tag(tag_name, svg) &&
       !frontend_html_document(n->source->path)) {
-    source_error(n->source, n->start, "unsupported JSX element %s", n->text);
+    source_error(n->source, n->start,
+                 "TS7026: unsupported JSX element %s without JSX.IntrinsicElements",
+                 n->text);
   }
   uint32_t member = n->b ? expression(f, n->b) : 0;
   Words props = {0}, children = {0};

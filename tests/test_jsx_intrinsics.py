@@ -1,0 +1,66 @@
+"""Focused JSX checker regression cases. Run after make build/ziran-compile."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+DECL = '''declare namespace JSX {
+  interface Element {}
+  interface IntrinsicElements {
+    panel: { title: string; count?: number; onPick?: (id: number) => void };
+    div: any;
+  }
+}
+'''
+CASES = [
+    ('<panel title="ok" {...{onPick: id => id.bad}} />', 'TS2339'),
+    ('function f<T extends {title: string}>(p: T) { return <panel {...p} /> }', None),
+    ('function f<T extends {title: number}>(p: T) { return <panel {...p} /> }', 'TS2322'),
+    ('<panel title="ok" data-test={true} onPick={id => { const x: number = id; }} />', None),
+    ('<panel title="ok" count="bad" />', 'TS2322'),
+    ('<panel title="ok" extra />', 'TS2322'),
+    ('<panel />', 'TS2741'),
+    ('<bogus />', 'TS2339'),
+    ('const props = { title: "ok" }; <panel {...props} />', None),
+    ('const props = { title: 1 }; <panel {...props} />', 'TS2322'),
+    ('const props = { title: 1 }; <panel {...props} title="ok" />', None),
+    ('declare var props: any; <panel {...props} />', None),
+    ('var Tag: "panel" = "panel"; <Tag title="ok" />', None),
+    ('var Tag: "panel" = "panel"; <Tag title={1} />', 'TS2322'),
+    ('var Tag: "missing" = "missing"; <Tag />', 'TS2339'),
+    ('var Tag: string = "missing"; <Tag />', None),
+    ('const t = { tag: "h1" }; <t.tag />', None),
+    ('const Tag = 1; <Tag />', 'TS2604'),
+    ('<div arbitrary />', None),
+]
+
+
+NATIVE = [
+    ('<div />', None),
+    ('<unregistered />', 'TS7026'),
+    ('var Tag = "h1"; <Tag />', None),
+    ('<Missing />', 'TS2304'),
+]
+
+
+def test_intrinsics():
+    errors = []
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'case.tsx'
+        for source, expected in NATIVE + [(DECL + text, code) for text, code in CASES]:
+            path.write_text(source)
+            result = subprocess.run([ROOT / 'build/ziran-compile', 'check', path.name],
+                                    cwd=tmp, env=dict(os.environ, ZIRAN_ROOT=str(ROOT)),
+                                    capture_output=True, text=True, timeout=10)
+            output = result.stderr + result.stdout
+            codes = re.findall(r'\bTS\d+:', output)
+            accepted = result.returncode == 0
+            if accepted != (expected is None) or (expected and codes[:1] != [expected + ':']):
+                errors.append(f'{source} expected {expected}: {output}')
+    assert not errors, '\n'.join(errors)
+
+
+if __name__ == '__main__':
+    test_intrinsics()

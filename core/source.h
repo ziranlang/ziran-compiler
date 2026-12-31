@@ -231,6 +231,8 @@ enum {
   F_TYPE_ONLY = 16,
   F_ARROW = 32,
   F_THUNK = 64,
+  /* N_JSX with a declared intrinsic or a string-valued tag. */
+  F_JSX_ELEMENT = 1 << 20,
   F_CHECKED = 128,
   F_ASSERTS = 256,
   F_ASYNC = 512,
