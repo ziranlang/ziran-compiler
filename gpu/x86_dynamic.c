@@ -915,7 +915,28 @@ static int value_query(Dynamic *d, const uint32_t *places) {
     }
     return 1;
   }
-  write(d, same ? KIND_SAME : KIND_TAG, 0, TAG_NUMBER, a[0], x, y, 0);
+  /* Storage equality never coerces tags. Put a known scalar first so the
+   * shader need only check the other operand before comparing doubles. */
+  uint32_t scalar = 0, bits = 0;
+  if (same) {
+    uint32_t left = fact(d, x).tag, right = fact(d, y).tag;
+    if (left == TAG_NUMBER || left == TAG_BOOLEAN) {
+      scalar = left;
+      bits = known(d, y, scalar, KNOWN_Y);
+    } else if (right == TAG_NUMBER || right == TAG_BOOLEAN) {
+      scalar = right;
+      uint32_t tmp = x;
+      x = y;
+      y = tmp;
+    }
+  }
+  /* Only X can use a pooled operand. Y still supplies its tag on a miss. */
+  if (scalar == TAG_NUMBER && x != y) {
+    omit_constant(d, a[0], x, NO_REGISTER);
+    x = number_operand(d, x);
+  }
+  write(d, same ? KIND_SAME : KIND_TAG, scalar, TAG_NUMBER, a[0], x, y, 0)[ITEM_KIND] |=
+      bits;
   /* The signed tag and the equality bit are both exact i32 values. */
   d->facts[a[0]].signed_word = 1;
   return 1;

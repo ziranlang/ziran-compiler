@@ -989,13 +989,42 @@ bool list_dynamic(uint i) {
     item_index();
     break;
   case KIND_SAME:
-    /* SysV passes each ZxValue in two integer registers. Read both arguments
-     * before storing the result, which can share either argument slot. */
-    put_rm(PLAIN, 0u, 0x8bu, RDI, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
-    put_value(PLAIN, 1u, 0x8bu, RSI, ITEM(ITEM_X));
-    put_rm(PLAIN, 0u, 0x8bu, RDX, RBP, NO_INDEX, tag_place(ITEM(ITEM_Y)));
-    put_value(PLAIN, 1u, 0x8bu, RCX, ITEM(ITEM_Y));
-    call_runtime(CALL_SAME);
+    if (DETAIL_OF(i) != 0u) {
+      if (is_known(1u) && !branches_on_same(i)) {
+        /* cmpeqsd produces all ones for ordered equality, zero otherwise.
+         * Keep ten ones in the exponent to form 1.0 or 0.0 directly. */
+        load_value(0u, ITEM(ITEM_X));
+        put_value(PF2, 0u, 0x1c2u, 0u, ITEM(ITEM_Y));
+        with_number(1u, 0u);
+        put_rr(P66, 0u, 0x173u, 2u, 0u);
+        with_number(1u, 54u);
+        put_rr(P66, 0u, 0x173u, 6u, 0u);
+        with_number(1u, 52u);
+        store_result(TAG_NUMBER);
+        break;
+      }
+      /* Different tags and unequal doubles leave eax zero. For unordered
+       * doubles ZF and PF are both set, so setnp rejects NaN too. */
+      put_rr(PLAIN, 0u, 0x33u, RAX, RAX);
+      if (!is_known(1u)) {
+        put_rm(PLAIN, 0u, 0x83u, 7u, RBP, NO_INDEX, tag_place(ITEM(ITEM_Y)));
+        with_number(1u, DETAIL_OF(i));
+        put_goto(FORM_SKIP, CC_NE, 0u);
+      }
+      load_value(1u, ITEM(ITEM_X));
+      put_value(P66, 0u, 0x12eu, 1u, ITEM(ITEM_Y));
+      put_goto(FORM_SKIP, CC_NE, 0u);
+      put_rr(PLAIN, 0u, 0x190u | CC_NP, 0u, RAX);
+      put_label(0u);
+    } else {
+      /* SysV passes each ZxValue in two integer registers. Read both arguments
+       * before storing the result, which can share either argument slot. */
+      put_rm(PLAIN, 0u, 0x8bu, RDI, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
+      put_value(PLAIN, 1u, 0x8bu, RSI, ITEM(ITEM_X));
+      put_rm(PLAIN, 0u, 0x8bu, RDX, RBP, NO_INDEX, tag_place(ITEM(ITEM_Y)));
+      put_value(PLAIN, 1u, 0x8bu, RCX, ITEM(ITEM_Y));
+      call_runtime(CALL_SAME);
+    }
     if (branches_on_same(i)) {
       break;
     }

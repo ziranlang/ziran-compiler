@@ -33,7 +33,33 @@ static void compare(zx_value x, zx_value y) {
   printf("%d %d %d\n", zxv_same(x, x), zxv_same(x, y), zxv_same(y, x));
 }
 
+static void scalar(zx_value value) {
+  int live = zxv_same(value, zxv_number(1));
+  if (zxv_same(zxv_boolean(1), value)) {
+    printf("true ");
+  }
+  printf("%d %d %d %d\n", live, zxv_same(zxv_number(-0.0), value),
+         zxv_same(value, zxv_number(NAN)), zxv_same(value, zxv_boolean(0)));
+}
+
+static void numbers(double x, double y) {
+  printf("%d %d %d\n", zxv_same(zxv_number(x), zxv_number(y)),
+         zxv_same(zxv_boolean(x < y), zxv_boolean(1)),
+         zxv_same(zxv_number(x), zxv_boolean(0)));
+}
+
 int main(void) {
+  numbers(0.0, -0.0);
+  numbers(1.0, 2.0);
+  numbers(INFINITY, INFINITY);
+  numbers(NAN, NAN);
+  scalar(zxv_number(1));
+  scalar(zxv_number(0));
+  scalar(zxv_number(NAN));
+  scalar(zxv_boolean(1));
+  scalar(zxv_boolean(0));
+  scalar(zxv_null());
+  scalar(__zxv_literal_string("1"));
   compare(zxv_undefined(), zxv_null());
   compare(zxv_null(), zxv_null());
   compare(zxv_boolean(1), zxv_boolean(0));
