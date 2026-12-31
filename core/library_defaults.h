@@ -19,6 +19,7 @@
     {PACKAGE_ID "ziran/lua/string.c", "lua-", NULL},
     {PACKAGE_ID "ziran/lua/table.c", "lua-", NULL},
     {PACKAGE_ID "ziran/lua/text.c", "lua-", NULL},
+    {PACKAGE_ID "ziran/lua/json.c", "lua-", NULL},
 #endif
 #if !defined(ZIRAN_WITHOUT_TYPESCRIPT)
     {PACKAGE_ID "ziran/javascript/array-methods.c", "", NULL},

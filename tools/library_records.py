@@ -83,6 +83,21 @@ def check_owners(groups):
             owners[name] = group
 
 
+def check_inputs(group, before, after, stage):
+    if before == after:
+        return
+    changed = []
+    for key in before.keys() | after.keys():
+        old, new = before.get(key), after.get(key)
+        if isinstance(old, dict) and isinstance(new, dict):
+            changed.extend(f'{key}/{name}' for name in old.keys() | new.keys()
+                           if old.get(name) != new.get(name))
+        elif old != new:
+            changed.append(key)
+    detail = ', '.join(sorted(changed)[:5])
+    raise RuntimeError(f'{group} library inputs changed {stage}: {detail}')
+
+
 def update(output, group, probes, units, extra=()):
     names = record_names(units)
     manifest = output / (group + '.json')
@@ -99,8 +114,7 @@ def update(output, group, probes, units, extra=()):
             staging = Path(directory)
             generate_group(staging, probes)
             records = {name: digest(staging / name) for name in names}
-            if initial != inputs(probes, units, extra):
-                raise RuntimeError(f'{group} library inputs changed during generation')
+            check_inputs(group, initial, inputs(probes, units, extra), 'during generation')
             stamp = staging / manifest.name
             stamp.write_text(json.dumps(dict(inputs=initial, records=records), sort_keys=True))
             for name in names:
@@ -139,8 +153,7 @@ def ensure(languages, output=DEFAULT, *, portable=True):
     snapshots = {group: update(output, group, *spec) for group, spec in groups.items()}
     # A host rebuild or header edit between groups must not mix SDK revisions.
     for group, snapshot in snapshots.items():
-        if snapshot != inputs(*groups[group]):
-            raise RuntimeError(f'{group} library inputs changed while preparing the SDK')
+        check_inputs(group, snapshot, inputs(*groups[group]), 'while preparing the SDK')
 
 
 def generate(output):

@@ -79,7 +79,8 @@ if __name__ == '__main__':
             'binary.py': 'import struct\nprint(struct.pack("i", 42))',
         })
     elif args.group == 'lua':
-        selected({'lua'}, groups_for({'lua'})['lua'][0])
+        groups = groups_for({'lua'})
+        selected({'lua'}, {**groups['lua'][0], **groups['lua-json'][0]})
     elif args.group == 'pascal':
         selected({'pascalscript', 'typescript'}, {
             'branches.ps': OTHER['branches.ps'],

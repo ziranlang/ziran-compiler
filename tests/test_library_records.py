@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from library_records import check_owners, ensure, generate, groups_for, SHARED
+from library_records import check_inputs, check_owners, ensure, generate, groups_for, SHARED
 
 ROOT = Path(__file__).resolve().parents[3]
 PROBES, JS = groups_for({'typescript'})['javascript']
@@ -45,6 +45,13 @@ def execute(path):
 
 
 def check_cache(folder):
+    try:
+        check_inputs('probe', {'host': 'old', 'sources': {'main.h': 'old'}},
+                     {'host': 'new', 'sources': {}}, 'during generation')
+    except RuntimeError as error:
+        assert str(error).endswith('host, sources/main.h')
+    else:
+        raise AssertionError('a changed host and deleted header must invalidate generation')
     try:
         check_owners({'lua': ({}, {'lua-state': Path('state.c')}), 'other': ({}, {'lua-state': Path('state.c')})})
     except ValueError as error:
@@ -98,6 +105,15 @@ def check_cache(folder):
 
 def main(folder):
     check_cache(folder)
+    # Lua and JavaScript both export json.c, with distinct records and symbols.
+    source = folder / 'decode.lua'
+    source.write_text(groups_for({'lua'})['lua-json'][0]['decode.lua'] + '\n')
+    baseline, replay = folder / 'decode-native.zx', folder / 'decode-records.zx'
+    parsed, types, _ = build(source, baseline)
+    remaining, restored, counts = build(source, replay, ZIRAN_PRELINK_READ=str(folder))
+    assert 'json.c' in parsed and not remaining and not counts['c99.modules.parsed']
+    assert types == restored and baseline.read_bytes() == replay.read_bytes()
+    assert execute(replay) == b'1.25\n'
     # Exercise real imports even when a language's Hello World uses no C.
     for fixture in ('python/tests/main.py', 'pascalscript/tests/branches.ps',
                     'pascalscript/tests/pointers.ps', 'go/tests/bytes.go',
