@@ -49,6 +49,10 @@ struct Language {
   unsigned prototype_methods : 1;
   unsigned nonnull_primitives : 1;
   unsigned nan_unit_power : 1; /* (+/-1) raised to a nonfinite exponent. */
+  unsigned private_prototypes : 1; /* Computed reads exclude wrapper methods. */
+  unsigned private_patterns : 1; /* Patterns hide the RegExp interface. */
+  unsigned plain_operands : 1; /* Runtime helpers receive converted values. */
+  unsigned tracks_maps : 1; /* The frontend tracks dictionary creation. */
 };
 typedef struct Language Language;
 
