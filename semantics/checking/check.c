@@ -1027,10 +1027,82 @@ static int jsdoc_has_exports(SourceModule *m) {
   return 0;
 }
 
+/* Compare known instance members only. An unresolved base may supply a
+ * missing member, so it cannot prove that an implementation is incomplete. */
+static void jsdoc_implementation(Frontend *f, Scope *scope, Node *ref, Node *contract,
+                                 int class_type) {
+  Node *shape = ref->a;
+  int missing = !class_type && contract->a && contract->a->kind == N_TYPE_FUNCTION;
+  for (Node *need = contract->items; need; need = need->next) {
+    if (!need->text || (need->flags & (F_MAPPED | F_PRIVATE))) {
+      continue;
+    }
+    Node *base = shape, *found = NULL;
+    while (!found && base && base->kind == N_TYPE_OBJECT) {
+      for (Node *prop = base->items; prop; prop = prop->next) {
+        if (!strcmp(prop->text, need->text)) {
+          found = prop;
+          break;
+        }
+      }
+      base = base->a;
+    }
+    if (!found) {
+      if (!base && !(need->flags & F_OPTIONAL)) {
+        missing = 1;
+      }
+      continue;
+    }
+    Node *want = need->annotation, *have = found->annotation;
+    if (!want || !have) {
+      continue;
+    }
+    if (want->kind == N_TYPE_FUNCTION && have->kind == N_TYPE_FUNCTION) {
+      want = want->a;
+      have = have->a;
+      if (!want || !have ||
+          (want->kind == N_TYPE_NAME && !strcmp(want->text, "void"))) {
+        continue;
+      }
+    }
+    if (want->kind == N_TYPE_NAME && have->kind == N_TYPE_NAME &&
+        typescript_predefined_type(want->text) &&
+        typescript_predefined_type(have->text) &&
+        !check_assignable(frontend_type(f, scope, have), frontend_type(f, scope, want),
+                          0)) {
+      source_diagnostic(ref->source, found->start,
+                        "TS2416: Property '%s' in type '%s' is not assignable to the "
+                        "same property in base type '%s'.",
+                        need->text, shape->text, ref->text);
+    }
+  }
+  if (missing) {
+    source_diagnostic(ref->source, shape->start,
+                      class_type
+                          ? "TS2720: Class '%s' incorrectly implements class '%s'."
+                          : "TS2420: Class '%s' incorrectly implements interface '%s'.",
+                      shape->text, ref->text);
+  }
+}
+
 static void check_jsdoc_names(Frontend *f, SourceModule *m) {
   Source *s = m->tree->source;
   for (Node *ref = s->jsdoc_references; ref; ref = ref->next) {
     const char *name = ref->text;
+    if (ref->kind == N_INTERFACE) {
+      Symbol *sym = frontend_find(m->scope, name, 1);
+      Node *decl = sym ? sym->declaration : NULL;
+      if (ref->b) {
+        jsdoc_implementation(f, m->scope, ref, ref->b, 1);
+      } else if (decl && decl->annotation && decl->annotation->kind == N_TYPE_OBJECT) {
+        jsdoc_implementation(f, m->scope, ref, decl->annotation,
+                             !!(decl->annotation->flags & F_CLASS));
+      } else if (!sym && !frontend_find(m->scope, name, 0) &&
+                 !jsdoc_declared(s->jsdoc_types, name)) {
+        source_diagnostic(s, ref->start, "TS2304: Cannot find name '%s'.", name);
+      }
+      continue;
+    }
     if (ref->kind == N_NAME) {
       if (!ref->a->symbol && !frontend_find(m->scope, name, 0)) {
         Symbol *type = frontend_find(m->scope, name, 1);
