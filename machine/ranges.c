@@ -342,7 +342,7 @@ static void operation(Ranges *s, uint32_t at, uint32_t k) {
   if (op->to != MACHINE_NONE) {
     char exact = 0;
     int is_int = s->f->types[op->to] == MT_I32;
-    /* First, because it sets EXACT, and C leaves open when a call reads its arguments. */
+    /* First, because it sets EXACT: C leaves open when a call reads its arguments. */
     Range range = is_int ? calculated(s, at, k, &exact) : any_number;
     writes(s, op->to, at, range, exact);
     if (op->op == MO_COPY) {
