@@ -15,14 +15,6 @@ enum { FRONTEND_GLOBAL_CONSTANT = -3 };
 Node *frontend_html(Source *);
 struct HtmlNode;
 int frontend_html_document(const char *path);
-Symbol *frontend_jsx_runtime(Frontend *);
-int frontend_jsx_components(Frontend *);
-Symbol *frontend_jsx_alias(Frontend *, const char *);
-Symbol *frontend_jsx_form_event(Frontend *);
-int frontend_jsx_text_control(const Node *element);
-int frontend_jsx_event(const Node *attribute);
-/* Warns once when the component's module says that it ignores the property. */
-void frontend_jsx_ignored(Frontend *, const Node *element, const Node *attribute);
 const char *frontend_html_head_url(const struct HtmlNode *, const char *tag,
                                    const char *rel);
 char *frontend_html_path(Arena *, const char *url, const char *base);

@@ -115,4 +115,13 @@ static inline Node *frontend_reference(Node *n) {
   return n;
 }
 
+Symbol *frontend_jsx_runtime(Frontend *);
+int frontend_jsx_components(Frontend *);
+Symbol *frontend_jsx_alias(Frontend *, const char *);
+Symbol *frontend_jsx_form_event(Frontend *);
+int frontend_jsx_text_control(const Node *element);
+int frontend_jsx_event(const Node *attribute);
+/* Warns once when the component's module says that it ignores the property. */
+void frontend_jsx_ignored(Frontend *, const Node *element, const Node *attribute);
+
 #endif

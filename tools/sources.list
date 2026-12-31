@@ -34,6 +34,7 @@ semantics/types/types.c
 frontends/typescript/library.c
 semantics/types/type_operators.c
 semantics/checking/check.c
+semantics/checking/jsx.c
 semantics/checking/check_types.c
 semantics/checking/check_flow.c
 semantics/checking/check_discriminant.c

@@ -45,13 +45,8 @@ int typescript_predefined_type(const char *name) {
   return 0;
 }
 
-Symbol *frontend_jsx_runtime(Frontend *f) {
-  (void)f;
-  return NULL;
-}
-
 #ifndef ZIRAN_WITHOUT_TREE
-/* Direct tree producers do not create JSX, TypeScript class factories or
+/* Direct tree producers do not create TypeScript class factories or
  * ambient declarations. Text type requests still need the named parser. */
 Node *compiler_parse_type(Source *s) {
   refuse(s->path);
@@ -72,29 +67,6 @@ Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
   return NULL;
 }
 
-int frontend_jsx_components(Frontend *f) {
-  (void)f;
-  return 0;
-}
-
-Symbol *frontend_jsx_form_event(Frontend *f) {
-  (void)f;
-  return NULL;
-}
-
-Symbol *frontend_jsx_alias(Frontend *f, const char *name) {
-  (void)f, (void)name;
-  return NULL;
-}
-
-int frontend_jsx_text_control(const Node *element) {
-  refuse(element->source->path);
-}
-
-void frontend_jsx_ignored(Frontend *f, const Node *element, const Node *attribute) {
-  (void)f, (void)attribute;
-  refuse(element->source->path);
-}
 #else
 static _Noreturn void refuse_program(const Frontend *f) {
   refuse(f->entry ? f->entry->path : f->modules ? f->modules->path : "program");

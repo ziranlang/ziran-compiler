@@ -4193,7 +4193,12 @@ static int compile_source(ZxRuntime *runtime, const char *input,
       // A renderer passes props to a component. Only a zero-argument export
       // can serve as the program's implicit view.
       if (t->kind == ZX_FUNCTION && t->arity) {
-        if (!frontend_jsx_runtime(&f)) {
+#ifndef ZIRAN_WITHOUT_TREE
+        int component = frontend_jsx_runtime(&f) != NULL;
+#else
+        int component = 0;
+#endif
+        if (!component) {
           source_error(&f.entry->source, 0, "default UI entry must take no arguments");
         }
       } else {
