@@ -69,6 +69,7 @@ typedef struct {
   SourcePosition *positions;
   struct SourceDiagnostic *diagnostics;
   size_t diagnostic_count;
+  const char *diagnostic_root; /* Explicit noEmit source checked independently. */
   /* TypeScript project options. */
   int check_js, no_implicit_this, no_implicit_any, strict_null_checks;
   int jsx_preserve; /* Standalone TypeScript project with jsx: preserve. */
@@ -77,6 +78,11 @@ typedef struct {
 void *source_alloc(Arena *, size_t);
 char *source_text(Arena *, const char *, size_t);
 void source_free(Arena *);
+
+typedef struct SourceIgnoredLine {
+  size_t start, end;
+  struct SourceIgnoredLine *next;
+} SourceIgnoredLine;
 
 struct Source {
   const char *path, *text;
@@ -90,7 +96,10 @@ struct Source {
   /* Checked JavaScript declarations and type-only uses never participate in
    * executable lowering. Imports retain original source positions. */
   Node *jsdoc_types, *jsdoc_imports, *jsdoc_references;
+  SourceIgnoredLine *ignored_lines;
 };
+
+int source_ignored_line(const Source *, size_t);
 
 /* A recoverable type error still rejects the module before lowering. */
 void source_diagnostic(Source *, size_t, const char *, ...);
@@ -392,6 +401,8 @@ struct Node {
   unsigned excluded : 8;
   /* The checker has noted a type for a place that starts here: see flow_root. */
   unsigned place_known : 1;
+  /* Synthetic ReferenceError when a with property disappears after lookup. */
+  unsigned missing_with_name : 1;
   int flags;
   size_t start, end, text_length;
   size_t name_start; /* Member identifier, unary operand or binary right operand. */

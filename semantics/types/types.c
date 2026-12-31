@@ -8646,6 +8646,11 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     t = frontend_undefined(f);
     break;
   case N_NAME: {
+    /* A failed dynamic with lookup raises ReferenceError at runtime. The
+     * synthetic throw branch is not a source-level identifier read. */
+    if (n->missing_with_name) {
+      return n->type = frontend_primitive(f, TYPE_NEVER);
+    }
     if (n->a && n->a->symbol &&
         (n->a->symbol->name == frontend_script_holder ||
          n->a->text == frontend_realm_holder)) {

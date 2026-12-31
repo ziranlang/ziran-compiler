@@ -2764,6 +2764,9 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
         if (!s) {
           s = frontend_find(scope, e->text, 1);
         }
+        if (!s && !frontend_javascript_source(&m->source)) {
+          s = frontend_find(scope, e->text, SYMBOL_NAMESPACE);
+        }
         if ((n->flags & F_AMBIENT) && !frontend_javascript_source(&m->source) &&
             (!s || s->scope != scope)) {
           if (s) {

@@ -136,7 +136,9 @@ static Node *with_missing(Node *at, const char *name) {
   size_t size = strlen(name) + sizeof " is not defined";
   char *text = source_alloc(at->source->arena, size);
   snprintf(text, size, "%s is not defined", name);
-  return annex_name(at, text, "[[missing]]", NULL);
+  Node *missing = annex_name(at, text, "[[missing]]", NULL);
+  missing->missing_with_name = 1;
+  return missing;
 }
 
 /* GetBindingValue: the property may have left since the test. */

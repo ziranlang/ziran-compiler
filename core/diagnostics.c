@@ -67,8 +67,28 @@ static void print_position(Source *s, size_t at) {
   print_position_from(s, at, &(DiagnosticCursor){0});
 }
 
+int source_ignored_line(const Source *s, size_t at) {
+  for (SourceIgnoredLine *line = s->ignored_lines; line; line = line->next) {
+    if (at >= line->start && at < line->end) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void record_diagnostic(Source *s, size_t at, size_t end, int syntax,
                               const char *format, va_list input) {
+  /* Independently checked roots still need imported declarations and types.
+   * Recoverable diagnostics belong to the file that owns the source span. */
+  if (s->arena->diagnostic_root && s->path &&
+      strcmp(s->arena->diagnostic_root, s->path)) {
+    return;
+  }
+  /* Comment directives suppress semantic diagnostics on the following
+   * source line. Parse errors must still be reported. */
+  if (!syntax && source_ignored_line(s, at)) {
+    return;
+  }
   va_list args;
   va_copy(args, input);
   int length = vsnprintf(NULL, 0, format, args);

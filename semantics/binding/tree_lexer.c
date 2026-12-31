@@ -405,7 +405,7 @@ void lex_next(Lexer *l) {
   Source *s = l->source;
   const char *p = s->text;
   size_t n = s->length, i = l->at;
-  int line_break = 0, invalid_before = 0;
+  int line_break = 0, invalid_before = 0, ignore = 0;
   for (;;) {
     while (i < n && isspace((unsigned char)p[i])) {
       line_break |= line_terminator(p + i, n - i);
@@ -429,6 +429,19 @@ void lex_next(Lexer *l) {
       size_t start = i;
       while (i < n && !line_terminator(p + i, n - i)) {
         i++;
+      }
+      if (p[start] == '/') {
+        size_t tag = start + 2;
+        if (tag < i && p[tag] == '/') {
+          tag++;
+        }
+        while (tag < i && isspace((unsigned char)p[tag])) {
+          tag++;
+        }
+        if (i - tag >= 10 && !memcmp(p + tag, "@ts-ignore", 10) &&
+            (i - tag == 10 || !isalnum((unsigned char)p[tag + 10]))) {
+          ignore = 1;
+        }
       }
       if (l->js_mode && !l->at && p[start] == '/') {
         int mode = check_directive(p + start + 2, p + i);
@@ -454,6 +467,17 @@ void lex_next(Lexer *l) {
       continue;
     }
     break;
+  }
+  /* Record the token line once even when a speculative lexer visits it
+   * first. A later type check may report a different token on this line. */
+  if (ignore && i < n && (!s->ignored_lines || s->ignored_lines->start != i)) {
+    size_t end = i;
+    while (end < n && !line_terminator(p + end, n - end)) {
+      end++;
+    }
+    SourceIgnoredLine *line = source_alloc(s->arena, sizeof *line);
+    *line = (SourceIgnoredLine){i, end, s->ignored_lines};
+    s->ignored_lines = line;
   }
   Token t = {.start = i,
              .end = i,

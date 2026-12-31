@@ -5480,6 +5480,9 @@ static uint32_t expression_value(Function *f, Node *n) {
       }
       return member;
     }
+    if (n->missing_with_name) {
+      return missing_name(f, n);
+    }
     if (!s && frontend_javascript(f->module) && strcmp(n->text, "super")) {
       return unresolved_name(f, n, 0);
     }
