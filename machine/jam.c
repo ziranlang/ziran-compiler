@@ -24,7 +24,6 @@
  *
  * The old loop does the turns that are left, and all of them if there are few, or if
  * arrays overlap. machine_vectors comes next and may use vectors for the inner loop. */
-#include "facts.h"
 #include "turns.h"
 
 enum {
@@ -142,16 +141,12 @@ typedef struct {
   uint32_t *writes, *last, *reads; /* of each register in the function */
   uint32_t *in_loops, *in_inner;   /* MachineTurns.inside for both loops */
   Register *registers;
-  uint32_t *before; /* each block: the label of the new loop in front of it plus one */
-  unsigned char *is_latch; /* each block: it goes back to such a loop */
 
   /* One pair of loops: */
-  uint32_t head, enter, body, latch; /* blocks. ENTER is HEAD or between it and BODY. */
+  MachineNest nest;
   uint32_t ops[MOST_OPERATIONS], count;
   uint32_t guard;      /* The operations before it are those of HEAD. */
   uint32_t inner, end; /* the first operation of the inner loop, and behind it */
-  uint32_t skips;      /* the register that says whether BODY runs at all, or none */
-  int skips_if;
   MachineTurns turns, inner_turns;
   MachineCounter outer_counter, inner_counter;
   Sum sums[MOST_OPERATIONS];
@@ -207,11 +202,6 @@ static uint32_t name_of(const Jam *j, uint32_t r, uint32_t turn) {
 
 /* ---------- which loops ---------- */
 
-static int goes_only_to(const Jam *j, uint32_t from, uint32_t to) {
-  const MachineBlock *b = j->flow.blocks + from;
-  return b->next_count == 1 && j->flow.edges[b->next] == to;
-}
-
 static int add_block(Jam *j, uint32_t block, int without_jump) {
   const MachineBlock *b = j->flow.blocks + block;
   uint32_t end = b->end;
@@ -228,73 +218,17 @@ static int add_block(Jam *j, uint32_t block, int without_jump) {
   return 1;
 }
 
-static const MachineOp *branch_of(const Jam *j, uint32_t block) {
-  const MachineBlock *b = j->flow.blocks + block;
-  const MachineOp *end = j->code + b->end - 1;
-  return b->end > b->first && end->op == MO_BRANCH ? end : NULL;
-}
-
-/* Finds the loop around the one that is only block BODY, if it has no other blocks than
- * one in front of it, or two, and one behind it. */
+/* Finds the operations of the loop around the one that is only block BODY. */
 static int find_blocks(Jam *j, uint32_t body) {
-  const MachineFlow *flow = &j->flow;
-  const MachineBlock *b = flow->blocks + body;
-  const MachineOp *end = branch_of(j, body);
-  if (!b->order || !end || b->before_count != 2 || flow->label_block[end->b] != body ||
-      flow->label_block[end->c] == body) {
+  if (!machine_nest(j->code, &j->flow, body, &j->nest)) {
     return 0;
   }
-  uint32_t latch = flow->label_block[end->c];
-  uint32_t enter = flow->edges[b->before] == body ? flow->edges[b->before + 1]
-                                                  : flow->edges[b->before];
-  const MachineOp *back = branch_of(j, latch);
-  if (!back || latch == enter || enter == body) {
-    return 0;
-  }
-  uint32_t head = flow->label_block[back->b];
-  if (head == body || head == latch || flow->label_block[back->c] == head) {
-    return 0;
-  }
-  const MachineOp *guard = NULL;
-  if (enter != head) {
-    /* HEAD decides whether to go to ENTER or past the inner loop. */
-    const MachineBlock *e = flow->blocks + enter;
-    guard = branch_of(j, head);
-    if (e->before_count != 1 || flow->edges[e->before] != head ||
-        !goes_only_to(j, enter, body)) {
-      return 0;
-    }
-  } else if (!goes_only_to(j, head, body)) {
-    guard = branch_of(j, head);
-    if (!guard) {
-      return 0;
-    }
-  }
-  j->skips = MACHINE_NONE;
-  if (guard) {
-    uint32_t yes = flow->label_block[guard->b], no = flow->label_block[guard->c];
-    uint32_t in = enter == head ? body : enter;
-    if (!((yes == in && no == latch) || (no == in && yes == latch))) {
-      return 0;
-    }
-    j->skips = guard->a;
-    j->skips_if = yes == latch;
-  } else if (enter != head) {
-    return 0;
-  }
-  if (flow->blocks[latch].before_count != (guard ? 2u : 1u)) {
-    return 0;
-  }
-  j->head = head;
-  j->enter = enter;
-  j->body = body;
-  j->latch = latch;
   j->count = 0;
-  if (!add_block(j, head, 1)) {
+  if (!add_block(j, j->nest.head, 1)) {
     return 0;
   }
   j->guard = j->count;
-  if (enter != head && !add_block(j, enter, 1)) {
+  if (j->nest.enter != j->nest.head && !add_block(j, j->nest.enter, 1)) {
     return 0;
   }
   j->inner = j->count;
@@ -302,16 +236,7 @@ static int find_blocks(Jam *j, uint32_t body) {
     return 0;
   }
   j->end = j->count;
-  return add_block(j, latch, 0);
-}
-
-/* Whether OP does nothing but calculate or read or write memory once. */
-static int is_plain(const MachineOp *op) {
-  if (op->op == MO_LOAD || op->op == MO_STORE) {
-    return !op->is_volatile;
-  }
-  return op->op != MO_OVERFLOW && (op->op <= MO_UHIGH || op->op == MO_SYMBOL ||
-                                   op->op == MO_STACK || op->op == MO_VECTOR);
+  return add_block(j, j->nest.latch, 0);
 }
 
 /* ---------- what the loops calculate ---------- */
@@ -345,12 +270,6 @@ static void read_register(void *data, uint32_t *reg) {
       reading->depends |= j->depends[known->now - 1];
     }
   }
-}
-
-/* Whether A and B of OP are registers, if they are there. */
-static int has_operands(const MachineOp *op) {
-  return op->op != MO_NOTHING && op->op != MO_CONST && op->op != MO_SYMBOL &&
-         op->op != MO_STACK && op->op != MO_BRANCH;
 }
 
 /* What writes operand SIDE of operation K, plus one, or 0 if it comes from in front of
@@ -563,25 +482,10 @@ static int follow(Jam *j, uint32_t k, Sum *made) {
   return multiply(made, &a, &b) || multiply(made, &b, &a);
 }
 
-/* Integer operations with the operands A and B that never fail. */
-static int is_simple(const MachineOp *op) {
-  return op->op == MO_CONST || op->op == MO_COPY || op->op == MO_ADD ||
-         op->op == MO_SUB || op->op == MO_MUL ||
-         (op->op >= MO_AND && op->op <= MO_COMPARE) || op->op == MO_SYMBOL ||
-         op->op == MO_STACK || op->op == MO_CONVERT;
-}
-
-/* Whether C lets no two operations of these types touch the same bytes. */
-static int have_other_types(const MachineOp *x, const MachineOp *y) {
-  return !x->aliases && !y->aliases &&
-         (machine_bytes(x) != machine_bytes(y) ||
-          machine_is_float(x) != machine_is_float(y));
-}
-
 /* Whether the load at K gives the same in all turns if its address does. */
 static int stays_there(const Jam *j, uint32_t k) {
   for (uint32_t n = 0; n < j->count; n++) {
-    if (op_at(j, n)->op == MO_STORE && !have_other_types(op_at(j, n), op_at(j, k))) {
+    if (op_at(j, n)->op == MO_STORE && !are_apart(op_at(j, n), op_at(j, k))) {
       return 0;
     }
   }
@@ -684,8 +588,8 @@ static int walk(Jam *j) {
       j->registers[op.to].now = k + 1;
     }
   }
-  if (j->skips != MACHINE_NONE) {
-    j->registers[j->skips].reads++;
+  if (j->nest.skips != MACHINE_NONE) {
+    j->registers[j->nest.skips].reads++;
   }
   /* Nothing but the branches reads what the tests of the loops give. */
   return j->registers[op_at(j, j->end - 1)->a].reads == 1 &&
@@ -700,7 +604,7 @@ static int is_defined(const Jam *j, const Access *a) {
 
 /* Whether the types or the names of two arrays tell that they never overlap. */
 static int never_meet(const Jam *j, const Access *a, const Access *b) {
-  return have_other_types(op_at(j, a->at), op_at(j, b->at)) ||
+  return are_apart(op_at(j, a->at), op_at(j, b->at)) ||
          (a->object && b->object &&
           (a->is_symbol != b->is_symbol ||
            (a->object != b->object && (is_defined(j, a) || is_defined(j, b)))));
@@ -1119,13 +1023,55 @@ static int has_sums(const Jam *j) {
   return 0;
 }
 
+typedef struct {
+  const Jam *j;
+  unsigned char *used; /* each operation */
+  int changed;
+} Use;
+
+static void note_use(void *data, uint32_t *reg) {
+  Use *use = data;
+  uint32_t from = use->j->in_inner[*reg];
+  if (from && !use->used[use->j->inner + from - 1]) {
+    use->used[use->j->inner + from - 1] = 1;
+    use->changed = 1;
+  }
+}
+
+/* Finds the operations of the inner loop that are still there in the new one: not what
+ * only gives an address that a register in front has now, or a place that rests. */
+static void find_uses(const Jam *j, unsigned char *used) {
+  Use use = {j, used, 1};
+  for (uint32_t k = 0; k < j->count; k++) {
+    const MachineOp *op = op_at(j, k);
+    used[k] = k < j->inner ? 0
+                           : k >= j->end || op->to == MACHINE_NONE || !is_simple(op) ||
+                                 j->f->types[op->to] >= MT_F32;
+  }
+  while (use.changed) {
+    use.changed = 0;
+    for (uint32_t k = j->count; k-- > j->inner;) {
+      MachineOp op = *op_at(j, k);
+      if (op.op == MO_LOAD || op.op == MO_STORE) {
+        size_t a = (size_t)(access_at(j, k) - j->accesses);
+        op.a = j->rests[a] || j->row_of[a] ? MACHINE_NONE : op.a;
+      }
+      if (used[k]) {
+        machine_reads(j->f, &op, note_use, &use);
+      }
+    }
+  }
+}
+
 /* Whether the registers of the processor are enough for the new inner loop. */
 static int has_room(Jam *j) {
   uint32_t seen[3 * MOST_OPERATIONS], size = 0, bases = 0;
+  unsigned char used[MOST_OPERATIONS];
   Pressure pressure = {.j = j, .seen = seen};
+  find_uses(j, used);
   for (uint32_t k = j->inner; k < j->end; k++) {
     MachineOp op = *op_at(j, k);
-    size += j->lifted[k] ? 0 : j->differs[k] ? copies_of(j) : 1;
+    size += j->lifted[k] || !used[k] ? 0 : j->differs[k] ? copies_of(j) : 1;
     machine_reads(j->f, &op, count_floats, &pressure);
   }
   for (uint32_t k = 0; k < j->access_count; k++) {
@@ -1230,7 +1176,8 @@ static void read_after(void *data, uint32_t *reg) {
  * addresses no longer need. */
 static int can_pack(const Jam *j) {
   unsigned lane = lane_type(j);
-  uint32_t turns = machine_trip_count(&j->turns, &j->outer_counter, &j->flow, j->head);
+  uint32_t turns =
+      machine_trip_count(&j->turns, &j->outer_counter, &j->flow, j->nest.head);
   if (!has_sums(j) || (turns && turns < j->turns_at_once) ||
       (j->trips && j->trips < LEAST_PACKED)) {
     return 0;
@@ -1325,7 +1272,7 @@ static int find_trips(Jam *j) {
   }
   if (j->first_at == MACHINE_NONE || !j->fixed[j->first_at] || !is_ready(j, c->bound) ||
       !is_ready(j, j->outer_counter.bound) ||
-      (j->skips != MACHINE_NONE && !is_ready(j, j->skips))) {
+      (j->nest.skips != MACHINE_NONE && !is_ready(j, j->nest.skips))) {
     return 0;
   }
   const Sum *first = j->sums + j->first_at;
@@ -2103,10 +2050,11 @@ static void write_loops(Jam *j, uint32_t old, uint32_t leave) {
   need(f, c->compare, type, c->turn, bound, old);
   need(f, MC_UGE, type, calculated(f, MO_SUB, type, bound, c->turn),
        number(f, type, left), old);
-  if (j->skips != MACHINE_NONE) {
-    uint32_t in = machine_label(f), flag = bring(j, j->skips);
-    machine_op(f, MO_BRANCH, f->types[flag], MACHINE_NONE, flag, j->skips_if ? old : in)
-        ->c = j->skips_if ? in : old;
+  if (j->nest.skips != MACHINE_NONE) {
+    uint32_t in = machine_label(f), flag = bring(j, j->nest.skips);
+    machine_op(f, MO_BRANCH, f->types[flag], MACHINE_NONE, flag,
+               j->nest.skips_if ? old : in)
+        ->c = j->nest.skips_if ? in : old;
     machine_place(f, in);
   }
   find_inner_turns(j, old);
@@ -2165,75 +2113,23 @@ static void write_loops(Jam *j, uint32_t old, uint32_t leave) {
 
 /* ---------- the function ---------- */
 
-/* Where a jump to LABEL from outside of the loops there goes now. */
-static uint32_t target(const Jam *j, uint32_t label) {
-  uint32_t before = j->before[j->flow.label_block[label]];
-  return before ? before - 1 : label;
-}
-
-static void send(const Jam *j, MachineOp *op) {
-  if (op->op == MO_JUMP) {
-    op->a = target(j, op->a);
-  } else if (op->op == MO_BRANCH) {
-    op->b = target(j, op->b);
-    op->c = target(j, op->c);
-  } else if (op->op == MO_SWITCH) {
-    MachineSwitch *s = j->f->switches + op->b;
-    for (uint32_t k = 0; k < s->count; k++) {
-      j->f->cases[s->first + k].label = target(j, j->f->cases[s->first + k].label);
-    }
-    s->other = target(j, s->other);
-  }
-}
-
-/* BODIES has the inner loop of each block that begins an outer one, plus one. */
-static void rewrite(Jam *j, const uint32_t *bodies) {
+/* Puts the new loops in front of the loop around the one of block INNER. */
+static void write_new(void *data, uint32_t inner, uint32_t old, uint32_t leave) {
+  Jam *j = data;
   MachineFunction *f = j->f;
-  size_t count = f->count, label_count = f->label_count;
-  uint32_t *new_place = NEW(j->m, uint32_t, count + 1);
-  for (uint32_t b = 0; b < j->flow.count; b++) {
-    j->before[b] = bodies[b] ? machine_label(f) + 1 : 0;
-  }
-  f->code = NULL;
-  f->count = f->capacity = 0;
-  for (uint32_t b = 0; b < j->flow.count; b++) {
-    const MachineBlock *block = j->flow.blocks + b;
-    if (bodies[b] && study(j, bodies[b] - 1)) {
-      uint32_t old = machine_label(f);
-      f->line = j->code[block->first].line;
-      machine_place(f, j->before[b] - 1);
-      uint32_t leave = target(j, branch_of(j, j->latch)->c), lanes = find_lanes(j);
-      if (j->packed && settle(j, j->packed, lanes)) {
-        uint32_t next = j->plain ? machine_label(f) : old;
-        write_loops(j, next, leave);
-        if (j->plain) {
-          machine_place(f, next);
-        }
-      }
-      if (j->plain && settle(j, j->plain, 0)) {
-        write_loops(j, old, leave);
-      }
-      machine_place(f, old);
-      forget(j);
-    }
-    for (uint32_t i = block->first; i < block->end; i++) {
-      new_place[i] = (uint32_t)f->count;
-      MachineOp op = j->code[i];
-      /* What goes back to a loop stays. */
-      if (op.op == MO_BRANCH && j->is_latch[b]) {
-        op.c = target(j, op.c);
-      } else {
-        send(j, &op);
-      }
-      *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
+  int has_loops = study(j, inner);
+  uint32_t lanes = has_loops ? find_lanes(j) : 0;
+  if (has_loops && j->packed && settle(j, j->packed, lanes)) {
+    uint32_t next = j->plain ? machine_label(f) : old;
+    write_loops(j, next, leave);
+    if (j->plain) {
+      machine_place(f, next);
     }
   }
-  new_place[count] = (uint32_t)f->count;
-  for (size_t k = 0; k < label_count; k++) {
-    if (f->labels[k] != MACHINE_NONE) {
-      f->labels[k] = f->labels[k] <= count ? new_place[f->labels[k]] : MACHINE_NONE;
-    }
+  if (has_loops && j->plain && settle(j, j->plain, 0)) {
+    write_loops(j, old, leave);
   }
+  forget(j);
 }
 
 static void count_read(void *data, uint32_t *reg) {
@@ -2287,9 +2183,7 @@ int machine_jam(MachineMemory *m, const MachineUnit *u, MachineFunction *f) {
   j->in_loops = NEW(m, uint32_t, registers);
   j->in_inner = NEW(m, uint32_t, registers);
   j->registers = NEW(m, Register, registers);
-  j->before = NEW(m, uint32_t, j->flow.count + (size_t)1);
-  j->is_latch = NEW(m, unsigned char, j->flow.count + (size_t)1);
-  uint32_t *bodies = NEW(m, uint32_t, j->flow.count + (size_t)1);
+  MachineInsertion *news = NEW(m, MachineInsertion, j->flow.count + (size_t)1);
   look_at_registers(j);
   j->turns = (MachineTurns){.f = f,
                             .code = j->code,
@@ -2302,16 +2196,13 @@ int machine_jam(MachineMemory *m, const MachineUnit *u, MachineFunction *f) {
   int any = 0;
   for (uint32_t b = 0; b < j->flow.count; b++) {
     if (study(j, b)) {
-      bodies[j->head] = b + 1;
-      j->is_latch[j->latch] = 1;
+      news[j->nest.head] = (MachineInsertion){1, j->nest.latch, b};
       any = 1;
       forget(j);
     }
   }
   if (any) {
-    MachineOp *old = f->code;
-    rewrite(j, bodies);
-    free(old);
+    machine_insert(m, f, &j->flow, news, write_new, j);
   }
   machine_back(m, mark);
   return any;

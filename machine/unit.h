@@ -214,6 +214,9 @@ typedef struct {
                                 does: through a union, a char pointer or may_alias, or all
                                 of them with -fno-strict-aliasing. Without this, those of
                                 different sizes, or of an integer and a float, do not. */
+  unsigned char apart;       /* A store and another access in the same loops never touch
+                                the same bytes while these run if both have a number here
+                                and not the same one. rows.c finds that out. */
   uint32_t line;
   uint32_t to; /* the register it writes, or MACHINE_NONE */
   uint32_t a, b, c;

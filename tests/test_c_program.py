@@ -508,6 +508,75 @@ int main(void) { return test_double() | test_float(); }
                 self.assertNotRegex(inner, r"movsx|imul|shl", inner)
                 self.assertEqual(f"mulp{letter}" in inner, bool(packed), name)
 
+    def test_two_rows_at_once(self):
+        """Three loops do two turns of the first one at once unless one turn writes what the other one touches."""
+        (self.folder / "rows.c").write_text(r"""
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+#define LOOPS(S, T, E) \
+__attribute__((noinline)) void plain##S(T *c, T *a, T *b, int n, int m, int l, int w) { \
+  for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) { \
+    E f = a[i * w + k]; for (int j = 0; j < l; j++) c[i * w + j] += f * b[k * w + j]; } } \
+/* A row is new, and the turns use what they give, or one gives it to the next one. */ \
+__attribute__((noinline)) void clears##S(T *c, T *a, T *b, int n, int m, int l, int w, int next) { \
+  for (int i = 0; i < n; i++) { \
+    for (int j = 0; j < l; j++) c[i * w + j] = i; \
+    for (int k = 0; k < m; k++) for (int j = 0; j < l; j++) c[i * w + j] += a[i * w + k] * b[k * w + j]; \
+    a[i * w + next] = c[i * w + 3]; } } \
+/* The test of the loop is also a number. */ \
+__attribute__((noinline)) void tells##S(T *c, T *a, T *b, int n, int m, int l, int w) { \
+  for (int i = 0; i < n; i++) { \
+    for (int k = 0; k < m; k++) for (int j = 0; j < l; j++) c[i * w + j] += a[i * w + k] * b[k * w + j]; \
+    c[i * w + 1] = i + 1 < n; } } \
+/* One variable for two numbers, rows from the last one on, and something that is needed later */ \
+__attribute__((noinline)) E again##S(T *c, T *a, T *b, int n, int m, int l, long w) { \
+  E x, f = 0; int j, k = 0; \
+  for (int i = 0; i < n; i++) for (k = 1; k < 10; k++) { \
+    f = a[(n - i) * w + k]; \
+    for (j = 0; j < 17; j++) { x = b[k * w + j]; c[(n - i) * w + j] += f * x; x = b[k * w + j + 1]; c[(n - i) * w + j] -= x; } } \
+  return f + k; } \
+/* What a turn of k gives to the next one is the same for all rows. */ \
+__attribute__((noinline)) void gives##S(T *c, T *a, T *b, int n, int m, int l, int w) { \
+  for (int i = 0; i < n; i++) { E last = 1; for (int k = 0; k < m; k++) { \
+    E f = a[i * w + k] * last; last = b[k * w + 1]; \
+    for (int j = 0; j < l; j++) c[i * w + j] += f * b[k * w + j]; } } } \
+/* k * 2 * INT_MIN is always 0, so all turns of k read the same row. */ \
+__attribute__((noinline)) void wraps##S(T *c, T *a, T *b, int n, int m, int l, int w, int none) { \
+  for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) { \
+    E f = a[i * w + k]; for (int j = 0; j < l; j++) c[i * w + j] += f * b[k * 2 * none + j]; } } \
+static void all##S(double *at, int o, int p, int q, int n, int m, int l, int w, int which) { \
+  if (which == 0) plain##S(at + o, at + p, at + q, n, m, l, w); \
+  if (which == 1) clears##S(at + o, at + p, at + q, n, m, l, w, n % 2 ? 1 : w); \
+  if (which == 2) at[1999] = again##S(at + o, at + p, at + q, n, m, l, w); \
+  if (which == 3) wraps##S(at + o, at + p, at + q, n, m, l, w, INT_MIN); \
+  if (which == 4) gives##S(at + o, at + p, at + q, n, m, l, w); \
+  if (which == 5) tells##S(at + o, at + p, at + q, n, m, l, w); }
+LOOPS(_new, double, double)
+LOOPS(_old, volatile double, double)
+int main(void) {
+  static double old[2000], new[2000], fill[2000];
+  static const int places[] = {300, 301, 317, 320, 340, 600, 1000, 1400}, widths[] = {20, 17, 16};
+  enum { PLACES = sizeof places / sizeof *places };
+  for (int i = 0; i < 2000; i++) fill[i] = (i * 7919 % 201 - 100) * (i % 5 ? 1 : 4096) / 7e4;
+  for (int way = 0; way < PLACES * PLACES * PLACES; way++) for (int turns = 0; turns < 6; turns++) for (int which = 0; which < 6; which++) {
+    int o = places[way % PLACES], p = places[way / PLACES % PLACES], q = places[way / PLACES / PLACES];
+    int w = widths[(way + turns) % 3], l = 14 + (way + turns * 3 + which) % 6, m = 7 + (way * 5 + turns + which) % 6;
+    memcpy(old, fill, sizeof old); memcpy(new, fill, sizeof new);
+    all_new(new, o, p, q, turns, m, l, w, which); all_old(old, o, p, q, turns, m, l, w, which);
+    for (int i = 0; i < 2000; i++) if (new[i] != old[i] && (new[i] == new[i] || old[i] == old[i]))
+      return printf("%d: %d %d %d, %d %d %d %d: %d\n", which, o, p, q, turns, m, l, w, i), 1; }
+  return 0; }
+""")
+        done = self.cc("-O2", "-fwrapv", "rows.c")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
+        self.assertEqual((ran.returncode, ran.stdout), (0, ""))
+        for name, factors in (("plain", 16), ("clears", 16), ("gives", 4)):
+            code = subprocess.check_output(["objdump", "-Mintel", "-d", f"--disassemble={name}_new", self.folder / "a.out"], text=True)
+            loops = [part for part in re.split(r"\bj[a-z]+ .*", code) if part.count("mulpd") == factors]
+            self.assertTrue(loops, name)  # four turns of k if they can, for two rows and two vectors of each
+
     def test_many_factors(self):
         """The turns that vectors leave over calculate with the same factors, which need no place on the stack."""
         (self.folder / "factors.c").write_text(r"""

@@ -1,9 +1,9 @@
 #ifndef ZIRAN_MACHINE_TURNS_H
 #define ZIRAN_MACHINE_TURNS_H
-#include "plan.h"
+#include "facts.h"
 
-/* What vectors.c and jam.c share: they put a loop in front of another one that does
- * several of its turns at once. */
+/* What vectors.c, jam.c and rows.c share: they put a loop in front of another one that
+ * does several of its turns at once. */
 
 /* The operations of a loop in the order in which a turn does them, its test last. */
 typedef struct {
@@ -36,6 +36,79 @@ uint32_t machine_trip_count(const MachineTurns *, const MachineCounter *,
 
 /* The symbol or stack object that register R is an address in, plus one, or 0. */
 uint32_t machine_base(const MachineTurns *, uint32_t r, unsigned char *is_symbol);
+
+/* ---------- loops in loops ---------- */
+
+/* A loop around another one that is only block BODY, with no other blocks than one in
+ * front of that, or two, and one behind it. */
+typedef struct {
+  uint32_t head, enter, body, latch; /* ENTER is HEAD or between it and BODY. */
+  /* BODY does not run at all if this register, unless it is MACHINE_NONE, is not 0
+   * with SKIPS_IF, or is 0 without. */
+  uint32_t skips;
+  int skips_if;
+} MachineNest;
+
+/* The branch at the end of a block of CODE, or NULL. */
+static inline const MachineOp *branch_of(const MachineOp *code, const MachineFlow *flow,
+                                         uint32_t block) {
+  const MachineBlock *b = flow->blocks + block;
+  const MachineOp *end = code + b->end - 1;
+  return b->end > b->first && end->op == MO_BRANCH ? end : NULL;
+}
+
+/* Finds the loop around the one that is only block BODY. Returns 0 if there is none. */
+int machine_nest(const MachineOp *code, const MachineFlow *, uint32_t body,
+                 MachineNest *);
+
+/* Whether OP does nothing but calculate or read or write memory once. */
+static inline int is_plain(const MachineOp *op) {
+  if (op->op == MO_LOAD || op->op == MO_STORE) {
+    return !op->is_volatile;
+  }
+  return op->op != MO_OVERFLOW && (op->op <= MO_UHIGH || op->op == MO_SYMBOL ||
+                                   op->op == MO_STACK || op->op == MO_VECTOR);
+}
+
+/* Integer operations with the operands A and B that never fail. */
+static inline int is_simple(const MachineOp *op) {
+  return op->op == MO_CONST || op->op == MO_COPY || op->op == MO_ADD ||
+         op->op == MO_SUB || op->op == MO_MUL ||
+         (op->op >= MO_AND && op->op <= MO_COMPARE) || op->op == MO_SYMBOL ||
+         op->op == MO_STACK || op->op == MO_CONVERT;
+}
+
+/* Whether A and B of OP are registers, if they are there. */
+static inline int has_operands(const MachineOp *op) {
+  return op->op != MO_NOTHING && op->op != MO_CONST && op->op != MO_SYMBOL &&
+         op->op != MO_STACK && op->op != MO_BRANCH;
+}
+
+/* Whether two accesses of a loop never touch the same bytes, because C lets none of
+ * these types do so or because rows.c has proven it. */
+static inline int are_apart(const MachineOp *x, const MachineOp *y) {
+  return (x->apart && y->apart && x->apart != y->apart) ||
+         (!x->aliases && !y->aliases &&
+          (machine_bytes(x) != machine_bytes(y) ||
+           machine_is_float(x) != machine_is_float(y)));
+}
+
+/* A block that gets new code in front of it: the beginning of a loop, whose block LATCH
+ * goes back to it. */
+typedef struct {
+  int is_new;
+  uint32_t latch;
+  uint32_t what; /* for the caller */
+} MachineInsertion;
+
+/* Writes the new code. It goes on at label OLD, where the old loop is, or at LEAVE,
+ * where that one goes at last. */
+typedef void MachineWrite(void *data, uint32_t what, uint32_t old, uint32_t leave);
+
+/* Writes F again, with new code where NEWS, one for each block, wants some. Everything
+ * but the latches goes to the new code instead of the old loops. */
+void machine_insert(MachineMemory *, MachineFunction *f, const MachineFlow *,
+                    const MachineInsertion *news, MachineWrite *, void *data);
 
 /* ---------- writing operations ---------- */
 

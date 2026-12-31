@@ -93,6 +93,9 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
       machine_jumps(memory, f);
       machine_fold(memory, u, f);
     }
+    if (options->level > 1 && machine_rows(memory, u, f)) {
+      machine_fold(memory, u, f);
+    }
     if (options->level > 1 && machine_jam(memory, u, f)) {
       machine_fold(memory, u, f);
     }

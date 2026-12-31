@@ -4,8 +4,8 @@
     python3 src/compiler/tools/random_nests.py                      # 100 programs through ziran cc and GCC
     python3 src/compiler/tools/random_nests.py --first 500 --count 1000 --jobs 4
 
-machine/jam.c does several turns of an outer loop side by side and machine/vectors.c several
-turns of an inner one at once. Both change the order of loads and stores, and the first one
+machine/rows.c does two turns of the outermost of three loops at once, machine/jam.c several turns
+of the loop in it side by side and machine/vectors.c several turns of the inner one. All change the order of loads and stores, and the first one
 keeps in registers what the program writes to memory. An overlap that they miss, a sum in
 another order, or a last turn too many or too few, shows it here.
 Every function runs with several numbers of turns, from none on, and with its arrays apart,
@@ -77,7 +77,7 @@ class RandomNests:
             calls += ["  {", f"    static const int turns[][2] = {{{', '.join(f'{{{n}, {m}}}' for n, m in sorted(pairs))}}};",
                       f"    for (int k = 0; k < {len(PLACES)}; k++) for (int t = 0; t < {len(pairs)}; t++) {{",
                       "      begin();",
-                      f"      f{number}({begin}, turns[t][0], turns[t][1], {self.random.randrange(4)}, ROW);",
+                      f"      f{number}({begin}, turns[t][0], turns[t][1], {self.random.randrange(4)}, {self.random.choice(['ROW', 'ROW', 'ROW', '17', '9'])});",
                       f'      end("f{number}", k, turns[t][0], turns[t][1]);', "    }", "  }"]
         places = ", ".join("{%d, %d, %d}" % place for place in PLACES)
         self.text = "\n".join([*self.lines, "int main(void) {", f"  static const int places[][3] = {{{places}}};",
@@ -166,8 +166,37 @@ class RandomNests:
                               *self.names, self.value(True, 0)])
         return f"{factor} * {pick.choice([f'{ARRAYS[self.type][1]}[{pick.randrange(3)}][j][k]', 'b[j * ROW + k]', 'c[j + k]'])}"
 
+    def row_of(self, counter):
+        """A row of its own for each turn of the outermost loop."""
+        pick = self.random
+        more = pick.choice(["", "", "", " + 1"])
+        return pick.choice([f"{ARRAYS[self.type][1]}[{pick.randrange(3)}][i][{counter}{more}]",
+                            f"{pick.choice('abc')}[i * {pick.choice(['ROW', 'w'])} + {counter}{more}]",
+                            f"{pick.choice('abc')}[(i + 1) * w + {counter}]"])
+
+    def around_rows(self, depth):
+        """What a loop does with a row, in front of the two loops that add to it or behind them."""
+        pick = self.random
+        kind, count = pick.randrange(6), pick.choice(["m", "ROW", "n + 1"])
+        if kind < 2:
+            self.put(depth, f"for (int z = 0; z < {count}; z++) {self.row_of('z')} = {pick.choice(['0', '0', 'z', 'i + 1'])};")
+        elif kind == 2:
+            self.put(depth, f"for (int z = {pick.choice('01')}; z < {count}; z++) {self.row_of('z')} *= {pick.choice(['2', '0.5f'])};")
+        elif kind == 3:
+            self.put(depth, f"{self.row_of(pick.choice('01'))} {pick.choice(['=', '+='])} {self.row_of(pick.choice('23'))};")
+        elif kind == 4:
+            self.put(depth, f"{self.row_of(pick.choice('01'))} = i + 1 < {self.rows_end};")
+
     def usual_inner(self, depth):
         pick = self.random
+        if self.rows:
+            shared = pick.choice([f"{ARRAYS[self.type][1]}[{pick.randrange(3)}][k][j]", "b[k * ROW + j]", "b[k * w + j]",
+                                  "c[k * ROW + j + 1]", "a[k * w + j]", "b[j]", "c[k + j]"])
+            factor = pick.choice([*self.names, *self.names, self.row_of("k"), "0.5f", "a[k]"])
+            self.put(depth, f"{self.rows} {pick.choice(['+=', '+=', '-='])} {factor} * {shared};")
+            if self.one_in(5):
+                self.put(depth, f"{self.row_of('j')} {pick.choice(['+=', '='])} {factor} * {shared};")
+            return
         if self.one_in(4):
             self.own_sums(depth)
             return
@@ -216,6 +245,7 @@ class RandomNests:
         # What programs do most often: sums, and rows that are added to one row.
         self.usual = pick.randrange(4) > 0
         self.columns = self.usual and self.one_in(4)
+        self.rows = self.row_of("j") if self.around and self.usual and not self.columns and self.one_in(2) else ""
         t, fixed = self.type, self.one_in(2 if self.columns else 4)
         row = pick.choice(["int", "int", "long"])
         self.put(0, f"__attribute__((noinline)) void f{number}({t} *a, {t} *b, {t} *c, int n, int m, int p, {row} w) {{")
@@ -225,8 +255,11 @@ class RandomNests:
             self.put(1, f"{t} all = 2;")
         depth = 1
         if self.around:
-            self.put(1, "for (int i = 0; i < 3; i++) {")
+            self.rows_end = pick.choice(["3", "4", "5", "p + 1", "n"])
+            self.put(1, f"for (int i = {pick.choice('0001')}; i < {self.rows_end}; i++) {{")
             depth = 2
+            if self.rows and self.one_in(2):
+                self.around_rows(depth)
         more, close = self.loop(depth, "k", pick.choice(["4", "9", "18"]) if fixed else "n", pick.choice(["for"] * 5 + ["do"]))
         for sums in range(pick.choice([1, 2] if self.columns else [0, 0, 1, 1, 2])):
             self.put(depth + 1, f"{t} s{sums} = {pick.choice(['0', '0', '1', self.place(False)])};")
@@ -235,7 +268,7 @@ class RandomNests:
             self.put(depth + 1, f"{t} *row = {pointer};")
             self.has_row = True
         for factor in range(pick.choice([0, 1, 1, 2])):
-            self.put(depth + 1, f"{t} f{factor} = {self.value(False)};")
+            self.put(depth + 1, f"{t} f{factor} = {self.row_of('k') if self.rows else self.value(False)};")
             self.names.append(f"f{factor}")
         if self.one_in(12 if self.usual else 5):
             self.put(depth + 1, f"{self.place(False)} = {pick.choice(['0', self.value(False)])};")
@@ -257,6 +290,8 @@ class RandomNests:
             self.put(depth + 1, f"last = {self.value(False)};")
         self.put(depth + 1, more)
         self.put(depth, close)
+        if self.rows and self.one_in(3):
+            self.around_rows(depth)
         if self.around:
             self.put(1, "}")
         self.put(1, f"{ARRAYS[t][1]}[0][ROW][0] += last{' + all' if carried else ''};")

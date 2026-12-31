@@ -14,9 +14,10 @@
  *   fold.c      known values, repeated and unused operations, division by constants
  *   memory.c    which loads and stores can touch the same bytes
  *   expand.c    writes out small loops around loops
+ *   rows.c      two turns of a loop around two others at once
  *   jam.c       several turns of a loop around another loop, side by side
  *   vectors.c   several turns of a loop at once, with SSE2
- *   turns.c     the counters of loops, for these two
+ *   turns.c     the counters of loops and new ones in front of them, for these three
  *   ranges.c    between which numbers the counters of loops stay
  *   pairs.c     two floats at once that go to neighbouring places
  *   sink.c      loads and calculations into the only branch that uses them
@@ -112,6 +113,10 @@ void machine_loops(MachineMemory *, const MachineUnit *, MachineFunction *);
 /* Writes out all turns of small loops around loops. Returns whether it changed F, so
  * that machine_jumps and machine_fold have to look at it again. */
 int machine_expand(MachineMemory *, MachineFunction *);
+
+/* Lets a loop around two others do two of its turns at once. Returns whether it changed
+ * F, so that machine_fold has to look at it again. */
+int machine_rows(MachineMemory *, const MachineUnit *, MachineFunction *);
 
 /* Lets a loop around another loop do several of its turns side by side. Returns whether
  * it changed F, so that machine_fold has to look at it again. */

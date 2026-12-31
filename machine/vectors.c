@@ -372,6 +372,9 @@ static int check_accesses(Vectors *v) {
         }
         continue;
       }
+      if (are_apart(op_at(v, store->at), op_at(v, other->at))) {
+        continue;
+      }
       if (store->object && other->object &&
           (store->is_symbol != other->is_symbol ||
            (store->object != other->object &&

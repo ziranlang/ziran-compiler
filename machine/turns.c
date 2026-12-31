@@ -146,3 +146,136 @@ static uint32_t base_of(const MachineTurns *t, uint32_t r, int depth,
 uint32_t machine_base(const MachineTurns *t, uint32_t r, unsigned char *is_symbol) {
   return base_of(t, r, 0, is_symbol);
 }
+
+/* ---------- loops in loops ---------- */
+
+static int goes_only_to(const MachineFlow *flow, uint32_t from, uint32_t to) {
+  const MachineBlock *b = flow->blocks + from;
+  return b->next_count == 1 && flow->edges[b->next] == to;
+}
+
+int machine_nest(const MachineOp *code, const MachineFlow *flow, uint32_t body,
+                 MachineNest *nest) {
+  const MachineBlock *b = flow->blocks + body;
+  const MachineOp *end = branch_of(code, flow, body);
+  if (!b->order || !end || b->before_count != 2 || flow->label_block[end->b] != body ||
+      flow->label_block[end->c] == body) {
+    return 0;
+  }
+  uint32_t latch = flow->label_block[end->c];
+  uint32_t enter = flow->edges[b->before] == body ? flow->edges[b->before + 1]
+                                                  : flow->edges[b->before];
+  const MachineOp *back = branch_of(code, flow, latch);
+  if (!back || latch == enter || enter == body) {
+    return 0;
+  }
+  uint32_t head = flow->label_block[back->b];
+  if (head == body || head == latch || flow->label_block[back->c] == head) {
+    return 0;
+  }
+  const MachineOp *guard = NULL;
+  if (enter != head) {
+    /* HEAD decides whether to go to ENTER or past the inner loop. */
+    const MachineBlock *e = flow->blocks + enter;
+    guard = branch_of(code, flow, head);
+    if (!guard || e->before_count != 1 || flow->edges[e->before] != head ||
+        !goes_only_to(flow, enter, body)) {
+      return 0;
+    }
+  } else if (!goes_only_to(flow, head, body)) {
+    guard = branch_of(code, flow, head);
+    if (!guard) {
+      return 0;
+    }
+  }
+  *nest = (MachineNest){.head = head,
+                        .enter = enter,
+                        .body = body,
+                        .latch = latch,
+                        .skips = MACHINE_NONE};
+  if (guard) {
+    uint32_t yes = flow->label_block[guard->b], no = flow->label_block[guard->c];
+    uint32_t in = enter == head ? body : enter;
+    if (!((yes == in && no == latch) || (no == in && yes == latch))) {
+      return 0;
+    }
+    nest->skips = guard->a;
+    nest->skips_if = yes == latch;
+  }
+  return flow->blocks[latch].before_count == (guard ? 2u : 1u);
+}
+
+typedef struct {
+  MachineFunction *f;
+  const MachineFlow *flow;
+  const uint32_t *before; /* each block: the label of its new code plus one, or 0 */
+} Redirection;
+
+/* Where a jump to LABEL from outside of the loops there goes now. */
+static uint32_t target(const Redirection *r, uint32_t label) {
+  uint32_t before = r->before[r->flow->label_block[label]];
+  return before ? before - 1 : label;
+}
+
+static void redirect(const Redirection *r, MachineOp *op) {
+  if (op->op == MO_JUMP) {
+    op->a = target(r, op->a);
+  } else if (op->op == MO_BRANCH) {
+    op->b = target(r, op->b);
+    op->c = target(r, op->c);
+  } else if (op->op == MO_SWITCH) {
+    MachineSwitch *s = r->f->switches + op->b;
+    for (uint32_t k = 0; k < s->count; k++) {
+      uint32_t *label = &r->f->cases[s->first + k].label;
+      *label = target(r, *label);
+    }
+    s->other = target(r, s->other);
+  }
+}
+
+void machine_insert(MachineMemory *m, MachineFunction *f, const MachineFlow *flow,
+                    const MachineInsertion *news, MachineWrite *write, void *data) {
+  size_t count = f->count, label_count = f->label_count;
+  uint32_t *new_place = NEW(m, uint32_t, count + 1);
+  uint32_t *before = NEW(m, uint32_t, flow->count + (size_t)1);
+  unsigned char *is_latch = NEW(m, unsigned char, flow->count + (size_t)1);
+  Redirection r = {f, flow, before};
+  MachineOp *code = f->code;
+  for (uint32_t b = 0; b < flow->count; b++) {
+    if (news[b].is_new) {
+      before[b] = machine_label(f) + 1;
+      is_latch[news[b].latch] = 1;
+    }
+  }
+  f->code = NULL;
+  f->count = f->capacity = 0;
+  for (uint32_t b = 0; b < flow->count; b++) {
+    const MachineBlock *block = flow->blocks + b;
+    if (news[b].is_new) {
+      uint32_t old = machine_label(f);
+      f->line = code[block->first].line;
+      machine_place(f, before[b] - 1);
+      write(data, news[b].what, old,
+            target(&r, branch_of(code, flow, news[b].latch)->c));
+      machine_place(f, old);
+    }
+    for (uint32_t i = block->first; i < block->end; i++) {
+      new_place[i] = (uint32_t)f->count;
+      MachineOp op = code[i];
+      /* What goes back to a loop stays. */
+      if (op.op == MO_BRANCH && is_latch[b]) {
+        op.c = target(&r, op.c);
+      } else {
+        redirect(&r, &op);
+      }
+      *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
+    }
+  }
+  new_place[count] = (uint32_t)f->count;
+  for (size_t k = 0; k < label_count; k++) {
+    if (f->labels[k] != MACHINE_NONE) {
+      f->labels[k] = f->labels[k] <= count ? new_place[f->labels[k]] : MACHINE_NONE;
+    }
+  }
+  free(code);
+}
