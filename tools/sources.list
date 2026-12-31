@@ -31,6 +31,7 @@ frontends/typescript/parser.c
 frontends/typescript/type_syntax.c
 frontends/typescript/jsx.c
 semantics/binding/modules.c
+semantics/binding/spelling.c
 codegen/link.c
 semantics/binding/bind.c
 semantics/types/types.c

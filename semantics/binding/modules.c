@@ -856,6 +856,11 @@ static char *regular_file(const char *name) {
   return resolved;
 }
 
+static char *c_module(char *candidate, size_t stem) {
+  strcpy(candidate + stem, ".c");
+  return regular_file(candidate);
+}
+
 /* Generated declarations describe the neighboring C module. Even a project
  * with noEmit can be run or packaged, so bind its actual exports. */
 static char *declaration_or_c_module(char *candidate, size_t stem) {
@@ -864,8 +869,7 @@ static char *declaration_or_c_module(char *candidate, size_t stem) {
   if (!declaration) {
     return NULL;
   }
-  strcpy(candidate + stem, ".c");
-  char *implementation = regular_file(candidate);
+  char *implementation = c_module(candidate, stem);
   if (!implementation) {
     return declaration;
   }
@@ -1042,12 +1046,11 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       }
     }
     if (!resolved) {
-      strcpy(candidate + length, ".c");
-      resolved = host_realpath(candidate);
+      resolved = c_module(candidate, length);
     }
     if (!resolved) {
-      strcpy(candidate + length, "/index.c");
-      resolved = host_realpath(candidate);
+      strcpy(candidate + length, "/index");
+      resolved = c_module(candidate, length + strlen("/index"));
     }
   }
   int doc_import = f->import_cache->no_emit && f->arena.check_js &&

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -45,6 +46,17 @@ class Selection(unittest.TestCase):
                                  name in ('java', 'kotlin'))
                 self.assertEqual('src/compiler/frontends/typescript/parser.c' in paths,
                                  'typescript' in chosen)
+
+    def test_shared_code_links(self):
+        """Shared code calls nothing that a compiler for these languages leaves out."""
+        for language in ('c99', 'lua', 'typescript'):
+            with self.subTest(language=language):
+                chosen = bootstrap.select([language])
+                done = subprocess.run(
+                    [bootstrap.HOST, 'check', *bootstrap.sources(chosen), *bootstrap.portable_options(chosen)],
+                    cwd=bootstrap.ROOT, env=dict(os.environ, ZIRAN_ROOT=str(bootstrap.ROOT)),
+                    capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stderr[-600:])
 
     def test_portable_views(self):
         for language in ('c99', 'lua', 'typescript'):

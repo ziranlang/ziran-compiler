@@ -189,9 +189,29 @@ int main(void) {
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         subprocess.run([self.folder / "a.out"], check=True)
 
+    def test_function_results(self):
+        """A function that returns another one sees its own parameters and lengths."""
+        self.like_the_host("function_results.c")
+        (self.folder / "row.c").write_text("""
+#include <stdio.h>
+static int (*last(int n, int m, int a[n][m]))[] { return (int (*)[])a[n - 1]; }
+int main(void) { int a[2][3] = {{1, 2, 3}, {4, 5, 6}}; printf("%d", (*last(2, 3, a))[2]); return 0; }
+""")
+        done = self.cc("-O2", "row.c")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(subprocess.check_output([self.folder / "a.out"]), b"6")
+
     def test_rows_of_any_length(self):
         """Arrays whose rows have a length that only the running program knows, as in double a[n][m]."""
-        source = Path(__file__).resolve().parents[1] / "frontends/c99/tests/linux/lengths.c"
+        self.like_the_host("linux/lengths.c")
+        (self.folder / "member.c").write_text("int f(int n) { struct { int a[n]; } x; return sizeof x; }\n")
+        self.refuse("array of variable length", "-c", "member.c")
+        (self.folder / "file.c").write_text("int n; int a[n];\n")
+        self.refuse("not a constant expression", "-c", "file.c")
+
+    def like_the_host(self, name):
+        """A test of the C frontend prints what it prints with the host's compiler."""
+        source = Path(__file__).resolve().parents[1] / "frontends/c99/tests" / name
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-O1", source, "-o", "wanted"],
                        cwd=self.folder, check=True)
         wanted = subprocess.run([self.folder / "wanted"], capture_output=True, text=True, check=True).stdout
@@ -200,10 +220,6 @@ int main(void) {
             self.assertEqual((done.returncode, done.stderr), (0, ""))
             ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
             self.assertEqual((ran.returncode, ran.stdout), (0, wanted), level)
-        (self.folder / "member.c").write_text("int f(int n) { struct { int a[n]; } x; return sizeof x; }\n")
-        self.refuse("array of variable length", "-c", "member.c")
-        (self.folder / "file.c").write_text("int n; int a[n];\n")
-        self.refuse("not a constant expression", "-c", "file.c")
 
     def test_nested_loops(self):
         """Turns of an outer loop side by side give the bytes that they give one after another."""

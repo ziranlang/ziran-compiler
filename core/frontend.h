@@ -158,6 +158,9 @@ Type *frontend_builtin_function(Frontend *, Node *);
 Type *frontend_proxy_handler(Frontend *, Type *);
 Type *frontend_object_member(Frontend *, Type *, const char *);
 Type *frontend_primitive_member(Frontend *, Scope *, Type *, const char *);
+/* A declared name close to NAME. MEMBER: also one that does not begin with a letter.
+ * SPACE: 0 for values, 1 for types, or SYMBOL_NAMESPACE. */
+const char *frontend_suggest_name(Scope *, const char *name, int member, int space);
 const char *frontend_suggest_type(Scope *, const char *);
 const char *frontend_suggest_binding(Scope *, const char *);
 const char *frontend_suggest_namespace(Scope *, const char *);
