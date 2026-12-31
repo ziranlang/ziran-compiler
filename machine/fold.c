@@ -200,12 +200,14 @@ static uint64_t hash_operand(const Fold *f, uint32_t r) {
   return h ^ h >> 32;
 }
 
+/* Whether NOW holds what THEN held when operation AT read it. */
 static int same_operand(const Fold *f, uint32_t now, uint32_t then, uint32_t at) {
   if (now == then) {
     return now == MACHINE_NONE || unchanged(&f->facts, now, at);
   }
   const MachineOp *x = fixed(f, now), *y = fixed(f, then);
-  return x && y && x->op == y->op && x->type == y->type && x->value == y->value &&
+  return x && y && unchanged(&f->facts, then, at) && x->op == y->op &&
+         x->type == y->type && x->value == y->value &&
          (x->op == MO_CONST || x->a == y->a);
 }
 

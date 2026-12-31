@@ -238,6 +238,26 @@ int main(void) { int a[2][3] = {{1, 2, 3}, {4, 5, 6}}; printf("%d", (*last(2, 3,
         code = subprocess.check_output(["objdump", "-Mintel", "-d", "--disassemble=same", self.folder / "a.out"], text=True)
         self.assertEqual(code.count("imul"), len(factors))
 
+    def test_changed_operand(self):
+        """A root is not used again after its variable got another number."""
+        (self.folder / "root.c").write_text(r"""
+#include <math.h>
+#include <stdio.h>
+__attribute__((noinline)) static double f16(double a, double b, int i, unsigned u) {
+  double x = 1, y = 1, z = 0, t = 0;
+  if (0 > z) z = (double)u;
+  t = t * 0.5 + sqrt((sqrt(z) * (0.0 + (double)(float)(((double)i) * ((double)i)))));
+  z = 0.01;
+  t = t * 0.5 + sqrt(z);
+  return t;
+}
+int main(void) { volatile double o = 1; printf("%.15g", f16(o,o,1,4)); }
+""")
+        for level in ("-O0", "-O1", "-O2"):
+            done = self.cc(level, "root.c", "-lm")
+            self.assertEqual((done.returncode, done.stderr), (0, ""), level)
+            self.assertEqual(subprocess.check_output([self.folder / "a.out"]), b"0.1", level)
+
     def test_nested_loops(self):
         """Turns of an outer loop side by side give the bytes that they give one after another."""
         (self.folder / "nests.c").write_text(r"""
