@@ -797,13 +797,17 @@ void item_start() {
     put_with(1u, 5u, RSP, room);
   }
   if (private_slots() != 0u) {
-    /* No safepoint can see these temporaries. Start each as ZX_VOID just
-     * as the runtime does and remember the caller's single result slot. */
+    /* ITEM_DATA marks slots that can be read before their first write. */
     put_copy(1u, RBX, RSI);
     put_stack(PLAIN, 1u, 0x8du, RBP, 128u);
-    put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
-    for (uint i = 0u; i < private_slots(); i++) {
-      put_stack(PLAIN, 0u, 0x111u, 0u, i * 16u);
+    uint clear_mask = ITEM(ITEM_DATA);
+    if (clear_mask != 0u) {
+      put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+      for (uint i = 0u; i < private_slots(); i++) {
+        if ((clear_mask & (1u << i)) != 0u) {
+          put_stack(PLAIN, 0u, 0x111u, 0u, i * 16u);
+        }
+      }
     }
   } else {
     put_copy(1u, RBX, RDI);

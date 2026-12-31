@@ -1138,6 +1138,15 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   uint32_t *head = plan->items.words + (size_t)function[FUNCTION_HEAD] * ITEM_WORDS;
   head[ITEM_X] = saved;
   head[ITEM_Y] = leaf ? f->registers : 0;
+  /* Private frames have at most sixteen slots and no safepoints. Keep the
+   * initial void value wherever any path might read it before a write. */
+  if (leaf) {
+    for (uint32_t r = 0; r < f->registers; r++) {
+      if (!register_dead_after(f, 0, r)) {
+        head[ITEM_DATA] |= 1u << r;
+      }
+    }
+  }
   uint32_t end = places[f->length];
   if (!leaf && f->registers && f->registers <= 32 && f->length &&
       f->code[f->length - 1].op == ZX_OP_RETURN && f->result != ZX_RESULT_ASYNC &&
