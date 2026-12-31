@@ -319,6 +319,7 @@ static void usage(void) {
        "       ziran check SOURCE\n"
        "       ziran build|check|encode MAIN.kt [SAME_PACKAGE.kt ...]\n"
        "       ziran build|check|encode MAIN.c [UNIT.c ...] [-DNAME[=VALUE] ...]\n"
+       "       ziran build|check|encode MAIN.asm [UNIT.asm ...]\n"
        "       ziran bindings MODULE.c\n"
        "       ziran cc FILE.c|FILE.o ... [-O2] [-c] [-lNAME ...] [-o OUTPUT] [--gpu]\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"

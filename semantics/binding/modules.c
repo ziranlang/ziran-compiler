@@ -451,6 +451,50 @@ static const char *assembly_include(void *context, const char *from, const char 
   }
   return text;
 }
+
+/* Each NASM file is a separate object. Keep its own include origin and
+ * macro scope while the assembler resolves global symbols across objects.
+ * Only the resulting program goes through the C frontend. */
+static char *assembly_program(Frontend *f, const Source *entry, const char **files,
+                              size_t count) {
+  char *text = NULL, error[512] = {0};
+  ZiranAsmIncludes first = {f, entry->path, assembly_include};
+  int ok;
+  if (!count) {
+    ok = ziran_asm_lower_file(entry->text, entry->length, ends(entry->path, ".asm"),
+                              &first, &text, error, sizeof error);
+  } else {
+    if (count >= SIZE_MAX / sizeof(ZiranNasmSource) ||
+        count > SIZE_MAX / sizeof(ZiranAsmIncludes)) {
+      zx_error("too many NASM sources");
+    }
+    ZiranNasmSource *units = source_alloc(&f->arena, (count + 1) * sizeof *units);
+    ZiranAsmIncludes *includes = source_alloc(&f->arena, count * sizeof *includes);
+    units[0] = (ZiranNasmSource){entry->text, entry->length, &first};
+    for (size_t i = 0; i < count; i++) {
+      char *resolved = host_realpath(files[i]);
+      if (!resolved || !language_package_pair(entry->path, resolved)) {
+        zx_error("cannot resolve NASM source: %s", files[i]);
+      }
+      for (size_t j = 0; j <= i; j++) {
+        if (!strcmp(units[j].includes->path, resolved)) {
+          zx_error("repeated NASM source: %s", files[i]);
+        }
+      }
+      const char *path = source_text(&f->arena, resolved, strlen(resolved));
+      free(resolved);
+      includes[i] = (ZiranAsmIncludes){f, path, assembly_include};
+      ZiranNasmSource *unit = &units[i + 1];
+      unit->includes = &includes[i];
+      unit->source = frontend_read_source(f, path, &unit->length);
+    }
+    ok = ziran_asm_lower_nasm(units, count + 1, &text, error, sizeof error);
+  }
+  if (!ok) {
+    zx_error("%s: %s", entry->path, *error ? error : "cannot lower assembly to ZX");
+  }
+  return text;
+}
 #endif
 
 /* A JavaScript or TypeScript source, as opposed to the languages that the
@@ -2950,12 +2994,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
 #ifdef ZIRAN_WITHOUT_C99
       zx_error("%s: this compiler has no assembly support", path);
 #else
-      char *text, error[384] = {0};
-      ZiranAsmIncludes includes = {f, path, assembly_include};
-      if (!ziran_asm_lower_file(m->source.text, m->source.length, ends(path, ".asm"),
-                                &includes, &text, error, sizeof error)) {
-        zx_error("%s: %s", path, *error ? error : "cannot lower assembly to ZX");
-      }
+      char *text = assembly_program(f, &m->source, files, count);
+      count = 0; /* Already linked, no additional C translation units. */
       m->source.length = strlen(text);
       m->source.text = source_text(&f->arena, text, m->source.length);
       free(text);

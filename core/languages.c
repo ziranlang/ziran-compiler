@@ -41,8 +41,9 @@ int language_package_pair(const char *entry, const char *other) {
     return 0;
   }
   size_t i = language_index(a);
-  return !strcmp(a, c_ending) || (i != LANGUAGE_COUNT && languages[i].package &&
-                                  !strcmp(a, languages[i].endings[0]));
+  return !strcmp(a, c_ending) || !strcmp(a, ".asm") ||
+         (i != LANGUAGE_COUNT && languages[i].package &&
+          !strcmp(a, languages[i].endings[0]));
 }
 
 const Language *language_of(const char *path) {
