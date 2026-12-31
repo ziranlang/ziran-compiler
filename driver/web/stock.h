@@ -579,7 +579,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   const char *assets = driver_environment(d, "ZIRAN_WEB_ASSETS");
   const char *preload = driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS");
   if (assets || (stock->prepare && preload && !strcmp(preload, "1"))) {
-    if (!stock->services) {
+    if (!stock->services && !linked) {
       return 0;
     }
     name = suffix(d, "assets-", name);
