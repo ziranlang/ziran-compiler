@@ -159,13 +159,21 @@ class RandomNests:
             self.put(depth, pick.choice([f"{place} *= {self.value(False, 0)};", f"{place} = {self.value(True)};",
                                          f"{self.place(True)} += {place};"]))
 
+    def column(self):
+        """What a product of matrices adds up: each turn of the outer loop goes down one column."""
+        pick = self.random
+        factor = pick.choice([f"{ARRAYS[self.type][1]}[{pick.randrange(3)}][{'i' if self.around else 'p'}][j]", "a[j]",
+                              *self.names, self.value(True, 0)])
+        return f"{factor} * {pick.choice([f'{ARRAYS[self.type][1]}[{pick.randrange(3)}][j][k]', 'b[j * ROW + k]', 'c[j + k]'])}"
+
     def usual_inner(self, depth):
         pick = self.random
         if self.one_in(4):
             self.own_sums(depth)
             return
         if self.sums and self.one_in(2):
-            self.put(depth, f"{pick.choice(self.sums)} {pick.choice(['+=', '+=', '-='])} {self.product(True)};")
+            product = self.column() if self.columns else self.product(True)
+            self.put(depth, f"{pick.choice(self.sums)} {pick.choice(['+=', '+=', '-='])} {product};")
             return
         place, product = self.same_place(), self.product(True)
         self.put(depth, pick.choice([f"{place} += {product};", f"{place} -= {product};",
@@ -207,7 +215,8 @@ class RandomNests:
         self.around, self.has_row, self.names, self.sums = self.one_in(3), False, [], []
         # What programs do most often: sums, and rows that are added to one row.
         self.usual = pick.randrange(4) > 0
-        t, fixed = self.type, self.one_in(4)
+        self.columns = self.usual and self.one_in(4)
+        t, fixed = self.type, self.one_in(2 if self.columns else 4)
         row = pick.choice(["int", "int", "long"])
         self.put(0, f"__attribute__((noinline)) void f{number}({t} *a, {t} *b, {t} *c, int n, int m, int p, {row} w) {{")
         self.put(1, f"{t} last = 1;")
@@ -219,7 +228,7 @@ class RandomNests:
             self.put(1, "for (int i = 0; i < 3; i++) {")
             depth = 2
         more, close = self.loop(depth, "k", pick.choice(["4", "9", "18"]) if fixed else "n", pick.choice(["for"] * 5 + ["do"]))
-        for sums in range(pick.choice([0, 0, 1, 1, 2])):
+        for sums in range(pick.choice([1, 2] if self.columns else [0, 0, 1, 1, 2])):
             self.put(depth + 1, f"{t} s{sums} = {pick.choice(['0', '0', '1', self.place(False)])};")
         if self.one_in(3):
             pointer = pick.choice([f"a + k * {pick.choice(['ROW', 'w'])}", "b + k", "c + k * ROW", f"{ARRAYS[t][1]}[1][k]"])
@@ -240,7 +249,10 @@ class RandomNests:
         self.put(depth + 1, inner_close)
         for name in self.sums:
             if name != "all" and not self.one_in(8):
-                self.put(depth + 1, f"{self.place(False)} {pick.choice(['=', '=', '+='])} {name};")
+                place = self.place(False)
+                if self.columns:
+                    place = f"{ARRAYS[t][1]}[{pick.randrange(3)}][{'i' if self.around else pick.choice('01p')}][k]"
+                self.put(depth + 1, f"{place} {pick.choice(['=', '=', '+='])} {name};")
         if self.one_in(4):
             self.put(depth + 1, f"last = {self.value(False)};")
         self.put(depth + 1, more)

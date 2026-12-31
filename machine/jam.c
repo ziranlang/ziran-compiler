@@ -15,13 +15,25 @@
  * Registers in front of the inner loop have the addresses of its rows, so that
  * a[i * n + j] with ints needs no other calculation in it than a[j].
  *
+ * Sums whose outer turns read places next to each other go into vectors: with
+ *
+ *   for (int j = 0; j < n; j++) for (int k = 0; k < m; k++) c[j] += a[k] * b[k][j];
+ *
+ * each lane is an outer turn, so the floats of a sum still come one after another. Such
+ * a loop goes in front of the one that does fewer turns, each in registers of its own.
+ *
  * The old loop does the turns that are left, and all of them if there are few, or if
  * arrays overlap. machine_vectors comes next and may use vectors for the inner loop. */
 #include "facts.h"
 #include "turns.h"
 
 enum {
-  MOST_TURNS = 4,       /* side by side */
+  PLAIN_TURNS = 4,      /* side by side, each in its registers */
+  MOST_TURNS = 16,      /* or as lanes of vectors */
+  MOST_PARTS = 4,       /* vectors for one register of all these turns */
+  VECTOR = 16,          /* bytes */
+  LEAST_PACKED = 4,     /* turns of the inner loop that are worth vectors */
+  PACKED_FLOATS = 10,   /* as MOST_FLOATS */
   MOST_OPERATIONS = 96, /* of both loops */
   MOST_INNER = 64,      /* of the new inner loop, for machine_vectors */
   MOST_SUMS = 192,      /* the same with sums, which it does not take */
@@ -114,6 +126,13 @@ typedef struct {
   uint32_t row;          /* its names in Jam.names plus one */
 } Register;
 
+/* A vector full of what register NAME holds, before the inner turn writes it or after.
+ */
+typedef struct {
+  uint32_t name, vector;
+  int is_written;
+} Splat;
+
 typedef struct {
   MachineMemory *m;
   const MachineUnit *u;
@@ -158,10 +177,17 @@ typedef struct {
   int knows_first;        /* START is that number. */
   int64_t start, trips;   /* TRIPS: of the inner loop, or 0 if that is not known */
   uint32_t turns_at_once; /* turns of the outer loop */
+  uint32_t lanes;         /* of a vector, or 0 if each turn has registers of its own */
+  uint32_t plain, packed; /* the turns at once of both kinds of new loops, or 0 */
   int escapes;            /* Something behind the loops needs what they calculate. */
   uint32_t first, bound, final; /* registers in front: the inner turns */
   uint32_t made[MOST_TURNS + 1][2][MOST_OPERATIONS]; /* copies in front plus one */
   uint32_t names[MOST_OPERATIONS][MOST_TURNS];       /* registers in the new loop */
+  uint32_t vectors[MOST_OPERATIONS][MOST_PARTS];     /* those of all turns in vectors */
+  uint32_t resting[MOST_ACCESSES][MOST_TURNS];       /* what is in places that rest */
+  uint32_t resting_vectors[MOST_ACCESSES][MOST_PARTS];
+  Splat splats[2 * MOST_OPERATIONS];
+  uint32_t splat_count;
   uint32_t row_count;
 } Jam;
 
@@ -1051,6 +1077,11 @@ static void find_rows(Jam *j) {
 
 /* ---------- whether it is worth it ---------- */
 
+/* How many registers all outer turns need for a value. */
+static uint32_t copies_of(const Jam *j) {
+  return j->lanes ? j->turns_at_once / j->lanes : j->turns_at_once;
+}
+
 typedef struct {
   Jam *j;
   uint32_t floats, *seen, count;
@@ -1069,7 +1100,7 @@ static void count_floats(void *data, uint32_t *reg) {
     }
   }
   p->seen[p->count++] = *reg;
-  p->floats += r->differs ? p->j->turns_at_once : 1;
+  p->floats += r->differs ? copies_of(p->j) : 1;
 }
 
 /* Whether the inner loop adds up floats in registers. */
@@ -1094,13 +1125,13 @@ static int has_room(Jam *j) {
   Pressure pressure = {.j = j, .seen = seen};
   for (uint32_t k = j->inner; k < j->end; k++) {
     MachineOp op = *op_at(j, k);
-    size += j->lifted[k] ? 0 : j->differs[k] ? j->turns_at_once : 1;
+    size += j->lifted[k] ? 0 : j->differs[k] ? copies_of(j) : 1;
     machine_reads(j->f, &op, count_floats, &pressure);
   }
   for (uint32_t k = 0; k < j->access_count; k++) {
     const Access *a = j->accesses + k;
     if (j->rests[k] && place_number(j, a) == k && op_at(j, a->at)->type >= MT_F32) {
-      pressure.floats += j->turns_at_once;
+      pressure.floats += copies_of(j);
     }
     int is_new =
         a->part == INSIDE && !j->lifted[a->at] && !j->rests[k] && !j->row_of[k];
@@ -1117,7 +1148,8 @@ static int has_room(Jam *j) {
     bases += j->rows[k].is_near ? 1 : j->turns_at_once;
   }
   return size <= (has_sums(j) ? MOST_SUMS : MOST_INNER) &&
-         pressure.floats <= MOST_FLOATS && bases <= MOST_BASES;
+         pressure.floats <= (j->lanes ? PACKED_FLOATS : MOST_FLOATS) &&
+         bases <= MOST_BASES;
 }
 
 /* Whether a store and a load of the inner loop become a register, or whether sums, of
@@ -1139,6 +1171,99 @@ static int is_worth_it(const Jam *j) {
     }
   }
   return 0;
+}
+
+/* The operation on vectors that does OP in each lane, or MX_KINDS. */
+static unsigned packed_kind(const MachineOp *op) {
+  static const unsigned char kinds[2][4] = {
+      {MX_ADD_F32, MX_SUB_F32, MX_MUL_F32, MX_DIV_F32},
+      {MX_ADD_F64, MX_SUB_F64, MX_MUL_F64, MX_DIV_F64}};
+  return op->type >= MT_F32 && op->type <= MT_F64 && op->op >= MO_ADD &&
+                 op->op <= MO_DIV
+             ? kinds[op->type == MT_F64][op->op - MO_ADD]
+             : MX_KINDS;
+}
+
+static unsigned lane_type(const Jam *j) {
+  return j->lanes == 2 ? MT_F64 : MT_F32;
+}
+
+/* How many of the floats that the inner loop calculates are in a vector, or 0. */
+static uint32_t find_lanes(const Jam *j) {
+  for (uint32_t k = j->inner; k < j->end; k++) {
+    if (packed_kind(op_at(j, k)) != MX_KINDS) {
+      return op_at(j, k)->type == MT_F64 ? 2 : 4;
+    }
+  }
+  return 0;
+}
+
+typedef struct {
+  const Jam *j;
+  int fine;
+} Reads;
+
+/* Whether the inner loop gives each outer turn a number in R of its own. */
+static int is_own_number(const Jam *j, uint32_t r) {
+  const Register *known = j->registers + r;
+  return known->parts & 1u << INSIDE && known->differs && !known->lifted &&
+         j->f->types[r] < MT_F32;
+}
+
+/* A register that the operations behind the inner loop read: vectors have it, or it can
+ * be calculated again. */
+static void read_after(void *data, uint32_t *reg) {
+  Reads *reads = data;
+  const Jam *j = reads->j;
+  uint32_t r = *reg;
+  if (is_own_number(j, r)) {
+    uint32_t k = j->inner + j->in_inner[r] - 1;
+    reads->fine &= j->simple[k] && !(j->depends[k] & ON_INNER);
+  } else if (j->registers[r].parts & 1u << INSIDE && j->registers[r].differs) {
+    reads->fine &= j->f->types[r] == lane_type(j) || j->registers[r].lifted;
+  }
+}
+
+/* Whether each outer turn can be a lane of the vectors: each load of the inner loop is
+ * the same for all of them or goes on by one float, and it stores nothing before its
+ * end. What else differs between them are only sums of floats, and integers that the
+ * addresses no longer need. */
+static int can_pack(const Jam *j) {
+  unsigned lane = lane_type(j);
+  uint32_t turns = machine_trip_count(&j->turns, &j->outer_counter, &j->flow, j->head);
+  if (!has_sums(j) || (turns && turns < j->turns_at_once) ||
+      (j->trips && j->trips < LEAST_PACKED)) {
+    return 0;
+  }
+  for (uint32_t k = j->inner; k + 1 < j->end; k++) {
+    const MachineOp *op = op_at(j, k);
+    if (!j->differs[k] || (op->to != MACHINE_NONE && j->f->types[op->to] < MT_F32 &&
+                           (op->op != MO_LOAD || j->lifted[k]))) {
+      continue;
+    }
+    if (op->type != lane) {
+      return 0;
+    }
+    if (op->op != MO_LOAD && op->op != MO_STORE) {
+      if (op->op != MO_COPY && packed_kind(op) == MX_KINDS) {
+        return 0;
+      }
+      continue;
+    }
+    const Access *a = access_at(j, k);
+    uint32_t n = (uint32_t)(a - j->accesses);
+    if (!j->lifted[k] && !j->rests[n] &&
+        (op->op == MO_STORE || !j->row_of[n] || !j->rows[j->row_of[n] - 1].is_near ||
+         a->place.outer != a->size)) {
+      return 0;
+    }
+  }
+  Reads reads = {j, 1};
+  for (uint32_t k = j->end; k < j->count; k++) {
+    MachineOp op = *op_at(j, k);
+    machine_reads(j->f, &op, read_after, &reads);
+  }
+  return reads.fine;
 }
 
 /* ---------- a pair of loops ---------- */
@@ -1243,6 +1368,21 @@ static void forget(Jam *j) {
   }
 }
 
+/* Finds out whether TURNS of the outer loop can go side by side and are worth it, as
+ * LANES of vectors or, if that is 0, each in registers of its own. */
+static int settle(Jam *j, uint32_t turns, uint32_t lanes) {
+  j->turns_at_once = turns;
+  j->lanes = lanes;
+  if (!check_accesses(j)) {
+    return 0;
+  }
+  find_rests(j);
+  find_differences(j);
+  find_rows(j);
+  return is_worth_it(j) && !j->differs[j->first_at] && has_room(j) &&
+         (!lanes || can_pack(j));
+}
+
 static int study_loops(Jam *j) {
   if (!find_writes(j) || !find_counters(j) || !walk(j) || !find_trips(j)) {
     return 0;
@@ -1253,22 +1393,18 @@ static int study_loops(Jam *j) {
     j->escapes |= to != MACHINE_NONE && to != j->outer_counter.turn &&
                   j->registers[to].reads != j->reads[to];
   }
-  for (uint32_t turns = MOST_TURNS; turns > 1; turns /= 2) {
-    j->turns_at_once = turns;
-    if (!check_accesses(j)) {
-      continue;
-    }
-    find_rests(j);
-    find_differences(j);
-    find_rows(j);
-    if (!is_worth_it(j)) {
-      return 0;
-    }
-    if (!j->differs[j->first_at] && has_room(j)) {
-      return 1;
-    }
+  j->plain = j->packed = 0;
+  for (uint32_t turns = PLAIN_TURNS; turns > 1 && !j->plain; turns /= 2) {
+    j->plain = settle(j, turns, 0) ? turns : 0;
   }
-  return 0;
+  uint32_t lanes = find_lanes(j);
+  for (uint32_t parts = MOST_PARTS; lanes && parts > 1 && !j->packed; parts /= 2) {
+    j->packed = settle(j, parts * lanes, lanes) ? parts * lanes : 0;
+  }
+  if (j->packed && j->plain >= j->packed) {
+    j->plain = j->packed > 2 && settle(j, j->packed / 2, 0) ? j->packed / 2 : 0;
+  }
+  return j->plain || j->packed;
 }
 
 static int study(Jam *j, uint32_t body) {
@@ -1513,9 +1649,8 @@ static void lift_loads(Jam *j) {
   }
 }
 
-/* The accesses to the places that rest, in front of the new inner loop or behind it.
- * RESTING has the register of each place, those of the outer turns in a row. */
-static void write_rests(Jam *j, uint32_t resting[][MOST_TURNS], int stores) {
+/* The accesses to the places that rest, in front of the new inner loop or behind it. */
+static void write_rests(Jam *j, int stores) {
   MachineFunction *f = j->f;
   for (uint32_t k = 0; k < j->access_count; k++) {
     const Access *a = j->accesses + k;
@@ -1525,7 +1660,7 @@ static void write_rests(Jam *j, uint32_t resting[][MOST_TURNS], int stores) {
     }
     if (place == k && !stores) {
       for (uint32_t turn = 0; turn < j->turns_at_once; turn++) {
-        resting[k][turn] = machine_register(f, op_at(j, a->at)->type);
+        j->resting[k][turn] = machine_register(f, op_at(j, a->at)->type);
       }
     }
     /* One of several does. */
@@ -1538,7 +1673,7 @@ static void write_rests(Jam *j, uint32_t resting[][MOST_TURNS], int stores) {
       MachineOp op = *op_at(j, a->at);
       op.a = operand_in_front(j, 0, 0, a->at, 0);
       op.value += turn * a->place.outer;
-      *(stores ? &op.b : &op.to) = resting[place][turn];
+      *(stores ? &op.b : &op.to) = j->resting[place][turn];
       *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
     }
   }
@@ -1596,15 +1731,10 @@ static void move_rows(Jam *j) {
   }
 }
 
-/* Does the load or store A for number TURN of the outer turns. */
-static void copy_access(Jam *j, const Access *a, uint32_t turn) {
+/* The load or store A of a row, with its address for number TURN of the outer turns. */
+static MachineOp in_row(Jam *j, const Access *a, uint32_t turn) {
   MachineFunction *f = j->f;
-  uint32_t k = (uint32_t)(a - j->accesses);
-  if (!j->row_of[k]) {
-    copy_op(j, a->at, turn);
-    return;
-  }
-  const Row *row = j->rows + j->row_of[k] - 1;
+  const Row *row = j->rows + j->row_of[a - j->accesses] - 1;
   const Access *first = j->accesses + row->first;
   MachineOp op = *op_at(j, a->at);
   op.a = row->base[row->is_near ? 0 : turn];
@@ -1614,12 +1744,22 @@ static void copy_access(Jam *j, const Access *a, uint32_t turn) {
   }
   op.value = op_at(j, first->at)->value + a->place.number - first->place.number +
              (row->is_near ? turn * a->place.outer : 0);
+  return op;
+}
+
+/* Does the load or store A for number TURN of the outer turns. */
+static void copy_access(Jam *j, const Access *a, uint32_t turn) {
+  if (!j->row_of[a - j->accesses]) {
+    copy_op(j, a->at, turn);
+    return;
+  }
+  MachineOp op = in_row(j, a, turn);
   if (op.op == MO_LOAD) {
     op.to = name_of(j, op.to, turn);
   } else {
     op.b = name_of(j, op.b, turn);
   }
-  *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
+  *machine_op(j->f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
 }
 
 /* Whether only the end of the inner loop needs the number of the next turn, so that the
@@ -1635,8 +1775,8 @@ static int advances_late(const Jam *j) {
   return c->advance != c->written && j->registers[c->next].reads == reads;
 }
 
-/* Writes one turn of the new inner loop, without the branch at its end. */
-static void write_inner(Jam *j, uint32_t resting[][MOST_TURNS]) {
+/* Writes one turn of the new inner loop, without what counts it. */
+static void write_inner(Jam *j) {
   MachineFunction *f = j->f;
   const MachineCounter *c = &j->inner_counter;
   uint32_t held[MOST_ACCESSES] = {0}; /* each place: what is to be there plus one */
@@ -1654,7 +1794,7 @@ static void write_inner(Jam *j, uint32_t resting[][MOST_TURNS]) {
       }
       const Access *a = access_at(j, k);
       if (j->rests[a - j->accesses]) {
-        uint32_t *rest = &resting[place_number(j, a)][turn];
+        uint32_t *rest = &j->resting[place_number(j, a)][turn];
         if (op->op == MO_LOAD) {
           machine_op(f, MO_COPY, op->type, name_of(j, op->to, turn), *rest,
                      MACHINE_NONE);
@@ -1686,8 +1826,245 @@ static void write_inner(Jam *j, uint32_t resting[][MOST_TURNS]) {
       }
     }
   }
+}
+
+/* ---------- vectors ---------- */
+
+static uint32_t vector(MachineFunction *f, unsigned kind, uint32_t a, uint32_t b) {
+  uint32_t to = calculated(f, MO_VECTOR, MT_V128, a, b);
+  f->code[f->count - 1].kind = (unsigned char)kind;
+  return to;
+}
+
+static uint32_t shuffled(MachineFunction *f, uint32_t a, unsigned lanes) {
+  uint32_t to = vector(f, MX_SHUFFLE_32, a, MACHINE_NONE);
+  f->code[f->count - 1].value = lanes;
+  return to;
+}
+
+static uint32_t splat(const Jam *j, uint32_t r) {
+  return vector(j->f, j->lanes == 2 ? MX_SET1_F64 : MX_SET1_F32, r, MACHINE_NONE);
+}
+
+/* A vector of the floats in the registers from FROM on. */
+static uint32_t gather(const Jam *j, const uint32_t *from) {
+  MachineFunction *f = j->f;
+  if (j->lanes == 2) {
+    return vector(f, MX_PAIR_F64, from[0], from[1]);
+  }
+  uint32_t half[2];
+  for (int n = 0; n < 2; n++) {
+    half[n] = vector(f, MX_LOW_64, splat(j, from[2 * n]), splat(j, from[2 * n + 1]));
+    half[n] = shuffled(f, half[n], 0x88); /* lanes 0 and 2 */
+  }
+  return vector(f, MX_LOW_64, half[0], half[1]);
+}
+
+/* The lanes of FROM go to the registers from TO on. */
+static void scatter(const Jam *j, uint32_t from, const uint32_t *to) {
+  MachineFunction *f = j->f;
+  for (uint32_t n = 0; n < j->lanes; n++) {
+    uint32_t lane = !n              ? from
+                    : j->lanes == 2 ? vector(f, MX_HIGH_64, from, from)
+                                    : shuffled(f, from, n);
+    machine_op(f, MO_VECTOR, MT_V128, to[n], lane, MACHINE_NONE)->kind =
+        j->lanes == 2 ? MX_FIRST_F64 : MX_FIRST_F32;
+  }
+}
+
+static uint32_t *vectors_of(Jam *j, uint32_t r) {
+  return j->vectors[j->registers[r].row - 1];
+}
+
+static int is_packed(const Jam *j, uint32_t r) {
+  return j->registers[r].row && j->registers[r].differs &&
+         j->f->types[r] == lane_type(j);
+}
+
+/* Operand R of operation K of the inner loop, for vector number PART. */
+static uint32_t packed_operand(Jam *j, uint32_t k, uint32_t r, uint32_t part) {
+  if (is_packed(j, r)) {
+    return vectors_of(j, r)[part];
+  }
+  const Register *known = j->registers + r;
+  uint32_t name = name_of(j, r, 0);
+  int is_written = known->parts & 1u << INSIDE && j->inner + j->in_inner[r] - 1 < k;
+  for (uint32_t n = 0; n < j->splat_count; n++) {
+    if (j->splats[n].name == name && j->splats[n].is_written == is_written) {
+      return j->splats[n].vector;
+    }
+  }
+  const MachineOp *op = known->parts == 1u << INSIDE ? op_at(j, known->now - 1) : NULL;
+  uint32_t from = op && op->op == MO_CONST ? number(j->f, op->type, op->value) : name;
+  uint32_t made = splat(j, from);
+  j->splats[j->splat_count++] = (Splat){name, made, is_written};
+  return made;
+}
+
+/* The same in front of the inner loop if all its turns share R. */
+static void splat_in_front(Jam *j, uint32_t k, uint32_t r) {
+  const Register *known = j->registers + r;
+  if (is_packed(j, r)) {
+    return;
+  }
+  if (!(known->parts & 1u << INSIDE) || known->lifted ||
+      (known->parts == 1u << INSIDE && op_at(j, known->now - 1)->op == MO_CONST)) {
+    packed_operand(j, k, r, 0);
+  }
+}
+
+/* What R holds in all outer turns in front of the inner loop, if that is the same. */
+static uint32_t same_in_front(const Jam *j, uint32_t r) {
+  for (uint32_t k = 0; k < j->inner; k++) {
+    const MachineOp *op = op_at(j, k);
+    if (op->to == r) {
+      return op->op == MO_CONST || (op->op == MO_COPY && !j->registers[op->a].differs)
+                 ? name_of(j, r, 0)
+                 : MACHINE_NONE;
+    }
+  }
+  return MACHINE_NONE;
+}
+
+/* The vectors that the inner loop reads before it writes them, or never writes. */
+static void write_vectors_in_front(Jam *j) {
+  MachineFunction *f = j->f;
+  uint32_t parts = copies_of(j);
+  j->splat_count = 0;
+  memset(j->vectors, 0xff, sizeof j->vectors);
+  for (uint32_t k = 0; k < j->count; k++) {
+    uint32_t r = op_at(j, k)->to;
+    if (r == MACHINE_NONE || !is_packed(j, r) || vectors_of(j, r)[0] != MACHINE_NONE) {
+      continue;
+    }
+    const Register *known = j->registers + r;
+    int is_there = known->carried || known->lifted || !(known->parts & 1u << INSIDE);
+    uint32_t same = known->lifted ? MACHINE_NONE : same_in_front(j, r);
+    for (uint32_t part = 0; part < parts; part++) {
+      uint32_t to = vectors_of(j, r)[part] = machine_register(f, MT_V128);
+      if (is_there && known->parts != 1u << AFTER) {
+        uint32_t from = same != MACHINE_NONE
+                            ? splat(j, same)
+                            : gather(j, j->names[known->row - 1] + part * j->lanes);
+        machine_op(f, MO_COPY, MT_V128, to, from, MACHINE_NONE);
+      }
+    }
+  }
+  for (uint32_t k = 0; k < j->access_count; k++) {
+    int is_first = j->rests[k] && place_number(j, j->accesses + k) == k;
+    for (uint32_t part = 0; part < parts && is_first; part++) {
+      uint32_t from = gather(j, j->resting[k] + part * j->lanes);
+      j->resting_vectors[k][part] = machine_register(f, MT_V128);
+      machine_op(f, MO_COPY, MT_V128, j->resting_vectors[k][part], from, MACHINE_NONE);
+    }
+  }
+  for (uint32_t k = j->inner; k < j->end; k++) {
+    const MachineOp *op = op_at(j, k);
+    int is_float = j->differs[k] && op->type == lane_type(j) && op->op != MO_LOAD;
+    if (is_float && op->op != MO_STORE) {
+      splat_in_front(j, k, op->a);
+    }
+    if (is_float && op->op != MO_COPY) {
+      splat_in_front(j, k, op->b);
+    }
+  }
+}
+
+/* Writes one turn of the new inner loop with vectors, without what counts it. */
+static void write_packed(Jam *j) {
+  MachineFunction *f = j->f;
+  const MachineCounter *c = &j->inner_counter;
+  int is_late = advances_late(j);
+  for (uint32_t part = 0; part < copies_of(j); part++) {
+    for (uint32_t k = j->inner; k + 1 < j->end; k++) {
+      const MachineOp *op = op_at(j, k);
+      if (k == c->written || k == c->test || (k == c->advance && is_late) ||
+          j->lifted[k] || (part && !j->differs[k])) {
+        continue;
+      }
+      int is_access = op->op == MO_LOAD || op->op == MO_STORE;
+      const Access *a = is_access ? access_at(j, k) : NULL;
+      if (!j->differs[k]) {
+        if (is_access) {
+          copy_access(j, a, 0);
+        } else {
+          copy_op(j, k, 0);
+        }
+        continue;
+      }
+      if (op->type != lane_type(j) ||
+          (op->to != MACHINE_NONE && !is_packed(j, op->to))) {
+        continue; /* Only the addresses needed it. */
+      }
+      if (is_access && !j->rests[a - j->accesses]) {
+        MachineOp load = in_row(j, a, part * j->lanes);
+        load.type = MT_V128;
+        load.kind = ML_V128;
+        load.aliases = 1;
+        load.to = vectors_of(j, op->to)[part];
+        *machine_op(f, MO_LOAD, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = load;
+      } else if (is_access) {
+        uint32_t rest = j->resting_vectors[place_number(j, a)][part];
+        int is_load = op->op == MO_LOAD;
+        machine_op(f, MO_COPY, MT_V128, is_load ? vectors_of(j, op->to)[part] : rest,
+                   is_load ? rest : packed_operand(j, k, op->b, part), MACHINE_NONE);
+      } else if (op->op == MO_COPY) {
+        machine_op(f, MO_COPY, MT_V128, vectors_of(j, op->to)[part],
+                   packed_operand(j, k, op->a, part), MACHINE_NONE);
+      } else {
+        uint32_t x = packed_operand(j, k, op->a, part),
+                 y = packed_operand(j, k, op->b, part);
+        machine_op(f, MO_VECTOR, MT_V128, vectors_of(j, op->to)[part], x, y)->kind =
+            (unsigned char)packed_kind(op);
+      }
+    }
+  }
+}
+
+static void scatter_read(void *data, uint32_t *reg) {
+  Jam *j = data;
+  uint32_t r = *reg;
+  if (is_own_number(j, r)) {
+    for (uint32_t turn = 0; turn < j->turns_at_once; turn++) {
+      machine_op(j->f, MO_COPY, j->f->types[r], name_of(j, r, turn),
+                 copy_in_front(j, turn, 0, j->inner + j->in_inner[r] - 1),
+                 MACHINE_NONE);
+    }
+    return;
+  }
+  if (!is_packed(j, r) || !(j->registers[r].parts & 1u << INSIDE) ||
+      vectors_of(j, r)[0] == MACHINE_NONE) {
+    return;
+  }
+  for (uint32_t part = 0; part < copies_of(j); part++) {
+    scatter(j, vectors_of(j, r)[part],
+            j->names[j->registers[r].row - 1] + part * j->lanes);
+  }
+  vectors_of(j, r)[0] = MACHINE_NONE; /* Once is enough. */
+}
+
+/* Behind the inner loop each turn has its registers again. */
+static void write_vectors_behind(Jam *j) {
+  for (uint32_t k = 0; k < j->access_count; k++) {
+    for (uint32_t part = 0; part < copies_of(j) && j->rests[k]; part++) {
+      if (place_number(j, j->accesses + k) == k) {
+        scatter(j, j->resting_vectors[k][part], j->resting[k] + part * j->lanes);
+      }
+    }
+  }
+  for (uint32_t k = j->end; k < j->count; k++) {
+    MachineOp op = *op_at(j, k);
+    machine_reads(j->f, &op, scatter_read, j);
+  }
+}
+
+/* ---------- both loops ---------- */
+
+/* The end of a turn of the new inner loop, without its branch. */
+static void count_inner(Jam *j) {
+  const MachineCounter *c = &j->inner_counter;
   move_rows(j);
-  if (is_late) {
+  if (advances_late(j)) {
     copy_op(j, c->advance, 0);
   }
   copy_op(j, c->written, 0);
@@ -1705,6 +2082,10 @@ static void find_inner_turns(Jam *j, uint32_t old) {
   if (j->test_count) {
     need(f, MC_UGE, type, calculated(f, MO_SUB, type, j->bound, j->first),
          number(f, type, LEAST_TESTED), old);
+  }
+  if (j->lanes && !j->trips) {
+    need(f, MC_UGE, type, calculated(f, MO_SUB, type, j->bound, j->first),
+         number(f, type, LEAST_PACKED), old);
   }
   j->final = calculated(f, MO_SUB, type, j->bound, number(f, type, 1));
 }
@@ -1745,15 +2126,25 @@ static void write_loops(Jam *j, uint32_t old, uint32_t leave) {
   test_ranges(j, old);
   copy_ops(j, 0, j->inner, 1);
   lift_loads(j);
-  uint32_t resting[MOST_ACCESSES][MOST_TURNS];
-  write_rests(j, resting, 0);
+  write_rests(j, 0);
   write_rows(j);
+  if (j->lanes) {
+    write_vectors_in_front(j);
+  }
   machine_place(f, inner);
-  write_inner(j, resting);
+  if (j->lanes) {
+    write_packed(j);
+  } else {
+    write_inner(j);
+  }
+  count_inner(j);
   uint32_t flag = name_of(j, op_at(j, j->end - 1)->a, 0);
   machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, flag, inner)->c = after;
   machine_place(f, after);
-  write_rests(j, resting, 1);
+  if (j->lanes) {
+    write_vectors_behind(j);
+  }
+  write_rests(j, 1);
   for (uint32_t n = 0; n < turns; n++) {
     for (uint32_t k = j->end; k + 1 < j->count; k++) {
       if (k != c->written && k != c->test) {
@@ -1811,7 +2202,17 @@ static void rewrite(Jam *j, const uint32_t *bodies) {
       uint32_t old = machine_label(f);
       f->line = j->code[block->first].line;
       machine_place(f, j->before[b] - 1);
-      write_loops(j, old, target(j, branch_of(j, j->latch)->c));
+      uint32_t leave = target(j, branch_of(j, j->latch)->c), lanes = find_lanes(j);
+      if (j->packed && settle(j, j->packed, lanes)) {
+        uint32_t next = j->plain ? machine_label(f) : old;
+        write_loops(j, next, leave);
+        if (j->plain) {
+          machine_place(f, next);
+        }
+      }
+      if (j->plain && settle(j, j->plain, 0)) {
+        write_loops(j, old, leave);
+      }
       machine_place(f, old);
       forget(j);
     }

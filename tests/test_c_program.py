@@ -431,41 +431,62 @@ int main(void) {
             self.assertLessEqual(inner.count("movaps"), 3, inner)
 
     def test_rows_of_flat_arrays(self):
-        """An inner loop calculates no int indexes for the rows that four outer turns go through."""
+        """An inner loop calculates no int indexes for the rows of outer turns side by side, which are lanes if they can be."""
         (self.folder / "flat.c").write_text(r"""
 #include <stdio.h>
-#define LOOPS(S, T) \
+#define LOOPS(S, T, E) \
 __attribute__((noinline)) void columns##S(T *c, T *a, T *b, int n) { \
   for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { \
-    double s = 0; for (int k = 0; k < n; k++) s += a[i * n + k] * b[k * n + j]; c[i * n + j] = s; } } \
+    E s = 0; for (int k = 0; k < n; k++) s += a[i * n + k] * b[k * n + j]; c[i * n + j] = s; } } \
 __attribute__((noinline)) void filter##S(T *y, T *x, T *h, int n, int m) { \
-  for (int i = 0; i < n; i++) { double s = 0; for (int k = 0; k < m; k++) s += x[i + k] * h[k]; y[i] = s; } } \
+  for (int i = 0; i < n; i++) { E s = i; for (int k = 0; k < m; k++) s += x[i + k] * h[k]; y[i] = s; } } \
 __attribute__((noinline)) void product##S(T *y, T *a, T *x, int n, int m) { \
-  for (int i = 0; i < n; i++) { double s = 0; for (int k = 0; k < m; k++) s += a[i * m + k] * x[k]; y[i] = s; } } \
+  for (int i = 0; i < n; i++) { E s = 0; for (int k = 0; k < m; k++) s += a[i * m + k] * x[k]; y[i] = s; } } \
 __attribute__((noinline)) void back##S(T *y, T *a, T *x, int n, int m) { \
-  for (int i = 0; i < n; i++) { double s = 0; for (int k = 1; m > k; k++) s += a[(m - k) * n + i] * x[m - k]; y[i] = s; } }
-LOOPS(_new, double)
-LOOPS(_old, volatile double)
-int main(void) {
-  static double a[2000], x[200], y[2][2000];
-  for (int i = 0; i < 2000; i++) a[i] = (i * 7919 % 201 - 100) / 7.0;
-  for (int i = 0; i < 200; i++) x[i] = i / 3.0 - 20;
-  for (int n = 0; n < 23; n++) for (int m = 0; m < 23; m += 3) {
-    columns_new(y[0], a, a + 700, n); columns_old(y[1], a, a + 700, n);
-    filter_new(y[0] + 600, a, x, n, m); filter_old(y[1] + 600, a, x, n, m);
-    product_new(y[0] + 700, a, x, n, m); product_old(y[1] + 700, a, x, n, m);
-    back_new(y[0] + 800, a, x, n, m); back_old(y[1] + 800, a, x, n, m);
-    for (int i = 0; i < 2000; i++) if (y[0][i] != y[1][i]) return printf("%d %d %d\n", n, m, i), 1; }
+  for (int i = 0; i < n; i++) { E s = 0; for (int k = 1; m > k; k++) s += a[(m - k) * n + i] * x[m - k]; y[i] = s; } } \
+/* Two sums, factors of each outer turn and of all of them, and a value of the last inner turn */ \
+__attribute__((noinline)) E mixed##S(T *y, T *a, T *x, int n, int m, E f) { \
+  E last = 0; \
+  for (int i = 0; i < n; i++) { \
+    E s = x[i], t = 1, g = a[3 * i], v = 0; \
+    for (int k = 0; k < m; k++) { v = a[k * n + i] - f; s = s * f + v * g; t -= 0.25f * v / x[i + 80]; } \
+    y[i] += s; y[i + 50] = t; last = v; } \
+  return last; } \
+__attribute__((noinline)) void memory##S(T *y, T *a, T *x, int n, int m) { \
+  for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) y[i] = y[i] * 0.5f + a[k * n + i] * x[k]; } \
+__attribute__((noinline)) void lines##S(T (*c)[40], T (*a)[40], T (*b)[40], int n) { \
+  for (int i = 0; i < 2; i++) for (int j = 0; j < n; j++) { \
+    E s = 0; for (int k = 0; k < 19; k++) s += a[i][k] * b[k][j]; c[i][j] = s; } }
+#define TEST(T) LOOPS(_new_##T, T, T) LOOPS(_old_##T, volatile T, T) \
+static int test_##T(void) { \
+  static T a[2000], x[200], y[2][2000]; \
+  for (int i = 0; i < 2000; i++) a[i] = (i * 7919 % 201 - 100) / 7.0; \
+  for (int i = 0; i < 200; i++) x[i] = i / 3.0 - 20; \
+  for (int n = 0; n < 35; n++) for (int m = 0; m < 23; m += 3) { \
+    columns_new_##T(y[0], a, a + 700, n % 23); columns_old_##T(y[1], a, a + 700, n % 23); \
+    filter_new_##T(y[0] + 600, a, x, n, m); filter_old_##T(y[1] + 600, a, x, n, m); \
+    product_new_##T(y[0] + 700, a, x, n, m); product_old_##T(y[1] + 700, a, x, n, m); \
+    back_new_##T(y[0] + 800, a, x, n, m); back_old_##T(y[1] + 800, a, x, n, m); \
+    memory_new_##T(y[0] + 900, a, x, n, m); memory_old_##T(y[1] + 900, a, x, n, m); \
+    lines_new_##T((void *)(y[0] + 1200), (void *)a, (void *)(a + 80), n); \
+    lines_old_##T((void *)(y[1] + 1200), (void *)a, (void *)(a + 80), n); \
+    y[0][1100] = mixed_new_##T(y[0] + 1000, a, x, n, m, 0.75f); y[1][1100] = mixed_old_##T(y[1] + 1000, a, x, n, m, 0.75f); \
+    for (int i = 0; i < 2000; i++) if (y[0][i] != y[1][i]) return printf("%s %d %d %d\n", #T, n, m, i), 1; } \
   return 0; }
+TEST(double)
+TEST(float)
+int main(void) { return test_double() | test_float(); }
 """)
         done = self.cc("-O2", "-fwrapv", "flat.c")
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
         self.assertEqual((ran.returncode, ran.stdout), (0, ""))
-        for name in ("columns_new", "filter_new", "product_new"):
-            code = subprocess.check_output(["objdump", "-Mintel", "-d", f"--disassemble={name}", self.folder / "a.out"], text=True)
-            inner = re.search(r"mul[sp]d.*?\bj[a-z]+ ", code, re.DOTALL).group()
-            self.assertNotRegex(inner, r"movsx|imul|shl", inner)
+        for name, packed in (("columns", 1), ("filter", 1), ("product", 0), ("memory", 1), ("mixed", 1), ("lines", 1)):
+            for kind, letter in (("double", "d"), ("float", "s")):
+                code = subprocess.check_output(["objdump", "-Mintel", "-d", f"--disassemble={name}_new_{kind}", self.folder / "a.out"], text=True)
+                inner = re.search(rf"mul[sp]{letter}.*?\bj[a-z]+ ", code, re.DOTALL).group()
+                self.assertNotRegex(inner, r"movsx|imul|shl", inner)
+                self.assertEqual(f"mulp{letter}" in inner, bool(packed), name)
 
     def test_many_factors(self):
         """The turns that vectors leave over calculate with the same factors, which need no place on the stack."""
