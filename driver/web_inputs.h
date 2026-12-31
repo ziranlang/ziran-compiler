@@ -174,8 +174,8 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
   }
   /* Document users need the graph to select the executor. Keep the complete
    * part sets here in case that selection requires the Wasm engine. */
-  if (parts.graph &&
-      !(selected->provider && !strncmp(selected->provider, "runner-", 7))) {
+  const char *runner = driver_environment(d, "ZIRAN_WEB_RUNNER");
+  if (parts.graph && !(runner && !strcmp(runner, "1"))) {
     if (selected->provider) {
       fprintf(out, "{\"graph\":true,\"document\":\"%s\"}", selected->provider);
     } else {

@@ -668,7 +668,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmBuffer entry = {0};
   if (assets) {
-    web_assets(d, scratch, assets, &entry);
+    web_assets(d, scratch, assets, &entry, 0);
   }
   if (assets || runtime) {
     wasm_copy(&entry, script.at, wasm_left(script));
@@ -695,7 +695,6 @@ static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratc
   int custom = stock->natives || parts->operations[ZX_OP_SERVICE] ||
                parts->operations[ZX_OP_VALUE_SERVICE];
   if (editing || (!custom && d->web_engine.heap->length) ||
-      driver_environment(d, "ZIRAN_WEB_ASSETS") ||
       driver_environment(d, "ZIRAN_WEB_TYPED")) {
     const char *requested = driver_environment(d, "ZIRAN_WEB_STOCK");
     if (requested && *requested) {
@@ -705,7 +704,11 @@ static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratc
     return 0;
   }
   const char *dir = stock->directory;
-  const char *name = "view-async-patterns";
+  const char *assets = driver_environment(d, "ZIRAN_WEB_ASSETS");
+  const char *preload = driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS");
+  int archive = assets || (stock->prepare && preload && !strcmp(preload, "1"));
+  const char *shell = archive ? "assets-shell-runner" : "shell-runner";
+  const char *name = archive ? "assets-view-async-patterns" : "view-async-patterns";
   if (custom) {
     /* The runner embeds the service list and engine imports, never guest code.
        Keep mounted apps and request-dependent suspension choices distinct. */
@@ -730,11 +733,14 @@ static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratc
     char digest[65];
     zx_sha256_finish(hash, digest);
     name = suffix(d, zones ? "runner-zones-" : "runner-provider-", digest);
+    if (archive) {
+      name = suffix(d, "assets-", name);
+    }
     if (stock->prepare) {
       parts->provider = name;
       return 0;
     }
-  } else if (!web_stock_available(d, dir, "shell-runner")) {
+  } else if (!web_stock_available(d, dir, shell)) {
     return 0;
   }
   if (!web_stock_available(d, dir, name)) {
@@ -743,7 +749,7 @@ static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratc
   WasmReader engine = web_stock_pack(d, dir, name, scratch, stock->services);
   WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
   WasmReader page =
-      custom ? wasm_chunk(&engine) : web_stock_pack(d, dir, "shell-runner", NULL, NULL);
+      custom ? wasm_chunk(&engine) : web_stock_pack(d, dir, shell, NULL, NULL);
   if (custom) {
     web_stock_notices(d, scratch, name, &engine);
   }
@@ -753,6 +759,12 @@ static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratc
       !wasm_left(html) || !wasm_left(picker) || !wasm_left(guest)) {
     zx_error("invalid web SDK runner payload");
   }
+  WasmBuffer entry = {0};
+  if (assets) {
+    web_assets(d, scratch, assets, &entry, 1);
+    wasm_copy(&entry, guest.at, wasm_left(guest));
+    guest = (WasmReader){entry.bytes, entry.bytes + entry.n};
+  }
   DriverOutput files[] = {
       {driver_path(d, scratch, "native-module.mjs"), (const char *)glue.at,
        wasm_left(glue)},
@@ -760,6 +772,7 @@ static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratc
       {driver_path(d, scratch, "main.js"), (const char *)picker.at, wasm_left(picker)},
       {driver_path(d, scratch, "guest.js"), (const char *)guest.at, wasm_left(guest)}};
   driver_publish(files, sizeof files / sizeof *files);
+  free(entry.bytes);
   if (host_unlink(driver_path(d, scratch, "app.zx"))) {
     zx_error("cannot remove runner input image");
   }
@@ -970,7 +983,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmBuffer script = {0};
   if (assets) {
-    web_assets(d, scratch, assets, &script);
+    web_assets(d, scratch, assets, &script, 0);
   }
   int fixed_hosted_view = hosted && indexed;
   if (compiled || fixed_hosted_view) {

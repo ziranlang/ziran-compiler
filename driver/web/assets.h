@@ -39,7 +39,7 @@ static void web_asset_tree(Driver *d, WasmBuffer *archive, const char *path,
 }
 
 static void web_assets(Driver *d, const char *scratch, const char *path,
-                       WasmBuffer *script) {
+                       WasmBuffer *script, int runner) {
   HostFileInfo info;
   if (!*path || host_stat(path, 0, &info) || info.kind != HOST_DIRECTORY) {
     zx_error("ZIRAN_WEB_ASSETS must name an application asset directory");
@@ -52,7 +52,9 @@ static void web_assets(Driver *d, const char *scratch, const char *path,
   zx_sha256_hex((const char *)archive.bytes, archive.n, digest);
   static const char start[] =
       "import zxAssetFactory from './native-module.mjs';\nzxAssetFactory.zxAssets='";
-  wasm_copy(script, start, sizeof start - 1);
+  /* A pure ZX guest must not import the native module just to bind a digest. */
+  static const char lazy[] = "const zxRunnerAssetDigest='";
+  wasm_copy(script, runner ? lazy : start, runner ? sizeof lazy - 1 : sizeof start - 1);
   wasm_copy(script, digest, 64);
   wasm_copy(script, "';\n", 3);
   driver_publish(&(DriverOutput){driver_path(d, scratch, "assets.bin"),
