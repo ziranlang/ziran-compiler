@@ -3,8 +3,7 @@
  * The descriptors are the one public type source: an import binds from
  * them, and these emitters render the same table for editors and readers.
  * TypeScript gets declarations, C a header, Lua annotation comments and
- * Python a stub. The frontend also projects declaration syntax from these
- * records when a signature requires lexical type-variable binding. */
+ * Python a stub. */
 #ifndef ZIRAN_TYPE_VIEWS_H
 #define ZIRAN_TYPE_VIEWS_H
 
@@ -20,12 +19,10 @@ void type_views_ts_type(ZxRuntime *, uint32_t descriptor, FILE *out);
    140,000 bytes of text. */
 enum { TYPE_VIEWS_TEXT = 16 * 1024 * 1024 };
 
-/* The text of one generic signature or declaration. NAMES holds the result of
-   type_views_names and LEFT what may still be printed, in bytes. */
-void type_views_ts_signature(ZxRuntime *, uint32_t generic, const uint32_t *names,
-                             size_t *left, FILE *out);
-void type_views_ts_template(ZxRuntime *, uint32_t template, const uint32_t *names,
-                            size_t *left, FILE *out);
+/* Shared record queries used by the declaration reader and editor views. */
+int view_reserved_word(const char *name);
+void view_check_type_name(const char *text);
+uint32_t view_function_properties(ZxProgram *, uint32_t at);
 
 /* For each string the named record it belongs to, as offset + 1. The COUNT records
    in OWN take their names before records of other modules. Freed by the caller. */

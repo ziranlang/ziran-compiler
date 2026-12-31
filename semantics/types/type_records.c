@@ -3528,8 +3528,9 @@ struct TypeViews {
   uint32_t *alias_at;
   uint32_t alias_count, alias_capacity;
   uint32_t *records; /* type_views_names */
-  size_t projection; /* What generic types may still be projected, in bytes. */
-  uint32_t *slots;   /* for each string, its place in named + 1 */
+  size_t syntax_left;
+  Source *source;
+  uint32_t *slots; /* for each string, its place in named + 1 */
   Scope *scope;
 };
 
@@ -3541,43 +3542,6 @@ static const char *descriptor_text(TypeViews *r, uint32_t index) {
 }
 
 static Type *read_type(TypeViews *r, uint32_t at);
-
-/* The descriptor is still the sole stored contract. Project its lexical
-   binder through the same frontend declaration grammar used for C surfaces;
-   this constructs the syntax needed by ordinary generic inference rather
-   than adding special library rules to the checker. No sidecar is read. */
-static Node *read_declaration(TypeViews *r, uint32_t at) {
-  FILE *out = tmpfile();
-  if (!out) {
-    zx_error("cannot project a generic descriptor");
-  }
-  if (r->p->descriptors[at] == ZX_TYPE_TEMPLATE) {
-    type_views_ts_template(r->runtime, at, r->records, &r->projection, out);
-  } else {
-    fputs("type _ZXDescriptor = ", out);
-    type_views_ts_signature(r->runtime, at, r->records, &r->projection, out);
-    fputs(";\n", out);
-  }
-  long length = ftell(out);
-  if (length < 0 || fseek(out, 0, SEEK_SET)) {
-    fclose(out);
-    zx_error("cannot size a generic descriptor");
-  }
-  char *text = source_alloc(&r->f->arena, (size_t)length + 1);
-  if (fread(text, 1, (size_t)length, out) != (size_t)length) {
-    fclose(out);
-    zx_error("cannot read a generic descriptor");
-  }
-  fclose(out);
-  text[length] = 0;
-  Source *source = source_alloc(&r->f->arena, sizeof *source);
-  *source = (Source){"#descriptor.ts", text, (size_t)length, &r->f->arena};
-  Node *tree = source_parse(source, 0);
-  if (!tree || !tree->items || tree->items->kind != N_TYPE || tree->items->next) {
-    zx_error("invalid generic descriptor projection");
-  }
-  return tree->items;
-}
 
 static Type *read_named(TypeViews *r, uint32_t name) {
   uint32_t slot = name < r->p->string_count ? r->slots[name] : 0;
@@ -3612,6 +3576,8 @@ static int read_indexer(const char *name) {
          : !strncmp(key, "symbol", 6) ? TYPE_SYMBOL
                                       : ZX_STRING;
 }
+
+#include "descriptor_syntax.h"
 
 static void read_indexes(TypeViews *r, Type *t, uint32_t at) {
   for (uint32_t k = 0, count = r->p->descriptors[at + 2]; k < count; k++) {
@@ -3737,7 +3703,7 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     uint32_t body = p->descriptors[at + 2 + p->descriptors[at + 1]];
     uint32_t flags_at = body + 3 + p->descriptors[body + 1];
     uint32_t flags = p->descriptors[flags_at];
-    t = read_syntax(r, read_declaration(r, at)->annotation);
+    t = read_syntax(r, syntax_function(r, at, 0));
     if (flags & ZX_TYPE_FN_PROPERTIES) {
       read_value(r, t,
                  p->descriptors[flags_at + 1 + !!(flags & ZX_TYPE_FN_PARAM_FLAGS)]);
@@ -3996,8 +3962,10 @@ TypeViews *type_records_bind(Frontend *f, ZxRuntime *runtime, Scope *type_export
       .named =
           malloc((p->descriptor_count ? p->descriptor_count : 1) * sizeof *r->named),
       .records = type_views_names(p, NULL, 0),
-      .projection = 4 * 1024 * 1024,
+      .syntax_left = 4 * 1024 * 1024,
+      .source = source_alloc(&f->arena, sizeof *r->source),
       .slots = calloc(p->string_count ? p->string_count : 1, sizeof *r->slots)};
+  *r->source = (Source){"#descriptor.ts", "", 0, &f->arena};
   r->scope = type_exports;
   if (!r->memo || !r->slots || !r->named) {
     zx_error("out of memory");

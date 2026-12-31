@@ -3,33 +3,9 @@
 static void ts_type(Views *v, uint32_t at, FILE *out);
 static void ts_result(Views *v, uint32_t at, FILE *out);
 
-/* A JS reserved word cannot carry an export declaration; the editor view
-   aliases it through a valid binding name. */
-static int reserved_word(const char *name) {
-  static const char *words[] = {
-      "await",    "break",    "case",      "catch",  "class",      "const",
-      "continue", "debugger", "default",   "delete", "do",         "else",
-      "enum",     "export",   "extends",   "false",  "finally",    "for",
-      "function", "if",       "import",    "in",     "instanceof", "new",
-      "null",     "return",   "super",     "switch", "this",       "throw",
-      "true",     "try",      "typeof",    "var",    "void",       "while",
-      "with",     "yield",    "let",       "static", "implements", "interface",
-      "package",  "private",  "protected", "public", NULL};
-  for (int k = 0; words[k]; k++) {
-    if (!strcmp(name, words[k])) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-/* The name of a generic type or of its parameter. The compiler reads it back as
-   TypeScript, where a keyword would be read as itself. */
+/* A generic parameter in the editor declaration. */
 static void ts_name(Views *v, uint32_t name, FILE *out) {
   char *text = view_text(v, name);
-  if (v->projecting && reserved_word(text)) {
-    zx_error("the keyword %s names a type of an imported image", text);
-  }
   view_check_type_name(text);
   fputs(text, out);
   free(text);
@@ -468,31 +444,6 @@ static void ts_template(Views *v, uint32_t at, FILE *out) {
   free(name);
 }
 
-void type_views_ts_template(ZxRuntime *runtime, uint32_t template,
-                            const uint32_t *names, size_t *left, FILE *out) {
-  Views v = {.runtime = runtime,
-             .p = &runtime->program,
-             .names = names,
-             .left = left,
-             .projecting = 1};
-  ts_template(&v, template, out);
-}
-
-/* A generic function's signature without the properties its value has. */
-void type_views_ts_signature(ZxRuntime *runtime, uint32_t at, const uint32_t *names,
-                             size_t *left, FILE *out) {
-  Views v = {.runtime = runtime,
-             .p = &runtime->program,
-             .names = names,
-             .left = left,
-             .projecting = 1};
-  uint32_t body = v.p->descriptors[at + 2 + v.p->descriptors[at + 1]];
-  ts_generics(&v, at + 2, v.p->descriptors[at + 1], out);
-  ts_parameters(&v, body, out);
-  fputs(" => ", out);
-  ts_result(&v, body, out);
-}
-
 void type_views_ts_type(ZxRuntime *runtime, uint32_t descriptor, FILE *out) {
   Views v;
   view_open(&v, runtime, NULL, NULL, 0);
@@ -563,7 +514,7 @@ void type_views_ts_roots(ZxRuntime *runtime, FILE *out, const uint32_t *roots,
     char *name = view_text(&v, e->name);
     /* An export that TypeScript cannot declare by its name is declared under
        another one. */
-    int odd = !view_identifier(name), reserved = odd || reserved_word(name);
+    int odd = !view_identifier(name), reserved = odd || view_reserved_word(name);
     char number[16];
     snprintf(number, sizeof number, "%u", i);
     const char *local = odd ? number : name;

@@ -37,18 +37,15 @@ typedef struct {
   /* What may still be printed, in bytes. A few records can mention one another so
      often that their text has no useful end. */
   size_t *left, owned_left;
-  int projecting; /* One generic type for the compiler: nothing is collected. */
 } Views;
 
 enum { VIEW_ROOT = 1, VIEW_NESTED };
 
 int view_construct_member(Views *v, uint32_t name, uint32_t member);
-uint32_t view_function_properties(ZxProgram *p, uint32_t at);
 void *view_grow(void *data, size_t count, size_t width);
 void view_spend(Views *v, size_t bytes);
 char *view_text(Views *v, uint32_t index);
 int view_identifier(const char *text);
-void view_check_type_name(const char *text);
 void view_quoted_text(Views *v, uint32_t index, FILE *out);
 int view_find_record(const Views *v, uint32_t name);
 void view_collect_all(Views *v, uint32_t at, int nested);

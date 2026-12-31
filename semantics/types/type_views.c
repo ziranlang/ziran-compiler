@@ -45,6 +45,26 @@ int view_construct_member(Views *v, uint32_t name, uint32_t member) {
   return construct;
 }
 
+/* A JS reserved word cannot carry an export declaration; the editor view
+   aliases it through a valid binding name. */
+int view_reserved_word(const char *name) {
+  static const char *words[] = {
+      "await",    "break",    "case",      "catch",  "class",      "const",
+      "continue", "debugger", "default",   "delete", "do",         "else",
+      "enum",     "export",   "extends",   "false",  "finally",    "for",
+      "function", "if",       "import",    "in",     "instanceof", "new",
+      "null",     "return",   "super",     "switch", "this",       "throw",
+      "true",     "try",      "typeof",    "var",    "void",       "while",
+      "with",     "yield",    "let",       "static", "implements", "interface",
+      "package",  "private",  "protected", "public", NULL};
+  for (int k = 0; words[k]; k++) {
+    if (!strcmp(name, words[k])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* Whether TEXT is an identifier of ECMAScript. An image's own names follow a
    simpler rule, which also lets symbols like an arrow through. */
 int view_identifier(const char *text) {
@@ -247,9 +267,6 @@ int type_views_builtin(const char *name) {
 
 /* Whether a collected record has this name. */
 int view_find_record(const Views *v, uint32_t name) {
-  if (v->projecting) {
-    return name < v->p->string_count && v->names[name];
-  }
   return name < v->p->string_count && v->found[name];
 }
 
