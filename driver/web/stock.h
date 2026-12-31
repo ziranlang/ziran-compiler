@@ -258,11 +258,13 @@ static const char *web_stock_directory(Driver *d, const WebStock *stock) {
 
 #include "zx/wasm/typed_module.h"
 
+static const char web_typed_version[] = "zx.typed.v1/writer-2";
+
 /* A typed graph has no text references, addresses or external constants.
    Include all operand words, type information and line mappings, including
    those of transitive calls. IDs appear in traps and affect the output. */
 static int web_typed_key(const ZxProgram *p, const uint32_t *ids, uint32_t count,
-                         char key[65]) {
+                         char key[65], uint32_t *members) {
   uint32_t *queue = calloc(p->function_count, sizeof *queue);
   unsigned char *seen = calloc(p->function_count, 1);
   if (!queue || !seen) {
@@ -271,8 +273,7 @@ static int web_typed_key(const ZxProgram *p, const uint32_t *ids, uint32_t count
     zx_error("cannot allocate compiled ZX dependencies");
   }
   ZxSha256 hash = zx_sha256_begin();
-  static const char version[] = "zx.typed.v1/writer-2";
-  zx_sha256_update(&hash, version, sizeof version);
+  zx_sha256_update(&hash, web_typed_version, sizeof web_typed_version);
   zx_sha256_update(&hash, &count, sizeof count);
   zx_sha256_update(&hash, ids, (size_t)count * sizeof *ids);
   for (uint32_t i = 0; i < count; i++) {
@@ -319,6 +320,7 @@ static int web_typed_key(const ZxProgram *p, const uint32_t *ids, uint32_t count
   }
   free(queue);
   free(seen);
+  *members = count;
   zx_sha256_finish(hash, key);
   return good;
 }
@@ -347,14 +349,39 @@ static int web_typed(Driver *d, const char *scratch, ZxRuntime *image, const cha
   }
   size_t size;
   char key[65];
-  if (!web_typed_key(p, ids, count, key)) {
+  uint32_t members;
+  if (!web_typed_key(p, ids, count, key, &members)) {
     return 0;
   }
   const char *cache = web_cache_slot(d, "web-typed", key);
   const char *bytes = web_cached(d, cache, key, &size);
   unsigned char *generated = NULL;
   if (!bytes) {
-    generated = zx_wasm_typed_group(image, ids, count, &size);
+    if (members == 1) {
+      generated = zx_wasm_typed_group(image, ids, count, &size);
+    } else {
+      /* Keep the last unlinked bodies for these roots across source edits.
+         Individual body digests decide which ones can be linked again. */
+      char family[65];
+      ZxSha256 hash = zx_sha256_begin();
+      const char *root = d->app_root ? d->app_root : d->project_root;
+      zx_sha256_update(&hash, web_typed_version, sizeof web_typed_version);
+      zx_sha256_update(&hash, &count, sizeof count);
+      zx_sha256_update(&hash, ids, (size_t)count * sizeof *ids);
+      if (root) {
+        zx_sha256_update(&hash, root, strlen(root));
+      }
+      zx_sha256_finish(hash, family);
+      const char *slot = web_cache_slot(d, "web-typed-bodies", family);
+      ZxWasmTypedCache state = {.limit = WEB_CACHE_LIMIT - 128};
+      state.previous =
+          (const unsigned char *)web_cached(d, slot, family, &state.previous_size);
+      generated = zx_wasm_typed_incremental(image, ids, count, &size, &state);
+      if (state.next) {
+        web_save_cache(d, slot, family, (const char *)state.next, state.next_size);
+        free(state.next);
+      }
+    }
     if (!generated) {
       return 0;
     }
