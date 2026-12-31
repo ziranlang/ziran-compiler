@@ -4452,11 +4452,18 @@ static int unconverted_operands(Function *f, Node *n, int id) {
   }
 }
 
+static int enumeration_method(int id) {
+  return id == ZX_BUILTIN_OBJECT_KEYS || id == ZX_BUILTIN_OBJECT_VALUES ||
+         id == ZX_BUILTIN_OBJECT_ENTRIES;
+}
+
 static int replaceable_static_method(Function *f, Node *member, int id) {
   if (member->kind != N_GET || !f->module->escapes_object_statics) {
     return 0;
   }
-  return id >= 0 && id != ZX_BUILTIN_PROTOTYPE &&
+  return (frontend_javascript(f->module) ||
+          (f->lua_library && enumeration_method(id))) &&
+         id >= 0 && id != ZX_BUILTIN_PROTOTYPE &&
          frontend_builtin(member->a) == ZX_BUILTIN_OBJECT;
 }
 
@@ -5160,7 +5167,7 @@ static uint32_t expression_value(Function *f, Node *n) {
     return TEMP(f, CALL, TEMP(f, GLOBAL_GET, library->index, getter->slot));
   }
   if (frontend_object_method(built) || promise_static(built) ||
-      (replaceable_static_method(f, n, built) && frontend_javascript(f->module))) {
+      replaceable_static_method(f, n, built)) {
     return member_read(f, n, expression(f, n->a));
   }
   if (built == FRONTEND_DATE) {
@@ -5751,7 +5758,7 @@ static uint32_t expression_value(Function *f, Node *n) {
     }
     Words args = {0};
     if ((frontend_object_method(id) || promise_static(id) ||
-         (replaceable_static_method(f, n->a, id) && frontend_javascript(f->module))) &&
+         replaceable_static_method(f, n->a, id)) &&
         !(n->flags & F_CONSTRUCT)) {
       return call_member(f, n, expression(f, n->a->a), NULL);
     }
@@ -5825,6 +5832,18 @@ static uint32_t expression_value(Function *f, Node *n) {
       if (method) {
         callee = method_owner(f, n, callee);
       }
+      if (f->lua_library && enumeration_method(id)) {
+        /* Expand the entire argument list before viewing the first value. */
+        Node list = {.kind = N_ARRAY,
+                     .items = n->items,
+                     .source = n->source,
+                     .start = n->start,
+                     .scope = n->scope};
+        uint32_t values = expression(f, &list);
+        uint32_t first = TEMP(f, GET, values, number(f, 0));
+        return TEMP(f, CALL, callee,
+                    TEMP(f, CALL, lua_bridge(f, "foreign_view"), first));
+      }
       Words pairs = {0};
       spread_operands(f, n, &pairs);
       uint32_t result;
@@ -5873,6 +5892,11 @@ static uint32_t expression_value(Function *f, Node *n) {
     for (Node *a = n->items; a; a = a->next) {
       uint32_t value = expression(f, a);
       push(&args, value);
+    }
+    /* A mixed program enumerates the public table, never the storage slots.
+     * Evaluate every argument first, including side effects on the table. */
+    if (f->lua_library && n->items && enumeration_method(id)) {
+      args.data[1] = TEMP(f, CALL, lua_bridge(f, "foreign_view"), args.data[1]);
     }
     Type *fn = NULL;
     if (id < 0 && !method &&
@@ -7259,7 +7283,12 @@ static void install_libraries(Function *f, int realm) {
   if (module->javascript_object_statics) {
     SourceModule *library = module->javascript_object_statics;
     start_late_library(f, module, library, realm);
-    install_library(f, library, "installObjectStatics");
+    if (f->lua_library) {
+      TEMP(f, CALL, library_export(f, library, "installObjectStatics"),
+           lua_bridge(f, "foreign_view"));
+    } else {
+      install_library(f, library, "installObjectStatics");
+    }
   }
   if (module->javascript_object) {
     static const char *const parts[] = {"installFromEntries",      "installSameValue",
@@ -7274,7 +7303,12 @@ static void install_libraries(Function *f, int realm) {
     }
   }
   if (module->javascript_json) {
-    install_library(f, module->javascript_json, "installJSON");
+    if (f->lua_library) {
+      TEMP(f, CALL, library_export(f, module->javascript_json, "installJSON"),
+           lua_bridge(f, "foreign_view"));
+    } else {
+      install_library(f, module->javascript_json, "installJSON");
+    }
   }
   if (module->javascript_reflect) {
     install_library(f, module->javascript_reflect, "installReflect");

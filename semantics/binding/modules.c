@@ -1116,8 +1116,8 @@ static int same_operands(const ZxProgram *p, ZxInstruction *a, const ZxInstructi
  * Lua tables, so that this program's property accesses use them. */
 static void lua_table_access(Frontend *f, SourceModule *image, uint32_t index,
                              SourceModule *source) {
-  static const char *const names[] = {"foreign_table", "foreign_get", "foreign_has",
-                                      "foreign_set", "foreign_list"};
+  static const char *const names[] = {"foreign_table", "foreign_get",  "foreign_has",
+                                      "foreign_set",   "foreign_list", "foreign_view"};
   if (source) {
     if (source->scope && frontend_find(source->scope, names[0], 0)) {
       f->lua_tables = source;
@@ -1133,6 +1133,12 @@ static void lua_table_access(Frontend *f, SourceModule *image, uint32_t index,
       e++;
     }
     if (e == module->export_count) {
+      if (!strcmp(names[k], "foreign_view")) {
+        /* Preserve ordinary reads from previously encoded libraries. Only a
+         * consumer requiring enumeration needs the additional export. */
+        slots[k] = UINT32_MAX;
+        continue;
+      }
       return;
     }
     slots[k] = module->exports[e].slot;
@@ -1143,6 +1149,9 @@ static void lua_table_access(Frontend *f, SourceModule *image, uint32_t index,
   library->source = image->source;
   library->scope = frontend_scope(f, NULL, NULL);
   for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
+    if (slots[k] == UINT32_MAX) {
+      continue;
+    }
     Node *n = source_node(&image->source, N_NAME, 0);
     n->text = names[k];
     Symbol *symbol = frontend_declare(f, library->scope, names[k], n, 0);
