@@ -417,6 +417,45 @@ static uint32_t equals_nothing(Function *f, const Node *n, uint32_t value) {
   return result;
 }
 
+/* `typeof value === 'number'` and the like, where one storage tag has that name. The
+ * tag is compared, so the program makes and compares no text. Zero for other tests. */
+static uint32_t typeof_test(Function *f, Node *n) {
+  static const struct {
+    const char *name;
+    int tag;
+  } tags[] = {{"number", ZX_NUMBER},
+              {"boolean", ZX_BOOLEAN},
+              {"string", ZX_STRING},
+              {"function", ZX_FUNCTION}};
+
+  int same = !strcmp(n->text, "===") || !strcmp(n->text, "==");
+  if ((!same && strcmp(n->text, "!==") && strcmp(n->text, "!=")) ||
+      n->a->kind != N_UNARY || strcmp(n->a->text, "typeof") || n->b->kind != N_STRING) {
+    return 0;
+  }
+  int tag = 0;
+  for (size_t i = 0; i < sizeof tags / sizeof *tags; i++) {
+    if (!strcmp(n->b->text, tags[i].name)) {
+      tag = tags[i].tag;
+    }
+  }
+  if (!tag) {
+    return 0;
+  }
+  uint32_t type = expression(f, n->a);
+  ZxFunction *out = output(f);
+  ZxInstruction *call = out->code + out->length - 1, *builtin = call - 1;
+  int asked = out->length > 1 && call->op == ZX_OP_CALL && call->count == 3 &&
+              call->args[0] == type && builtin->op == ZX_OP_BUILTIN &&
+              builtin->args[0] == call->args[1] &&
+              builtin->args[1] == ZX_BUILTIN_TYPE_NAME;
+  if (asked) {
+    builtin->args[1] = ZX_BUILTIN_VALUE_TYPE;
+  }
+  return TEMP(f, ARITH, same ? 6 : 7, type,
+              asked ? number(f, tag) : string(f, n->b->text));
+}
+
 /* The operator ID of N on two values. */
 static uint32_t binary_value(Function *f, Node *n, int id, uint32_t a, uint32_t b) {
   OperandRule rule = operator_rule(f, n);
@@ -6172,6 +6211,10 @@ static uint32_t expression_value(Function *f, Node *n) {
                    "unsupported operator %s; use strict equality and explicit "
                    "numeric operations",
                    op);
+    }
+    uint32_t tested = typeof_test(f, n);
+    if (tested) {
+      return tested;
     }
     uint32_t a = expression(f, n->a), b = expression(f, n->b);
     if (!strcmp(op, "in")) {
