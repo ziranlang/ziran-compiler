@@ -76,9 +76,10 @@ typedef struct {
   uint32_t access_count;
   uint32_t tests[MOST_TESTS][2]; /* accesses that may be close to each other */
   uint32_t test_count;
-  uint32_t *copy;      /* each register: its copy or vector in the new loop plus one */
-  uint32_t *splat;     /* and the vector full of its value plus one */
-  unsigned char *role; /* each block */
+  uint32_t *copy;  /* each register: its copy or vector in the new loop plus one */
+  uint32_t *splat; /* and the vector full of its value plus one */
+  uint32_t splats[2 * MOST_OPERATIONS], splat_count; /* registers that have one */
+  unsigned char *role;                               /* each block */
   uint32_t *before; /* each block: the label of the new loop in front of it plus one */
   uint32_t *
       written_at; /* each block: the head of a loop whose new one goes there plus one */
@@ -553,6 +554,31 @@ static void make_splat(Vectors *v, uint32_t r) {
                                      : type == MT_I64 ? MX_SET1_64
                                                       : MX_SET1_32;
   v->splat[r] = to + 1;
+  v->splats[v->splat_count++] = r;
+}
+
+/* Whether R is a float from outside of the loop that is only in a register. */
+static int is_float_outside(const Vectors *v, uint32_t r) {
+  return v->f->types[r] >= MT_F32 && !v->inside[r] &&
+         !(v->writes[r] == 1 && v->code[v->last[r]].op == MO_CONST);
+}
+
+/* The turns that are left need the floats that the new loop has in vectors. If they are
+ * many, both do not fit in the registers, so the floats then come from the vectors. */
+static void end_splats(Vectors *v) {
+  enum { MANY = 5 };
+
+  uint32_t floats = 0;
+  for (uint32_t k = 0; k < v->splat_count; k++) {
+    floats += is_float_outside(v, v->splats[k]);
+  }
+  for (uint32_t k = 0; k < v->splat_count && floats >= MANY; k++) {
+    uint32_t r = v->splats[k];
+    if (is_float_outside(v, r)) {
+      machine_op(v->f, MO_VECTOR, MT_V128, r, v->splat[r] - 1, MACHINE_NONE)->kind =
+          v->f->types[r] == MT_F64 ? MX_FIRST_F64 : MX_FIRST_F32;
+    }
+  }
 }
 
 static int is_lanes(const Vectors *v, uint32_t r) {
@@ -643,6 +669,7 @@ static void write_indexes(Vectors *v, uint32_t first, uint32_t bound, uint32_t l
 static void write_loop(Vectors *v, uint32_t label) {
   MachineFunction *f = v->f;
   uint32_t count = v->count, bound;
+  v->splat_count = 0;
   unsigned type = f->types[v->turn], lanes = PARTS * VECTOR / v->lane;
   copy_all(v, 0, MACHINE_NONE);
   bound = copy_of(v, v->bound);
@@ -705,6 +732,7 @@ static void write_loop(Vectors *v, uint32_t label) {
       (unsigned char)v->compare;
   machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, flag, head)->c = end;
   machine_place(f, end);
+  end_splats(v);
   if (turn != v->turn) {
     machine_op(f, MO_COPY, MT_I32, v->turn, converted(f, MV_WRAP, MT_I32, turn),
                MACHINE_NONE);

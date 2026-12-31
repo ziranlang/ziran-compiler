@@ -69,7 +69,7 @@ typedef struct {
   uint32_t object; /* the symbol or stack object it is in plus one, or 0 */
   unsigned char is_symbol, is_store;
   unsigned char stays; /* a store to the same place in each outer turn */
-  unsigned char apart; /* No store of the inner loop touches what it reads. */
+  uint32_t touched;    /* a bit for each store of the inner loop that may touch it */
 } Access;
 
 /* An i32 that becomes an index: its sum has to fit. */
@@ -80,14 +80,14 @@ typedef struct {
 
 /* A register of the function. */
 typedef struct {
-  uint32_t writes;           /* by the operations of the loops */
-  uint32_t reads;            /* the same */
-  uint32_t now;              /* the last of them that writes it so far, plus one */
-  unsigned char parts;       /* a bit for each Part that writes it */
-  unsigned char carried;     /* A turn of the inner loop gets it from the one before. */
-  unsigned char differs;     /* Each outer turn needs one of its own. */
-  unsigned char lifted;      /* A load in front of the new inner loop writes it. */
-  uint32_t copy[MOST_TURNS]; /* its name in the new loop plus one */
+  uint32_t writes;       /* by the operations of the loops */
+  uint32_t reads;        /* the same */
+  uint32_t now;          /* the last of them that writes it so far, plus one */
+  unsigned char parts;   /* a bit for each Part that writes it */
+  unsigned char carried; /* A turn of the inner loop gets it from the one before. */
+  unsigned char differs; /* Each outer turn needs one of its own. */
+  unsigned char lifted;  /* A load in front of the new inner loop writes it. */
+  uint32_t row;          /* its names in Jam.names plus one */
 } Register;
 
 typedef struct {
@@ -132,6 +132,8 @@ typedef struct {
   int escapes;            /* Something behind the loops needs what they calculate. */
   uint32_t first, bound, final; /* registers in front: the inner turns */
   uint32_t made[MOST_TURNS + 1][2][MOST_OPERATIONS]; /* copies in front plus one */
+  uint32_t names[MOST_OPERATIONS][MOST_TURNS];       /* registers in the new loop */
+  uint32_t row_count;
 } Jam;
 
 static const MachineOp *op_at(const Jam *j, uint32_t k) {
@@ -140,6 +142,12 @@ static const MachineOp *op_at(const Jam *j, uint32_t k) {
 
 static Part part_of(const Jam *j, uint32_t k) {
   return k < j->inner ? BEFORE : k < j->end ? INSIDE : AFTER;
+}
+
+/* What register R of the old loops is in number TURN of the outer turns. */
+static uint32_t name_of(const Jam *j, uint32_t r, uint32_t turn) {
+  uint32_t row = j->registers[r].row;
+  return row ? j->names[row - 1][turn] : r;
 }
 
 /* ---------- which loops ---------- */
@@ -733,12 +741,10 @@ static int keep_order(const Jam *j, const Access *s, const Access *a, int64_t tr
          !waits_too_long(j, s, a) && !(a->is_store && waits_too_long(j, a, s));
 }
 
+/* Several rows at a distance that the program knows are one range from the first to the
+ * last one. */
 static uint32_t ranges_of(const Jam *j, const Access *a) {
-  int several = a->place.varies;
-  for (uint32_t n = 0; n < a->place.count; n++) {
-    several |= a->place.terms[n].times == BY_OUTER;
-  }
-  return several ? j->turns_at_once : 1;
+  return a->place.varies ? j->turns_at_once : 1;
 }
 
 static int has_same_range(const Access *a, const Access *b) {
@@ -802,7 +808,7 @@ static int compare_accesses(Jam *j, const Access *s, const Access *a) {
 static int check_accesses(Jam *j) {
   j->needed = j->test_count = j->range_count = 0;
   for (uint32_t k = 0; k < j->access_count; k++) {
-    j->accesses[k].apart = 1;
+    j->accesses[k].touched = 0;
   }
   for (uint32_t s = 0; s < j->access_count; s++) {
     const Access *store = j->accesses + s;
@@ -815,7 +821,9 @@ static int check_accesses(Jam *j) {
       if (relation == WRONG) {
         return 0;
       }
-      other->apart &= relation == APART || store->part != INSIDE;
+      if (relation != APART && store->part == INSIDE) {
+        other->touched |= 1u << s;
+      }
     }
   }
   return 1;
@@ -848,7 +856,7 @@ static int can_lift(const Jam *j, uint32_t k) {
     return 0;
   }
   const Access *a = access_at(j, k);
-  return a->apart && a->place.known && !(from && j->depends[from - 1] & ON_INNER);
+  return !a->touched && a->place.known && !(from && j->depends[from - 1] & ON_INNER);
 }
 
 static void find_differences(Jam *j) {
@@ -867,7 +875,7 @@ static void find_differences(Jam *j) {
     Difference difference = {j, part_of(j, k) == AFTER || op.op == MO_STORE};
     machine_reads(j->f, &op, read_difference, &difference);
     if (op.op == MO_LOAD) {
-      difference.differs |= part_of(j, k) != INSIDE || !access_at(j, k)->apart;
+      difference.differs |= part_of(j, k) != INSIDE || access_at(j, k)->touched != 0;
     }
     if (op.to != MACHINE_NONE) {
       difference.differs |= j->registers[op.to].differs;
@@ -1101,7 +1109,7 @@ static uint32_t operand_in_front(Jam *j, uint32_t turn, int last, uint32_t k,
     return r;
   }
   if (r == j->outer_counter.turn) {
-    return j->registers[r].copy[turn] - 1;
+    return name_of(j, r, turn);
   }
   if (r == j->inner_counter.turn && part_of(j, k) == INSIDE) {
     return last ? j->final : j->first;
@@ -1110,7 +1118,7 @@ static uint32_t operand_in_front(Jam *j, uint32_t turn, int last, uint32_t k,
     return r;
   }
   return part_of(j, from - 1) == BEFORE && turn != FRONT
-             ? j->registers[r].copy[turn] - 1
+             ? name_of(j, r, turn)
              : copy_in_front(j, turn, last, from - 1);
 }
 
@@ -1148,8 +1156,7 @@ static void test_wrap(Jam *j, const Wrap *wrap, uint32_t turn, int last,
                       uint32_t otherwise) {
   MachineFunction *f = j->f;
   unsigned kind = op_at(j, wrap->at)->kind;
-  uint32_t outer =
-      extended(f, j->registers[j->outer_counter.turn].copy[turn] - 1, kind);
+  uint32_t outer = extended(f, name_of(j, j->outer_counter.turn, turn), kind);
   uint32_t inner = extended(f, last ? j->final : j->first, kind);
   uint32_t sum = number(f, MT_I64, wrap->sum.number);
   if (wrap->sum.outer) {
@@ -1162,7 +1169,7 @@ static void test_wrap(Jam *j, const Wrap *wrap, uint32_t turn, int last,
     const Term *term = wrap->sum.terms + n;
     uint32_t r = !term->from ? term->reg
                  : part_of(j, term->from - 1) == BEFORE
-                     ? j->registers[term->reg].copy[turn] - 1
+                     ? name_of(j, term->reg, turn)
                      : copy_in_front(j, turn, last, term->from - 1);
     r = times(f, extended(f, r, kind), term->factor);
     if (term->times != ONCE) {
@@ -1195,23 +1202,25 @@ typedef struct {
 static Range range_of(Jam *j, const Access *a, uint32_t turn, uint32_t otherwise) {
   MachineFunction *f = j->f;
   const MachineOp *op = op_at(j, a->at);
-  uint32_t low = operand_in_front(j, turn, 0, a->at, 0), high = low;
   int64_t below = op->value, above = op->value + a->size;
-  int goes_down = a->place.inner < 0, is_open = 0;
+  int goes_down = a->place.inner < 0, is_open = 0, has_rows = 0;
   for (uint32_t n = 0; n < a->place.count; n++) {
     is_open |= a->place.terms[n].times == BY_INNER;
+    has_rows |= a->place.terms[n].times == BY_OUTER;
   }
-  if (a->part == INSIDE && (a->place.inner || is_open)) {
-    high = operand_in_front(j, turn, 1, a->at, 0);
-  }
+  has_rows &= ranges_of(j, a) == 1;
+  int is_long = a->part == INSIDE && (a->place.inner || is_open);
+  goes_down &= is_long && !is_open;
+  uint32_t end = has_rows ? j->turns_at_once - 1 : turn;
+  uint32_t low = operand_in_front(j, turn, goes_down, a->at, 0);
+  uint32_t high = operand_in_front(j, end, is_long && !goes_down, a->at, 0);
   if (is_open) {
-    need(f, MC_UGE, MT_I64, high, low, otherwise);
-  } else if (goes_down) {
-    uint32_t held = low;
-    low = high;
-    high = held;
+    need(f, MC_UGE, MT_I64, operand_in_front(j, turn, 1, a->at, 0), low, otherwise);
   }
-  if (ranges_of(j, a) == 1) {
+  if (has_rows) {
+    need(f, MC_UGE, MT_I64, operand_in_front(j, end, goes_down, a->at, 0), low,
+         otherwise);
+  } else if (ranges_of(j, a) == 1) {
     int64_t more = a->place.outer * (j->turns_at_once - 1);
     *(more < 0 ? &below : &above) += more;
   }
@@ -1247,8 +1256,7 @@ typedef struct {
 
 static void name_read(void *data, uint32_t *reg) {
   const Naming *naming = data;
-  uint32_t copy = naming->j->registers[*reg].copy[naming->turn];
-  *reg = copy ? copy - 1 : *reg;
+  *reg = name_of(naming->j, *reg, naming->turn);
 }
 
 /* Does operation K for number TURN of the outer turns. */
@@ -1257,7 +1265,7 @@ static void copy_op(Jam *j, uint32_t k, uint32_t turn) {
   Naming naming = {j, turn};
   machine_reads(j->f, &op, name_read, &naming);
   if (op.to != MACHINE_NONE) {
-    op.to = j->registers[op.to].copy[turn] - 1;
+    op.to = name_of(j, op.to, turn);
   }
   *machine_op(j->f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
 }
@@ -1266,14 +1274,22 @@ static void copy_op(Jam *j, uint32_t k, uint32_t turn) {
 static void name_registers(Jam *j) {
   for (uint32_t k = 0; k < j->count; k++) {
     uint32_t to = op_at(j, k)->to;
-    if (to == MACHINE_NONE || j->registers[to].copy[0]) {
+    if (to != MACHINE_NONE) {
+      j->registers[to].row = 0;
+    }
+  }
+  j->row_count = 0;
+  for (uint32_t k = 0; k < j->count; k++) {
+    uint32_t to = op_at(j, k)->to;
+    if (to == MACHINE_NONE || j->registers[to].row) {
       continue;
     }
+    uint32_t *names = j->names[j->row_count++];
+    j->registers[to].row = j->row_count;
     for (uint32_t turn = 0; turn < j->turns_at_once; turn++) {
-      j->registers[to].copy[turn] =
-          to != j->outer_counter.turn && turn && !j->registers[to].differs
-              ? j->registers[to].copy[0]
-              : machine_register(j->f, j->f->types[to]) + 1;
+      names[turn] = to != j->outer_counter.turn && turn && !j->registers[to].differs
+                        ? names[0]
+                        : machine_register(j->f, j->f->types[to]);
     }
   }
 }
@@ -1296,7 +1312,7 @@ static void lift_loads(Jam *j) {
       if (j->lifted[k] && (!turn || j->differs[k])) {
         MachineOp op = *op_at(j, k);
         op.a = operand_in_front(j, turn, 0, k, 0);
-        op.to = j->registers[op.to].copy[turn] - 1;
+        op.to = name_of(j, op.to, turn);
         *machine_op(j->f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
       }
     }
@@ -1329,21 +1345,19 @@ static void write_inner(Jam *j) {
         continue;
       }
       const Access *a = access_at(j, k);
-      int knows = a->place.known && !a->place.varies && !a->apart;
+      int knows = a->place.known && !a->place.varies && a->touched;
       uint32_t place = a->stays || knows ? place_number(j, a) : 0;
       if (op->op == MO_LOAD) {
         if (knows && held[place]) {
-          machine_op(f, MO_COPY, op->type, j->registers[op->to].copy[turn] - 1,
-                     held[place] - 1, MACHINE_NONE);
+          machine_op(f, MO_COPY, op->type, name_of(j, op->to, turn), held[place] - 1,
+                     MACHINE_NONE);
         } else {
           copy_op(j, k, turn);
         }
         continue;
       }
       if (a->stays) {
-        uint32_t value = op->b;
-        Naming naming = {j, turn};
-        name_read(&naming, &value);
+        uint32_t value = name_of(j, op->b, turn);
         held[place] = machine_register(f, op->type) + 1;
         machine_op(f, MO_COPY, op->type, held[place] - 1, value, MACHINE_NONE);
       }
@@ -1394,12 +1408,11 @@ static void write_loops(Jam *j, uint32_t old, uint32_t leave) {
   uint32_t head = machine_label(f), inner = machine_label(f), after = machine_label(f);
   uint32_t end = machine_label(f);
   machine_place(f, head);
-  Register *turn = j->registers + c->turn;
   for (uint32_t n = 0; n < turns; n++) {
     if (n) {
-      machine_op(f, MO_ADD, type, turn->copy[n] - 1, c->turn, number(f, type, n));
+      machine_op(f, MO_ADD, type, name_of(j, c->turn, n), c->turn, number(f, type, n));
     } else {
-      machine_op(f, MO_COPY, type, turn->copy[n] - 1, c->turn, MACHINE_NONE);
+      machine_op(f, MO_COPY, type, name_of(j, c->turn, n), c->turn, MACHINE_NONE);
     }
   }
   copy_ops(j, 0, j->inner, 0);
@@ -1411,7 +1424,7 @@ static void write_loops(Jam *j, uint32_t old, uint32_t leave) {
   write_inner(j);
   copy_op(j, j->inner_counter.written, 0);
   copy_op(j, j->inner_counter.test, 0);
-  uint32_t flag = j->registers[op_at(j, j->end - 1)->a].copy[0] - 1;
+  uint32_t flag = name_of(j, op_at(j, j->end - 1)->a, 0);
   machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, flag, inner)->c = after;
   machine_place(f, after);
   for (uint32_t n = 0; n < turns; n++) {

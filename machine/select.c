@@ -1712,6 +1712,11 @@ static void select_operation(Select *s, const MachineOp *op) {
     step(s, K_SWITCH_STACK, MT_VOID, V_NONE);
     break;
   case MO_VECTOR:
+    if (op->kind == MX_FIRST_F32 || op->kind == MX_FIRST_F64) {
+      /* A float is what the lowest lane of its register has. */
+      step(s, K_MOVE, op->kind == MX_FIRST_F32 ? MT_F32 : MT_F64, op->to)->x = op->a;
+      break;
+    }
     made = step(s, K_VECTOR, MT_V128, op->to);
     made->result = s->f->types[op->to];
     made->detail = op->kind;

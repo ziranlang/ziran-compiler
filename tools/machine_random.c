@@ -499,6 +499,14 @@ static void vector_statement(Maker *m) {
     }
     break;
   case 2:
+    if (pick(m, 2)) {
+      unsigned type = MT_F32 + pick(m, 2);
+      to = new_register(m, type);
+      machine_op(m->f, MO_VECTOR, MT_V128, to, a, MACHINE_NONE)->kind =
+          type == MT_F32 ? MX_FIRST_F32 : MX_FIRST_F64;
+      put(m, type, to);
+      break;
+    }
     to = new_register(m, MT_I32);
     machine_op(m->f, MO_VECTOR, MT_V128, to, a, MACHINE_NONE)->kind =
         pick(m, 2) ? MX_MASK_8 : MX_FIRST_32;

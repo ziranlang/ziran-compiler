@@ -374,6 +374,44 @@ int main(void) {
             ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
             self.assertEqual((ran.returncode, ran.stdout[:500]), (0, ""), level)
 
+    def test_many_factors(self):
+        """The turns that vectors leave over calculate with the same factors, which need no place on the stack."""
+        (self.folder / "factors.c").write_text(r"""
+#include <stdio.h>
+#include <string.h>
+#define FACTORS(S, T, V) \
+static V S##_c[50], S##_d[50], S##_b[200]; \
+__attribute__((noinline)) void S(const T *f, int n) { \
+  V *c = S##_c, *d = S##_d, *b = S##_b; \
+  T p = f[0], q = f[1], r = f[2], s = f[3], t = f[4], u = f[5], v = f[6], w = f[7]; \
+  for (int j = 0; j < n; j++) { \
+    T x = b[j], g = c[j] + p * x, h = d[j] + q * x; \
+    x = b[j + 50]; g += r * x; h += s * x; \
+    x = b[j + 100]; g += t * x; h += u * x; \
+    x = b[j + 150]; c[j] = g + v * x; d[j] = h + w * x; } }
+#define TRY(T) FACTORS(T##_new, T, T) FACTORS(T##_old, T, volatile T) \
+static int try_##T(void) { \
+  int fine = 1; \
+  for (int i = 0; i < 200; i++) T##_new_b[i] = T##_old_b[i] = (T)(i * 7919 % 201 - 100) / 7; \
+  for (int n = 0; n < 50; n++) { \
+    T f[8]; \
+    for (int i = 0; i < 8; i++) f[i] = (T)(n - 3 * i) / 3; \
+    T##_new(f, n); T##_old(f, n); \
+    if (memcmp(T##_new_c, (T *)T##_old_c, sizeof T##_new_c) || memcmp(T##_new_d, (T *)T##_old_d, sizeof T##_new_d)) { \
+      printf("%s %d\n", #T, n); fine = 0; } } \
+  return fine; }
+TRY(double) TRY(float)
+int main(void) { return !(try_double() & try_float()); }
+""")
+        done = self.cc("-O2", "factors.c")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
+        self.assertEqual((ran.returncode, ran.stdout), (0, ""))
+        for name in ("double_new", "float_new"):
+            code = subprocess.check_output(["objdump", "-Mintel", "-d", f"--disassemble={name}", self.folder / "a.out"], text=True)
+            self.assertIn("mulp", code)
+            self.assertEqual([line for line in code.splitlines() if "xmm" in line and "[rsp" in line], [])
+
     def test_float_limits(self):
         """Limits, signs and copied structs give the bits that an unoptimized build gives."""
         (self.folder / "limits.c").write_text(r"""

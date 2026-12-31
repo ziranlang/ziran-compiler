@@ -196,6 +196,8 @@ enum {
   MX_GREATER_8,  /* pcmpgtb, signed bytes */
   MX_DISTANCE_8, /* psadbw, two sums of eight unsigned byte differences */
   MX_FIRST_32,   /* movd, low i32 */
+  MX_FIRST_F32,  /* to = the float in the lowest lane of a */
+  MX_FIRST_F64,
   MX_KINDS
 };
 

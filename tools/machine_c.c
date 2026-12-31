@@ -464,6 +464,8 @@ static void write_vector(const Writer *w, const MachineOp *op) {
       [MX_GREATER_8] = "_mm_cmpgt_epi8(r%u, r%u)",
       [MX_DISTANCE_8] = "_mm_sad_epu8(r%u, r%u)",
       [MX_FIRST_32] = "(u32)_mm_cvtsi128_si32(r%u)",
+      [MX_FIRST_F32] = "_mm_cvtss_f32(_mm_castsi128_ps(r%u))",
+      [MX_FIRST_F64] = "_mm_cvtsd_f64(_mm_castsi128_pd(r%u))",
       [MX_PAIR_F64] = "_mm_castpd_si128(_mm_setr_pd(r%u, r%u))"};
   if (op->kind >= MX_KINDS || !calls[op->kind]) {
     fprintf(w->out, "\n#error vector operation %u\n", op->kind);
