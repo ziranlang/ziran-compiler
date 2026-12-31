@@ -1012,7 +1012,9 @@ static int private_item(const uint32_t *words) {
     return !detail;
   case KIND_WHEN:
     return !detail && (kind & (KNOWN_X | KNOWN_Y));
+  case KIND_SAME:
   case KIND_OPPOSITE:
+    /* Only scalar tags select the inline comparison or truth test. */
     return detail == TAG_NUMBER || detail == TAG_BOOLEAN;
   case KIND_UNBOX:
   case KIND_CHOOSE:

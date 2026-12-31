@@ -57,7 +57,19 @@ static void compare(zx_value x, zx_value y) {
   printf("%d %d %d\n", zxv_same(x, x), zxv_same(x, y), zxv_same(y, x));
 }
 
+/* Keep the small functions as callbacks so the frontend cannot inline
+ * their comparisons into the caller. */
+static zx_value is_zero(zx_value value) {
+  return zxv_boolean(zxv_same(value, zxv_number(-0.0)));
+}
+
+static zx_value is_true(zx_value value) {
+  return zxv_boolean(zxv_same(zxv_boolean(1), value));
+}
+
 static void scalar(zx_value value) {
+  printf("%d %d ", zxv_same(zxv_call1(zxv_callback(is_zero), value), zxv_boolean(1)),
+         zxv_same(zxv_call1(zxv_callback(is_true), value), zxv_boolean(1)));
   int live = zxv_same(value, zxv_number(1));
   if (zxv_same(zxv_boolean(1), value)) {
     printf("true ");
@@ -88,6 +100,8 @@ int main(void) {
   numbers(NAN, NAN);
   scalar(zxv_number(1));
   scalar(zxv_number(0));
+  scalar(zxv_number(-0.0));
+  scalar(zxv_number(INFINITY));
   scalar(zxv_number(NAN));
   scalar(zxv_boolean(1));
   scalar(zxv_boolean(0));
