@@ -366,7 +366,7 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   if (!parts->stock_wasm && driver_environment(d, "ZIRAN_WEB_TYPED")) {
     zx_error("ZIRAN_WEB_TYPED requires a compatible stock engine");
   }
-  if (parts->stock_wasm) {
+  if (parts->stock_wasm || parts->stock_page) {
     free(selected);
   } else if (selected) {
     const char *directory = driver_path(d, scratch, "compiled");
@@ -375,7 +375,8 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   }
   compiler_dispose(&image);
   zx_raise_runtime(d->runtime);
-  return !editing || parts->stock_wasm || (stock && stock->prepare);
+  return !editing || parts->stock_wasm || parts->stock_page ||
+         (stock && stock->prepare);
 }
 
 int driver_web(Driver *d, const char *output) {
@@ -448,15 +449,14 @@ int driver_web(Driver *d, const char *output) {
                       .services = linked ? services : NULL,
                       .prepare = driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER")};
     stock.directory = web_stock_directory(d, &stock);
-    if (stock.prepare &&
-        (!stock.directory || !stock.natives || (mode && strcmp(mode, "1")))) {
+    if (stock.prepare && (!stock.directory || (mode && strcmp(mode, "1")))) {
       zx_error("cannot prepare a provider pack for this web build");
     }
     inputs =
         write_compiled_functions(d, scratch, &parts, stock.directory ? &stock : NULL);
   }
   int status = 0;
-  if (!inputs || !parts.stock_wasm) {
+  if (!inputs || (!parts.stock_wasm && !parts.stock_page)) {
     driver_argument(d, "node");
     driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
     driver_argument(d, inputs ? "--stage-fit" : "--stage");
@@ -471,7 +471,7 @@ int driver_web(Driver *d, const char *output) {
     }
     status = driver_run_status(d);
   }
-  if (!status && inputs) {
+  if (!status && inputs && !parts.stock_page) {
     web_fit(d, scratch, &parts);
   }
   if (!status && !site && !prepare) {

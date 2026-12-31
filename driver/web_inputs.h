@@ -9,7 +9,7 @@ enum { WEB_PARTS = 0xfff };
 typedef struct {
   unsigned char operations[WEB_PARTS], builtins[WEB_PARTS], methods[WEB_PARTS];
   unsigned char values[ZX_PART_HOSTED + 1];
-  int dynamic, async, graph, zone;
+  int dynamic, async, graph, zone, document_engine, stock_page;
   const char *provider;
   unsigned char stock_mode;
   const unsigned char *stock_wasm;
@@ -113,11 +113,16 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
         if (!zx_page_question(p, ins, fn->length - j)) {
           if (zx_html_binding(p->strings[a[1]].heap)) {
             parts.graph = 1;
+          } else {
+            parts.document_engine = 1;
           }
           names[a[1]] = 1;
           const ZxHeap *name = p->strings[a[1]].heap;
           parts.zone |= name->length == 13 && web_ascii_at(name, 0, "time.zoneFile");
         }
+        break;
+      case ZX_OP_TYPED_MEMORY:
+        parts.document_engine |= a[1] == ZX_MEMORY_BYTES;
         break;
       case ZX_OP_SERVICE:
       case ZX_OP_VALUE_SERVICE:
@@ -128,6 +133,9 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
             a[1] == ZX_BUILTIN_QUERY_SELECTOR || a[1] == ZX_BUILTIN_ELEMENT_BY_ID) {
           parts.graph = 1;
         }
+        parts.document_engine |= !browser_builtin(a[1]) &&
+                                 a[1] != ZX_BUILTIN_FIBER_RESUME &&
+                                 a[1] != ZX_BUILTIN_FIBER_YIELD;
         parts.builtins[a[1]] = 1;
         defines |= a[1] == ZX_BUILTIN_METHOD_DEFINE;
         break;
@@ -154,7 +162,7 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
     return;
   }
   if (stock && stock->prepare && !selected->provider) {
-    zx_error("web provider packs require an engine without hosted services");
+    zx_error("cannot prepare a web pack for this provider selection");
   }
   const char *file = driver_path(d, scratch, "web-inputs.json");
   FILE *out = fopen(file, "wb");

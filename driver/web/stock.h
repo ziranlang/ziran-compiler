@@ -399,13 +399,67 @@ static void web_stock_exports(WasmBuffer *script, const ZxProgram *p) {
   wasm_copy(script, "];\n", 3);
 }
 
+/* Fixed browser bundles contain code compiled from this exact image. The
+   preview host reads replacement images, so check executor eligibility again
+   on every edit before reusing its shell. */
+static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
+                          const ZxProgram *p, WebParts *parts, int editing) {
+  if (stock->natives || p->view >= 0 || driver_environment(d, "ZIRAN_WEB_TYPED") ||
+      driver_environment(d, "ZIRAN_WEB_ASSETS") ||
+      driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS")) {
+    return 0;
+  }
+  if (editing) {
+    if (parts->document_engine || parts->operations[ZX_OP_SERVICE] ||
+        parts->operations[ZX_OP_VALUE_SERVICE] || web_stock_mounted(p)) {
+      return 0;
+    }
+    for (uint32_t i = 0; i < p->string_count; i++) {
+      const ZxHeap *name = p->strings[i].heap;
+      if (name->length == 7 && web_ascii_at(name, 0, "onPinch")) {
+        return 0;
+      }
+    }
+  }
+  const char *name = "preview-document";
+  if (!editing) {
+    char digest[65];
+    zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, digest);
+    name = suffix(d, "document-", digest);
+  }
+  if (stock->prepare) {
+    parts->provider = name;
+    return 0;
+  }
+  if (!package_exists(driver_path(d, stock->directory, suffix(d, name, ".pack")))) {
+    return 0;
+  }
+  WasmReader page = web_stock_pack(d, stock->directory, name, NULL, NULL);
+  WasmReader html = wasm_chunk(&page), script = wasm_chunk(&page);
+  if (!wasm_left(html) || !wasm_left(script) || wasm_left(page)) {
+    zx_error("invalid web SDK document payload for %s", name);
+  }
+  DriverOutput files[] = {
+      {driver_path(d, scratch, "index.html"), (const char *)html.at, wasm_left(html)},
+      {driver_path(d, scratch, "main.js"), (const char *)script.at, wasm_left(script)}};
+  driver_publish(files, 2);
+  parts->stock_page = 1;
+  return 1;
+}
+
 static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
                      ZxRuntime *image, WebParts *parts, const unsigned char *units,
                      int editing, const unsigned char *services) {
   const ZxProgram *p = &image->program;
   const char *directory = stock->directory;
   int view = p->view >= 0;
-  if (parts->graph || (view && web_stock_mounted(p)) ||
+  if (parts->graph) {
+    return web_stock_page(d, stock, scratch, p, parts, editing);
+  }
+  if (stock->prepare && !stock->natives) {
+    return 0;
+  }
+  if ((view && web_stock_mounted(p)) ||
       (!stock->services &&
        (parts->operations[ZX_OP_SERVICE] || parts->operations[ZX_OP_VALUE_SERVICE]))) {
     return 0;
