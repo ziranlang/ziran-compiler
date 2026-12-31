@@ -855,8 +855,9 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
     if (!sdk && f->import_cache->no_emit &&
         frontend_script_kind(from->path) == SCRIPT_TYPED && !(node->flags & F_ASYNC) &&
         !package_has_mapping(f, name)) {
-      char *project = project_module(f, node, name);
+      char *project = project_module(f, name);
       if (project) {
+        check_import_extension(f, node, name);
         return project;
       }
       if (!strchr(name, '/') || name[0] == '@' ||
@@ -887,7 +888,7 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
   const char *slash = strrchr(from->path, '/');
   size_t dir = host_absolute(name) ? 0 : (size_t)(slash - from->path) + 1;
   size_t length = dir + strlen(name);
-  size_t n = length + sizeof "/index.ts";
+  size_t n = length + sizeof "/index.d.ts";
   char local[256];
   char *candidate = n <= sizeof local ? local : source_alloc(&f->arena, n);
   memcpy(candidate, from->path, dir);
@@ -905,6 +906,7 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
   if (source && !dynamic) {
     slot = import_slot(f, candidate, PACKAGE_SOURCE, domain);
     if (*slot) {
+      check_import_extension(f, node, name);
       return (*slot)->path;
     }
   }
@@ -924,9 +926,17 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       strcpy(candidate + length, ".tsx");
       resolved = host_realpath(candidate);
     }
+    if (!resolved && typed && f->import_cache->no_emit) {
+      strcpy(candidate + length, ".d.ts");
+      resolved = regular_file(candidate);
+    }
     if (!resolved) {
       strcpy(candidate + length, "/index.ts");
       resolved = host_realpath(candidate);
+    }
+    if (!resolved && typed && f->import_cache->no_emit) {
+      strcpy(candidate + length, "/index.d.ts");
+      resolved = regular_file(candidate);
     }
     if (!resolved) {
       strcpy(candidate + length, ".c");
@@ -952,6 +962,9 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
   }
   char *path = source_text(&f->arena, resolved, strlen(resolved));
   free(resolved);
+  if (source) {
+    check_import_extension(f, node, name);
+  }
   if (slot) {
     candidate[length] = 0;
     return remember_import(f, slot, candidate, path, PACKAGE_SOURCE, domain);
@@ -3555,9 +3568,9 @@ imports:
           if (!runtime && !is_type && !original) {
             continue;
           }
-          if (!original && f->import_cache->no_emit &&
-              frontend_script_kind(m->path) == SCRIPT_TYPED && name[0] != '.' &&
-              !host_absolute(name)) {
+          if (!original && frontend_script_kind(m->path) == SCRIPT_TYPED &&
+              strcmp(b->text, "default") &&
+              frontend_script_kind(target) == SCRIPT_TYPED) {
             source_error(b->source, b->start,
                          "TS2305: Module '%s' has no exported member '%s'.", name,
                          b->text);
@@ -3606,7 +3619,7 @@ imports:
 #ifndef ZIRAN_WITHOUT_TYPESCRIPT
       if (!found && f->import_cache->no_emit && name[0] != '.' &&
           !host_absolute(name)) {
-        found = project_module(f, n, name) != NULL;
+        found = project_module(f, name) != NULL;
       }
 #endif
       if (!found) {

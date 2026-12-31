@@ -106,33 +106,44 @@ static AmbientModule *ambient_module(Frontend *f, const char *name) {
   return a;
 }
 
-static char *project_module(Frontend *f, Node *request, const char *name) {
+static char *package_source_file(Frontend *f, const char *directory, const char *name) {
+  char *base = package_path(&f->arena, directory, name);
+  const char *suffixes[] = {"",          ".ts",        ".tsx",       ".d.ts",
+                            "/index.ts", "/index.tsx", "/index.d.ts"};
+  char *candidate = source_alloc(&f->arena, strlen(base) + sizeof "/index.d.ts");
+  for (size_t i = 0; i < sizeof suffixes / sizeof *suffixes; i++) {
+    if (!i && frontend_script_kind(name) != SCRIPT_TYPED) {
+      continue;
+    }
+    sprintf(candidate, "%s%s", base, suffixes[i]);
+    char *resolved = regular_file(candidate);
+    if (!resolved) {
+      continue;
+    }
+    char *path = source_text(&f->arena, resolved, strlen(resolved));
+    free(resolved);
+    return path;
+  }
+  return NULL;
+}
+
+static char *project_module(Frontend *f, const char *name) {
   if (package_subpath(name)) {
     char *dir = package_path(&f->arena, f->entry_dir, "node_modules");
-    char *base = package_path(&f->arena, dir, name);
-    const char *suffixes[] = {"",          ".ts",        ".tsx",       ".d.ts",
-                              "/index.ts", "/index.tsx", "/index.d.ts"};
-    char *candidate = source_alloc(&f->arena, strlen(base) + sizeof "/index.d.ts");
-    for (size_t i = 0; i < sizeof suffixes / sizeof *suffixes; i++) {
-      if (!i && frontend_script_kind(name) != SCRIPT_TYPED) {
-        continue;
-      }
-      sprintf(candidate, "%s%s", base, suffixes[i]);
-      char *resolved = regular_file(candidate);
-      if (!resolved) {
-        continue;
-      }
-      char *path = source_text(&f->arena, resolved, strlen(resolved));
-      free(resolved);
-      if (!i && !(request->flags & F_TYPE_ONLY) &&
-          !f->import_cache->allow_ts_extensions &&
-          (ends(name, ".ts") || ends(name, ".tsx") || ends(name, ".mts") ||
-           ends(name, ".cts"))) {
-        source_error(request->source, request->start,
-                     "TS5097: An import path can only end with a '%s' extension when "
-                     "'allowImportingTsExtensions' is enabled.",
-                     strrchr(name, '.'));
-      }
+    char *path = package_source_file(f, dir, name);
+    if (path) {
+      return path;
+    }
+    /* DefinitelyTyped represents @scope/pkg as @types/scope__pkg. */
+    const char *typed_name = name;
+    const char *slash = strchr(name, '/');
+    if (name[0] == '@' && slash && slash > name + 1) {
+      char *scoped = source_alloc(&f->arena, strlen(name) + 1);
+      sprintf(scoped, "%.*s__%s", (int)(slash - name - 1), name + 1, slash + 1);
+      typed_name = scoped;
+    }
+    path = package_source_file(f, package_path(&f->arena, dir, "@types"), typed_name);
+    if (path) {
       return path;
     }
   }
@@ -190,4 +201,25 @@ static Symbol *shorthand_export(Frontend *f, SourceModule *dependency,
     return s;
   }
   return NULL;
+}
+
+/* Resolution is cached by path, but the legality of a TypeScript extension
+ * belongs to each import. A missing target must still report TS2307. */
+static void check_import_extension(Frontend *f, Node *request, const char *name) {
+  if (!f->import_cache->no_emit || (request->flags & F_TYPE_ONLY) ||
+      frontend_script_kind(name) != SCRIPT_TYPED ||
+      frontend_script_kind(request->source->path) != SCRIPT_TYPED) {
+    return;
+  }
+  if (ends(name, ".d.ts") || ends(name, ".d.mts") || ends(name, ".d.cts")) {
+    source_error(
+        request->source, request->start,
+        "TS2846: A declaration file cannot be imported without 'import type'.");
+  }
+  if (!f->import_cache->allow_ts_extensions) {
+    source_error(request->source, request->start,
+                 "TS5097: An import path can only end with a '%s' extension when "
+                 "'allowImportingTsExtensions' is enabled.",
+                 strrchr(name, '.'));
+  }
 }

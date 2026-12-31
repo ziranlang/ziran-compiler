@@ -59,6 +59,18 @@ def main():
     check('import {add} from "sub/add.ts";', subpath, 'TS5097:')
     check('import {add} from "sub/add.ts";', subpath, allowImportingTsExtensions=True)
     check('import {add} from "sub/add";', subpath)
+    check('import type {A} from "./a.ts"; import {} from "./a.ts";',
+          {'a.ts': 'export interface A {}'}, 'TS5097:')
+    check('import {} from "./missing.ts";', error='TS2307:')
+    check('import type {A} from "./a.d.ts"; import {} from "./a.d.ts";',
+          {'a.d.ts': 'export interface A {}'}, 'TS2846:')
+    check('import type {A} from "./a";', {'a/index.d.ts': 'export interface A {}'})
+    check('import {x} from "@scope/pkg";',
+          {'node_modules/@types/scope__pkg/index.d.ts': 'export declare const x: number;'})
+    check('import {x} from "@scope/pkg";',
+          {'node_modules/@scope/pkg/index.ts': 'export const y = 1;',
+           'node_modules/@types/scope__pkg/index.d.ts': 'export declare const x: number;'},
+          'TS2305:')
     print('TypeScript source-project module checks passed')
 
 
