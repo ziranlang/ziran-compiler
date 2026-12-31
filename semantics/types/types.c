@@ -3591,9 +3591,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           (!strcmp(name, "Node") || !strcmp(name, "Document") ||
            !strcmp(name, "Text") || !strcmp(name, "Comment") ||
            !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
-           !strcmp(name, "DataTransfer") || !strcmp(name, "EventTarget") ||
-           !strcmp(name, "AbortSignal") || !strcmp(name, "PerformanceMark") ||
-           !strcmp(name, "File") || !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
+           !strcmp(name, "DataTransfer") || !strcmp(name, "AbortSignal") ||
+           !strcmp(name, "PerformanceMark") || !strcmp(name, "File") ||
+           !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
            !strcmp(name, "FileReader") || !strcmp(name, "XMLHttpRequest") ||
            !strcmp(name, "PeriodicWave") || !strcmp(name, "Animation") ||
            !strcmp(name, "DocumentTimeline") || !strcmp(name, "ViewTimeline") ||
@@ -8792,11 +8792,12 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
             fn->library_name = "WebIDL";
             fn->result = event;
             property(f, fn, "prototype", event, 0);
-            if (!strcmp(s->name, "DOMException")) {
-              /* The legacy exception codes are also constants on the constructor. */
+            if (!strcmp(s->name, "DOMException") || !strcmp(s->name, "KeyboardEvent")) {
+              /* Reuse the readonly literal declarations shared with the prototype. */
               for (Symbol *member = event->properties; member; member = member->next) {
                 size_t size = strlen(member->name);
-                if (size > 4 && !strcmp(member->name + size - 4, "_ERR")) {
+                if ((size > 4 && !strcmp(member->name + size - 4, "_ERR")) ||
+                    !strncmp(member->name, "DOM_KEY_LOCATION_", 17)) {
                   property(f, fn, member->name, member->type, 0)->declaration =
                       member->declaration;
                 }
