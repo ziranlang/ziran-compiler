@@ -107,6 +107,8 @@
 #define F_SUB 12u
 #define F_DIV 14u
 #define F_SQRT 1u
+#define F_AND 4u /* and F_XOR: with 16 bytes in memory */
+#define F_XOR 7u
 
 #define B_CLZ 0u
 #define B_CTZ 1u

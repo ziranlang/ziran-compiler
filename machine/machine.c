@@ -81,6 +81,7 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
   machine_parameters(&w);
   if (options->level) {
     if (options->level > 1) {
+      machine_moves(memory, f);
       if (machine_signs(memory, f)) {
         machine_jumps(memory, f);
       }

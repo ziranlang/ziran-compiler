@@ -17,6 +17,10 @@ typedef struct {
   uint32_t save_area; /* the stack object with the registers of a variadic function */
   uint32_t named_integers, named_floats, named_bytes;
   uint32_t library[2]; /* memcpy, memset */
+  /* The float that block CLAMP_JOIN gets in CLAMPED lies between 0 and CLAMP_BOUND, and
+   * was CLAMP_OF before. */
+  uint32_t clamped, clamp_of, clamp_join;
+  double clamp_bound;
 } Select;
 
 enum { RAX = 0, RDX = 2, RSI = 6, RDI = 7, R11 = 11 };
@@ -284,6 +288,26 @@ static unsigned char store_kind(unsigned type) {
                           : MS_V128;
 }
 
+/* Whether a step can read the float in R from memory: one that is loaded only for it,
+ * or a number. Zero stays in a register, where it takes one short step. */
+static int float_memory(const Select *s, uint32_t r, unsigned type, Address *a) {
+  const MachineOp *load = loaded(s, r, load_kind(type));
+  if (load) {
+    *a = address_of(s, load->a, load->value);
+    return 1;
+  }
+  uint32_t d = definition(&s->facts, r);
+  const MachineOp *op = d == V_NONE ? NULL : s->facts.out + d;
+  if (!op || op->op != MO_CONST || !op->value) {
+    return 0;
+  }
+  *a = (Address){.base = V_SYMBOL,
+                 .index = V_NONE,
+                 .symbol = machine_number_symbol(s->w->unit, type == MT_F32 ? 4 : 8,
+                                                 (uint64_t)op->value)};
+  return 1;
+}
+
 /* R as operand Y: a number, memory or a register. */
 static void set_y_or_memory(const Select *s, MachineStep *made, uint32_t r) {
   const MachineOp *load = loaded(s, r, load_kind(made->type));
@@ -301,8 +325,9 @@ typedef struct {
   unsigned type, which, flags;
   uint32_t x, y;
   int64_t value;
-  int swapped;    /* The condition holds when the comparison does not. */
-  Address memory; /* of the operand that is V_MEMORY */
+  int swapped;     /* The condition holds when the comparison does not. */
+  Address memory;  /* of the operand that is V_MEMORY */
+  uint32_t number; /* the register that also has a float which Y reads from there */
 } Condition;
 
 /* Lets C compare its number with the first byte in memory, if X is only loaded for that
@@ -329,7 +354,12 @@ static void compare_byte(const Select *s, Condition *c) {
 /* The comparison of A and the number VALUE as one step can make it. */
 static Condition compare_number(const Select *s, unsigned type, unsigned which,
                                 uint32_t a, int64_t value) {
-  Condition c = {.type = type, .which = which, .x = a, .y = V_NUMBER, .value = value};
+  Condition c = {.type = type,
+                 .which = which,
+                 .x = a,
+                 .y = V_NUMBER,
+                 .value = value,
+                 .number = V_NONE};
   uint32_t d = definition(&s->facts, a);
   const MachineOp *op = d == V_NONE ? NULL : s->facts.out + d;
   if (!value && (which == MC_EQ || which == MC_NE) && op && op->op == MO_AND &&
@@ -356,21 +386,62 @@ static Condition compare_number(const Select *s, unsigned type, unsigned which,
   return c;
 }
 
+static double number_of(unsigned type, int64_t bits) {
+  if (type == MT_F32) {
+    uint32_t low = (uint32_t)bits;
+    float value;
+    memcpy(&value, &low, sizeof value);
+    return value;
+  }
+  double value;
+  memcpy(&value, &bits, sizeof value);
+  return value;
+}
+
+/* What gives the same as *R when A WHICH B is asked, without the wait for its limits.
+ * A number within them is above or below the float before and after. */
+static void before_clamp(const Select *s, unsigned type, unsigned which, uint32_t *a,
+                         uint32_t *b) {
+  const MachineFacts *facts = &s->facts;
+  if (s->clamp_join != facts->block || s->clamped == V_NONE) {
+    return;
+  }
+  int swapped = original(facts, *b) == s->clamped;
+  uint32_t *r = swapped ? b : a;
+  int64_t bits;
+  uint32_t written = facts->def[s->clamped], of = facts->def[s->clamp_of];
+  if ((!swapped && original(facts, *a) != s->clamped) ||
+      !is_number(facts, swapped ? *a : *b, &bits) ||
+      (written != V_NONE && written >= facts->block_start) ||
+      (of != V_NONE && of >= facts->block_start)) {
+    return;
+  }
+  double number = number_of(type, bits);
+  /* The clamped float is above the number, or it is not. */
+  int above =
+      swapped ? which == MC_LT || which == MC_GE : which == MC_GT || which == MC_LE;
+  int orders = which >= MC_LT && which <= MC_GE;
+  if (orders && number < s->clamp_bound && (above ? number >= 0 : number > 0)) {
+    *r = s->clamp_of;
+  }
+}
+
 /* The comparison of A and B as one step can make it. */
 static Condition compare(const Select *s, unsigned type, unsigned which, uint32_t a,
                          uint32_t b) {
-  Condition c = {.type = type, .which = which, .x = a, .y = b};
+  Condition c = {.type = type, .which = which, .x = a, .y = b, .number = V_NONE};
   int64_t value;
   if (type < MT_F32 && is_short(s, b, &value)) {
     return compare_number(s, type, which, a, value);
   }
   if (type >= MT_F32) {
+    before_clamp(s, type, which, &a, &b);
+    c.x = a;
+    c.y = b;
     /* The rules compare less in reverse, so that Y has to be a register. */
-    const MachineOp *load =
-        which == MC_LT || which == MC_LE ? NULL : loaded(s, b, load_kind(type));
-    if (load) {
+    if (which != MC_LT && which != MC_LE && float_memory(s, b, type, &c.memory)) {
+      c.number = loaded(s, b, load_kind(type)) ? V_NONE : b;
       c.y = V_MEMORY;
-      c.memory = address_of(s, load->a, load->value);
     }
     return c;
   }
@@ -1145,6 +1216,17 @@ static void float_limit(Select *s, unsigned type, int minimum, uint32_t to,
   p->y = no;
 }
 
+/* Clears the sign of a float with F_AND, or changes it with F_XOR. */
+static void change_sign(Select *s, const MachineOp *op, unsigned how) {
+  uint64_t sign = op->type == MT_F32 ? UINT64_C(0x8000000080000000) : UINT64_C(1) << 63;
+  uint32_t symbol = machine_number_symbol(s->w->unit, 16, how == F_AND ? ~sign : sign);
+  MachineStep *made = step(s, K_FLOAT, op->type, op->to);
+  made->detail = (unsigned char)how;
+  made->x = op->a;
+  made->y = V_MEMORY;
+  set_address(made, (Address){.base = V_SYMBOL, .index = V_NONE, .symbol = symbol});
+}
+
 static int gives(const Select *s, const MachineOp *op, uint32_t r) {
   int64_t value;
   return (op->op == MO_COPY && op->a == r) ||
@@ -1184,6 +1266,49 @@ static int float_clamp(Select *s, const MachineBlock *b, const MachineOp *cmp,
   step(s, K_NUMBER, cmp->type, no->to)->value = no->value;
   float_limit(s, cmp->type, 1, upper->to, no->to, cmp->a);
   float_limit(s, cmp->type, 0, yes->to, cmp->b, upper->to);
+  if (b[6].before_count == 2 && cmp->a != yes->to) {
+    s->clamped = yes->to;
+    s->clamp_of = cmp->a;
+    s->clamp_join = k + 6;
+    s->clamp_bound = number_of(cmp->type, no->value);
+  }
+  return 1;
+}
+
+/* if (r > m) r = m: a comparison with one arm, which writes one of its operands. */
+static int float_bound(Select *s, const MachineOp *cmp, const MachineOp *branch_op) {
+  const MachineFlow *flow = &s->facts.flow;
+  uint32_t k = s->facts.block;
+  const MachineBlock *arm = flow->blocks + k + 1;
+  uint32_t yes = flow->label_block[branch_op->b], no = flow->label_block[branch_op->c];
+  int inverted = no == k + 1;
+  if ((inverted ? yes : no) != k + 2 || (!inverted && yes != k + 1) ||
+      arm->before_count != 1 || arm->end == arm->first) {
+    return 0;
+  }
+  const MachineOp *op = s->f->code + arm->first;
+  uint32_t count = arm->end - arm->first;
+  if (count > 2 ||
+      (count == 2 && (op[1].op != MO_JUMP || flow->label_block[op[1].a] != k + 2)) ||
+      (op->op != MO_COPY && op->op != MO_CONST) || op->type != cmp->type) {
+    return 0;
+  }
+  /* The comparison may read what the register was copied from. */
+  uint32_t old = original(&s->facts, op->to);
+  int left = old == original(&s->facts, cmp->b) && gives(s, op, cmp->a);
+  if (!left && !(old == original(&s->facts, cmp->a) && gives(s, op, cmp->b))) {
+    return 0;
+  }
+  /* LEFT: the arm gives operand a. The result is the smaller one if the arm takes a
+   * smaller a, or a b that a is greater than. */
+  int minimum = left == (cmp->kind == MC_LT);
+  uint32_t other = left ? cmp->a : cmp->b;
+  if (inverted) {
+    float_limit(s, cmp->type, !minimum, op->to, op->to, other);
+  } else {
+    float_limit(s, cmp->type, minimum, op->to, other, op->to);
+  }
+  s->skip = 1;
   return 1;
 }
 
@@ -1195,14 +1320,19 @@ static int float_choice(Select *s, const MachineOp *branch_op) {
   uint32_t k = facts->block;
   const MachineBlock *b = flow->blocks + k;
   const MachineOp *code = s->f->code;
-  if (b->end - b->first < 2 || k + 3 >= flow->count) {
+  if (b->end - b->first < 2 || k + 2 >= flow->count) {
     return 0;
   }
   const MachineOp *cmp = branch_op - 1;
   if (cmp->op != MO_COMPARE || cmp->to != branch_op->a ||
       (cmp->type != MT_F32 && cmp->type != MT_F64) ||
-      (cmp->kind != MC_LT && cmp->kind != MC_GT) ||
-      flow->label_block[branch_op->b] != k + 1 ||
+      (cmp->kind != MC_LT && cmp->kind != MC_GT)) {
+    return 0;
+  }
+  if (float_bound(s, cmp, branch_op)) {
+    return 1;
+  }
+  if (k + 3 >= flow->count || flow->label_block[branch_op->b] != k + 1 ||
       flow->label_block[branch_op->c] != k + 2 || b[1].before_count != 1 ||
       b[2].before_count != 1 || b[1].end - b[1].first != 2) {
     return 0;
@@ -1252,14 +1382,17 @@ static void select_operation(Select *s, const MachineOp *op) {
                                         : F_DIV;
       made->x = op->a;
       made->y = op->b;
-      const MachineOp *load = loaded(s, op->b, load_kind(op->type));
-      if (!load && (op->op == MO_ADD || op->op == MO_MUL)) {
-        load = loaded(s, op->a, load_kind(op->type));
-        made->x = load ? op->b : op->a;
+      Address memory;
+      int found = op->a != op->b && float_memory(s, op->b, op->type, &memory);
+      if (!found && op->a != op->b && (op->op == MO_ADD || op->op == MO_MUL) &&
+          float_memory(s, op->a, op->type, &memory)) {
+        found = 1;
+        made->x = op->b;
+        made->y = op->a;
       }
-      if (load && op->a != op->b) {
+      if (found) {
         made->y = V_MEMORY;
-        set_address(made, address_of(s, load->a, load->value));
+        set_address(made, memory);
       }
       break;
     }
@@ -1344,12 +1477,10 @@ static void select_operation(Select *s, const MachineOp *op) {
     break;
   case MO_NEG:
     if (op->type >= MT_F32) {
-      made = step(s, K_BITS, op->type, op->to);
-      made->detail = B_FLOAT_NEGATE;
+      change_sign(s, op, F_XOR);
     } else {
-      made = step(s, K_NEGATE, op->type, op->to);
+      step(s, K_NEGATE, op->type, op->to)->x = op->a;
     }
-    made->x = op->a;
     break;
   case MO_NOT:
     step(s, K_INVERT, op->type, op->to)->x = op->a;
@@ -1375,6 +1506,9 @@ static void select_operation(Select *s, const MachineOp *op) {
     break;
   case MO_SELECT: {
     Condition c = condition_of(s, op->a);
+    if (c.y == V_MEMORY && c.number != V_NONE) {
+      c.y = c.number;
+    }
     if (c.x == V_MEMORY || c.y == V_MEMORY) {
       /* The step needs the words of the address for its values. */
       c = (Condition){.type = MT_I32, .which = MC_NE, .x = op->a, .y = V_NUMBER};
@@ -1392,11 +1526,13 @@ static void select_operation(Select *s, const MachineOp *op) {
     made->y = op->a;
     break;
   case MO_ABS:
+    change_sign(s, op, F_AND);
+    break;
   case MO_COPYSIGN:
     made = step(s, K_BITS, op->type, op->to);
-    made->detail = op->op == MO_ABS ? B_FLOAT_ABS : B_COPYSIGN;
+    made->detail = B_COPYSIGN;
     made->x = op->a;
-    made->y = op->op == MO_ABS ? V_NONE : op->b;
+    made->y = op->b;
     break;
   case MO_CLZ:
   case MO_CTZ:
@@ -1694,6 +1830,7 @@ void machine_select(MachineWork *w) {
               .f = f,
               .hidden = V_NONE,
               .save_area = V_NONE,
+              .clamped = V_NONE,
               .library = {V_NONE, V_NONE},
               .facts = {.function = f, .out = f->code}};
   MachineFacts *facts = &s.facts;

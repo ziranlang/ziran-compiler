@@ -309,6 +309,13 @@ typedef struct {
   int64_t addend;
 } MachineAddress;
 
+/* A number with a symbol of its own among the constants. */
+typedef struct {
+  unsigned char *bytes; /* 16 of them, of which the symbol has the first SIZE */
+  size_t size;
+  uint32_t symbol;
+} MachineNumber;
+
 typedef struct {
   const char *file;
   MachineSymbol *symbols;
@@ -317,12 +324,16 @@ typedef struct {
   size_t address_count, address_capacity;
   MachineFunction **functions;
   size_t function_count, function_capacity;
+  MachineNumber *numbers; /* what the code reads from memory */
+  size_t number_count, number_capacity;
 } MachineUnit;
 
 /* ---------- making a unit: machine/unit.c ---------- */
 
 uint32_t machine_symbol(MachineUnit *, MachineSymbol);
 uint32_t machine_address(MachineUnit *, MachineAddress);
+/* The symbol of a constant of SIZE bytes, 4, 8 or 16, which repeats those of VALUE. */
+uint32_t machine_number_symbol(MachineUnit *, size_t size, uint64_t value);
 MachineFunction *machine_function(MachineUnit *, uint32_t symbol);
 uint32_t machine_register(MachineFunction *, unsigned type);
 uint32_t machine_object(MachineFunction *, uint64_t size, uint32_t alignment);

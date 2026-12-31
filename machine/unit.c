@@ -41,6 +41,32 @@ uint32_t machine_address(MachineUnit *u, MachineAddress address) {
   return (uint32_t)u->address_count++;
 }
 
+uint32_t machine_number_symbol(MachineUnit *u, size_t size, uint64_t value) {
+  unsigned char bytes[16];
+  for (size_t k = 0; k < sizeof bytes; k++) {
+    bytes[k] = (unsigned char)(value >> 8 * (k % 8));
+  }
+  for (size_t k = 0; k < u->number_count; k++) {
+    const MachineNumber *n = u->numbers + k;
+    if (n->size == size && !memcmp(n->bytes, bytes, size)) {
+      return n->symbol;
+    }
+  }
+  unsigned char *kept = malloc(sizeof bytes);
+  if (!kept) {
+    zx_error("out of memory");
+  }
+  memcpy(kept, bytes, sizeof bytes);
+  uint32_t symbol = machine_symbol(u, (MachineSymbol){.binding = MB_LOCAL,
+                                                      .place = MD_CONST,
+                                                      .alignment = (uint32_t)size,
+                                                      .size = size,
+                                                      .bytes = kept});
+  ROOM(u->numbers, u->number_count, 1, u->number_capacity);
+  u->numbers[u->number_count++] = (MachineNumber){kept, size, symbol};
+  return symbol;
+}
+
 MachineFunction *machine_function(MachineUnit *u, uint32_t symbol) {
   MachineFunction *f = calloc(1, sizeof *f);
   if (!f) {
@@ -135,6 +161,10 @@ void machine_free(MachineUnit *u) {
     free(f->cases);
     free(f);
   }
+  for (size_t k = 0; k < u->number_count; k++) {
+    free(u->numbers[k].bytes);
+  }
+  free(u->numbers);
   free(u->functions);
   free(u->symbols);
   free(u->addresses);

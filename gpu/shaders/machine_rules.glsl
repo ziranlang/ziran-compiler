@@ -672,11 +672,13 @@ RULE void item_float() {
   uint type = item_type, op = 0x150u | item_detail;
   uint to = ITEM(MI_TO), x = ITEM(MI_X), y = ITEM(MI_Y);
   uint reg = is_register(to) ? to : 0u;
+  uint prefix =
+      item_detail == F_AND || item_detail == F_XOR ? PLAIN : float_prefix(type);
   if (y == AT_MEMORY) {
     find_address();
   }
   if (item_detail == F_SQRT) {
-    put_at(float_prefix(type), 0u, op, reg, y);
+    put_at(prefix, 0u, op, reg, y);
   } else {
     if (y == reg && x != reg) {
       if (item_detail == F_ADD || item_detail == F_MUL) {
@@ -687,7 +689,7 @@ RULE void item_float() {
       }
     }
     get_float(reg, x, type);
-    put_at(float_prefix(type), 0u, op, reg, y);
+    put_at(prefix, 0u, op, reg, y);
   }
   set(to, reg, type);
 }

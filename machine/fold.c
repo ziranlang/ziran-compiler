@@ -338,7 +338,9 @@ static int repeats(const MachineOp *op) {
 static int is_slow(const MachineOp *op) {
   return op->op == MO_MUL || (op->op >= MO_DIV && op->op <= MO_UREM) ||
          op->op == MO_HIGH || op->op == MO_UHIGH || op->op == MO_POPCOUNT ||
-         op->op == MO_SQRT;
+         op->op == MO_SQRT ||
+         (op->type >= MT_F32 && (op->op == MO_ADD || op->op == MO_SUB)) ||
+         (op->op == MO_CONVERT && (op->kind == MV_SIGNED || op->kind == MV_UNSIGNED));
 }
 
 /* An earlier operation in OUT with the same result, or V_NONE. */
@@ -1175,6 +1177,13 @@ static void fold_convert(Fold *f, MachineOp op) {
   }
   if (op.kind == MV_WRAP && inner && inner->op == MO_CONVERT &&
       inner->kind <= MV_ZERO && unchanged(&f->facts, inner->a, d)) {
+    write_copy(f, &op, inner->a);
+    return;
+  }
+  /* A float that went through an integer register, as in a copied struct. */
+  if (op.kind == MV_BITS && inner && inner->op == MO_CONVERT &&
+      inner->kind == MV_BITS && f->f->types[inner->a] == f->f->types[op.to] &&
+      unchanged(&f->facts, inner->a, d)) {
     write_copy(f, &op, inner->a);
     return;
   }

@@ -30,6 +30,7 @@ typedef struct {
       state;          /* 0: untouched, 1: its callees are being finished, 2: finished */
   unsigned char fits; /* Nothing in it has to stay in a function of its own. */
   unsigned char reads_only;
+  unsigned char calculates; /* It touches no memory and has no loop. */
 } Facts;
 
 typedef struct {
@@ -54,11 +55,19 @@ static const MachineSymbol *called(const MachineUnit *u, const MachineOp *op) {
 
 /* ---------- what a function is like ---------- */
 
-static void measure(const MachineFunction *f, Facts *facts) {
+/* The library's root of a negative number, for errno. machine_signs often finds that
+ * the number is none, and then the call goes away. */
+static int is_root(const MachineUnit *u, const MachineOp *op) {
+  const MachineSymbol *s = u->symbols + op->a;
+  return op->op == MO_CALL && s->place == MD_UNDEFINED && s->name &&
+         (!strcmp(s->name, "sqrtf") || !strcmp(s->name, "sqrt"));
+}
+
+static void measure(const MachineUnit *u, const MachineFunction *f, Facts *facts) {
   facts->size = 0;
   facts->frame = 0;
   facts->fits = !f->variadic;
-  facts->reads_only = 1;
+  facts->reads_only = facts->calculates = 1;
   for (size_t i = 0; i < f->object_count; i++) {
     facts->frame += f->objects[i].size;
   }
@@ -78,13 +87,26 @@ static void measure(const MachineFunction *f, Facts *facts) {
       facts->fits = facts->fits && !f->calls[op->b].twice;
       facts->size += f->calls[op->b].count;
       facts->reads_only = 0;
+      facts->calculates = facts->calculates && is_root(u, op);
       break;
     case MO_STORE:
     case MO_MOVE:
     case MO_FILL:
     case MO_ATOMIC:
     case MO_FENCE:
-      facts->reads_only = 0;
+      facts->reads_only = facts->calculates = 0;
+      break;
+    case MO_LOAD:
+    case MO_STACK:
+    case MO_SWITCH:
+      facts->calculates = 0;
+      break;
+    case MO_JUMP:
+      facts->calculates = facts->calculates && f->labels[op->a] > i;
+      break;
+    case MO_BRANCH:
+      facts->calculates =
+          facts->calculates && f->labels[op->b] > i && f->labels[op->c] > i;
       break;
     default:
       break;
@@ -161,6 +183,10 @@ static int wanted(const Inliner *in, const MachineFunction *caller, size_t calle
   }
   /* Leaf expressions often shrink after their arguments become known. */
   if (facts->size <= MARKED || (facts->reads_only && facts->size <= 2 * MARKED)) {
+    return 1;
+  }
+  /* No float stays in a register across a call, so formulas cost the caller more. */
+  if (facts->calculates && f->result.type >= MT_F32 && facts->size <= 4 * MARKED) {
     return 1;
   }
   /* Passing a small struct by value can force a spill and reload of every field. */
@@ -437,7 +463,7 @@ static void callbacks_in(Inliner *in, MachineFunction *f) {
           !target->object_count && !target->never_inline &&
           same_types(target, f, f->calls + call->b)) {
         Facts *facts = in->facts + symbol->function;
-        measure(target, facts);
+        measure(in->u, target, facts);
         take[i] = facts->fits;
       }
       break;
@@ -500,7 +526,7 @@ static void finish(Inliner *in, uint32_t root, Visit *stack) {
       continue;
     }
     build_in_all(in, f, NULL);
-    measure(f, in->facts + top->function);
+    measure(in->u, f, in->facts + top->function);
     in->facts[top->function].state = 2;
     depth--;
   }
@@ -510,7 +536,7 @@ static void count_uses(Inliner *in) {
   const MachineUnit *u = in->u;
   for (size_t i = 0; i < u->function_count; i++) {
     const MachineFunction *f = u->functions[i];
-    measure(f, in->facts + i);
+    measure(in->u, f, in->facts + i);
     for (size_t k = 0; k < f->count; k++) {
       const MachineOp *op = f->code + k;
       const MachineSymbol *s = called(u, op);

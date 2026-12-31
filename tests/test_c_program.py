@@ -116,6 +116,58 @@ int main(void) {
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         subprocess.run([self.folder / "a.out"], check=True)
 
+    def test_float_limits(self):
+        """Limits, signs and copied structs give the bits that an unoptimized build gives."""
+        (self.folder / "limits.c").write_text(r"""
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#define TESTS(t, S, U) \
+static inline t c0##S(t x) { return x < 0 ? 0 : (x > 1 ? 1 : x); } \
+static inline t c1##S(t x) { return x > 1 ? 1 : (x < 0 ? 0 : x); } \
+static inline t c2##S(t x) { return x > 0 ? (x < 1 ? x : 1) : 0; } \
+static inline t c3##S(t x) { return x < 1 ? (x > 0 ? x : 0) : 1; } \
+static inline t c4##S(t x) { return 0 > x ? 0 : (1 < x ? 1 : x); } \
+static inline t c5##S(t x) { return !(x >= 0) ? 0 : (x > 1 ? 1 : x); } \
+typedef struct { t x, y, z, w; } V##S; \
+static V##S turn##S(V##S v) { V##S r = {v.y, v.x, -v.z, v.w}; return r; } \
+static void show##S(t r) { U u = 1; if (r == r) memcpy(&u, &r, sizeof u); printf(" %llx", (unsigned long long)u); } \
+CLAMPS(t, S, c0) CLAMPS(t, S, c1) CLAMPS(t, S, c2) CLAMPS(t, S, c3) CLAMPS(t, S, c4) CLAMPS(t, S, c5) \
+__attribute__((noinline)) void bounds##S(t x, t m, t *p) { \
+  t a = x, b = x, c = x, d = x, e = x, f = x; \
+  if (a > m) a = m; if (m > b) b = m; if (!(c > m)) c = m; if (!(d < m)) d = m; if (e > 0) e = 0; if (f < 1) f = 1; \
+  V##S v = turn##S(turn##S((V##S){a, b, c, d})); \
+  if (x > m) *p = m; /* an arm that only writes memory */ \
+  show##S(v.x); show##S(v.y); show##S(v.z); show##S(v.w); show##S(e); show##S(f); \
+  show##S(-x); show##S((t)fabs(x) - m); }
+#define CLAMPS(t, S, F) __attribute__((noinline)) void F##t(t x, t m) { \
+  t c = F##S(x - m); \
+  printf(" %d%d%d%d%d%d%d%d", c <= 0, c > 0, c < 0, c >= 1, c < (t)0.3, (t)0.3 >= c, !(0 < c), c == 1); \
+  if (c <= 0) { show##S(x); return; } \
+  show##S(c * 2); }
+TESTS(float, f, unsigned)
+TESTS(double, d, unsigned long long)
+int main(void) {
+  double v[] = {0, -0.0, 1, -1, 2.5, -2.5, 0.3, 1e30, -1e30, 1e-40, INFINITY, -INFINITY, NAN};
+  for (int i = 0; i < 13; i++) for (int j = 0; j < 13; j++) {
+    float x = v[i], m = v[j], p = 5;
+    double q = 5;
+    boundsf(x, m, &p); boundsd(v[i], v[j], &q);
+    c0float(x, m); c1float(x, m); c2float(x, m); c3float(x, m); c4float(x, m); c5float(x, m);
+    c0double(v[i], v[j]); c1double(v[i], v[j]); c2double(v[i], v[j]);
+    c3double(v[i], v[j]); c4double(v[i], v[j]); c5double(v[i], v[j]);
+    showf(p); showd(q); puts("");
+  }
+}
+""")
+        subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-w", "-O0", "limits.c", "-lm", "-o", "plain"],
+                       cwd=self.folder, check=True)
+        done = self.cc("-O2", "limits.c", "-lm", "-o", "limits")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        plain, limits = (subprocess.run([self.folder / name], capture_output=True, text=True, check=True).stdout
+                         for name in ("plain", "limits"))
+        self.assertEqual(limits.splitlines(), plain.splitlines())
+
     def test_compiles_c(self):
         """Without a PATH, no other compiler, assembler or linker can help."""
         for level in ("-O0", "-O2"):

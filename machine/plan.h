@@ -94,6 +94,10 @@ void machine_reads(MachineFunction *, MachineOp *, MachineVisit *, void *);
  * some, so that machine_jumps has to look at F. */
 int machine_signs(MachineMemory *, MachineFunction *);
 
+/* Makes a load and a store of each move of 1, 2, 4 or 8 bytes, so that the passes after
+ * it see the value. */
+void machine_moves(MachineMemory *, MachineFunction *);
+
 /* Moves what is the same in every turn of a loop in front of it. */
 void machine_loops(MachineMemory *, const MachineUnit *, MachineFunction *);
 

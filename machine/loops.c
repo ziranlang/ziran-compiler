@@ -57,6 +57,9 @@ typedef struct {
   uint32_t *moved_to; /* each operation: the loop before which it is now, plus one */
   uint32_t *same_as;  /* each register: another one with the same value plus one */
   uint32_t same_count;
+  uint32_t *origin;       /* each register: the stack object it points into plus one */
+  uint32_t origin_count;  /* registers with an entry there */
+  unsigned char *escaped; /* each stack object: another address may lead to it */
 } Loops;
 
 /* ---------- which loops there are ---------- */
@@ -417,11 +420,114 @@ static int is_defined(const Loops *l, const Place *p) {
   return p->op != MO_SYMBOL || l->u->symbols[p->base].place != MD_UNDEFINED;
 }
 
+/* The stack object that OP gives an address in, plus one. JOINED says whether OP may
+ * also give one somewhere else. */
+static uint32_t origin_of(const Loops *l, const MachineOp *op, int *joined) {
+  uint32_t a, b;
+  *joined = 0;
+  switch (op->op) {
+  case MO_STACK:
+    return op->a + 1;
+  case MO_COPY:
+    return l->origin[op->a];
+  case MO_ADD:
+  case MO_SUB:
+    a = l->origin[op->a];
+    b = l->origin[op->b];
+    *joined = a && b;
+    return a ? a : b;
+  case MO_SELECT:
+    a = l->origin[op->b];
+    b = l->origin[op->c];
+    *joined = a != b;
+    return a ? a : b;
+  default:
+    return 0;
+  }
+}
+
+static void escape(void *data, uint32_t *reg) {
+  const Loops *l = data;
+  if (l->origin[*reg]) {
+    l->escaped[l->origin[*reg] - 1] = 1;
+  }
+}
+
+/* Finds the stack objects whose addresses only serve to read and write them here. No
+ * other pointer leads to one of these. */
+static void find_origins(Loops *l) {
+  MachineFunction *f = l->f;
+  l->origin_count = f->register_count;
+  l->origin = NEW(l->m, uint32_t, f->register_count + (size_t)1);
+  l->escaped = NEW(l->m, unsigned char, f->object_count + 1);
+  for (int again = f->object_count != 0; again;) {
+    again = 0;
+    for (size_t i = 0; i < f->count; i++) {
+      const MachineOp *op = f->code + i;
+      int joined;
+      uint32_t from = op->to == MACHINE_NONE ? 0 : origin_of(l, op, &joined);
+      if (from && !l->origin[op->to]) {
+        l->origin[op->to] = from;
+        again = 1;
+      }
+    }
+  }
+  for (size_t i = 0; f->object_count && i < f->count; i++) {
+    MachineOp *op = f->code + i;
+    if (op->to != MACHINE_NONE) {
+      int joined;
+      uint32_t from = origin_of(l, op, &joined);
+      if (joined) {
+        escape(l, op->op == MO_SELECT ? &op->c : &op->a);
+        escape(l, &op->b);
+      }
+      if (from != l->origin[op->to] || op->to < f->parameter_count) {
+        escape(l, &op->to);
+        if (from) {
+          l->escaped[from - 1] = 1;
+        }
+      }
+    }
+    switch (op->op) {
+    case MO_STACK:
+    case MO_COPY:
+    case MO_ADD:
+    case MO_SUB:
+    case MO_LOAD:
+    case MO_MOVE:
+    case MO_FILL:
+    case MO_COMPARE:
+    case MO_BRANCH:
+      break;
+    case MO_SELECT:
+      escape(l, &op->a);
+      break;
+    case MO_STORE:
+      escape(l, &op->b);
+      break;
+    default:
+      machine_reads(f, op, escape, l);
+    }
+  }
+}
+
+/* Whether A and B can point to the same bytes, as far as their stack objects tell. */
+static int may_meet(const Loops *l, uint32_t a, uint32_t b) {
+  if (a >= l->origin_count || b >= l->origin_count || l->origin[a] == l->origin[b]) {
+    return 1;
+  }
+  return (!l->origin[a] || l->escaped[l->origin[a] - 1]) &&
+         (!l->origin[b] || l->escaped[l->origin[b] - 1]);
+}
+
 static int may_overlap(const Loops *l, uint32_t loop, const Place *a,
                        const MachineOp *load, const MachineOp *store) {
   if (store->op == MO_STORE && !store->aliases && !load->aliases &&
       (bytes_of(store) != bytes_of(load) || reads_float(load) != stores_float(store))) {
     return 0; /* objects of different types */
+  }
+  if (!may_meet(l, load->a, store->a)) {
+    return 0;
   }
   Place b = place_of(l, loop, store->a, store->op == MO_STORE ? store->value : 0);
   if (a->op != b.op || a->base != b.base) {
@@ -466,6 +572,7 @@ static int divides(const MachineOp *op) {
 /* What each loop does to memory. */
 static void find_effects(Loops *l) {
   const MachineFunction *f = l->f;
+  find_origins(l);
   for (uint32_t b = 0; b < l->flow.count; b++) {
     const MachineBlock *block = l->flow.blocks + b;
     for (uint32_t at = l->loop_of[b]; at != V_NONE; at = l->loops[at].parent) {
@@ -698,8 +805,9 @@ static void move_out(Loops *l) {
       }
       MachineOp op = f->code[i];
       uint32_t best = V_NONE;
-      if (!(op.op == MO_LOAD && !op.is_volatile) && op.op != MO_MUL && !divides(&op) &&
-          !is_large_number(&op) && !makes_float(l, &op)) {
+      int adds = op.type >= MT_F32 && (op.op == MO_ADD || op.op == MO_SUB);
+      if (!(op.op == MO_LOAD && !op.is_volatile) && op.op != MO_MUL && !adds &&
+          !divides(&op) && !is_large_number(&op) && !makes_float(l, &op)) {
         continue;
       }
       if (definition_of(l, op.to) != i) {
