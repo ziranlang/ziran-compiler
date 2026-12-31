@@ -3133,6 +3133,22 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
     bind_node(f, m, scope, item);
   }
   if (frontend_javascript(m) && !m->script) {
+    /* Conditional expressions bind all three operands, even if runtime
+     * evaluation skips a branch. Wait for lexical and parameter bindings
+     * before diagnosing free names in checked JavaScript. */
+    if (f->arena.check_js && n->kind == N_CONDITIONAL &&
+        !(m->tree->flags & F_WEB_SCRIPT)) {
+      Node *operands[] = {n->a, n->b, n->c};
+      for (size_t i = 0; i < 3; i++) {
+        Node *id = operands[i];
+        if (id && id->kind == N_NAME && !id->symbol && !id->a &&
+            strcmp(id->text, "module") && strcmp(id->text, "exports") &&
+            strcmp(id->text, "require")) {
+          source_diagnostic(id->source, id->start, "TS2304: Cannot find name '%s'.",
+                            id->text);
+        }
+      }
+    }
     if (literal_member(n, "constructor")) {
       bind_dynamic_constructor(f, m, n);
     } else if (n->kind == N_CALL) {

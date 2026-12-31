@@ -8564,8 +8564,9 @@ int frontend_asset_require(Frontend *f, Scope *scope, Node *n) {
     source_error(n->source, n->start, "require() needs one literal asset path");
   }
   if (!binary_resource_mime(path->text)) {
-    source_error(n->source, n->start, "require() does not support this asset type: %s",
-                 path->text);
+    /* A module specifier is an ordinary call. Resolve its callee so a missing
+     * Node declaration is diagnosed at the identifier. */
+    return 0;
   }
   n->text = frontend_asset_path(f, n, path->text);
   n->flags |= F_IMPORT_ASSET;
@@ -8696,7 +8697,17 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           !strcmp(n->text, "Element")) {
         type_name = NULL;
       }
-      if (n->flags & F_SHORTHAND) {
+      if ((n->flags & F_NAMESPACE) && strcmp(n->text, "this") &&
+          !frontend_find(scope, n->text, SYMBOL_NAMESPACE)) {
+        const char *suggestion = frontend_suggest_namespace(scope, n->text);
+        if (suggestion) {
+          report(n->source, n->start,
+                 "TS2833: Cannot find namespace '%s'. Did you mean '%s'?", n->text,
+                 suggestion);
+        } else {
+          report(n->source, n->start, "TS2503: Cannot find namespace '%s'.", n->text);
+        }
+      } else if (n->flags & F_SHORTHAND) {
         report(n->source, n->start,
                "TS18004: No value exists in scope for the shorthand property '%s'. "
                "Either declare one or provide an initializer.",
