@@ -308,6 +308,41 @@ static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
   free(generated);
 }
 
+/* Preserve UTF-16 names, including lone surrogates. Escape punctuation so
+   artifact renaming cannot rewrite a name such as "app.zx" inside the map. */
+static void web_stock_exports(WasmBuffer *script, const ZxProgram *p) {
+  static const char start[] = "zxCompiled.zxExports=[";
+  wasm_copy(script, start, sizeof start - 1);
+  for (uint32_t i = 0; i < p->module_count; i++) {
+    const ZxModule *mod = p->modules + i;
+    if (i) {
+      wasm_put(script, ',');
+    }
+    wasm_put(script, '[');
+    for (uint32_t j = 0; j < mod->export_count; j++) {
+      const ZxHeap *text = p->strings[mod->exports[j].name].heap;
+      if (j) {
+        wasm_put(script, ',');
+      }
+      wasm_put(script, '"');
+      for (size_t k = 0; k < text->length; k++) {
+        unsigned c = text->text[k];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_') {
+          wasm_put(script, c);
+        } else {
+          char escape[7];
+          snprintf(escape, sizeof escape, "\\u%04x", c);
+          wasm_copy(script, escape, 6);
+        }
+      }
+      wasm_put(script, '"');
+    }
+    wasm_put(script, ']');
+  }
+  wasm_copy(script, "];\n", 3);
+}
+
 static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
                      ZxRuntime *image, WebParts *parts, const unsigned char *units,
                      int editing, const unsigned char *services) {
@@ -412,7 +447,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   WasmReader page =
       stock->services ? wasm_chunk(&engine) : web_stock_pack(d, directory, shell, NULL);
   unsigned hosted = stock->services ? wasm_byte(&page) : 0;
-  if (hosted > 1 || (hosted && (view || compiled || typed))) {
+  if (hosted > 1 || (hosted && !view && (compiled || typed))) {
     zx_error("incompatible hosted web SDK service for %s", name);
   }
   WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
@@ -426,7 +461,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (assets) {
     web_assets(d, scratch, assets, &script);
   }
-  if (compiled) {
+  if (compiled || (hosted && view)) {
     char image_digest[65];
     zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, image_digest);
     static const char start[] =
@@ -434,6 +469,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     wasm_copy(&script, start, sizeof start - 1);
     wasm_copy(&script, image_digest, 64);
     wasm_copy(&script, "';\n", 3);
+  }
+  if (hosted && view) {
+    web_stock_exports(&script, p);
   }
   if (typed) {
     web_typed(d, scratch, image, typed, units, &script);
