@@ -355,7 +355,7 @@ static void join_values(Registers *r) {
     }
     if (!overlap(r, r->values + a, r->values + b)) {
       join(r, a, b, joints[k].weight);
-    } else if (p->kind == K_MOVE && !w->twice) {
+    } else if (!w->twice) {
       uint32_t together =
           alive_as_copy(r, joints[k].step, r->blocks + joints[k].block, a, b);
       if (together) {

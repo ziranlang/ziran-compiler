@@ -100,7 +100,69 @@ ALONE long flexible(int at, int turns) {
   }
   return sum;
 }
+/* The counter is one further when the store happens. */
+ALONE int spell(char *to, unsigned number) {
+  char text[12];
+  int length = 0, k = 0;
+  do {
+    text[length++] = (char)('a' + number % 26);
+    number /= 26;
+  } while (number);
+  text[length] = 0;
+  while (length) to[k++] = text[--length];
+  to[k] = 0;
+  return k;
+}
+static char spelled[12];
+ALONE int digits(unsigned number) {
+  int length = 0;
+  do {
+    spelled[length++] = (char)('a' + number % 26);
+    number /= 26;
+  } while (number);
+  spelled[length] = 0;
+  return length;
+}
+/* It may be negative after its last use, and it starts again. */
+ALONE long down(int at, int turns) {
+  unsigned long sum = 0;
+  while (turns--) {
+    sum = sum * 3 + around[at--];
+    sum += (long)at;
+    if (at < 0) at = 10;
+    sum -= around[at];
+    int old = at;
+    at -= 9;
+    around[old] ^= 1;
+    sum += (long)at * 5;
+    at = at < 0 ? at + 9 : at;
+  }
+  return sum;
+}
+/* Another value comes in between. */
+ALONE long replaced(int at, int turns, const int *next) {
+  unsigned long sum = 0;
+  while (turns--) {
+    int old = at;
+    at = old + 1;
+    at = next[turns];
+    sum = sum * 3 + around[old];
+    sum += (long)at;
+    at = at < 0 ? 0 : at;
+  }
+  return sum;
+}
 int main(void) {
+  static const int next[8] = {-3, 5, -1, 10, 2, -100, 0, 7};
+  for (unsigned n = 1, k = 0; k < 40; n = n * 7 + 3, k++) {
+    char to[16];
+    int length = spell(to, n);
+    printf("%d %s ", length, to);
+    length = digits(n);
+    printf("%d %s ", length, spelled);
+  }
+  for (int at = 0; at < 11; at++) for (int n = 0; n < 40; n++) printf("%ld ", down(at, n));
+  for (int at = 0; at < 11; at++) for (int n = 0; n < 9; n++) printf("%ld ", replaced(at, n, next));
   for (int at = 0; at < 7; at++) for (int n = 0; n < 30; n++) printf("%ld ", flexible(at, n));
   for (int n = 0; n < 300; n++) printf("%llu\n", (unsigned long long)interpret(n));
   for (int at = -5; at <= 5; at++) for (int n = 0; n < 50; n++) printf("%ld ", walk(at, n));
@@ -127,7 +189,7 @@ def main():
             subprocess.run([compiler, 'cc', '-O2', mode, 'ranges.c', '-o', 'got'], cwd=root, check=True)
             if subprocess.check_output([root / 'got'], timeout=10) != expected:
                 raise AssertionError(f'wrong result with {mode}')
-            for name, extends in (('interpret', False), ('walk', True), ('guarded', True)):
+            for name, extends in (('interpret', False), ('digits', False), ('walk', True), ('guarded', True)):
                 code = subprocess.check_output(['objdump', '-d', '-Mintel', '--no-show-raw-insn',
                                                 '--disassemble=' + name, 'got'], cwd=root, text=True)
                 if f'<{name}>:' not in code or bool(re.search(r'movsxd +\w+,\w+$', code, re.M)) != extends:

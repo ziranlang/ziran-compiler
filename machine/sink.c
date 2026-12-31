@@ -206,6 +206,19 @@ static void see_reads(void *data, uint32_t *reg) {
   r->other_count += *reg == r->other;
 }
 
+/* Moves the operation at FROM behind the one at TO. */
+static void move_behind(Sink *s, uint32_t from, uint32_t to) {
+  MachineOp *code = s->f->code, op = code[from];
+  for (uint32_t k = from; k < to; k++) {
+    code[k] = code[k + 1];
+    if (code[k].to != MACHINE_NONE) {
+      s->written_at[code[k].to] = k;
+    }
+  }
+  code[to] = op;
+  s->written_at[op.to] = to;
+}
+
 /* Puts the operation at I behind the last use of its operand, if that is in the same
  * block and can write over its other operand instead. */
 static int wait_in_block(Sink *s, uint32_t first, uint32_t i, uint32_t end) {
@@ -244,14 +257,95 @@ static int wait_in_block(Sink *s, uint32_t first, uint32_t i, uint32_t end) {
   }
   user->b = op.a;
   user->a = other;
-  for (uint32_t k = i; k < last; k++) {
-    f->code[k] = f->code[k + 1];
-    if (f->code[k].to != MACHINE_NONE) {
-      s->written_at[f->code[k].to] = k;
+  move_behind(s, i, last);
+  return 1;
+}
+
+/* Values that are the old number of a counter, or addresses with it */
+typedef struct {
+  uint32_t regs[8], count;
+  uint32_t reads;   /* of them so far in the current operation */
+  uint32_t counter; /* This and the next one may not be read. */
+  uint32_t next;
+  int is_wrong;
+} Old;
+
+static void see_old(void *data, uint32_t *reg) {
+  Old *o = data;
+  for (uint32_t k = 0; k < o->count; k++) {
+    o->reads += *reg == o->regs[k];
+  }
+  o->is_wrong |= *reg == o->counter || *reg == o->next;
+}
+
+/* Whether the result of OP, which reads an old number, needs no step of its own. */
+static int goes_along(const Sink *s, const MachineOp *op, uint32_t first,
+                      uint32_t end) {
+  int is_part = (op->op == MO_CONVERT && op->kind == MV_ZERO) ||
+                (op->type == MT_I64 &&
+                 (op->op == MO_ADD || op->op == MO_SHL || op->op == MO_MUL));
+  return is_part && is_local(s, op->to, first, end);
+}
+
+/* `p[i++] = x` keeps the old I in a copy until the store. If I gets its new value
+ * behind that, both can live in one register:
+ *
+ *   old = i; next = i + 1; i = next; p[old] = x    becomes
+ *   old = i; p[old] = x; next = i + 1; i = next */
+static int count_later(Sink *s, uint32_t first, uint32_t i, uint32_t end) {
+  MachineFunction *f = s->f;
+  const MachineOp op = f->code[i];
+  if (op.op != MO_COPY || (op.type != MT_I32 && op.type != MT_I64) || op.a == op.to ||
+      !is_local(s, op.a, first, i)) {
+    return 0;
+  }
+  uint32_t sum = s->written_at[op.a], copy = MACHINE_NONE;
+  const MachineOp *next = f->code + sum;
+  if (next->op != MO_ADD || next->a != op.to || s->writes[next->b] != 1 ||
+      next->b < f->parameter_count) {
+    return 0;
+  }
+  for (uint32_t k = sum; k-- > first && i - k <= MOST_WAITED;) {
+    const MachineOp *other = f->code + k;
+    if (other->to == op.to || other->op == MO_OVERFLOW) {
+      break;
+    }
+    if (other->op == MO_COPY && other->a == op.to && is_local(s, other->to, first, i)) {
+      copy = k;
     }
   }
-  f->code[last] = op;
-  s->written_at[op.to] = last;
+  if (copy == MACHINE_NONE) {
+    return 0;
+  }
+  Old old = {.regs = {f->code[copy].to}, .count = 1, .counter = op.to, .next = op.a};
+  uint32_t left = s->reads[old.regs[0]], last = copy;
+  while (left) {
+    if (++last >= end || last - copy > MOST_WAITED) {
+      return 0;
+    }
+    if (last == sum || last == i) {
+      continue;
+    }
+    MachineOp *user = f->code + last;
+    old.reads = 0;
+    old.is_wrong = 0;
+    machine_reads(f, user, see_old, &old);
+    /* What is in front of the sum stays there. */
+    if (last > sum && (old.is_wrong || user->to == op.to || user->op == MO_OVERFLOW ||
+                       user->op == MO_ATOMIC || machine_ends(f, user))) {
+      return 0;
+    }
+    left -= old.reads;
+    if (old.reads && old.count < 8 && goes_along(s, user, first, end)) {
+      old.regs[old.count++] = user->to;
+      left += s->reads[user->to];
+    }
+  }
+  if (last <= i) {
+    return 0;
+  }
+  move_behind(s, i, last);
+  move_behind(s, sum, last - 1);
   return 1;
 }
 
@@ -286,6 +380,7 @@ void machine_sink(MachineMemory *m, MachineFunction *f) {
     const MachineBlock *block = s.flow.blocks + b;
     for (uint32_t i = block->end; block->order && i-- > block->first;) {
       moved |= wait_in_block(&s, block->first, i, block->end);
+      moved |= count_later(&s, block->first, i, block->end);
     }
   }
   if (!branches) {

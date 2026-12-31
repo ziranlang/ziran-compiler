@@ -234,6 +234,66 @@ static int64_t bytes_of(const Ranges *s, const MachineOp *op) {
   return size <= INT32_MAX ? (int64_t)size : 0;
 }
 
+/* The number that R always has, if *IS_KNOWN gets 1. */
+static int64_t number_in(const Ranges *s, uint32_t r, int *is_known) {
+  const MachineOp *op = s->code + s->last[r];
+  *is_known = s->writes[r] == 1 && r >= s->f->parameter_count && op->op == MO_CONST;
+  return *is_known ? machine_number(op) : 0;
+}
+
+/* A slot now has a value in RANGE plus NUMBER, unless that may wrap. */
+static void limit_slot(Range *now, Range range, int64_t number) {
+  Range moved = {range.least + number, range.most + number};
+  if (moved.least >= INT32_MIN && moved.most <= INT32_MAX) {
+    *now = common(*now, moved);
+  }
+}
+
+/* Register R was within RANGE when operation FROM read it, in the block of AT. So a
+ * counter that is still R lies there too, and one that became R plus a number since
+ * lies next to it, as in text[length++]. */
+static void learn(Ranges *s, uint32_t r, Range range, uint32_t from, uint32_t at) {
+  enum { MOST = 32 };
+
+  /* The slot that has the value of R until something writes it */
+  uint32_t same = s->slot[r] ? r : MACHINE_NONE, first = from + 1;
+  if (!s->slot[r]) {
+    const MachineOp *op = s->code + s->last[r];
+    same = op->op == MO_COPY && s->slot[op->a] ? op->a : MACHINE_NONE;
+    first = s->last[r] + 1;
+  }
+  uint32_t sum = MACHINE_NONE; /* a register that has R plus BY */
+  int64_t by = 0;
+  if (same != MACHINE_NONE && !(s->last[same] >= first && s->last[same] < at)) {
+    limit_slot(s->now + s->slot[same] - 1, range, 0);
+  }
+  for (uint32_t i = first; i < at && i - first < MOST; i++) {
+    const MachineOp *op = s->code + i;
+    uint32_t to = op->to;
+    int is_r = op->a != MACHINE_NONE && (op->a == same || (op->a == r && !s->slot[r]));
+    if (to != MACHINE_NONE && s->f->types[to] == MT_I32) {
+      /* The slot, if nothing wrote it after this. */
+      Range *now = s->slot[to] && s->last[to] == i ? s->now + s->slot[to] - 1 : NULL;
+      int is_known = 0;
+      int64_t number = op->op == MO_ADD && is_r ? number_in(s, op->b, &is_known) : 0;
+      if (is_known && now) {
+        limit_slot(now, range, number);
+      } else if (is_known && s->writes[to] == 1) {
+        sum = to;
+        by = number;
+      } else if (op->op == MO_COPY && now && is_r) {
+        limit_slot(now, range, 0);
+      } else if (op->op == MO_COPY && now && op->a == sum) {
+        limit_slot(now, range, by);
+      }
+    }
+    if (same != MACHINE_NONE &&
+        (to == same || (op->op == MO_OVERFLOW && op->c == same))) {
+      same = MACHINE_NONE; /* It is something else from here on. */
+    }
+  }
+}
+
 /* The load or store AT in block K touches only bytes of its object. After it, a counter
  * that is the index lies within that. */
 static void learn_index(Ranges *s, uint32_t at, uint32_t k) {
@@ -262,17 +322,15 @@ static void learn_index(Ranges *s, uint32_t at, uint32_t k) {
       wide = made_here(s, wide->a, at, k);
     }
     if (!wide || wide->op != MO_CONVERT || wide->kind != MV_SIGN || scale < 1 ||
-        scale > MOST_SCALE || !s->slot[wide->a]) {
+        scale > MOST_SCALE || (!s->slot[wide->a] && !made_here(s, wide->a, at, k))) {
       continue;
     }
-    uint32_t from = (uint32_t)(wide - s->code), written = s->last[wide->a];
     int64_t before = object->value + op->value; /* the bytes in front of index 0 */
     int64_t behind = size - before - machine_bytes(op);
-    if ((written > from && written < at) || before < 0 || before > size || behind < 0) {
-      continue; /* The index is not the present value, or never 0. */
+    if (before >= 0 && behind >= 0) {
+      Range range = {-(before / scale), behind / scale};
+      learn(s, wide->a, range, (uint32_t)(wide - s->code), at);
     }
-    Range *now = s->now + s->slot[wide->a] - 1;
-    *now = common(*now, (Range){-(before / scale), behind / scale});
   }
 }
 
