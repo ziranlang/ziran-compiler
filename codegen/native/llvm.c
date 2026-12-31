@@ -1226,7 +1226,6 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     word_binary(out, k, pc, a_const_word, xw, a_ssa, fa.i32_id, b_const_word, yw, b_ssa,
                 fb.i32_id);
   } else if (k == 4) {
-    e->uses_dense_slot = 1;
     fprintf(out, "  %%v%u = call double @zx_remainder(double %%x%u, double %%y%u)\n",
             pc, pc, pc);
   } else {
@@ -4165,11 +4164,28 @@ static uint32_t typed_float_op(TypedEmitter *t, uint32_t type, uint32_t op, uint
                  float_function(op), type == ZX01_F32 ? "f32" : "f64", ir, x);
     return result;
   }
+  if (op == ZX01_FREM) {
+    /* Binary32 inputs widen exactly and their remainder is representable in
+       binary32. Share the same reduction with the numeric and loop bodies. */
+    if (type == ZX01_F32) {
+      uint32_t a = typed_temp(t), b = typed_temp(t), r = typed_temp(t);
+      typed_printf(t->out,
+                   "  %%t%u = fpext float %%t%u to double\n"
+                   "  %%t%u = fpext float %%t%u to double\n"
+                   "  %%t%u = call double @zx_remainder(double %%t%u, double %%t%u)\n"
+                   "  %%t%u = fptrunc double %%t%u to float\n",
+                   a, x, b, y, r, a, b, result, r);
+    } else {
+      typed_printf(t->out,
+                   "  %%t%u = call double @zx_remainder(double %%t%u, double %%t%u)\n",
+                   result, x, y);
+    }
+    return result;
+  }
   const char *name = op == ZX01_ADD   ? "fadd"
                      : op == ZX01_SUB ? "fsub"
                      : op == ZX01_MUL ? "fmul"
-                     : op == ZX01_DIV ? "fdiv"
-                                      : "frem";
+                                      : "fdiv";
   typed_printf(t->out, "  %%t%u = %s %s %%t%u, %%t%u\n", result, name, ir, x, y);
   return result;
 }
@@ -6274,6 +6290,7 @@ static void heap_query(FILE *out, const char *name, int type, int builtin) {
 
 static void declarations(FILE *out, const NativeCalls *calls) {
   context_reads(out, calls);
+  remainder_helper(out);
   heap_query(out, "byte_string", ZX_STRING, ZX_HEAP_BYTES);
   heap_query(out, "closure", ZX_FUNCTION, ZX_HEAP_CLOSURE);
   /* Compare immutable short keys without constructing a builtin call. The

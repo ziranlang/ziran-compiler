@@ -127,12 +127,16 @@ static void builtin_helpers(FILE *out) {
           "  ret i1 %%hit\n"
           "miss:\n  ret i1 false\n}\n",
           ZX_NUMBER, ZX_NUMBER);
+}
+
+static void remainder_helper(FILE *out) {
   /* Lower zx_number_remainder without a libm call or ARM integer division.
    * Work on magnitudes, restoring the dividend sign even for exact multiples.
    * Apply the core's exact subtraction for y <= x < 2*y at each binary scale.
    * Scaling up only when x-y >= y prevents overflow. Halving retraces those
    * exact doublings, including for subnormal divisors. */
-  fputs("declare double @llvm.fabs.f64(double)\n"
+  fputs("declare double @llvm.copysign.f64(double, double)\n"
+        "declare double @llvm.fabs.f64(double)\n"
         "define internal double @zx_remainder(double %x, double %y) nounwind {\n"
         "entry:\n"
         "  %a = call double @llvm.fabs.f64(double %x)\n"

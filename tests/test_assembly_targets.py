@@ -57,14 +57,20 @@ static int dynamic_remainders(void) {
   }
   return 0;
 }
+static int checks(void) {
+  return zx_image_size != IMAGE_SIZE || zx_body_count != 9 || zx_bodies[0] ||
+         check(1, 42.0) || check(2, 1.0) || check(3, -1.5) ||
+         check(4, -0.0) || check(5, 3.0) || dynamic_remainders();
+}
+'''
+
+START = r'''
 #if defined(__x86_64__)
 // Linux enters directly, without the return address expected by the C ABI.
 __attribute__((force_align_arg_pointer))
 #endif
 void _start(void) {
-  int failed = zx_image_size != IMAGE_SIZE || zx_body_count != 9 || zx_bodies[0] ||
-               check(1, 42.0) || check(2, 1.0) || check(3, -1.5) ||
-               check(4, -0.0) || check(5, 3.0) || dynamic_remainders();
+  int failed = checks();
 #if defined(__arm__)
   register int status asm("r0") = failed;
   register int number asm("r7") = 1;
@@ -81,7 +87,7 @@ void _start(void) {
 '''
 
 
-def remainder_cases():
+def remainder_pairs():
     # Inputs and expected bits are linked separately from the saved ZX image.
     tiny = math.ulp(0.0)
     big = sys.float_info.max
@@ -97,7 +103,11 @@ def remainder_cases():
     for _ in range(96):
         pairs.append((rng.randrange(2**32), rng.randrange(1, 2**30)))
         pairs.append(struct.unpack('<dd', rng.randbytes(16)))
-    for x, y in pairs:
+    return pairs
+
+
+def remainder_cases():
+    for x, y in remainder_pairs():
         expected = math.fmod(x, y) if math.isfinite(x) and y else math.nan
         word = int(expected) & 0xffffffff if math.isfinite(expected) else 0
         left = int(x) & 0xffffffff if math.isfinite(x) else 0
@@ -126,7 +136,7 @@ function shiftWord(x, y) { return x >>> y; }
 answer(); whole(); fractional(); signedZero(); nested(); remainder(12, 5);
 remainderWord(12, 5); shiftWord(12, 5);
 ''')
-        (work / 'entry.c').write_text(ENTRY)
+        (work / 'entry.c').write_text(ENTRY + START)
         run(ZIRAN, 'build', 'answer.js', '--target', 'zx', '-o', 'answer.zx')
         (work / 'answer.js').unlink()
         (work / 'cases.inc').write_text(''.join(remainder_cases()))

@@ -359,7 +359,6 @@ static void fast_helpers(FILE *out) {
     }
   }
   fputs("declare i32 @llvm.fptosi.sat.i32.f64(double)\n"
-        "declare double @llvm.copysign.f64(double, double)\n"
         "declare i64 @llvm.smax.i64(i64, i64)\ndeclare i64 @llvm.smin.i64(i64, i64)\n",
         out);
 }
@@ -1205,14 +1204,30 @@ static int fast_bound(FastLoop *l, uint32_t pc, FILE *before, FastText *result) 
   uint32_t k = left ? a[1] : mirrored[a[1] - 8], n = l->names++;
   int less = k <= 9;
   static const char *const compare[] = {"slt", "sle", "sgt", "sge"};
+  fprintf(before, "  %%n%u = load double, ptr %%w%u\n", n, fast_number(l, b));
+  int up = k == 8 || k == 11;
+  if ((left ? x : y)->cls == FAST_INT) {
+    /* The counter fits i32. One beyond either endpoint suffices even for
+       infinite bounds. Adjust truncation in i64 so neither endpoint wraps. */
+    fprintf(before,
+            "  %%tr%u = call i32 @llvm.fptosi.sat.i32.f64(double %%n%u)\n"
+            "  %%back%u = sitofp i32 %%tr%u to double\n"
+            "  %%adjust%u = fcmp %s double %%n%u, %%back%u\n"
+            "  %%by%u = zext i1 %%adjust%u to i64\n"
+            "  %%wide%u = sext i32 %%tr%u to i64\n"
+            "  %%i%u = %s i64 %%wide%u, %%by%u\n",
+            n, n, n, n, n, up ? "ogt" : "olt", n, n, n, n, n, n, n, up ? "add" : "sub",
+            n, n);
+  } else {
+    fprintf(before,
+            "  %%r%u = call double @llvm.%s.f64(double %%n%u)\n"
+            "  %%i%u = call i64 @llvm.fptosi.sat.i64.f64(double %%r%u)\n",
+            n, up ? "ceil" : "floor", n, n, n);
+  }
   fprintf(before,
-          "  %%n%u = load double, ptr %%w%u\n"
-          "  %%r%u = call double @llvm.%s.f64(double %%n%u)\n"
-          "  %%i%u = call i64 @llvm.fptosi.sat.i64.f64(double %%r%u)\n"
           "  %%o%u = fcmp uno double %%n%u, 0.0\n"
           "  %%bound%u = select i1 %%o%u, i64 %s, i64 %%i%u\n",
-          n, fast_number(l, b), n, k == 8 || k == 11 ? "ceil" : "floor", n, n, n, n, n,
-          n, n, less ? "-9223372036854775808" : "9223372036854775807", n);
+          n, n, n, n, less ? "-9223372036854775808" : "9223372036854775807", n);
   FastText i = fast_int(l, pc, left ? 2 : 3);
   if (!fast_near(l, pc)) {
     *result = fast_emit(l, "icmp %s i64 %s, %%bound%u", compare[k - 8], i.s, n);
@@ -1331,7 +1346,7 @@ static void fast_arithmetic(FastLoop *l, uint32_t pc, FILE *before) {
     return;
   }
   if (!fast_whole_class(d)) {
-    static const char *const real[] = {"fadd", "fsub", "fmul", "fdiv", "frem"};
+    static const char *const real[] = {"fadd", "fsub", "fmul", "fdiv"};
     FastText x, y;
     if (k == 4 && able && fast_constant(l, pc, 3, &c) && c) {
       x = fast_int(l, pc, 2);
@@ -1352,7 +1367,11 @@ static void fast_arithmetic(FastLoop *l, uint32_t pc, FILE *before) {
     }
     x = fast_double(l, pc, 2);
     y = fast_double(l, pc, 3);
-    fast_set_double(l, d, fast_emit(l, "%s double %s, %s", real[k], x.s, y.s));
+    FastText value =
+        k == 4
+            ? fast_emit(l, "call double @zx_remainder(double %s, double %s)", x.s, y.s)
+            : fast_emit(l, "%s double %s, %s", real[k], x.s, y.s);
+    fast_set_double(l, d, value);
     return;
   }
   FastText x = fast_int(l, pc, 2), y = fast_int(l, pc, 3), r;
