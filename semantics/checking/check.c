@@ -1128,6 +1128,20 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
   Source *s = m->tree->source;
   for (Node *ref = s->jsdoc_references; ref; ref = ref->next) {
     const char *name = ref->text;
+    if (ref->kind == N_BIND) {
+      continue;
+    }
+    if (ref->kind == N_CALL) {
+      Symbol *value =
+          ref->a->symbol ? ref->a->symbol : frontend_find(m->scope, name, 0);
+      if (f->exclude_dom && !ref->symbol &&
+          (!value || value->scope == f->builtins || value->builtin == -2)) {
+        source_diagnostic(s, ref->start,
+                          "TS2584: Cannot find name '%s' in the selected libraries.",
+                          name);
+      }
+      continue;
+    }
     if (ref->kind == N_TYPE_PARAMETER) {
       jsdoc_constraints(f, m->scope, ref, ref);
       continue;
@@ -1196,9 +1210,11 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
     }
     Symbol *value = frontend_find(m->scope, name, 0);
     Node *decl = value ? value->declaration : NULL;
-    if (decl && ((decl->flags & F_CLASS) || decl->kind == N_IMPORT ||
-                 (decl->kind == N_BIND && decl->b &&
-                  (jsdoc_module_value(decl->b) || parse_class_factory(decl->b))))) {
+    if (decl &&
+        ((decl->flags & F_CLASS) || decl->kind == N_IMPORT ||
+         (decl->kind == N_BIND && decl->b &&
+          ((decl->a && decl->a->kind == N_NAME && jsdoc_module_value(decl->b)) ||
+           parse_class_factory(decl->b))))) {
       continue;
     }
 

@@ -161,6 +161,74 @@ static void jsdoc_script_values(Frontend *f, Scope *values, Node *tree) {
   }
 }
 
+/* JS primitive spellings in JSDoc denote primitive types even when capitalized.
+ * Object and object retain their separate TypeScript meanings. */
+static const char *jsdoc_var_type(Node *type, int js) {
+  if (!type || type->kind != N_TYPE_NAME || type->items) {
+    return NULL;
+  }
+  const char *name = type->text;
+  if (typescript_predefined_type(name) || !strcmp(name, "Object")) {
+    return name;
+  }
+  static const char *const boxed[] = {"String", "Number",    "Boolean", "BigInt",
+                                      "Void",   "Undefined", "Null"};
+  static const char *const primitive[] = {"string", "number",    "boolean", "bigint",
+                                          "void",   "undefined", "null"};
+  for (size_t i = 0; i < sizeof boxed / sizeof *boxed; i++) {
+    if (!strcmp(name, boxed[i])) {
+      return js ? primitive[i] : name;
+    }
+  }
+  return NULL;
+}
+
+static void jsdoc_var_redeclarations(Node *entry, Node *script) {
+  if (js_project_module(entry)) {
+    return;
+  }
+  Source *docs = NULL;
+  for (Node *vars = entry->items; vars; vars = vars->next) {
+    if (vars->kind != N_VARIABLES || !(vars->flags & F_VAR)) {
+      continue;
+    }
+    for (Node *b = vars->items; b; b = b->next) {
+      const char *current = jsdoc_var_type(b->annotation, 0);
+      if (!current || !b->a || b->a->kind != N_NAME) {
+        continue;
+      }
+      /* The executable script must stay free of synthetic type imports.
+       * Collect annotations separately only for a typed var declaration. */
+      if (!docs) {
+        Source *src = script->source;
+        docs = source_alloc(src->arena, sizeof *docs);
+        *docs = (Source){.path = src->path,
+                         .text = src->text,
+                         .length = src->length,
+                         .arena = src->arena};
+        if (!parse_script_source(docs, 0, 2)) {
+          return;
+        }
+      }
+      for (Node *ref = docs->jsdoc_references; ref; ref = ref->next) {
+        if (ref->kind != N_BIND || strcmp(ref->text, b->a->text)) {
+          continue;
+        }
+        const char *prior = jsdoc_var_type(ref->annotation, 1);
+        if (!prior || !strcmp(prior, current)) {
+          continue;
+        }
+        source_diagnostic(
+            b->source, b->a->start,
+            "TS2403: Subsequent variable declarations must have the same type. "
+            "Variable '%s' must be of type '%s', but here has type '%s'.",
+            ref->text, prior, current);
+        break;
+      }
+    }
+  }
+}
+
 #endif
 
 static void import_js_project_roots(Frontend *f, SourceModule *m) {
@@ -243,6 +311,7 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
     if (!tree || js_project_module(tree)) {
       continue;
     }
+    jsdoc_var_redeclarations(m->tree, tree);
     /* A value use still needs the original script's storage during lowering.
      * Reuse its parsed tree and the ordinary module cache and binder. */
     SourceModule *script = load_sources(f, source->path, f->builtins, 1, source->text,
@@ -263,7 +332,7 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
   }
   if (values) {
     for (Node *ref = m->tree->source->jsdoc_references; ref; ref = ref->next) {
-      if (ref->kind == N_NAME) {
+      if (ref->kind == N_NAME || ref->kind == N_CALL) {
         ref->symbol = frontend_find(values, ref->text, 0);
       }
     }
