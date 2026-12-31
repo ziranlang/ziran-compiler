@@ -64,6 +64,36 @@ class Programs(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn(reason, done.stderr)
 
+    def test_loop_byte_copies(self):
+        """Unaligned repeated words, scalar tails and a changing byte in the next loop."""
+        (self.folder / "fill.c").write_text("""
+#include <string.h>
+void fill(unsigned char *p, int n, int r, int g, int b, int a) {
+  unsigned char bytes[4] = {r, g, b, a};
+  for (int i = 0; i < n; ++i) memcpy(p + 4*i, bytes, 4);
+  for (int i = 0; i < n; ++i) {
+    bytes[1] = i;
+    memcpy(p + 4*(n+i), bytes, 4);
+  }
+}
+int main(void) {
+  unsigned char buf[8*67 + 2];
+  for (int n = 0; n <= 67; ++n) {
+    memset(buf, 71, sizeof buf);
+    fill(buf + 1, n, -2, 0x123, 0x384, 0x1fe);
+    if (buf[0] != 71 || buf[8*n+1] != 71) return 1;
+    for (int i = 0; i < 2*n; ++i) {
+      unsigned char *p = buf + 1 + 4*i;
+      if (p[0] != 254 || p[1] != (i < n ? 35 : i-n) || p[2] != 132 || p[3] != 254) return 2;
+    }
+  }
+  return 0;
+}
+""")
+        done = self.cc("-O2", "fill.c")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        subprocess.run([self.folder / "a.out"], check=True)
+
     def test_compiles_c(self):
         """Without a PATH, no other compiler, assembler or linker can help."""
         for level in ("-O0", "-O2"):

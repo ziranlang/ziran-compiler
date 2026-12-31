@@ -741,6 +741,58 @@ static void move_out(Loops *l) {
   }
 }
 
+static uint32_t packed_op(Loops *l, uint32_t loop, unsigned kind, uint32_t a,
+                          uint32_t b, int value) {
+  uint32_t r = machine_register(l->f, MT_I32);
+  move(l, loop,
+       &(MachineOp){.op = kind,
+                    .type = MT_I32,
+                    .to = r,
+                    .a = a,
+                    .b = b,
+                    .c = MACHINE_NONE,
+                    .value = value});
+  return r;
+}
+
+/* A small memcpy from a local byte array can become four stores after
+ * machine_objects. Pack invariant bytes once in little-endian order so
+ * machine_vectors can also widen the resulting unaligned word store. */
+static void pack_stores(Loops *l) {
+  for (uint32_t b = 0; b < l->flow.count; b++) {
+    uint32_t loop = l->loop_of[b];
+    const MachineBlock *block = l->flow.blocks + b;
+    if (loop == V_NONE || !block->order || l->loops[loop].calls) {
+      continue;
+    }
+    for (uint32_t i = block->first; i + 3 < block->end; i++) {
+      MachineOp *p = l->f->code + i;
+      unsigned k = 0;
+      while (k < 4 && p[k].op == MO_STORE && p[k].kind == MS_I8 &&
+             p[k].type == MT_I32 && p[k].aliases && !p[k].is_volatile &&
+             p[k].a == p->a && (uint64_t)p[k].value == (uint64_t)p->value + k &&
+             p[k].b < l->same_count && !writes_register(l, loop, p[k].b)) {
+        k++;
+      }
+      if (k != 4) {
+        continue;
+      }
+      uint32_t mask = packed_op(l, loop, MO_CONST, V_NONE, V_NONE, 255);
+      uint32_t shift = packed_op(l, loop, MO_CONST, V_NONE, V_NONE, 8);
+      uint32_t word = p[3].b;
+      for (int j = 2; j >= 0; j--) {
+        uint32_t byte = packed_op(l, loop, MO_AND, p[j].b, mask, 0);
+        word = packed_op(l, loop, MO_SHL, word, shift, 0);
+        word = packed_op(l, loop, MO_OR, word, byte, 0);
+        l->moved_to[i + j + 1] = loop + 1;
+      }
+      p->kind = MS_I32;
+      p->b = word;
+      i += 3;
+    }
+  }
+}
+
 /* ---------- the new code ---------- */
 
 /* Puts what goes in front of each loop before the first of its blocks. */
@@ -840,6 +892,7 @@ void machine_loops(MachineMemory *m, const MachineUnit *u, MachineFunction *f) {
   l.write_count = 0;
   find_writes(&l);
   move_out(&l);
+  pack_stores(&l);
   any = 0;
   for (uint32_t k = 0; k < l.count; k++) {
     l.loops[k].copies = 0;
