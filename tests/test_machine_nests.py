@@ -138,6 +138,9 @@ def main():
                                            cwd=root, text=True)
             if f'<{name}>:' not in code or len(re.findall(pattern, code)) != count:
                 wrong.append(f'{name}: {len(re.findall(pattern, code))} times {pattern}, not {count}\n{code}')
+            # A long block without calls has more values than registers, so they take turns: 99 accesses, not 148.
+            if name == 'step' and code.count('(%rsp)') > 120:
+                wrong.append(f'step: {code.count("(%rsp)")} accesses to the frame')
         if wrong:
             raise AssertionError('\n'.join(wrong))
     print('PASS loops in loops, replaced stores and two roots at once')

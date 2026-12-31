@@ -1,9 +1,9 @@
 /* Cuts values that found no register into pieces: for the whole function, for a loop,
- * or for the steps of a block between two calls. The value itself then lives in the
- * frame, its home. What a piece writes goes there at once, so that the home always
- * holds the value, and what it reads comes from there: at the beginning and after each
- * call. A piece that finds no register either is cut again or shares the home, which
- * makes the moves between them disappear. */
+ * or for a part of a block, which ends at a call or is long enough. The value itself
+ * then lives in the frame, its home. What a piece writes goes there at once, so that
+ * the home always holds the value, and what it reads comes from there: at the beginning
+ * and after each call. A piece that finds no register either is cut again or shares the
+ * home, which makes the moves between them disappear. */
 #include "split.h"
 
 /* ---------- which values are cut ---------- */
@@ -407,11 +407,20 @@ static void count_use(void *data, uint32_t reg) {
   s->part_reads[v] += !c->writes;
 }
 
-/* Counts the uses up to the next call, from step I of block K. */
-static void begin_part(Split *s, uint32_t k, uint32_t i) {
+/* Begins a part of block K at step I and counts the uses in it. Returns the first step
+ * of the next part, or V_NONE if this one ends with a call or the block. */
+static uint32_t begin_part(Split *s, uint32_t k, uint32_t i) {
+  enum {
+    MOST_STEPS = 48
+  }; /* More values take turns in the registers if it is short. */
+
   Count count = {.s = s, .block = k};
+  uint32_t next = i + MOST_STEPS;
   s->part++;
   for (; i < s->r->blocks[k].end; i++) {
+    if (i == next) {
+      return next;
+    }
     const MachineStep *p = s->w->steps + i;
     if (is_gone(s, p)) {
       continue;
@@ -424,6 +433,7 @@ static void begin_part(Split *s, uint32_t k, uint32_t i) {
     count.writes = 1;
     machine_step_writes(s->w, p, count_use, &count);
   }
+  return V_NONE;
 }
 
 /* What stands for V in a step of block K that reads it, or writes it. */
@@ -553,10 +563,13 @@ static void rewrite_block(Split *s, uint32_t k) {
       }
     }
   }
-  begin_part(s, k, b.first);
+  uint32_t next = begin_part(s, k, b.first);
   for (uint32_t i = b.first; i < b.end; i++) {
     MachineStep p = w->steps[i];
     int last = i + 1 == b.end, ends = machine_ends_block(&p);
+    if (i == next) {
+      next = begin_part(s, k, i);
+    }
     if (i == b.first && p.kind != S_LABEL) {
       reload(s, s->exit_reload[k], p.line);
     }
@@ -574,7 +587,7 @@ static void rewrite_block(Split *s, uint32_t k) {
     }
     if (machine_is_call(&p) && !(p.flags & STEP_NEVER)) {
       reload(s, s->call_reload[i], p.line);
-      begin_part(s, k, i + 1);
+      next = begin_part(s, k, i + 1);
     }
     if (last && !ends) {
       enter_loops(s, k, p.line);

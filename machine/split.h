@@ -63,7 +63,7 @@ typedef struct {
   Save *saves;
   size_t save_count, save_capacity;
   uint32_t *call_save; /* of each step plus one */
-  /* The part of a block between two calls */
+  /* The part of a block that is being written */
   uint32_t part;
   uint32_t *part_of, *part_reads, *part_piece;
   char *part_starts_with_write;
