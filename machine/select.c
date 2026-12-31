@@ -1189,6 +1189,17 @@ static void select_operation(Select *s, const MachineOp *op) {
   case MO_OR:
   case MO_XOR: {
     uint32_t a = op->a, b = op->b;
+    /* A cast back to unsigned can use the same access without sign extension. */
+    if (op->op == MO_AND && is_short(s, b, &value) &&
+        (value == 255 || value == 65535)) {
+      const MachineOp *load = loaded(s, a, value == 255 ? ML_S8 : ML_S16);
+      if (load) {
+        made = step(s, K_LOAD, op->type, op->to);
+        made->detail = value == 255 ? ML_U8 : ML_U16;
+        set_address(made, address_of(s, load->a, load->value));
+        break;
+      }
+    }
     if (op->op != MO_SUB && a != b && !is_short(s, b, &value) &&
         !loaded(s, b, load_kind(op->type)) && loaded(s, a, load_kind(op->type))) {
       uint32_t r = a;
