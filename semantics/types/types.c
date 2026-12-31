@@ -567,6 +567,10 @@ Type *frontend_arguments(Frontend *f) {
   object->number_index = frontend_primitive(f, TYPE_ANY);
   property(f, object, "length", frontend_primitive(f, ZX_NUMBER), 0);
   property(f, object, "callee", frontend_untyped_function(f), 0);
+  property(f, object, "[Symbol.iterator]",
+           library_function(f, frontend_iterator(f, object->number_index), 0, NULL,
+                            NULL, NULL),
+           0);
   return object;
 }
 
@@ -1175,6 +1179,17 @@ const char *frontend_symbol_key(Frontend *f, Node *key) {
   return name;
 }
 
+/* Both keyof and the unscopables mapped type use the array's public keys. */
+static const char *array_member_key(Type *array, size_t index) {
+  if (strcmp(member_values[index].owner, "Array")) {
+    return NULL;
+  }
+  const char *name = member_values[index].name;
+  const ArrayMethod *method =
+      array->readonly_array ? frontend_array_method(name) : NULL;
+  return method && method->mutates ? NULL : name;
+}
+
 /* A string index cannot answer a symbol lookup, even when its spelling
  * happens to coincide with the compiler's display name for that symbol. */
 Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
@@ -1199,6 +1214,22 @@ Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
     if (item) {
       return library_function(f, frontend_iterator(f, item), 0, NULL, NULL, NULL);
     }
+  }
+  if (!strcmp(name, "[Symbol.unscopables]") && object->kind == ZX_ARRAY &&
+      !object->numeric_view) {
+    Type *flags = frontend_primitive(f, ZX_OBJECT);
+    Type *flag = frontend_primitive(f, ZX_BOOLEAN);
+    flags->number_index = frontend_union(f, flag, frontend_undefined(f));
+    property(f, flags, "length", flag, 1);
+    property(f, flags, "[Symbol.iterator]", flag, 1);
+    property(f, flags, "[Symbol.unscopables]", flag, 1);
+    for (size_t i = 0; i < sizeof member_values / sizeof *member_values; i++) {
+      const char *key = array_member_key(object, i);
+      if (key) {
+        property(f, flags, key, flag, 1);
+      }
+    }
+    return flags;
   }
   if (!strcmp(name, "[Symbol.hasInstance]") && object->kind == ZX_FUNCTION) {
     return library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1,
@@ -2373,13 +2404,8 @@ static Type *type_keys(Frontend *f, Type *object, Node *syntax, unsigned depth) 
                           frontend_literal(f, &(Node){.text = "length"}, ZX_STRING));
     if (syntax->kind == N_TYPE_KEYOF && !object->numeric_view) {
       for (size_t i = 0; i < sizeof member_values / sizeof *member_values; i++) {
-        if (strcmp(member_values[i].owner, "Array")) {
-          continue;
-        }
-        const char *name = member_values[i].name;
-        const ArrayMethod *method =
-            object->readonly_array ? frontend_array_method(name) : NULL;
-        if (!method || !method->mutates) {
+        const char *name = array_member_key(object, i);
+        if (name) {
           keys = frontend_union(f, keys,
                                 frontend_literal(f, &(Node){.text = name}, ZX_STRING));
         }
