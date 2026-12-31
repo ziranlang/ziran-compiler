@@ -698,6 +698,11 @@ static const char *module_id(Frontend *f, const char *path) {
   return out;
 }
 
+/* Unlike an entry's link ID, the source identity retains its extension. */
+const char *frontend_module_file(Frontend *f, const SourceModule *module) {
+  return module_id(f, module->path);
+}
+
 static uint32_t import_hash(const char *name) {
   uint32_t hash = 0;
   for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
@@ -1043,7 +1048,7 @@ static void append_module(Frontend *f, SourceModule *m) {
   cache->last_source = entry;
   p->modules = grow(p->modules, p->module_count, sizeof *p->modules);
   memset(&p->modules[m->index], 0, sizeof *p->modules);
-  const char *file = module_id(f, m->path), *identity = file;
+  const char *file = frontend_module_file(f, m), *identity = file;
   if (!m->next && !strchr(file, '/')) {
     const char *dot = strrchr(file, '.');
     if (dot && dot != file) {

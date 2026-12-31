@@ -5052,6 +5052,53 @@ static uint32_t cached_object(Function *f, Node *n, SourceModule *target, int de
   return cached;
 }
 
+/* A standalone module has an image-relative identity. Its URL must not leak the
+ * build directory. Use the emitted module extension and escape path delimiters. */
+static void module_metadata(Function *f, Node *name, uint32_t meta) {
+  const char *source = frontend_module_file(f->frontend, f->module);
+  char *file = source_text(&f->frontend->arena, source, strlen(source));
+  char *extension = strrchr(file, '.');
+  if (extension && (!strcmp(extension, ".ts") || !strcmp(extension, ".tsx") ||
+                    !strcmp(extension, ".jsx"))) {
+    strcpy(extension, ".js");
+  } else if (extension && (!strcmp(extension, ".mts") || !strcmp(extension, ".cts"))) {
+    extension[2] = 'j';
+  }
+  const char *base = strstr(file, "://") ? "" : "file:///";
+  char *url = source_alloc(&f->frontend->arena, strlen(base) + 3 * strlen(file) + 1);
+  strcpy(url, base);
+  char *out = url + strlen(base);
+  static const char hex[] = "0123456789ABCDEF";
+  for (const unsigned char *at = (unsigned char *)file; *at; at++) {
+    if (*at <= ' ' || *at >= 127 || strchr("#%?", *at)) {
+      *out++ = '%';
+      *out++ = hex[*at >> 4];
+      *out++ = hex[*at & 15];
+    } else {
+      *out++ = *at;
+    }
+  }
+  *out = 0;
+  EMIT(f, SET, meta, string(f, "url"), string(f, url));
+
+  /* Resolve against the original module URL, even when user code changes
+   * meta.url or stores resolve independently of the metadata object. */
+  Function child;
+  start(&child, f->frontend, f->module, NULL, "resolve", name->start);
+  child.locals = 1;
+  ZxFunction *fn = output(&child);
+  fn->arity = 1;
+  fn->parameters = resize(NULL, 1, 1);
+  fn->parameters[0] = TYPE_UNKNOWN;
+  uint32_t ctor = window_member(&child, "URL", 0);
+  uint32_t args = TEMP(&child, ARRAY, TEMP(&child, LOCAL_GET, 0), string(&child, url));
+  uint32_t construct = TEMP(&child, BUILTIN, ZX_BUILTIN_CONSTRUCT);
+  uint32_t resolved = TEMP(&child, CALL, construct, ctor, args, ctor);
+  EMIT(&child, RETURN, TEMP(&child, GET, resolved, string(&child, "href")));
+  finish(&child);
+  EMIT(f, SET, meta, string(f, "resolve"), TEMP(f, CLOSURE, child.index));
+}
+
 /* Lets the engine's import() give the objects of the modules that MODULE requests. */
 static void give_module_objects(Function *f, SourceModule *module) {
   for (ModuleImport *edge = module->requested; edge; edge = edge->next) {
@@ -6615,6 +6662,10 @@ static void statement(Function *f, Node *n, int global) {
       }
       uint32_t first = output(f)->length;
       uint32_t value = named_value(f, b->b, binding_name(b->a));
+      if (b->a->kind == N_NAME && b->a->text &&
+          !strcmp(b->a->text, "[[import.meta]]")) {
+        module_metadata(f, b->a, value);
+      }
       BindMode mode = global || (n->flags & F_VAR) ? BIND_EXISTING : BIND_LOCAL;
       int guarded = f->module->script || f->module->cycle ||
                     (f->module->reads_early &&

@@ -79,6 +79,7 @@ enum {
   MODULE_OBJECT_AWAITED /* import() first lets the module run. */
 };
 
+const char *frontend_module_file(Frontend *, const SourceModule *);
 /* The object of `import * as name` in ECMAScript code that DECLARATION names, whose
  * members are the live variables of the module. */
 Node *frontend_module_object(const Node *declaration);
