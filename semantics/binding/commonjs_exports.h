@@ -50,3 +50,35 @@ static Node *export_object_literal(SourceModule *dep, const char *name) {
   Node *init = decl && decl->kind == N_BIND && (decl->flags & F_CONST) ? decl->b : NULL;
   return init && init->kind == N_OBJECT ? init : NULL;
 }
+
+/* Separate writes can extend or alias an initially empty export object. */
+static int extended_exports(SourceModule *dep) {
+  for (Node *n = dep->tree->items; n; n = n->next) {
+    Node *expr = n->kind == N_EXPR ? n->a : NULL;
+    if (!expr || expr->kind != N_BINARY || strcmp(expr->text, "=")) {
+      continue;
+    }
+    Node *left = expr->a;
+    if (exports_object(left) ||
+        ((left->kind == N_GET || left->kind == N_INDEX) &&
+         (exports_object(left->a) || commonjs_receiver(left->a)))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void check_export_object(Node *object, Node *access, const char *name) {
+  if (!object) {
+    return;
+  }
+  for (Node *p = object->items; p; p = p->next) {
+    if (!p->text || p->kind != N_PROPERTY || p->b || (p->flags & F_SPREAD) ||
+        !strcmp(p->text, access->text)) {
+      return;
+    }
+  }
+  source_diagnostic(access->source, access->name_start,
+                    "TS2339: Property '%s' does not exist on the exported object '%s'.",
+                    access->text, name);
+}

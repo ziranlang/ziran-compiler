@@ -79,12 +79,37 @@ static void publish_commonjs(Frontend *f, SourceModule *m) {
   }
 }
 
-static SourceModule *commonjs_dependency(Frontend *f, SourceModule *m, Node *at,
-                                         const char *name) {
-  if (name[0] != '.') {
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+static const char *require_package(Frontend *f, const char *name) {
+  const char *path = project_module(f, name);
+  if (path || !package_subpath(name)) {
+    return path;
+  }
+  char *dir = package_path(&f->arena, f->entry_dir, "node_modules");
+  char *base = package_path(&f->arena, dir, name);
+  char *resolved = frontend_script_kind(name) == SCRIPT_JS ? regular_file(base) : NULL;
+  if (!resolved) {
+    resolved = regular_file(package_path(&f->arena, base, "index.js"));
+  }
+  if (!resolved) {
     return NULL;
   }
-  const char *path = resolve_request(f, m, at, name, 1, 1);
+  path = source_text(&f->arena, resolved, strlen(resolved));
+  free(resolved);
+  return path;
+}
+#endif
+
+static SourceModule *commonjs_dependency(Frontend *f, SourceModule *m, Node *at,
+                                         const char *name) {
+  const char *path = NULL;
+  if (name[0] == '.' || host_absolute(name)) {
+    path = resolve_request(f, m, at, name, 1, 1);
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+  } else if (f->arena.diagnostic_root && !package_has_mapping(f, name)) {
+    path = require_package(f, name);
+#endif
+  }
   if (!path || (frontend_script_kind(path) != SCRIPT_JS &&
                 frontend_script_kind(path) != SCRIPT_TYPED)) {
     return NULL;
@@ -105,7 +130,11 @@ static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
   Node *base = access->a;
   if (base->kind == N_NAME && base->symbol && base->symbol->declaration &&
       base->symbol->declaration->kind == N_BIND) {
-    base = base->symbol->declaration->b;
+    Node *binding = base->symbol->declaration;
+    if (!binding->a || binding->a->kind != N_NAME) {
+      return;
+    }
+    base = binding->b;
   }
   static const char *const inherited[] = {"constructor",
                                           "toString",
@@ -132,19 +161,7 @@ static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
     Node *call = base->a;
     SourceModule *module = commonjs_dependency(f, m, call, call->items->text);
     Node *object = module ? export_object_literal(module, base->text) : NULL;
-    if (!object) {
-      return;
-    }
-    for (Node *p = object->items; p; p = p->next) {
-      if (!p->text || p->kind != N_PROPERTY || p->b || (p->flags & F_SPREAD) ||
-          !strcmp(p->text, access->text)) {
-        return;
-      }
-    }
-    source_diagnostic(
-        access->source, access->name_start,
-        "TS2339: Property '%s' does not exist on the exported object '%s'.",
-        access->text, base->text);
+    check_export_object(object, access, base->text);
     return;
   }
   SourceModule *dep = m;
@@ -156,6 +173,10 @@ static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
     return;
   }
   Node *value = dep ? commonjs_assignment(dep) : NULL;
+  if (dep != m && value && value->kind == N_OBJECT && !extended_exports(dep)) {
+    check_export_object(value, access, base->items->text);
+    return;
+  }
   if (!value || value->kind != N_CALL || !(value->flags & F_CONSTRUCT)) {
     return;
   }
@@ -187,18 +208,8 @@ static void check_require_target(Frontend *f, SourceModule *m, Node *call) {
     if (resolve_request(f, m, call, name, 1, 1)) {
       return;
     }
-  } else {
-    if (package_has_mapping(f, name) || project_module(f, name)) {
-      return;
-    }
-    if (package_subpath(name)) {
-      char *dir = package_path(&f->arena, f->entry_dir, "node_modules");
-      char *base = package_path(&f->arena, dir, name);
-      if (package_exists(package_path(&f->arena, base, "index.js")) ||
-          (frontend_script_kind(name) == SCRIPT_JS && package_exists(base))) {
-        return;
-      }
-    }
+  } else if (package_has_mapping(f, name) || require_package(f, name)) {
+    return;
   }
   source_diagnostic(
       arg->source, arg->start,

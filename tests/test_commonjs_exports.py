@@ -19,6 +19,18 @@ def main():
     checked('const x = require("./lib").color; x.toString();', lib)
     checked('const x = require("./lib").color; x.missing;',
             {'lib.js': 'export const color = { ...unknown };'})
+    package = 'node_modules/untyped/index.js'
+    use = "const u = require('untyped');\n"
+    checked(use + 'u.assignment.nested = true;\nu.noError();',
+            {package: 'module.exports = {};'}, [':2:3: TS2339:', ':3:3: TS2339:'])
+    checked(use + 'u.run();', {package: 'module.exports = {run: Math.min};'})
+    checked(use + 'u.run();', {package: 'module.exports = {}; module.exports.run = Math.min;'})
+    checked(use + 'u.run();', {package: 'module.exports = {...other};'})
+    checked('require("./lib").missing;', {'lib.js': 'module.exports = {ok: true};'},
+            ['TS2339:'])
+    checked('const {part} = require("./lib"); part.ok;',
+            {'lib.js': 'module.exports = {part: {ok: true}};'})
+    checked(use, error=['TS2307:'])
     print('CommonJS export shape checks passed')
 
 
