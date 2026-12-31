@@ -517,8 +517,12 @@ RULE uint put_compare() {
   }
   if (((ITEM(MI_KIND) >> MI_FLAG_SHIFT) & FLAG_BYTE) != 0u) {
     find_address();
-    put_at(PLAIN, 0u, is_test() ? 0xf6u : 0x80u, is_test() ? 0u : 7u, AT_MEMORY);
-    with_number(1u, value, 0u);
+    if (y == AT_MEMORY) {
+      put_memory(PLAIN, 0u, is_test() ? 0x84u : 0x3au, use(x, RAX, 0u));
+    } else {
+      put_at(PLAIN, 0u, is_test() ? 0xf6u : 0x80u, is_test() ? 0u : 7u, AT_MEMORY);
+      with_number(1u, value, 0u);
+    }
     return condition_of(which, false);
   }
   uint wide = wide_of(type);

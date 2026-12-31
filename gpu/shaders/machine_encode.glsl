@@ -187,7 +187,7 @@ RULE void write_gathered() {
 /* An instruction that names one of these byte registers needs a prefix: spl, bpl, sil and
  * dil have the numbers of ah, ch, dh and bh. */
 RULE bool has_byte(uint op, uint reg, uint base, uint form) {
-  if (op == 0x88u) {
+  if (op == 0x88u || op == 0x3au || op == 0x84u) {
     return reg >= 4u;
   }
   return form == FORM_REGISTER && base >= 4u &&

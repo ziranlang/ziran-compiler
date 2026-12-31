@@ -91,7 +91,7 @@
 /* MI_OFFSET is a relocation: the address of a symbol as a number of 32 bits. BASE can be
  * AT_NONE then. */
 #define FLAG_ABSOLUTE 16u
-/* X is the memory, and only its first byte counts. Y is AT_NUMBER. */
+/* Byte comparison of memory X with a number, or of X with memory Y. */
 #define FLAG_BYTE 32u
 
 /* The operations of K_ALU are the numbers of their opcodes. */

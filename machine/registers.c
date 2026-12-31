@@ -854,9 +854,76 @@ uint32_t machine_piece(MachineWork *w, uint32_t like) {
   return v;
 }
 
+static void count_read(void *data, uint32_t value) {
+  ((uint32_t *)data)[value]++;
+}
+
+/* Equal extensions preserve equality and ordering (use unsigned order for
+ * zero extension). In a bit test an unsigned byte masks the other high bits. */
+static int can_compare_byte(const MachineStep *p, size_t before) {
+  if ((p->kind != K_COMPARE && p->kind != K_BRANCH) || p->type != MT_I32 ||
+      !IS_VALUE(p->x) || !IS_VALUE(p->y) || !before) {
+    return 0;
+  }
+  const MachineStep *load = p - 1;
+  if (load->kind != K_LOAD || load->detail > ML_S8 || load->stays || load->flags ||
+      load->to != p->y) {
+    return 0;
+  }
+  if (p->flags & FLAG_TEST) {
+    return load->detail == ML_U8 && p->detail <= MC_NE;
+  }
+  return before >= 2 && p[-2].kind == K_LOAD && p[-2].to == p->x &&
+         p[-2].detail == load->detail;
+}
+
+/* Fold before assigning registers so the address stays live until the comparison.
+ * Only count uses in functions with a candidate. */
+static void fold_byte_reads(MachineWork *w) {
+  uint32_t *reads = NULL;
+  for (size_t i = 0; i < w->step_count; i++) {
+    MachineStep *p = w->steps + i;
+    if (can_compare_byte(p, i)) {
+      if (!reads) {
+        reads = NEW(w->memory, uint32_t, w->f->register_count + (size_t)1);
+        for (size_t j = 0; j < w->step_count; j++) {
+          machine_step_reads(w, w->steps + j, count_read, reads);
+        }
+      }
+      if (reads[p->y] == 1) {
+        const MachineStep *load = p - 1;
+        if (load->detail == ML_U8 && p->detail >= MC_LT && p->detail <= MC_GE) {
+          p->detail += MC_ULT - MC_LT;
+        }
+        p->flags |= FLAG_BYTE;
+        p->y = V_MEMORY;
+        p->base = load->base;
+        p->index = load->index;
+        p->scale = load->scale;
+        p->offset = load->offset;
+        p->symbol = load->symbol;
+        p->absolute = load->absolute;
+        p[-1].kind = K_NOTHING;
+      }
+    }
+  }
+  if (reads) {
+    size_t kept = 0;
+    for (size_t i = 0; i < w->step_count; i++) {
+      if (w->steps[i].kind != K_NOTHING) {
+        w->steps[kept++] = w->steps[i];
+      }
+    }
+    w->step_count = kept;
+  }
+}
+
 void machine_registers(MachineWork *w) {
   enum { MOST_ROUNDS = 3 }; /* More find hardly anything. */
 
+  if (w->level) {
+    fold_byte_reads(w);
+  }
   w->piece_count = w->f->register_count;
   w->pieces = NEW(w->memory, MachinePiece, w->piece_count + (size_t)1);
   for (uint32_t v = 0; v < w->piece_count; v++) {
