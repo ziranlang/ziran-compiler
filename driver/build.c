@@ -409,7 +409,7 @@ int driver_web(Driver *d, const char *output) {
   site = site && !(runner && !strcmp(runner, "1"));
   const char *document = driver_environment(d, "ZIRAN_WEB_DOCUMENT");
   const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
-  if (document && (strcmp(document, "runtime") || site || program->view >= 0 ||
+  if (document && (strcmp(document, "runtime") || (!site && program->view >= 0) ||
                    (runner && !strcmp(runner, "1")) || typed ||
                    driver_environment(d, "ZIRAN_WEB_PREVIEW") ||
                    driver_environment(d, "ZIRAN_WEB_AOT"))) {

@@ -1,5 +1,7 @@
 /* Static websites need only their verified ZX resources. Share the ownership
    record with tools/web/site.ts so adding or removing scripts is reversible. */
+#include "zx/numeric_views.h"
+
 typedef struct {
   const char *route;
   const ZxResource *resource;
@@ -76,8 +78,8 @@ static ZxValue web_site_manifest(ZxRuntime *r, const ZxResource *index) {
   return compiler_json_read(r, text, "website");
 }
 
-/* Generate only parser entry stubs. All script bodies and module bindings are
-   in the prepared runtime. IDs and roles came from the same hashed index. */
+/* Generate only parser entry stubs. frontend_website_scripts has checked
+   IDs, roles and module exports against the final graph. */
 static size_t web_site_scripts(Driver *d, WebRoute *files, ZxValue entries,
                                WasmReader runtime) {
   ZxResource *resources =
@@ -94,10 +96,6 @@ static size_t web_site_scripts(Driver *d, WebRoute *files, ZxValue entries,
     ZxValue id = row.heap->items[0];
     const char *role = package_string(d->runtime, &d->arena, row.heap->items[2],
                                       "website script role");
-    if (id.type != ZX_NUMBER || !(id.number >= 0 && id.number <= 9007199254740991.) ||
-        id.number != (uint64_t)id.number) {
-      zx_error("invalid website script ID");
-    }
     if (strcmp(role, "tag") && strcmp(role, "module")) {
       continue;
     }
@@ -235,6 +233,43 @@ static void web_write_site(Driver *d, const char *output, const char *record,
   free(json);
 }
 
+/* The SDK supplies both sides of a quoted string. Only the base64 alphabet
+   and a delimiter enter it, including for script names containing quotes. */
+static void web_site_encoded(ZxRuntime *r, WasmBuffer *body, const unsigned char *data,
+                             size_t length) {
+  ZxValue bytes = zx_numeric_array(r, ZX_TA_U8, data, length);
+  size_t size;
+  char *text = zx_to_utf8_bytes(r, zx_view_base64(r, bytes), &size);
+  wasm_copy(body, text, size);
+  free(text);
+}
+
+static WasmReader web_site_shell(Driver *d, WasmReader pack, CompilerImage image,
+                                 const ZxResource *index, WasmBuffer *body) {
+  WasmReader before = wasm_chunk(&pack), after = wasm_chunk(&pack);
+  if (wasm_left(pack) || !wasm_left(before) || !wasm_left(after) ||
+      before.end[-1] != '"' || *after.at != '"') {
+    zx_error("invalid website image slot");
+  }
+  wasm_copy(body, before.at, wasm_left(before));
+  web_site_encoded(d->runtime, body, image.data, image.length);
+  wasm_copy(body, ".", 1);
+  web_site_encoded(d->runtime, body, index->bytes, index->length);
+  wasm_copy(body, after.at, wasm_left(after));
+  return (WasmReader){body->bytes, body->bytes + body->n};
+}
+
+static const char *web_site_key(Driver *d, const ZxResource *index,
+                                CompilerImage image) {
+  char digest[65];
+  zx_sha256_hex((const char *)index->bytes, index->length, digest);
+  ZxSha256 hash = zx_sha256_begin();
+  zx_sha256_update(&hash, digest, 64);
+  zx_sha256_update(&hash, image.data, image.length);
+  zx_sha256_finish(hash, digest);
+  return suffix(d, "website-", digest);
+}
+
 static int web_site(Driver *d, const char *output, const char *record,
                     const char *scratch) {
   const char *ahead = driver_environment(d, "ZIRAN_WEB_AOT");
@@ -251,6 +286,7 @@ static int web_site(Driver *d, const char *output, const char *record,
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
   int source = engine && !strcmp(engine, "build");
   WasmReader runtime = {0};
+  WasmBuffer body = {0};
   if (entries.heap->length) {
     /* The encoder may reorder slots and add descriptors. Extract scripts
        from the same verified bytes for HTML and already-built ZX inputs. */
@@ -267,18 +303,17 @@ static int web_site(Driver *d, const char *output, const char *record,
             ? NULL
             : web_stock_directory(d, &(WebStock){0});
     if (directory) {
-      char digest[65];
-      zx_sha256_hex((const char *)index->bytes, index->length, digest);
-      ZxSha256 hash = zx_sha256_begin();
-      zx_sha256_update(&hash, digest, 64);
-      zx_sha256_update(&hash, image.data, image.length);
-      zx_sha256_finish(hash, digest);
-      const char *name = suffix(d, "website-", digest);
+      int reusable = driver_environment(d, "ZIRAN_WEB_DOCUMENT") != NULL;
+      const char *name = reusable ? "runtime-website" : web_site_key(d, index, image);
       if (web_stock_available(d, directory, name)) {
         WasmReader pack = web_stock_pack(d, directory, name, NULL, NULL);
-        runtime = wasm_chunk(&pack);
-        if (!wasm_left(runtime) || wasm_left(pack)) {
-          zx_error("invalid website SDK payload for %s", name);
+        if (reusable) {
+          runtime = web_site_shell(d, pack, image, index, &body);
+        } else {
+          runtime = wasm_chunk(&pack);
+          if (!wasm_left(runtime) || wasm_left(pack)) {
+            zx_error("invalid website SDK payload for %s", name);
+          }
         }
       }
     }
@@ -292,5 +327,6 @@ static int web_site(Driver *d, const char *output, const char *record,
     return 0;
   }
   web_write_site(d, output, record, manifest, runtime);
+  free(body.bytes);
   return 1;
 }

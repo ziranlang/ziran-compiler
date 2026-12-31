@@ -968,19 +968,44 @@ ZxProgram frontend_website_scripts(Arena *arena, ZxRuntime *r) {
     return (ZxProgram){0};
   }
   ZxValue names = zx_object(r, NULL, NULL, 0);
+  ZxValue ids = zx_object(r, NULL, NULL, 0);
+  ZxValue dependency = zx_utf8(r, "dependency"), evaluate = zx_utf8(r, "[[evaluate]]");
   for (size_t i = 0; i < scripts.heap->length; i++) {
     ZxValue entry = scripts.heap->items[i];
     if (entry.type != ZX_ARRAY || entry.heap->length != 3 ||
         entry.heap->items[1].type != ZX_STRING) {
       zx_error("invalid website script record");
     }
-    zx_set(r, names, entry.heap->items[1], zx_boolean(1));
+    ZxValue id = entry.heap->items[0], role = entry.heap->items[2];
+    if (id.type != ZX_NUMBER || !(id.number >= 0 && id.number <= 9007199254740991.) ||
+        id.number != (uint64_t)id.number ||
+        zx_get(r, ids, zx_text(r, id)).type == ZX_BOOLEAN ||
+        !(zx_same_value(role, dependency) || zx_same_value(role, zx_utf8(r, "tag")) ||
+          zx_same_value(role, zx_utf8(r, "module")) ||
+          zx_same_value(role, zx_utf8(r, "handler")) ||
+          zx_same_value(role, zx_utf8(r, "import")))) {
+      zx_error("invalid website script reference");
+    }
+    zx_set(r, ids, zx_text(r, id), zx_boolean(1));
+    zx_set(r, names, entry.heap->items[1], role);
   }
   unsigned char *selected = source_alloc(arena, p->module_count);
   size_t count = 0;
   for (uint32_t i = 0; i < p->module_count; i++) {
     ZxValue name = p->strings[p->modules[i].id];
-    selected[i] = zx_get(r, names, name).type == ZX_BOOLEAN;
+    ZxValue role = zx_get(r, names, name);
+    selected[i] = role.type == ZX_STRING;
+    if (selected[i] && !zx_same_value(role, dependency)) {
+      const ZxModule *module = p->modules + i;
+      uint32_t j = 0;
+      while (j < module->export_count &&
+             !zx_same_value(p->strings[module->exports[j].name], evaluate)) {
+        j++;
+      }
+      if (j == module->export_count) {
+        zx_error("invalid website script reference");
+      }
+    }
     count += selected[i];
   }
   if (count != scripts.heap->length) {
