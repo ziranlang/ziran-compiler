@@ -19,7 +19,11 @@ enum {
 };
 
 /* How a block is used when the function is rewritten. */
-enum { ORDINARY, VECTOR_BODY, SCALAR_PAIR };
+enum { ORDINARY, VECTOR_BODY, SCALAR_PAIR, SCALAR_FULL };
+
+typedef struct {
+  unsigned char role, turns;
+} BlockPlan;
 
 /* What an operation of the loop gives. */
 typedef enum {
@@ -79,7 +83,7 @@ typedef struct {
   uint32_t *copy;  /* each register: its copy or vector in the new loop plus one */
   uint32_t *splat; /* and the vector full of its value plus one */
   uint32_t splats[2 * MOST_OPERATIONS], splat_count; /* registers that have one */
-  unsigned char *role;                               /* each block */
+  BlockPlan *plan;                                   /* each block */
   uint32_t *before; /* each block: the label of the new loop in front of it plus one */
   uint32_t *
       written_at; /* each block: the head of a loop whose new one goes there plus one */
@@ -422,28 +426,33 @@ static int find_operations(Vectors *v, uint32_t head) {
   return 1;
 }
 
-/* A small scalar loop may still save every other branch. Keep both turns
- * in order, including stores that the next turn might read. */
-static int pair_scalar_turns(const Vectors *v, const MachineCounter *c) {
-  enum { MOST_SCALAR_OPS = 40, LEAST_TURNS = 16 };
+/* A few fixed turns can run without testing the counter. Bound the extra code
+ * as well as the number of turns. Longer integer loops may save half the tests. */
+static void plan_scalar_turns(Vectors *v, const MachineCounter *c) {
+  enum { MOST_SCALAR_OPS = 40, MOST_ADDED = 112, MOST_TURNS = 8, LEAST_PAIRED = 16 };
 
   if (v->head != v->body || v->count > MOST_SCALAR_OPS) {
-    return 0;
+    return;
   }
-  int loads = 0, stores = 0;
+  int loads = 0, stores = 0, floats = 0;
   for (uint32_t k = 0; k + 1 < v->count; k++) {
     const MachineOp *op = op_at(v, k);
-    if (op->op > MO_STORE || op->is_volatile || op->type >= MT_F32) {
-      return 0;
+    if (op->op > MO_STORE || op->is_volatile) {
+      return;
     }
+    floats |= op->type >= MT_F32;
     loads += op->op == MO_LOAD;
     stores += op->op == MO_STORE;
   }
   if (!loads || !stores) {
-    return 0;
+    return;
   }
   uint32_t turns = machine_trip_count(&v->turns, c, &v->flow, v->head);
-  return turns >= LEAST_TURNS && !(turns & 1);
+  if (turns >= 2 && turns <= MOST_TURNS && (turns - 1) * v->count <= MOST_ADDED) {
+    v->plan[v->head] = (BlockPlan){SCALAR_FULL, (unsigned char)turns};
+  } else if (!floats && turns >= LEAST_PAIRED && !(turns & 1)) {
+    v->plan[v->head] = (BlockPlan){SCALAR_PAIR, 2};
+  }
 }
 
 static int study(Vectors *v, uint32_t head) {
@@ -476,8 +485,8 @@ static int study(Vectors *v, uint32_t head) {
   fine = fine && value_of(v, v->bound, count, &bound) && is_same(&bound) &&
          check_accesses(v);
   if (!fine) {
-    if (counted && pair_scalar_turns(v, &counter)) {
-      v->role[head] = SCALAR_PAIR;
+    if (counted) {
+      plan_scalar_turns(v, &counter);
     }
     for (uint32_t k = 0; k < count; k++) {
       const MachineOp *op = op_at(v, k);
@@ -776,6 +785,40 @@ static void send(const Vectors *v, MachineOp *op) {
   }
 }
 
+static void use_copy(void *data, uint32_t *reg) {
+  *reg = copy_of(data, *reg);
+}
+
+/* Preserve the order of all loads and stores. Give intermediate turns private
+ * registers, so adjacent floats can still be paired. The last turn writes the
+ * original registers, including any results read after the loop. */
+static void write_scalar_turns(Vectors *v, uint32_t b) {
+  MachineFunction *f = v->f;
+  const MachineBlock *block = v->flow.blocks + b;
+  for (unsigned left = v->plan[b].turns; left; left--) {
+    for (uint32_t i = block->first; i + 1 < block->end; i++) {
+      MachineOp op = v->code[i];
+      machine_reads(f, &op, use_copy, v);
+      if (op.to != MACHINE_NONE) {
+        uint32_t reg = op.to;
+        if (left > 1) {
+          op.to = machine_register(f, f->types[reg]);
+        }
+        v->copy[reg] = left > 1 ? op.to + 1 : 0;
+      }
+      *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
+    }
+  }
+  MachineOp end = v->code[block->end - 1];
+  if (v->plan[b].role == SCALAR_FULL) {
+    f->line = end.line;
+    machine_op(f, MO_JUMP, MT_VOID, MACHINE_NONE, target(v, end.c), MACHINE_NONE);
+  } else {
+    end.c = target(v, end.c);
+    *machine_op(f, MO_BRANCH, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = end;
+  }
+}
+
 static void rewrite(Vectors *v) {
   MachineFunction *f = v->f;
   size_t count = f->count, label_count = f->label_count;
@@ -802,19 +845,18 @@ static void rewrite(Vectors *v) {
     if (of_head[b]) {
       machine_place(f, of_head[b] - 1);
     }
+    if (v->plan[b].turns) {
+      new_place[block->first] = (uint32_t)f->count;
+      write_scalar_turns(v, b);
+      continue;
+    }
     for (uint32_t i = block->first; i < block->end; i++) {
       new_place[i] = (uint32_t)f->count;
-      if (i == block->first && v->role[b] == SCALAR_PAIR) {
-        for (uint32_t j = i; j + 1 < block->end; j++) {
-          *machine_op(f, v->code[j].op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) =
-              v->code[j];
-        }
-      }
       MachineOp op = v->code[i];
       /* What goes to a loop from inside of it stays. */
       if (op.op == MO_BRANCH && v->before[b]) {
         op.c = target(v, op.c);
-      } else if (op.op != MO_JUMP || v->role[b] != VECTOR_BODY) {
+      } else if (op.op != MO_JUMP || v->plan[b].role != VECTOR_BODY) {
         send(v, &op);
       }
       *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
@@ -846,7 +888,7 @@ int machine_vectors(MachineMemory *m, const MachineUnit *u, MachineFunction *f) 
   v->splat = NEW(m, uint32_t, registers);
   v->before = NEW(m, uint32_t, v->flow.count + (size_t)1);
   v->written_at = NEW(m, uint32_t, v->flow.count + (size_t)1);
-  v->role = NEW(m, unsigned char, v->flow.count + (size_t)1);
+  v->plan = NEW(m, BlockPlan, v->flow.count + (size_t)1);
   v->turns = (MachineTurns){.f = f,
                             .code = v->code,
                             .ops = v->ops,
@@ -870,10 +912,10 @@ int machine_vectors(MachineMemory *m, const MachineUnit *u, MachineFunction *f) 
   for (uint32_t b = 0; b < v->flow.count; b++) {
     if (study(v, b)) {
       v->before[b] = any = 1;
-      v->role[v->body] = VECTOR_BODY;
+      v->plan[v->body].role = VECTOR_BODY;
       v->written_at[v->body < b ? v->body : b] = b + 1;
       forget(v);
-    } else if (v->role[b] == SCALAR_PAIR) {
+    } else if (v->plan[b].turns) {
       any = 1;
     }
   }
