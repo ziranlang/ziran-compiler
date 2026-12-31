@@ -3393,8 +3393,7 @@ void frontend_bind(Frontend *f, SourceModule *m) {
   } else {
     block(f, m, m->scope, m->tree, 1);
     /* Typed modules bind declarations as a block, but share the same host. */
-    if (javascript_namespace_source(m->source.path) && !frontend_javascript(m) &&
-        strstr(m->source.text, "globalThis")) {
+    if (javascript_namespace_source(m->source.path)) {
       bind_language_values(f, m);
     }
   }
