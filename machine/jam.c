@@ -1338,13 +1338,17 @@ static void write_inner(Jam *j) {
         } else {
           copy_op(j, k, turn);
         }
-      } else if (a->stays && turn + 1 < j->turns_at_once) {
+        continue;
+      }
+      if (a->stays) {
         uint32_t value = op->b;
         Naming naming = {j, turn};
         name_read(&naming, &value);
         held[place] = machine_register(f, op->type) + 1;
         machine_op(f, MO_COPY, op->type, held[place] - 1, value, MACHINE_NONE);
-      } else {
+      }
+      /* Only the last turn has to write what stays. */
+      if (!a->stays || turn + 1 == j->turns_at_once) {
         copy_op(j, k, turn);
       }
     }

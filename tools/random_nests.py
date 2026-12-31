@@ -148,6 +148,10 @@ class RandomNests:
         place, product = self.same_place(), self.product(True)
         self.put(depth, pick.choice([f"{place} += {product};", f"{place} -= {product};",
                                      f"{place} = {place} * {self.value(False, 0)} + {product};"]))
+        if self.sums and self.one_in(2):  # It reads what it has just written.
+            self.put(depth, f"{pick.choice(self.sums)} += {pick.choice([place, f'{place} * {self.value(True, 0)}'])};")
+        if self.one_in(8):
+            self.put(depth, f"{place} = {place} + {self.value(True, 0)};")
 
     def inner(self, depth):
         kind = self.random.randrange(10)

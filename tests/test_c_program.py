@@ -191,6 +191,29 @@ __attribute__((noinline)) void line##S(T *c, T *a, int n, int m) { \
   for (int k = 0; k < n; k++) for (int j = 0; j < m; j++) c[j] = c[j] * 0.5 + c[j + 1] * a[k]; }
 NESTS(_new, double)
 NESTS(_old, volatile double)
+/* What a turn has just written goes into its own sum. */
+#define READS(S, T, V) \
+__attribute__((noinline)) void S(V *a, V *b, V *c, int n, int m, int p, int w) { \
+  T last = 1; \
+  for (long k = 0; k < (long)n; k++) { \
+    T s0 = 0, f0 = a[p], f1 = f0; \
+    for (int j = 2; j < (int)m; j++) { a[j] -= f1 * c[2 * j + k]; s0 += a[j]; } \
+    b[p * w + k] += s0; last = a[p]; } \
+  b[299] += last; }
+#define READ(name, T) READS(name##_new, T, T) READS(name##_old, T, volatile T) \
+static int name(void) { \
+  static T x[3][300], y[3][300]; \
+  int fine = 1; \
+  for (int n = 0; n < 12; n++) for (int m = 0; m < 30; m++) { \
+    for (int i = 0; i < 900; i++) x[0][i] = y[0][i] = (T)(i * 7919 % 201 - 100) / 4; \
+    name##_new(x[0], x[1], x[2], n, m, 1, 24); \
+    name##_old(y[0], y[1], y[2], n, m, 1, 24); \
+    if (memcmp(x, y, sizeof x)) { printf("%s %d %d\n", #name, n, m); fine = 0; } } \
+  return fine; }
+READ(back_double, double)
+READ(back_float, float)
+READ(back_int, int)
+READ(back_long, long)
 /* An int that wraps goes 16 GiB back. */
 #define WRAPS(S, T) \
 __attribute__((noinline)) void inner##S(T *c, T *b, T *f, int n, int m, int from) { \
@@ -238,7 +261,7 @@ static int wraps(void) {
 int main(void) {
   static const int places[][3] = {{0, 1000, 2000}, {0, 0, 2000}, {0, 1000, 0}, {1, 0, 2000}, {1000, 2000, 999},
                                   {1000, 2000, 1000 - SIDE}, {1000, 2000, 1000 + SIDE}, {1000, 1017, 1300}, {500, 500, 500}};
-  int fine = wraps();
+  int fine = wraps() & back_double() & back_float() & back_int() & back_long();
   for (int p = 0; p < 9; p++) for (int n = 0; n < SIDE; n++) for (int m = 0; m < SIDE; m++) {
     double *x[3], *y[3];
     for (int i = 0; i < 3; i++) { x[i] = first + places[p][i]; y[i] = second + places[p][i]; }
