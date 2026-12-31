@@ -190,6 +190,7 @@ enum {
   MX_SET1_F32, /* to = a in each lane */
   MX_SET1_F64,
   MX_SET1_64,
+  MX_PAIR_F64, /* to = the floats a and b */
   MX_KINDS
 };
 

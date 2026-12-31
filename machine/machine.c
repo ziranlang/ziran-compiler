@@ -92,6 +92,9 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
     if (changed) {
       machine_fold(memory, u, f);
     }
+    if (options->level > 1 && machine_pairs(memory, u, f)) {
+      machine_fold(memory, u, f);
+    }
   }
   machine_select(&w);
   machine_registers(&w);

@@ -13,6 +13,7 @@
  *   fold.c      known values, repeated and unused operations, division by constants
  *   memory.c    which loads and stores can touch the same bytes
  *   ranges.c    between which numbers the counters of loops stay
+ *   pairs.c     two floats at once that go to neighbouring places
  *   select.c    operations to steps of the processor, with addresses and conditions
  *   registers.c where every value lives
  *   blocks.c    the blocks of the steps, loops, and how often each of them runs
@@ -98,6 +99,10 @@ int machine_vectors(MachineMemory *, const MachineUnit *, MachineFunction *);
 /* Turns an i32 that is never negative into an i64 without a step. Returns whether it
  * changed F, so that machine_fold has to look at it again. */
 int machine_ranges(MachineMemory *, MachineFunction *);
+
+/* Calculates two neighbouring floats at once. Returns whether it changed F, so that
+ * machine_fold has to look at it again. */
+int machine_pairs(MachineMemory *, const MachineUnit *, MachineFunction *);
 
 /* Sends the jumps of F straight to where they end up. */
 void machine_jumps(MachineMemory *, MachineFunction *);

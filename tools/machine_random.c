@@ -453,6 +453,12 @@ static void vector_statement(Maker *m) {
       machine_op(m->f, MO_VECTOR, MT_V128, high, any(m, type), MACHINE_NONE)->kind =
           (unsigned char)(MX_SET1_F32 + wide);
       machine_op(m->f, MO_VECTOR, MT_V128, to, low, high)->kind = MX_LOW_64;
+      if (wide && pick(m, 2)) {
+        op = m->f->code + m->f->count - 1;
+        op->kind = MX_PAIR_F64;
+        op->a = any(m, type);
+        op->b = any(m, type);
+      }
       a = k ? a : to;
       b = to;
     }

@@ -960,11 +960,16 @@ RULE void item_vector() {
     if (op == 15u) {
       get_float(0u, ITEM(MI_BASE), T_V128);
     }
+    if (is_register(to) && y == to &&
+        ((op >= 3u && op <= 8u) || op == 18u || op == 20u || op == 22u || op == 24u)) {
+      y = x;
+      x = to;
+    }
     if (!is_register(to) || (y == to && x != to)) {
       made = 1u;
     }
-    get_float(made, x, T_V128);
-    uint other = use_float(y, 2u, T_V128);
+    get_float(made, x, op == 31u ? T_F64 : T_V128);
+    uint other = use_float(y, 2u, op == 31u ? T_F64 : T_V128);
     bool sha = op >= 15u && op <= 17u;
     put_rr(sha || (op >= 18u && op <= 21u) ? PLAIN : P66, 0u,
            op == 3u                 ? 0x174u
@@ -982,6 +987,7 @@ RULE void item_vector() {
            : op == 17u              ? 0x2cdu
            : op == 26u              ? 0x1fau
            : op == 27u              ? 0x1fbu
+           : op == 31u              ? 0x114u
            : op == 18u || op == 22u ? 0x158u
            : op == 19u || op == 23u ? 0x15cu
            : op == 20u || op == 24u ? 0x159u

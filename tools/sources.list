@@ -87,6 +87,7 @@ machine/loops.c
 machine/vectors.c
 machine/ranges.c
 machine/memory.c
+machine/pairs.c
 machine/jumps.c
 machine/flow.c
 machine/fold.c
