@@ -159,16 +159,18 @@ static void write_copy(Fold *f, const MachineOp *op, uint32_t from) {
   }
 }
 
+static void write_once(Fold *f, MachineOp op);
+
 static void write_number(Fold *f, const MachineOp *op, int64_t value) {
   unsigned type = f->f->types[op->to];
-  write(f, (MachineOp){.op = MO_CONST,
-                       .type = (unsigned char)type,
-                       .line = op->line,
-                       .to = op->to,
-                       .a = MACHINE_NONE,
-                       .b = MACHINE_NONE,
-                       .c = MACHINE_NONE,
-                       .value = type == MT_I32 ? (int32_t)value : value});
+  write_once(f, (MachineOp){.op = MO_CONST,
+                            .type = (unsigned char)type,
+                            .line = op->line,
+                            .to = op->to,
+                            .a = MACHINE_NONE,
+                            .b = MACHINE_NONE,
+                            .c = MACHINE_NONE,
+                            .value = type == MT_I32 ? (int32_t)value : value});
 }
 
 static uint32_t number(Fold *f, uint32_t line, unsigned type, int64_t value) {
@@ -298,6 +300,11 @@ static uint32_t hash_of(const Fold *f, const MachineOp *op) {
 
 static int repeats(const MachineOp *op) {
   switch (op->op) {
+  case MO_CONST:
+    /* An immediate operand can stay with each use. A wider mask costs a separate
+     * ten-byte move each time, so keep one copy for the block. */
+    return op->type == MT_I64 && op->value != (int64_t)(int32_t)op->value &&
+           op->value != (int64_t)(uint32_t)op->value;
   case MO_ADD:
   case MO_SUB:
   case MO_MUL:

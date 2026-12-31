@@ -168,6 +168,32 @@ int main(void) {
                          for name in ("plain", "limits"))
         self.assertEqual(limits.splitlines(), plain.splitlines())
 
+    def test_reuses_wide_masks(self):
+        """The mask stays available for the next word even when the first result changes."""
+        (self.folder / "mask.c").write_text("""
+#include <stdint.h>
+#define MASK UINT64_C(0x8080808080808080)
+uint64_t combine(uint64_t a, uint64_t b, uint64_t c) {
+  a &= MASK;
+  b &= MASK;
+  c &= MASK;
+  return a + (b >> 1) + (c >> 2);
+}
+""")
+        done = self.cc("-O2", "-c", "mask.c", "-o", "mask.o")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual((self.folder / "mask.o").read_bytes().count(b"\x80" * 8), 1)
+        (self.folder / "use.c").write_text("""
+#include <stdint.h>
+uint64_t combine(uint64_t, uint64_t, uint64_t);
+int main(void) {
+  return combine(UINT64_MAX, 0xff00, 0xabcde) != UINT64_C(0x808080808080e0a0);
+}
+""")
+        done = self.cc("-O2", "use.c", "mask.o", "-o", "check")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        subprocess.run([self.folder / "check"], check=True)
+
     def test_divides_by_constants(self):
         """The multiplications that stand for divisions, at the numbers where a quotient changes."""
         divisors = [3, 5, 6, 7, 10, 13, 14, 17, 26, 28, 60, 100, 127, 641, 1000, 3600, 65535, 65537, 100000,
