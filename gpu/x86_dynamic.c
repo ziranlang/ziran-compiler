@@ -23,6 +23,13 @@ _Static_assert(CONTEXT_CLOSURE == offsetof(ZxNativeContext, frame) +
                    HEAP_ITEMS == offsetof(ZxHeap, items) && TAG_STRING == ZX_STRING &&
                    TAG_CELL == ZX_CELL && offsetof(ZxMemory, base) == 0,
                "the shaders expect another layout of the runtime's records");
+_Static_assert(TAG_ARRAY == ZX_ARRAY && TAG_VOID == ZX_VOID &&
+                   HEAP_BUILTIN == offsetof(ZxHeap, builtin) &&
+                   HEAP_LENGTH == offsetof(ZxHeap, length) &&
+                   HEAP_DATA == offsetof(ZxHeap, data) &&
+                   HEAP_PROTOTYPE == offsetof(ZxHeap, array_prototype) &&
+                   sizeof(((ZxHeap *)0)->builtin) == 2 && sizeof(ZxValue) == 16,
+               "the shaders expect another array layout");
 _Static_assert(ZX_LOAD_F32 == 6 && ZX_LOAD_F64 == 7 && ZX_LOAD_I64 == 5 &&
                    ZX_STORE_F32 == 4 && ZX_STORE_F64 == 5 && ZX_STORE_I64 == 3 &&
                    ZX_STORE_POINTER == 6,
@@ -259,6 +266,20 @@ static void copy(Dynamic *d, uint32_t kind, uint32_t to, uint32_t x, uint32_t y,
   }
 }
 
+/* A small constant index fits a signed 32-bit displacement after scaling by sizeof
+ * ZxValue. Other numeric keys are checked at runtime before addressing. */
+static void indexed_read(Dynamic *d, uint32_t to, uint32_t base, uint32_t key) {
+  uint32_t index = 0;
+  int fixed = word_constant(d, key, &index) && index <= INT32_MAX / sizeof(ZxValue);
+  uint32_t bits = known(d, key, TAG_NUMBER, KNOWN_Y);
+  uint32_t offset = operands(d, 0, 0);
+  uint32_t *words =
+      write(d, KIND_INDEX, fixed, TAG_UNKNOWN, to, base, key, fixed ? index : 0);
+  words[ITEM_KIND] |= bits;
+  words[ITEM_DATA] = offset;
+  words[ITEM_LINE] |= HELPER_GET_ITEM << HELPER_SHIFT;
+}
+
 /* GET and SET with a constant name remember where the field was. */
 static void property(Dynamic *d, uint32_t key, int read) {
   static const uint16_t length[] = {'l', 'e', 'n', 'g', 't', 'h'};
@@ -266,6 +287,10 @@ static void property(Dynamic *d, uint32_t key, int read) {
   uint32_t to = read ? d->f->code[d->pc].args[0] : NO_REGISTER;
   uint32_t text = fact(d, key).text;
   if (!text) {
+    if (read && (fact(d, key).tag == TAG_NUMBER || fact(d, key).tag == TAG_UNKNOWN)) {
+      indexed_read(d, to, d->f->code[d->pc].args[1], key);
+      return;
+    }
     helper(d, read ? HELPER_GET_ITEM : HELPER_SET_ITEM, to);
     return;
   }

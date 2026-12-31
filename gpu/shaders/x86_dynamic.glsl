@@ -554,6 +554,53 @@ void item_empty() {
   }
 }
 
+/* Mirror zx_plain_slot. The original GET helper handles all other keys,
+ * sparse slots, descriptors, prototypes and views. Nothing writes the
+ * destination until both inputs and the slot have been checked. */
+void item_index() {
+  uint x = ITEM(ITEM_X), y = ITEM(ITEM_Y), index = ITEM(ITEM_Z);
+  bool constant_index = DETAIL_OF(item_at) != 0u;
+  check_tag(x, TAG_ARRAY);
+  put_value(PLAIN, 1u, 0x8bu, RAX, x);
+  put_rm(P66, 0u, 0x83u, 7u, RAX, NO_INDEX, HEAP_BUILTIN);
+  with_number(1u, 0u);
+  put_goto(FORM_LABEL, CC_NE, 0u);
+  put_rm(PLAIN, 1u, 0x8bu, RDX, RAX, NO_INDEX, HEAP_DATA);
+  put_rm(PLAIN, 1u, 0x0bu, RDX, RAX, NO_INDEX, HEAP_PROTOTYPE);
+  put_goto(FORM_LABEL, CC_NE, 0u);
+  if (constant_index) {
+    put_rm(PLAIN, 1u, 0x81u, 7u, RAX, NO_INDEX, HEAP_LENGTH);
+    with_number(4u, index);
+    put_goto(FORM_LABEL, CC_BE, 0u);
+  } else {
+    check_operand(1u, TAG_NUMBER);
+    load_value(0u, y);
+    /* Unsigned comparison also rejects negatives and the conversion
+     * sentinel for infinities, NaN and overflow. Check fractions by round trip. */
+    put_rr(PF2, 1u, 0x12cu, RCX, 0u);
+    put_number(RDX, 0xffffffffu, 0u);
+    put_rr(PLAIN, 1u, 0x3bu, RCX, RDX);
+    put_goto(FORM_LABEL, CC_AE, 0u);
+    put_rm(PLAIN, 1u, 0x3bu, RCX, RAX, NO_INDEX, HEAP_LENGTH);
+    put_goto(FORM_LABEL, CC_AE, 0u);
+    put_rr(PLAIN, 0u, 0x157u, 1u, 1u);
+    put_rr(PF2, 1u, 0x12au, 1u, RCX);
+    put_rr(P66, 0u, 0x12eu, 1u, 0u);
+    put_goto(FORM_LABEL, CC_NE, 0u);
+    put_rr(PLAIN, 1u, 0xc1u, 4u, RCX);
+    with_number(1u, 4u);
+  }
+  put_rm(PLAIN, 1u, 0x8bu, RAX, RAX, NO_INDEX, HEAP_ITEMS);
+  if (!constant_index) {
+    put_rr(PLAIN, 1u, 0x03u, RAX, RCX);
+  }
+  put_rm(PLAIN, 0u, 0x83u, 7u, RAX, NO_INDEX, index * 16u);
+  with_number(1u, TAG_VOID);
+  put_goto(FORM_LABEL, CC_E, 0u);
+  copy_from(RAX, index * 16u);
+  put_general();
+}
+
 /* Leaves the slots of module Y in rax. */
 void put_slots() {
   put_rm(PLAIN, 1u, 0x8bu, RAX, RBX, NO_INDEX, CONTEXT_MODULES);
@@ -714,6 +761,9 @@ bool list_dynamic(uint i) {
   case KIND_CALL_VALUE:
   case KIND_CALL_ID:
     item_call_dynamic();
+    break;
+  case KIND_INDEX:
+    item_index();
     break;
   case KIND_SAME:
     /* SysV passes each ZxValue in two integer registers. Read both arguments

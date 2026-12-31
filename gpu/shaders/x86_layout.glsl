@@ -116,6 +116,7 @@
 #define KIND_WHEN 60u   /* goes to Z when X is false. DETAIL is 1 for a jump back. */
 #define KIND_ANSWER 61u /* X has the result */
 #define KIND_TAG 62u    /* the signed tag of X as a number */
+#define KIND_INDEX 64u  /* X array, Y index, Z constant index when DETAIL is 1 */
 #define KIND_SAME 63u   /* storage equality of X and Y as a number */
 
 /* ITEM_DATA of these is where the operands for the runtime are, behind their number, and
@@ -161,6 +162,7 @@
 #define TAG_NUMBER 1u
 #define TAG_BOOLEAN 2u
 #define TAG_STRING 3u
+#define TAG_ARRAY 4u
 #define TAG_CELL 8u
 #define TAG_WORD 0xffffffecu /* -20 */
 #define TAG_UNKNOWN 255u
@@ -172,7 +174,11 @@
 #define CONTEXT_MODULES 104u
 #define MODULE_BYTES 48u
 #define MODULE_GLOBALS 24u
+#define HEAP_BUILTIN 10u
+#define HEAP_LENGTH 16u
+#define HEAP_DATA 32u
 #define HEAP_ITEMS 40u
+#define HEAP_PROTOTYPE 48u
 
 /* The start of the code section: constants, then a jump to each runtime function. */
 #define CODE_SIGN64 0u
