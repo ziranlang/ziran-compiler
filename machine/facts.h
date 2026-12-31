@@ -80,6 +80,14 @@ static inline int returns_twice(const MachineFacts *f, const MachineOp *op) {
          f->function->calls[op->b].twice;
 }
 
+/* The bytes that a load or a store touches, and whether they are one float. */
+int64_t machine_bytes(const MachineOp *);
+int machine_is_float(const MachineOp *);
+/* Whether the store at AT in OUT may touch what the load or store OP does. Operation
+ * SINCE is OP, or V_NONE if OP comes next. */
+int machine_overlap(const MachineFacts *, const MachineUnit *, uint32_t at,
+                    const MachineOp *op, uint32_t since);
+
 /* The operation at AT writes register R. */
 static inline void now_writes(MachineFacts *f, uint32_t r, uint32_t at) {
   f->def[r] = at;

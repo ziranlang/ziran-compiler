@@ -11,6 +11,7 @@
  *   jumps.c     jumps over tests whose outcome is known
  *   flow.c      blocks, which is reached from which, loops
  *   fold.c      known values, repeated and unused operations, division by constants
+ *   memory.c    which loads and stores can touch the same bytes
  *   ranges.c    between which numbers the counters of loops stay
  *   select.c    operations to steps of the processor, with addresses and conditions
  *   registers.c where every value lives

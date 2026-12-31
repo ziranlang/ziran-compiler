@@ -221,65 +221,12 @@ static void new_state(Fold *f, uint32_t store) {
   f->state = f->state_count++;
 }
 
-/* The bytes that a load or a store of each kind touches. */
-static int64_t bytes_of(const MachineOp *op) {
-  static const unsigned char loads[ML_KINDS] = {
-      [ML_U8] = 1,  [ML_S8] = 1,  [ML_U16] = 2, [ML_S16] = 2,  [ML_I32] = 4,
-      [ML_F32] = 4, [ML_I64] = 8, [ML_F64] = 8, [ML_V128] = 16};
-  static const unsigned char stores[MS_KINDS] = {
-      [MS_I8] = 1,  [MS_I16] = 2, [MS_I32] = 4,  [MS_F32] = 4,
-      [MS_I64] = 8, [MS_F64] = 8, [MS_V128] = 16};
-  return op->op == MO_LOAD ? loads[op->kind] : stores[op->kind];
-}
-
-static int is_float_access(const MachineOp *op) {
-  return op->op == MO_LOAD ? op->kind == ML_F32 || op->kind == ML_F64
-                           : op->kind == MS_F32 || op->kind == MS_F64;
-}
-
-static int is_defined(const MachineUnit *u, uint32_t symbol) {
-  return u->symbols[symbol].place != MD_UNDEFINED;
-}
-
-/* Whether the store at AT may write what the load OP reads now. */
-static int may_overlap(const Fold *f, uint32_t at, const MachineOp *op) {
-  const MachineOp *store = f->facts.out + at;
-  int64_t first = store->value, second = op->value;
-  /* C lets only accesses with `aliases` touch an object of another type. */
-  if (!store->aliases && !op->aliases &&
-      (bytes_of(store) != bytes_of(op) ||
-       is_float_access(store) != is_float_access(op))) {
-    return 0;
-  }
-  if (store->a != op->a) {
-    uint32_t d = definition(&f->facts, store->a), e = definition(&f->facts, op->a);
-    if (d == V_NONE || e == V_NONE) {
-      return 1;
-    }
-    const MachineOp *x = f->facts.out + d, *y = f->facts.out + e;
-    if ((x->op != MO_SYMBOL && x->op != MO_STACK) ||
-        (y->op != MO_SYMBOL && y->op != MO_STACK)) {
-      return 1;
-    }
-    if (x->op != y->op || x->a != y->a) {
-      /* Symbols of other units can be two names of one place. */
-      return x->op == MO_SYMBOL && y->op == MO_SYMBOL &&
-             !(is_defined(f->u, x->a) && is_defined(f->u, y->a));
-    }
-    first += x->value;
-    second += y->value;
-  } else if (!unchanged(&f->facts, op->a, at)) {
-    return 1;
-  }
-  return first < second + bytes_of(op) && second < first + bytes_of(store);
-}
-
 /* Whether the load OP finds the same now as in the state THEN. */
 static int still_there(const Fold *f, const MachineOp *op, uint32_t then) {
   uint32_t state = f->state;
   for (int n = 0; n < 16 && state != then; n++) {
     const State *s = f->states + state;
-    if (!s->store || may_overlap(f, s->store - 1, op)) {
+    if (!s->store || machine_overlap(&f->facts, f->u, s->store - 1, op, V_NONE)) {
       return 0;
     }
     state = s->before;
@@ -304,7 +251,7 @@ static uint32_t stored_value(const Fold *f, const MachineOp *op) {
         same_operand(f, op->a, old->a, at)) {
       return !old->is_volatile && unchanged(&f->facts, old->b, at) ? old->b : V_NONE;
     }
-    if (may_overlap(f, at, op)) {
+    if (machine_overlap(&f->facts, f->u, at, op, V_NONE)) {
       return V_NONE;
     }
     state = f->states[state].before;
@@ -316,12 +263,12 @@ static uint32_t stored_value(const Fold *f, const MachineOp *op) {
  */
 static int constant_value(const Fold *f, const MachineOp *op, int64_t *value) {
   uint32_t d = definition(&f->facts, op->a);
-  if (d == V_NONE || f->facts.out[d].op != MO_SYMBOL || is_float_access(op) ||
+  if (d == V_NONE || f->facts.out[d].op != MO_SYMBOL || machine_is_float(op) ||
       op->kind == ML_V128) {
     return 0;
   }
   const MachineSymbol *symbol = f->u->symbols + f->facts.out[d].a;
-  uint64_t bytes = (uint64_t)bytes_of(op),
+  uint64_t bytes = (uint64_t)machine_bytes(op),
            offset = (uint64_t)f->facts.out[d].value + (uint64_t)op->value, word = 0;
   if (symbol->place != MD_CONST || symbol->binding == MB_WEAK || !symbol->bytes ||
       symbol->address_count || symbol->size < bytes || offset > symbol->size - bytes) {
@@ -793,7 +740,7 @@ static int add_bytes(const Fold *f, Word *w, uint32_t r, unsigned shift, unsigne
       !unchanged(&f->facts, op->a, at) || !still_there(f, op, f->state_of[at])) {
     return 0;
   }
-  unsigned size = (unsigned)bytes_of(op), first = shift / 8;
+  unsigned size = (unsigned)machine_bytes(op), first = shift / 8;
   if (shift + 8 * size > limit) {
     return 0;
   }
