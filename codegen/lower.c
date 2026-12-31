@@ -5730,7 +5730,7 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (f->module->console_text_only && frontend_console_call(n)) {
       return console_line(f, n);
     }
-    Node unwrapped = *n, exported;
+    Node unwrapped = *n, exported, *written = n->a;
     unwrapped.a = frontend_reference(n->a);
     n = &unwrapped;
     if (called_export(f, n, &exported)) {
@@ -5872,9 +5872,10 @@ static uint32_t expression_value(Function *f, Node *n) {
                             id == FRONTEND_DATE || id == FRONTEND_REGEXP ||
                             id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT;
     /* Library constructors require [[Construct]] in typed code too,
-     * even when the constructor is reached through a local alias. */
+     * even when the constructor is reached through a local alias. A cast
+     * decides as well: new (f as any)() constructs a function. */
     Type *ctor = (n->flags & F_CONSTRUCT) && id < 0
-                     ? frontend_infer(f->frontend, n->scope, n->a)
+                     ? frontend_infer(f->frontend, n->scope, written)
                      : NULL;
     if ((n->flags & F_CONSTRUCT) &&
         (construct_builtin ||

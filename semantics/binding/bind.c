@@ -2975,7 +2975,8 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
           /* A typed ordinary function can receive its this type from its
            * context. Keep the implicit parameter distinct from source text. */
           if (!frontend_javascript(m) &&
-              (!(fn->flags & F_ORDINARY_FUNCTION) || (fn->flags & F_NEW_TARGET))) {
+              (!(fn->flags & F_ORDINARY_FUNCTION) ||
+               ((fn->flags & F_NEW_TARGET) && fn->items->start == fn->start))) {
             break;
           }
           if (fn->flags & F_NEW_TARGET) {

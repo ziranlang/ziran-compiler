@@ -3662,6 +3662,8 @@ static void read_value(TypeViews *r, Type *t, uint32_t object) {
       last = last->next;
     }
     last->next = call;
+    /* A class has no call signatures, so this is a function with new. */
+    t->construct_signature = 1;
   }
   t->properties = properties;
   read_indexes(r, t, object);
@@ -3820,6 +3822,12 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     if (construct) {
       /* Edges to this record hold its address, so the shape changes in place. */
       *t = *construct;
+      /* Only a class lists its prototype. */
+      Symbol *known = properties;
+      while (known && strcmp(known->name, "prototype")) {
+        known = known->next;
+      }
+      t->construct_signature = !known;
     }
     t->properties = properties;
     read_indexes(r, t, at);
