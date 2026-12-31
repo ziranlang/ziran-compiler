@@ -3,7 +3,7 @@
 - Native builds preserve locals read through debugging APIs such as Lua’s `debug.getlocal`.
 - Locked packages and SDK modules load once, even with a symlinked or nested SDK. This prevents damaged images and Lua table errors.
 - The compiler packs syntax nodes, short names and numbers. Java builds release temporary parser data sooner, store source locations in blocks and scan method bodies and selectors in parallel while preparing the next input batch with `--gpu`.
-- GPU builds reuse Vulkan pipelines, verified AOT libraries and unchanged function encodings after edits. Concurrent Linux builds share worker slots. Linux users can make GPU compilation the default for AOT and package builds with `~/.config/ziran/gpu-aot` and override it with `--no-gpu`.
+- GPU builds reuse Vulkan pipelines, verified AOT libraries and unchanged function encodings after edits. Concurrent Linux C builds use free worker slots across the pool within CPU and memory limits. Linux users can make GPU compilation the default for AOT and package builds with `~/.config/ziran/gpu-aot` and override it with `--no-gpu`.
 - `Crypto`, `CryptoKey`, `SubtleCrypto`, `Storage`, `Lock` and `LockManager` are global names. `TextEncoder`, `TextDecoder`, `escape`, `unescape`, `trimLeft` and `trimRight` work, and `hasOwnProperty` and the other names that the global object inherits. Page scripts also support `escape` and `unescape`.
 - TypeScript selects overloads using the signed value of negative numeric literals. Large TypeScript programs compile with less memory and faster checks for repeated types, long assignment histories, thousands of private fields and many early returns.
 - Web apps no longer stop with `unreachable` when one C or Go file calls a typed function of another.

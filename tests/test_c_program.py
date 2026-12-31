@@ -73,6 +73,34 @@ class Programs(unittest.TestCase):
             self.program("mixed", level, "main.c", "twice.o", "-lm", "-o", "mixed", PATH="")
             self.program("moves", level, "-pie", "main.c", "twice.c", "-lm", "-o", "moves", PATH="")
 
+    def test_worker_slots(self):
+        """Use a private pool so other builds cannot change which slots are free."""
+        (self.folder / "workers.c").write_text("""
+#define _GNU_SOURCE
+#include <assert.h>
+#include <stdlib.h>
+#define zx_error(...) abort()
+#include "c_workers.h"
+int main(void) {
+  int first[2], next[2], extra[2];
+  assert(worker_capacity() == 1);
+  assert(lease_workers("pool", first, 2, 5) == 2);
+  assert(lease_workers("pool", next, 2, 5) == 2);
+  assert(lease_workers("pool", extra, 2, 4) == 0);
+  close(first[1]);
+  assert(lease_workers("pool", extra, 2, 4) == 1);
+  return 0;
+}
+""")
+        driver = Path(__file__).resolve().parents[1] / "driver"
+        done = self.cc("-I", driver, "workers.c", "-o", "workers")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        subprocess.run([self.folder / "workers"], cwd=self.folder, check=True,
+                       env=dict(os.environ, ZIRAN_BUILD_JOBS="1"))
+        done = self.cc("-j2", "main.c", "twice.c", "-lm", ZIRAN_BUILD_JOBS="0")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("ZIRAN_BUILD_JOBS must be a positive integer", done.stderr)
+
     def test_knows_the_standard(self):
         (self.folder / "standard.c").write_text("""
 #include <math.h>

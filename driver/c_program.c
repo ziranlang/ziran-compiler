@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /* ziran cc: C files and objects become a Linux program or objects.
  *
  * It takes the options that GCC and Clang have for this, so that a Makefile can call
@@ -12,13 +13,11 @@
 #include "../gpu/build.h"
 #include "../machine/machine.h"
 #include <errno.h>
-#include <fcntl.h>
 #include <pthread.h>
-#include <sys/file.h>
-#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "c_workers.h"
 
 typedef struct {
   const char **items;
@@ -227,40 +226,6 @@ static void *open_gpu(void *data) {
   return NULL;
 }
 
-/* Share slots with tools/compiler-cache.py. No job ever has to wait for a
- * slot, and the kernel releases the leases even if the build is killed. */
-static size_t lease_workers(int *leases, size_t jobs) {
-  char path[80];
-  snprintf(path, sizeof path, "/tmp/ziran-workers-%lu", (unsigned long)geteuid());
-  if (mkdir(path, 0700) && errno != EEXIST) {
-    zx_error("cannot create %s", path);
-  }
-  int dir = open(path, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-  struct stat st;
-  if (dir < 0 || fstat(dir, &st) || st.st_uid != geteuid() || (st.st_mode & 077)) {
-    zx_error("unsafe worker directory %s", path);
-  }
-  size_t n = 0;
-  for (size_t i = 0; i < jobs; i++) {
-    char name[32];
-    snprintf(name, sizeof name, "%zu", i);
-    int fd = openat(dir, name, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0) {
-      zx_error("cannot open worker slot %s/%s", path, name);
-    }
-    if (!flock(fd, LOCK_EX | LOCK_NB)) {
-      leases[n++] = fd;
-    } else {
-      if (errno != EWOULDBLOCK) {
-        zx_error("cannot lock worker slot %s/%s", path, name);
-      }
-      close(fd);
-    }
-  }
-  close(dir);
-  return n;
-}
-
 static void compile(Build *b) {
   size_t count = 0, threads = 0;
   MachineUnit **units =
@@ -280,7 +245,9 @@ static void compile(Build *b) {
                                  : 1;
   jobs = jobs < count ? jobs : count;
   int *leases = source_alloc(&b->d.arena, jobs * sizeof *leases);
-  size_t leased = lease_workers(leases, jobs);
+  char path[80];
+  snprintf(path, sizeof path, "/tmp/ziran-workers-%lu", (unsigned long)geteuid());
+  size_t leased = lease_workers(path, leases, jobs, jobs == 1 ? 1 : worker_capacity());
   jobs = leased ? leased : 1;
   pthread_t *running = source_alloc(&b->d.arena, jobs * sizeof *running), gpu;
   int opening = b->uses_gpu && !pthread_create(&gpu, NULL, open_gpu, b);
