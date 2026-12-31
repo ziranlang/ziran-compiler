@@ -506,9 +506,27 @@ static int web_document_pinch(const ZxProgram *p) {
   return 0;
 }
 
-/* Fixed browser bundles contain code compiled from this exact image. The
-   preview host reads replacement images, so check executor eligibility again
-   on every edit before reusing its shell. */
+/* Encode the image digest for the browser's SHA-256 fetch integrity check. */
+static void web_document_integrity(Driver *d, WasmBuffer *entry) {
+  static const char alphabet[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  char hex[65], encoded[44];
+  zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, hex);
+  unsigned value = 0, bits = 0, n = 0;
+  for (size_t i = 0; i < 64; i++) {
+    value = (value << 4) | (unsigned)(hex[i] <= '9' ? hex[i] - '0' : hex[i] - 'a' + 10);
+    bits += 4;
+    if (bits >= 6) {
+      bits -= 6;
+      encoded[n++] = alphabet[(value >> bits) & 63];
+    }
+  }
+  encoded[n++] = alphabet[(value << (6 - bits)) & 63];
+  encoded[n++] = '=';
+  wasm_copy(entry, encoded, n);
+}
+
+/* Recheck executor eligibility on every edit for reusable browser hosts. */
 static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
                           const ZxProgram *p, WebParts *parts, int editing,
                           const unsigned char *services) {
@@ -528,7 +546,8 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
       return 0;
     }
   }
-  if (editing) {
+  int runtime = driver_environment(d, "ZIRAN_WEB_DOCUMENT") != NULL;
+  if (editing || runtime) {
     if (parts->document_engine ||
         (!stock->services && (parts->operations[ZX_OP_SERVICE] ||
                               parts->operations[ZX_OP_VALUE_SERVICE]))) {
@@ -536,8 +555,8 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     }
   }
   int pinch = web_document_pinch(p);
-  const char *name = "preview-document";
-  if (!editing) {
+  const char *name = runtime ? "runtime-document" : "preview-document";
+  if (!editing && !runtime) {
     char digest[65];
     zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, digest);
     name = suffix(d, "document-", digest);
@@ -593,6 +612,14 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmReader page = web_stock_pack(d, stock->directory, name, scratch, stock->services);
   WasmReader html = wasm_chunk(&page), script = wasm_chunk(&page);
+  WasmReader tail = {0};
+  if (runtime) {
+    tail = wasm_chunk(&page);
+    if (wasm_left(script) < 7 || memcmp(script.end - 7, "sha256-", 7) ||
+        !wasm_left(tail) || (*tail.at != '\'' && *tail.at != '"')) {
+      zx_error("invalid web SDK document integrity slot for %s", name);
+    }
+  }
   int module_present = wasm_left(page) && (stock->services || pinch || linked);
   if (module_present) {
     WasmReader glue = wasm_chunk(&page), wasm = wasm_chunk(&page);
@@ -614,7 +641,13 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   WasmBuffer entry = {0};
   if (assets) {
     web_assets(d, scratch, assets, &entry);
+  }
+  if (assets || runtime) {
     wasm_copy(&entry, script.at, wasm_left(script));
+    if (runtime) {
+      web_document_integrity(d, &entry);
+      wasm_copy(&entry, tail.at, wasm_left(tail));
+    }
     script = (WasmReader){entry.bytes, entry.bytes + entry.n};
   }
   DriverOutput files[] = {
@@ -638,6 +671,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
                 driver_environment(d, "ZIRAN_NATIVE_PROFILE") ||
                 (view && web_stock_mounted(p)))) {
     zx_error("ZIRAN_WEB_AOT requires a fixed C engine without a native profile");
+  }
+  if (!parts->graph && driver_environment(d, "ZIRAN_WEB_DOCUMENT")) {
+    zx_error("ZIRAN_WEB_DOCUMENT=runtime requires a browser document");
   }
   if (parts->graph) {
     return web_stock_page(d, stock, scratch, p, parts, editing, services);
