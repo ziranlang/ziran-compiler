@@ -457,34 +457,17 @@ int driver_web(Driver *d, const char *output) {
     }
   }
   HostLock *published = lock_web_output(d, output);
-  if (site) {
-    const char *ahead = driver_environment(d, "ZIRAN_WEB_AOT");
-    if (ahead && !strcmp(ahead, "1")) {
-      zx_error("WebAssembly AOT requires an application image, received a website");
-    }
-    const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
-    const ZxResource *index = &program->resources[program->resource_count - 1];
-    ZxValue manifest = web_site_manifest(d->runtime, index);
-    ZxValue scripts = package_field(d->runtime, manifest, "scripts");
-    if (scripts.type == ZX_ARRAY && !scripts.heap->length &&
-        (!engine || strcmp(engine, "build"))) {
-      web_static_site(d, output, web_output_record(d, output, ".site.json"), manifest);
-      host_unlock(published);
-      return 0;
-    }
-  }
   const char *scratch = driver_build_scratch(d);
+  if (site &&
+      web_site(d, output, web_output_record(d, output, ".site.json"), scratch)) {
+    host_unlock(published);
+    driver_remove_build(scratch);
+    return 0;
+  }
   write_web_image(d, driver_path(d, scratch, "app.zx"));
   WebParts parts;
   int inputs = 0;
-  if (site) {
-    Arena arena = {0};
-    ZxProgram scripts = frontend_website_scripts(&arena, d->runtime);
-    if (scripts.module_count) {
-      driver_write_image(&scripts, driver_path(d, scratch, "scripts.zx"));
-    }
-    source_free(&arena);
-  } else {
+  if (!site) {
     /* A view exporting a service also binds the SDK's built-in apps adapter.
        It has no project service directory. */
     int opens = 0;

@@ -76,8 +76,46 @@ static ZxValue web_site_manifest(ZxRuntime *r, const ZxResource *index) {
   return compiler_json_read(r, text, "website");
 }
 
-static void web_static_site(Driver *d, const char *output, const char *record,
-                            ZxValue manifest) {
+/* Generate only parser entry stubs. All script bodies and module bindings are
+   in the prepared runtime. IDs and roles came from the same hashed index. */
+static size_t web_site_scripts(Driver *d, WebRoute *files, ZxValue entries,
+                               WasmReader runtime) {
+  ZxResource *resources =
+      source_alloc(&d->arena, (entries.heap->length + 1) * sizeof *resources);
+  resources[0] =
+      (ZxResource){.bytes = (unsigned char *)runtime.at, .length = wasm_left(runtime)};
+  files[0] = (WebRoute){.route = "_zx/runtime.js", .resource = resources};
+  size_t count = 1;
+  for (size_t i = 0; i < entries.heap->length; i++) {
+    ZxValue row = entries.heap->items[i];
+    if (row.type != ZX_ARRAY || row.heap->length != 3) {
+      zx_error("invalid website script record");
+    }
+    ZxValue id = row.heap->items[0];
+    const char *role = package_string(d->runtime, &d->arena, row.heap->items[2],
+                                      "website script role");
+    if (id.type != ZX_NUMBER || !(id.number >= 0 && id.number <= 9007199254740991.) ||
+        id.number != (uint64_t)id.number) {
+      zx_error("invalid website script ID");
+    }
+    if (strcmp(role, "tag") && strcmp(role, "module")) {
+      continue;
+    }
+    char *name = source_alloc(&d->arena, 40), *body = source_alloc(&d->arena, 96);
+    snprintf(name, 40, "_zx/%llu.js", (unsigned long long)id.number);
+    int length =
+        snprintf(body, 96, "globalThis[Symbol.for(\"ziran.website\")](%llu);\n",
+                 (unsigned long long)id.number);
+    resources[count] =
+        (ZxResource){.bytes = (unsigned char *)body, .length = (size_t)length};
+    files[count] = (WebRoute){.route = name, .resource = resources + count};
+    count++;
+  }
+  return count;
+}
+
+static void web_write_site(Driver *d, const char *output, const char *record,
+                           ZxValue manifest, WasmReader runtime) {
   ZxRuntime *r = d->runtime;
   const ZxProgram *p = &r->program;
   ZxValue routes = package_field(r, manifest, "files");
@@ -101,8 +139,10 @@ static void web_static_site(Driver *d, const char *output, const char *record,
     }
   }
   size_t count = routes.heap->length, old_count = previous.heap->length;
-  WebRoute *files = source_alloc(&d->arena, (count + 1 + old_count) * sizeof *files);
-  WebRoute *old = files + count + 1;
+  ZxValue entries = package_field(r, manifest, "scripts");
+  size_t capacity = count + 1 + (runtime.at ? entries.heap->length + 1 : 0);
+  WebRoute *files = source_alloc(&d->arena, (capacity + old_count) * sizeof *files);
+  WebRoute *old = files + capacity;
   int alias = 1;
   for (size_t i = 0; i < count + old_count; i++) {
     ZxValue pair = i < count ? routes.heap->items[i] : previous.heap->items[i - count];
@@ -140,6 +180,9 @@ static void web_static_site(Driver *d, const char *output, const char *record,
   }
   if (alias) {
     files[count++] = (WebRoute){.route = entry, .resource = files[0].resource};
+  }
+  if (runtime.at) {
+    count += web_site_scripts(d, files + count, entries, runtime);
   }
   web_sort_routes(files, count);
   web_sort_routes(old, old_count);
@@ -190,4 +233,64 @@ static void web_static_site(Driver *d, const char *output, const char *record,
   }
   driver_publish(&(DriverOutput){record, json, length}, 1);
   free(json);
+}
+
+static int web_site(Driver *d, const char *output, const char *record,
+                    const char *scratch) {
+  const char *ahead = driver_environment(d, "ZIRAN_WEB_AOT");
+  if (ahead && !strcmp(ahead, "1")) {
+    zx_error("WebAssembly AOT requires an application image, received a website");
+  }
+  const ZxProgram *p = &d->runtime->program;
+  const ZxResource *index = &p->resources[p->resource_count - 1];
+  ZxValue manifest = web_site_manifest(d->runtime, index);
+  ZxValue entries = package_field(d->runtime, manifest, "scripts");
+  if (entries.type != ZX_ARRAY) {
+    zx_error("rebuild this website from HTML to compile page scripts into ZX");
+  }
+  const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
+  int source = engine && !strcmp(engine, "build");
+  WasmReader runtime = {0};
+  if (entries.heap->length) {
+    /* The encoder may reorder slots and add descriptors. Extract scripts
+       from the same verified bytes for HTML and already-built ZX inputs. */
+    ZxRuntime linked = {0};
+    zx_load(&linked, d->web_image.data, d->web_image.length);
+    Arena arena = {0};
+    ZxProgram scripts = frontend_website_scripts(&arena, &linked);
+    CompilerImage image = zx_encode_graph(&scripts, NULL, zx_void());
+    source_free(&arena);
+    compiler_dispose(&linked);
+    zx_raise_runtime(d->runtime);
+    const char *directory =
+        source || driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER")
+            ? NULL
+            : web_stock_directory(d, &(WebStock){0});
+    if (directory) {
+      char digest[65];
+      zx_sha256_hex((const char *)index->bytes, index->length, digest);
+      ZxSha256 hash = zx_sha256_begin();
+      zx_sha256_update(&hash, digest, 64);
+      zx_sha256_update(&hash, image.data, image.length);
+      zx_sha256_finish(hash, digest);
+      const char *name = suffix(d, "website-", digest);
+      if (web_stock_available(d, directory, name)) {
+        WasmReader pack = web_stock_pack(d, directory, name, NULL, NULL);
+        runtime = wasm_chunk(&pack);
+        if (!wasm_left(runtime) || wasm_left(pack)) {
+          zx_error("invalid website SDK payload for %s", name);
+        }
+      }
+    }
+    if (!runtime.at) {
+      driver_publish_image(driver_path(d, scratch, "scripts.zx"), image);
+      source = 1;
+    }
+    free(image.data);
+  }
+  if (source) {
+    return 0;
+  }
+  web_write_site(d, output, record, manifest, runtime);
+  return 1;
 }
