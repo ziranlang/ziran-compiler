@@ -748,6 +748,28 @@ static void lay_out_frame(Registers *r) {
   w->frame = (uint32_t)bytes;
 }
 
+/* A three-operand imul can scale a clean index straight into a different
+ * register. Wait for allocation: an i32 in the frame has only four bytes.
+ * The conversion must die at this multiply, with no intervening step. */
+static void scale_indices(Registers *r) {
+  MachineWork *w = r->w;
+  for (uint32_t i = 1; i < w->step_count; i++) {
+    MachineStep *mul = w->steps + i, *extend = mul - 1;
+    if (mul->kind != K_ALU || mul->detail != A_MUL || mul->type != MT_I64 ||
+        mul->y != V_NUMBER || extend->kind != K_CONVERT ||
+        !(extend->flags & STEP_CLEAN) || extend->to != mul->x || !IS_VALUE(extend->x) ||
+        !IS_VALUE(extend->to) || w->places[extend->x] >= LARGEST) {
+      continue;
+    }
+    uint32_t first = r->values[value_for(r, extend->to)].first;
+    if (first != V_NONE && r->ranges[first].start == 2 * i - 1 &&
+        r->ranges[first].end == 2 * i + 1) {
+      mul->x = extend->x;
+      extend->kind = K_NOTHING;
+    }
+  }
+}
+
 /* Gives every value a place. Returns whether they have to choose again. */
 static int give_places(MachineWork *w, int first, int last) {
   Registers r = {.w = w, .m = w->memory, .count = w->f->register_count};
@@ -837,6 +859,9 @@ static int give_places(MachineWork *w, int first, int last) {
   lay_out_frame(&r);
   for (uint32_t v = 0; v < r.count; v++) {
     w->places[v] = w->places[value_for(&r, v)];
+  }
+  if (!quick && !w->twice) {
+    scale_indices(&r);
   }
   return 0;
 }
