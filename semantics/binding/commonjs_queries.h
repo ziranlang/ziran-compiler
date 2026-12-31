@@ -85,7 +85,8 @@ static SourceModule *commonjs_dependency(Frontend *f, SourceModule *m, Node *at,
     return NULL;
   }
   const char *path = resolve_request(f, m, at, name, 1, 1);
-  if (!path || frontend_script_kind(path) != SCRIPT_JS) {
+  if (!path || (frontend_script_kind(path) != SCRIPT_JS &&
+                frontend_script_kind(path) != SCRIPT_TYPED)) {
     return NULL;
   }
   const char *previous = f->import_cache->js_query_path;
@@ -96,6 +97,8 @@ static SourceModule *commonjs_dependency(Frontend *f, SourceModule *m, Node *at,
   f->import_cache->js_query_path = previous;
   return dep->state == 2 && dep->scope->queries ? dep : NULL;
 }
+
+#include "require_types.h"
 
 static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
   Node *base = access->a;
@@ -150,8 +153,7 @@ static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
 static void check_require_target(Frontend *f, SourceModule *m, Node *call) {
 #ifndef ZIRAN_WITHOUT_TYPESCRIPT
   Node *arg = call->items;
-  if (call->a->kind != N_NAME || call->a->symbol || strcmp(call->a->text, "require") ||
-      !arg || arg->next || arg->kind != N_STRING || !f->arena.diagnostic_root) {
+  if (!literal_require(call) || !f->arena.diagnostic_root) {
     return;
   }
   const char *name = arg->text;
@@ -225,6 +227,7 @@ static void check_commonjs_queries(Frontend *f, SourceModule *m) {
   if (first.js_mode != JS_CHECKED) {
     return;
   }
+  import_require_types(f, m);
   for (Node *request = m->tree->source->jsdoc_imports; request;
        request = request->next) {
     SourceModule *dep = commonjs_dependency(f, m, request, request->text);

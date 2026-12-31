@@ -3716,10 +3716,11 @@ parsed:
   }
   // Type declarations exist before traversing imports, including type cycles.
   for (Node *n = m->tree->items; n; n = n->next) {
-    /* Exporting an ambient enum also exports its paired type alias. */
+    /* Ambient enums and classes export their paired type declarations. */
     if (n->kind == N_VARIABLES && (n->flags & F_AMBIENT) && (n->flags & F_EXPORT) &&
-        n->next && n->next->kind == N_TYPE && (n->next->flags & F_ENUM) && n->items &&
-        n->items->a && n->items->a->text && !strcmp(n->items->a->text, n->next->text)) {
+        n->next && n->next->kind == N_TYPE &&
+        (n->next->flags & (F_ENUM | F_TEMPLATE)) && n->items && n->items->a &&
+        n->items->a->text && !strcmp(n->items->a->text, n->next->text)) {
       n->next->flags |= F_EXPORT;
     }
     if (n->kind == N_TYPE || n->kind == N_INTERFACE) {
