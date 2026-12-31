@@ -898,7 +898,21 @@ bool list_dynamic(uint i) {
     copy_to(RBP, tag_place(ITEM(ITEM_TO)));
     break;
   case KIND_GIVEN:
+    /* Optional arguments use the incoming count. A missing argument may
+     * have no backing array at all. Both paths leave the payload in xmm0. */
+    if (DETAIL_OF(i) != 0u) {
+      put_with(0u, 7u, R8, ITEM(ITEM_Y));
+      put_goto(FORM_LABEL, CC_BE, 0u);
+    }
     copy_from(R13, 16u * ITEM(ITEM_Y));
+    if (DETAIL_OF(i) != 0u) {
+      put_label(1u);
+      side = 1u;
+      put_label(0u);
+      put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+      store_result(TAG_VOID);
+      put_back(1u);
+    }
     break;
   case KIND_LOCAL_GET:
     copy_from(R12, 16u * ITEM(ITEM_Y));

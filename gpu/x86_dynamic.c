@@ -59,7 +59,7 @@ enum {
 typedef struct {
   X86Plan *plan;
   const ZxFunction *f;
-  uint32_t pc, block_start;
+  uint32_t pc, block_start, count_end;
   Fact *facts, *entry;
   unsigned char *boxed; /* locals that closures share */
 } Dynamic;
@@ -648,6 +648,8 @@ static void operation(Dynamic *d) {
       unsigned char tag = f->parameters[a[1]];
       write(d, KIND_GIVEN, 0, tag == ZX_NUMBER || tag == ZX_BOOLEAN ? tag : TAG_UNKNOWN,
             a[0], 0, a[1], 0);
+    } else if (d->pc < d->count_end) {
+      write(d, KIND_GIVEN, 1, TAG_UNKNOWN, a[0], 0, a[1], 0);
     } else {
       general(d);
     }
@@ -1080,6 +1082,32 @@ static int guarded_path(const X86Plan *plan, uint32_t first, uint32_t end) {
   return reads && answer[0];
 }
 
+/* R8D holds the argument count on entry. Stop at the first operation that
+ * could reuse it or call a helper, including an argument whose displacement
+ * cannot fit the signed offset of an x86 memory operand. */
+static uint32_t count_prefix(const ZxFunction *f, uint32_t end) {
+  for (uint32_t pc = 0; pc < end; pc++) {
+    const ZxInstruction *op = f->code + pc;
+    switch (op->op) {
+    case ZX_OP_ARGUMENT:
+      if (op->args[1] > INT32_MAX / sizeof(ZxValue)) {
+        return pc;
+      }
+      break;
+    case ZX_OP_LINE:
+    case ZX_OP_MOVE:
+    case ZX_OP_UNDEFINED:
+    case ZX_OP_NULL:
+    case ZX_OP_NUMBER:
+    case ZX_OP_BOOLEAN:
+      break;
+    default:
+      return pc;
+    }
+  }
+  return end;
+}
+
 void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   const ZxFunction *f = plan->program->functions + id;
   uint32_t *function = x86_add(&plan->functions, FUNCTION_WORDS);
@@ -1094,6 +1122,7 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
     zx_error("out of memory");
   }
   uint32_t split = f->length;
+  int memory = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     const ZxInstruction *op = f->code + pc;
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
@@ -1105,10 +1134,15 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
       if (target < split) {
         split = target;
       }
+    } else if (op->op == ZX_OP_TYPED_LOAD || op->op == ZX_OP_TYPED_STORE) {
+      memory = 1;
     } else if (op->op == ZX_OP_CELL_LOCAL) {
       d.boxed[op->args[1]] = 1;
     }
   }
+  /* A typed memory base needs a runtime call in the prologue. SPLIT
+   * excludes branches and their targets, including jumps back to entry. */
+  d.count_end = memory ? 0 : count_prefix(f, split);
   forget(&d);
   function[FUNCTION_HEAD] = x86_next(plan);
   plan->line = 0;

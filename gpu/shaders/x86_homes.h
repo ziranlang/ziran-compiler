@@ -1,5 +1,5 @@
 /* From x86_homes.comp by tools/gpu-shaders.py. Do not edit.
- * Sources 933a92014cf38781fdd5f1ea0d581c9728baa57259a9e345cf07206722d8a5cf */
+ * Sources 01fc1bacfeaba0895a2c5b4a7926e17a731be709aa0e94d5c2e15484f4c1d48c */
 /* clang-format off */
 static const uint32_t gpu_x86_homes_words[] = {
   0x07230203, 0x00010600, 0x0008000b, 0x000001c8, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
