@@ -944,9 +944,13 @@ RULE void item_vector() {
     with_number(1u, op == 30u ? 0x44u : 0u, 0u);
   } else if (op == 2u) {
     put_rr(PLAIN, 0u, 0x157u, made, made);
-  } else if (op == 9u) {
-    uint reg = work_for(to);
-    put_rr(P66, 0u, 0x1d7u, reg, use_float(x, 0u, T_V128));
+  } else if (op == 9u || op == 36u) {
+    uint reg = work_for(to), source = use_float(x, 0u, T_V128);
+    if (op == 9u) {
+      put_rr(P66, 0u, 0x1d7u, reg, source);
+    } else {
+      put_rr(P66, 0u, 0x17eu, source, reg);
+    }
     set(to, reg, T_I32);
     return;
   } else if (op == 10u || op == 28u || op == 29u) {
@@ -963,7 +967,8 @@ RULE void item_vector() {
       get_float(0u, ITEM(MI_BASE), T_V128);
     }
     if (is_register(to) && y == to &&
-        ((op >= 3u && op <= 8u) || op == 18u || op == 20u || op == 22u || op == 24u)) {
+        ((op >= 3u && op <= 8u) || op == 18u || op == 20u || op == 22u || op == 24u ||
+         op == 32u || op == 35u)) {
       y = x;
       x = to;
     }
@@ -990,6 +995,10 @@ RULE void item_vector() {
            : op == 26u              ? 0x1fau
            : op == 27u              ? 0x1fbu
            : op == 31u              ? 0x114u
+           : op == 32u              ? 0x1fcu
+           : op == 33u              ? 0x1f8u
+           : op == 34u              ? 0x164u
+           : op == 35u              ? 0x1f6u
            : op == 18u || op == 22u ? 0x158u
            : op == 19u || op == 23u ? 0x15cu
            : op == 20u || op == 24u ? 0x159u

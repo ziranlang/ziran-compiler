@@ -1671,7 +1671,7 @@ static void select_operation(Select *s, const MachineOp *op) {
     break;
   case MO_VECTOR:
     made = step(s, K_VECTOR, MT_V128, op->to);
-    made->result = op->kind == MX_MASK_8 ? MT_I32 : MT_V128;
+    made->result = s->f->types[op->to];
     made->detail = op->kind;
     made->x = op->a;
     made->y = op->b;

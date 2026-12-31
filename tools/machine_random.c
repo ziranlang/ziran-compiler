@@ -433,9 +433,10 @@ static void memory_statement(Maker *m) {
 }
 
 static void vector_statement(Maker *m) {
-  static const unsigned char pairs[] = {MX_EQUAL_8, MX_OR,     MX_AND,    MX_XOR,
-                                        MX_ADD_32,  MX_ADD_64, MX_LOW_64, MX_HIGH_64,
-                                        MX_SUB_32,  MX_SUB_64};
+  static const unsigned char pairs[] = {
+      MX_EQUAL_8, MX_OR,     MX_AND,       MX_XOR,       MX_ADD_32,
+      MX_ADD_64,  MX_LOW_64, MX_HIGH_64,   MX_SUB_32,    MX_SUB_64,
+      MX_ADD_8,   MX_SUB_8,  MX_GREATER_8, MX_DISTANCE_8};
   static const unsigned char sizes[ML_V128] = {1, 1, 2, 2, 4, 8, 4, 8};
   int64_t value, from;
   unsigned part;
@@ -499,7 +500,8 @@ static void vector_statement(Maker *m) {
     break;
   case 2:
     to = new_register(m, MT_I32);
-    machine_op(m->f, MO_VECTOR, MT_V128, to, a, MACHINE_NONE)->kind = MX_MASK_8;
+    machine_op(m->f, MO_VECTOR, MT_V128, to, a, MACHINE_NONE)->kind =
+        pick(m, 2) ? MX_MASK_8 : MX_FIRST_32;
     put(m, MT_I32, to);
     break;
   case 3:

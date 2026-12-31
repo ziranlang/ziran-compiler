@@ -190,7 +190,12 @@ enum {
   MX_SET1_F32, /* to = a in each lane */
   MX_SET1_F64,
   MX_SET1_64,
-  MX_PAIR_F64, /* to = the floats a and b */
+  MX_PAIR_F64,   /* to = the floats a and b */
+  MX_ADD_8,      /* paddb */
+  MX_SUB_8,      /* psubb */
+  MX_GREATER_8,  /* pcmpgtb, signed bytes */
+  MX_DISTANCE_8, /* psadbw, two sums of eight unsigned byte differences */
+  MX_FIRST_32,   /* movd, low i32 */
   MX_KINDS
 };
 

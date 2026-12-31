@@ -705,6 +705,13 @@ static int is_large_number(const MachineOp *op) {
                                    op->value != (int64_t)(uint32_t)op->value);
 }
 
+/* Replicate an invariant scalar once, even in a nested vector loop. */
+static int broadcasts(const MachineOp *op) {
+  return op->op == MO_VECTOR &&
+         (op->kind == MX_SET1_8 || op->kind == MX_SET1_32 || op->kind == MX_SET1_64 ||
+          op->kind == MX_SET1_F32 || op->kind == MX_SET1_F64);
+}
+
 /* Sums of floats, and their sizes, which then stay in memory if registers run out. */
 static int adds_floats(const MachineOp *op) {
   return op->type >= MT_F32 &&
@@ -757,7 +764,7 @@ static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common
     if (!same_in(l, index, op, &is_there)) {
       return 0;
     }
-  } else if (makes_float(l, op) || op->op == MO_ABS) {
+  } else if (makes_float(l, op) || broadcasts(op) || op->op == MO_ABS) {
     return 1;
   } else if (!is_same(l, index, op->b, 0)) {
     return 0;
@@ -946,7 +953,7 @@ static void move_out(Loops *l) {
       uint32_t best = V_NONE;
       if (!(op.op == MO_LOAD && !op.is_volatile) && op.op != MO_MUL &&
           !adds_floats(&op) && !divides(&op) && !is_large_number(&op) &&
-          !makes_float(l, &op)) {
+          !makes_float(l, &op) && !broadcasts(&op)) {
         continue;
       }
       if (definition_of(l, op.to) != i) {
@@ -961,7 +968,8 @@ static void move_out(Loops *l) {
       }
       if (op.op != MO_CONST) {
         op.a = bring_original(l, best, op.a);
-        op.b = op.op == MO_LOAD || op.op == MO_CONVERT || op.op == MO_ABS
+        op.b = op.op == MO_LOAD || op.op == MO_CONVERT || op.op == MO_ABS ||
+                       broadcasts(&op)
                    ? op.b
                    : bring_original(l, best, op.b);
       }
