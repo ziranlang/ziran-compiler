@@ -587,6 +587,7 @@ typedef struct ImportCache {
   Node *quoted_modules;
   AmbientModule *ambient;
   int no_emit, allow_ts_extensions;
+  const char *js_query_path;
 #ifdef BATCH_C_IMPORTS
   PendingC *pending[256];
 #endif
@@ -936,6 +937,10 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
     }
     if (!resolved && typed && f->import_cache->no_emit) {
       strcpy(candidate + length, "/index.d.ts");
+      resolved = regular_file(candidate);
+    }
+    if (!resolved && substitute && f->arena.check_js && f->import_cache->no_emit) {
+      strcpy(candidate + length, ".js");
       resolved = regular_file(candidate);
     }
     if (!resolved) {
@@ -1929,6 +1934,8 @@ static void import_module_types(Frontend *f, SourceModule *m, Node *binding,
   }
 }
 
+#include "commonjs_queries.h"
+
 /* typeof import() observes the exported values without adding a runtime
  * edge. A type-only dependency keeps its values in the query scope. */
 static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
@@ -1941,7 +1948,10 @@ static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
   Symbol **tail = &space->type->properties;
   Scope *scope =
       dependency->scope->queries ? dependency->scope->queries : dependency->scope;
-  for (Symbol *s = scope->symbols; s; s = s->next) {
+  Scope *exports = ends(dependency->path, ".js") && dependency->type_exports
+                       ? dependency->type_exports
+                       : scope;
+  for (Symbol *s = exports->symbols; s; s = s->next) {
     if (s->is_type || !s->declaration || !(s->declaration->flags & F_EXPORT)) {
       continue;
     }
@@ -3450,12 +3460,19 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   }
   CompilerProfile parsing;
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
+  /* A declaration-only JavaScript dependency supplies its syntax and class
+   * shapes. Its own checkJs diagnostics belong to its source-file check. */
+  int checked = f->arena.check_js;
+  if (!runtime && path == f->import_cache->js_query_path) {
+    f->arena.check_js = 0;
+  }
   m->tree = language ? language->parse(f, &m->source, files, count, !m->next)
             : ends(path, ".html") || ends(path, ".htm") ? frontend_html(&m->source)
                                                         : NULL;
   if (!m->tree && !accept_module(f, m, parse_module)) {
     refuse_module(m);
   }
+  f->arena.check_js = checked;
   compiler_profile_leave(&parsing);
 parsed:
   if (m->script && (m->tree->flags & F_WEB_SCRIPT)) {
@@ -3707,6 +3724,17 @@ imports:
           }
           Symbol *original = is_type ? type_export(dependency, b->text)
                                      : module_export(dependency, b->text, 0);
+          if (!original && is_type && f->arena.check_js && ends(target, ".js") &&
+              !strncmp(b->a->text, "[[TypeImport", 12) && dependency->type_exports) {
+            source_diagnostic(b->source, b->start,
+                              "TS2694: Namespace '%s' has no exported member '%s'.",
+                              name, b->text);
+            /* Bind the erroneous reference to prevent a second diagnostic
+             * naming the parser's private synthetic identifier. */
+            b->a->symbol = frontend_declare(f, m->scope, b->a->text, b, 1);
+            b->a->symbol->type = frontend_primitive(f, TYPE_ANY);
+            continue;
+          }
           if (!original && !is_type) {
             original = type_export(dependency, b->text);
           }
@@ -3832,6 +3860,9 @@ imports:
    * export type clauses afterwards, including declaration-only visits. */
   if (runtime) {
     frontend_bind(f, m);
+    if (f->arena.check_js && f->import_cache->no_emit && ends(m->path, ".js")) {
+      check_commonjs_queries(f, m);
+    }
     if (f->import_cache->no_emit && m->scope->queries &&
         frontend_script_kind(m->path) == SCRIPT_TYPED) {
       check_erased_imports(m, m->tree->items);
@@ -3860,6 +3891,9 @@ imports:
       vars->items->b = value->a;
     }
     frontend_bind_queries(f, m);
+    if (f->arena.check_js && f->import_cache->no_emit && ends(m->path, ".js")) {
+      publish_commonjs(f, m);
+    }
     *tail = NULL;
   }
   bind_type_exports(f, m, builtins, runtime);

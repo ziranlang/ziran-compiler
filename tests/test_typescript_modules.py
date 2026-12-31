@@ -8,10 +8,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def check(source, files=None, error=None, **options):
+def check(source, files=None, error=None, *, entry="main.ts", project=True, **options):
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        roots = {'main.ts': source, **(files or {})}
+        roots = {entry: source, **(files or {})}
         for name, text in roots.items():
             path = work / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -19,8 +19,9 @@ def check(source, files=None, error=None, **options):
         config = {'compilerOptions': {'noEmit': True, 'strict': True,
                                       'moduleResolution': 'bundler', **options},
                   'files': list(roots)}
-        (work / 'tsconfig.json').write_text(json.dumps(config))
-        result = subprocess.run([ROOT / 'build/ziran-compile', 'check', work / 'main.ts'],
+        if project:
+            (work / 'tsconfig.json').write_text(json.dumps(config))
+        result = subprocess.run([ROOT / 'build/ziran-compile', 'check', work / entry],
                                 cwd=work, env=dict(os.environ, ZIRAN_ROOT=str(ROOT)),
                                 capture_output=True, text=True, timeout=10)
         if error is None:
@@ -29,7 +30,7 @@ def check(source, files=None, error=None, **options):
             first = result.stderr.splitlines()[0] if result.stderr else ''
             assert result.returncode == 1 and error in first, (source, result.returncode, first)
             if error.startswith('TS'):
-                assert first.startswith(str(work / 'main.ts') + ':'), first
+                assert first.startswith(str(work / entry) + ':'), first
 
 
 def main():
@@ -114,6 +115,27 @@ def main():
     check('import {await} from "./a";', reserved, 'TS1262:')
     check('import {await as await} from "./a";', reserved, 'TS1262:')
     check('import await from "./a";', reserved, 'TS1262:')
+    js = dict(checkJs=True, allowJs=True)
+    export = {'lib.js': 'class Item { id = 1 } function run() { return 3 } '
+                        'module.exports = {Record: Item, run, alias: run, text: ""};'}
+    check('let i: import("./lib").Record; let f: typeof import("./lib").run;', export, **js)
+    check('let f: import("./lib").alias;', export, 'TS2694:', **js)
+    check('let i: import("./lib").Record = {};', export, 'TS2741:', **js)
+    check('/** @param {import("./lib").Record} i */ function f(i) { return i.id; }',
+          export, entry='main.js', **js)
+    check('/** @param {typeof import("./lib").alias} f */ function call(f) { return f(); }',
+          export, entry='main.js', **js)
+    check('/** @param {import("./lib").run} v */ function f(v) {}',
+          export, 'TS2694:', entry='main.js', **js)
+    instance = {'lib.js': 'class Logger { log() {} } const o = module.exports = new Logger();'}
+    check('const obj = require("./lib"); obj.log;', instance, entry='main.js', **js)
+    bad = 'const obj = require("./lib"); obj.unknown;'
+    check(bad, instance, 'TS2339:', entry='main.js', **js)
+    check("// @ts-nocheck\n" + bad, instance, entry="main.js", **js)
+    check('const log = require("./lib"); log.log(); log.toString();', instance, entry="main.js", **js)
+    check('const x = require("./lib").missing;', instance, "TS2339:", entry="main.js", **js)
+    check(bad, instance, entry='main.js', project=False)
+    check(bad, instance, entry='main.js', checkJs=False)
     print('TypeScript source-project module checks passed')
 
 
