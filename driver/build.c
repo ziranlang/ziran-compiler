@@ -491,6 +491,17 @@ int driver_web(Driver *d, const char *output) {
   }
   int status = 0;
   if (!inputs || (!parts.stock_wasm && !parts.stock_page)) {
+    /* A stock directory explicitly requests an offline build. A toolchain
+       override or unsupported host must not silently launch the packager.
+       Preparing packs and editor archives still requires the source tools. */
+    const char *requested = driver_environment(d, "ZIRAN_WEB_STOCK");
+    const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
+    if (requested && *requested && !prepare &&
+        !driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER") &&
+        (!engine || strcmp(engine, "build"))) {
+      zx_error("incompatible web SDK settings or provider selection; set "
+               "ZIRAN_WEB_ENGINE=build for a source build");
+    }
     driver_argument(d, "node");
     driver_argument(d, driver_path(d, d->root, "tools/web/publish.mjs"));
     driver_argument(d, inputs ? "--stage-fit" : "--stage");
