@@ -5641,6 +5641,21 @@ static Symbol *jsx_interface(Check *c, Node *n, const char *name) {
   return NULL;
 }
 
+/* Apply the renderer's props transformation before adding intrinsic fields. */
+static Type *jsx_managed_props(Check *c, Node *n, Symbol *managed, Type *component,
+                               Type *props) {
+  if (!managed || !props) {
+    return props;
+  }
+  Node *use = source_node(n->source, N_TYPE_NAME, n->start);
+  use->text = managed->name;
+  use->items = source_node(n->source, N_TYPE_NAME, n->start);
+  use->items->type = component;
+  use->items->next = source_node(n->source, N_TYPE_NAME, n->start);
+  use->items->next->type = props;
+  return frontend_instantiate_alias(c->frontend, n->scope, managed, use);
+}
+
 /* An empty ElementAttributesProperty selects the entire instance. A single
  * member names the instance property to use instead of the constructor input. */
 static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props) {
@@ -5667,6 +5682,8 @@ static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props) 
       return NULL;
     }
   }
+  props = jsx_managed_props(c, n, jsx_interface(c, n, "JSX.LibraryManagedAttributes"),
+                            fn, props);
   if (props && props->kind == TYPE_ANY) {
     return props;
   }
@@ -5705,6 +5722,7 @@ static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props) 
 static Type *jsx(Check *c, Node *n) {
   size_t diagnostics = n->source->arena->diagnostic_count;
   Type *class_instance = NULL;
+  Symbol *managed = NULL;
   int primitive_props = 0;
   int excess = 0;
   Type *props = NULL;
@@ -5775,7 +5793,8 @@ static Type *jsx(Check *c, Node *n) {
         class_instance = fn->result;
         props = jsx_class_props(c, n, fn, &primitive_props);
       } else {
-        props = fn->parameters[0];
+        managed = jsx_interface(c, n, "JSX.LibraryManagedAttributes");
+        props = jsx_managed_props(c, n, managed, fn, fn->parameters[0]);
       }
       if (props && !frontend_jsx_components(c->frontend) &&
           lazy_children(check_property(c->frontend, props, "children"))) {
@@ -5804,8 +5823,8 @@ static Type *jsx(Check *c, Node *n) {
     }
     n->flags |= F_JSX_ELEMENT;
   }
-  int declared = elements || class_instance;
-  const char *component = class_instance ? n->text : tag;
+  int declared = elements || class_instance || managed;
+  const char *component = intrinsic ? tag : n->text;
   for (Node *p = n->items; p; p = p->next) {
     if (p->flags & F_SPREAD) {
       /* Contextualize callbacks without requiring a complete props object. */

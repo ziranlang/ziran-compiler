@@ -46,7 +46,19 @@ interface Instance { id: number }
 declare var Widget: { new(props: {name: string}): Instance };
 """
 
+MANAGED = """declare namespace JSX {
+  type LibraryManagedAttributes<C, P> = P & { renderer: string };
+}
+declare function Item(props: { id: number }): any;
+declare var Panel: { new(props: { id: number }): {} };
+"""
+
 NATIVE = [
+    (MANAGED + '<Item id={1} renderer="html" />', None),
+    (MANAGED + '<Item id={1} />', 'TS2741'),
+    (MANAGED + '<Panel id={1} renderer="html" />', None),
+    (MANAGED + '<Panel id={1} renderer={2} />', 'TS2322'),
+    (MANAGED + '<Panel renderer="html" />', 'TS2741'),
     (CLASS + '<Widget name="ok" ref={{id: 1}} />', None),
     (CLASS + '<Widget name="ok" />', 'TS2741'),
     (CLASS + '<Widget name="ok" ref={1} />', 'TS2322'),
