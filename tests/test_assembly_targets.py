@@ -15,7 +15,7 @@ TARGETS = (
     ('x86_64-linux-gnu', 'qemu-x86_64', ('x86_64', 'x86-64', 'amd64')),
 )
 
-# Call the emitted leaf through the public body table without a target libc.
+# Call the emitted leaves through the public body table without a target libc.
 # The module initializer is interpreted, so its entry must still be null.
 ENTRY = r'''
 typedef struct { unsigned tag; double number; } Value;
@@ -23,11 +23,21 @@ typedef unsigned (*Body)(void *, Value *, Value *, Value *, unsigned);
 extern Body const zx_bodies[];
 extern const unsigned zx_body_count;
 extern const unsigned long long zx_image_size;
-static Value regs[2];
+static Value regs[16];
+static int check(unsigned index, double expected) {
+  if (!zx_bodies[index]) return 1;
+  unsigned slot = zx_bodies[index](0, regs, 0, 0, 0);
+  return (index == 1 && slot != 0) || slot >= 16 || regs[slot].tag != 1 || regs[slot].number != expected ||
+         __builtin_signbit(regs[slot].number) != __builtin_signbit(expected);
+}
+#if defined(__x86_64__)
+// Linux enters directly, without the return address expected by the C ABI.
+__attribute__((force_align_arg_pointer))
+#endif
 void _start(void) {
-  int failed = zx_image_size != IMAGE_SIZE || zx_body_count != 2 || zx_bodies[0] ||
-               !zx_bodies[1] || zx_bodies[1](0, regs, 0, 0, 0) != 0 ||
-               regs[0].tag != 1 || regs[0].number != 42.0;
+  int failed = zx_image_size != IMAGE_SIZE || zx_body_count != 6 || zx_bodies[0] ||
+               check(1, 42.0) || check(2, 1.0) || check(3, -1.5) ||
+               check(4, -0.0) || check(5, 3.0);
 #if defined(__arm__)
   register int status asm("r0") = failed;
   register int number asm("r7") = 1;
@@ -51,9 +61,18 @@ def main():
         def run(*args):
             subprocess.run(args, cwd=work, check=True)
 
-        (work / 'answer.js').write_text('function answer() { return 42; } answer();\n')
+        # Finite constant remainders must link without libm or ARM division helpers.
+        (work / 'answer.js').write_text('''
+function answer() { return 42; }
+function whole() { return 43 % 7; }
+function fractional() { return -9.5 % 4; }
+function signedZero() { return -8 % 4; }
+function nested() { return (4294967299 % 16) % 7; }
+answer(); whole(); fractional(); signedZero(); nested();
+''')
         (work / 'entry.c').write_text(ENTRY)
         run(ZIRAN, 'build', 'answer.js', '--target', 'zx', '-o', 'answer.zx')
+        (work / 'answer.js').unlink()
         size = (work / 'answer.zx').stat().st_size
         build = [ZIRAN, 'build', 'answer.zx', '--target', 'asm', '-o', 'answer.s']
         run(*build)

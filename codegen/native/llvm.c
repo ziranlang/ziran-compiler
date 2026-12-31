@@ -1148,17 +1148,24 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     e->facts[dst] = fact_number_const(bits);
     return;
   }
-  if (!word && k <= 2 && fa.is_const && fb.is_const) {
+  if (!word && (k <= 2 || k == 4) && fa.is_const && fb.is_const) {
     double x, y;
     memcpy(&x, &fa.bits, sizeof x);
     memcpy(&y, &fb.bits, sizeof y);
-    double v = k == 0 ? x + y : k == 1 ? x - y : x * y;
-    if (isfinite(x) && isfinite(y) && isfinite(v)) {
-      uint64_t bits;
-      memcpy(&bits, &v, sizeof bits);
-      store_number_const(e, pc, dst, bits);
-      e->facts[dst] = fact_number_const(bits);
-      return;
+    /* A constant remainder needs neither libm nor an ARM division helper in
+       the exported body. Keep exceptional operands on the runtime path. */
+    if (isfinite(x) && isfinite(y) && (k != 4 || y != 0)) {
+      double v = k == 0   ? x + y
+                 : k == 1 ? x - y
+                 : k == 2 ? x * y
+                          : zx_number_remainder(x, y);
+      if (isfinite(v)) {
+        uint64_t bits;
+        memcpy(&bits, &v, sizeof bits);
+        store_number_const(e, pc, dst, bits);
+        e->facts[dst] = fact_number_const(bits);
+        return;
+      }
     }
   }
   if (word) {
