@@ -384,6 +384,8 @@ static int read_library(Frontend *f, SourceModule *m) {
   if (!path) {
     return 0;
   }
+  CompilerProfile phase;
+  compiler_profile_enter(&phase, "library.read", m->path);
   LibraryRecord *r = ((ModuleEntry *)m)->library = source_alloc(&f->arena, sizeof *r);
   r->frontend = f;
   r->reading = 1;
@@ -410,6 +412,7 @@ static int read_library(Frontend *f, SourceModule *m) {
   m->state = 2;
   f->import_cache->has_records = 1;
   compiler_profile_count("library.records.read", 1);
+  compiler_profile_leave(&phase);
   return 1;
 }
 
