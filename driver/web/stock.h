@@ -231,7 +231,10 @@ static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   }
   for (size_t i = 0; i < d->web_features.heap->length; i++) {
     const ZxHeap *name = d->web_features.heap->items[i].heap;
-    if (stock->natives && name->length == 8 && web_ascii_at(name, 0, "zoneinfo")) {
+    if (stock->natives &&
+        ((name->length == 8 && web_ascii_at(name, 0, "zoneinfo")) ||
+         (name->length == 6 && web_ascii_at(name, 0, "webgl2")) ||
+         (name->length == 15 && web_ascii_at(name, 0, "host-suspension")))) {
       continue;
     }
     if (!(name->length == 11 && web_ascii_at(name, 0, "no-patterns")) &&
@@ -412,6 +415,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   int waits = web_stock_async(parts, p);
   const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
   int suspend = stock->services && web_stock_suspends(d, p);
+  for (size_t i = 0; i < d->web_features.heap->length; i++) {
+    const ZxHeap *feature = d->web_features.heap->items[i].heap;
+    suspend |= feature->length == 15 && web_ascii_at(feature, 0, "host-suspension");
+  }
   int compiled = units && (!waits || suspend) && !typed;
   if ((compiled &&
        (!stock->natives || driver_environment(d, "ZIRAN_NATIVE_PROFILE"))) ||
@@ -442,9 +449,6 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     const char *start = stock->natives, *at;
     if (stock->services) {
       name = suffix(d, name, "-services");
-      if (suspend) {
-        name = suffix(d, name, "-suspend");
-      }
       start = suffix(d, suffix(d, start, "\n"), stock->services);
       /* Registration order follows the service operands in string table order. */
       for (uint32_t i = 0; i < p->string_count; i++) {
@@ -456,6 +460,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       }
       unsigned char locale = !!parts->builtins[ZX_BUILTIN_LOCALE];
       zx_sha256_update(&hash, &locale, 1);
+    }
+    if (suspend) {
+      name = suffix(d, name, "-suspend");
     }
     while ((at = strstr(start, prefix))) {
       zx_sha256_update(&hash, start, (size_t)(at - start));
@@ -505,7 +512,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   WasmReader page = stock->services ? wasm_chunk(&engine)
                                     : web_stock_pack(d, directory, shell, NULL, NULL);
   unsigned hosted = stock->services ? wasm_byte(&page) : 0;
-  if (hosted > 1 || (hosted && !view && (compiled || typed))) {
+  if (hosted > 1 || (hosted && !view && typed)) {
     zx_error("incompatible hosted web SDK service for %s", name);
   }
   WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
@@ -514,7 +521,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
      name from the pack as a destination path. */
   if (stock->natives) {
     static const char *const notices[] = {"native-avif-licenses.txt",
-                                          "native-cairo-licenses.txt"};
+                                          "native-cairo-licenses.txt",
+                                          "native-theora-licenses.txt"};
     unsigned seen = 0;
     while (wasm_left(engine)) {
       WasmReader entry = wasm_chunk(&engine), data = wasm_chunk(&engine);
