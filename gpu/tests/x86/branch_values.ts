@@ -1,4 +1,10 @@
 function compare(a: any, b: any) {
+  const limit = 7;
+  if (a < limit) {
+    console.log("below", limit, a + 0.5);
+  } else {
+    console.log("above or unordered", limit - a);
+  }
   const equal = a === b;
   if (equal) {
     console.log("equal", equal);

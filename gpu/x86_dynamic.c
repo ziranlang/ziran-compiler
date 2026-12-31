@@ -146,6 +146,20 @@ static void constant(Dynamic *d, uint32_t to, uint32_t tag, uint64_t bits) {
   }
 }
 
+/* A pooled operand or immediate needs no frame store if this instruction
+ * consumes its last use. A jump target clears the pool facts. Replacing the
+ * last item keeps any incoming edge to the constant at the same index.
+ * Only use this for operations without a runtime path reading the frame. */
+static void omit_constant(Dynamic *d, uint32_t to, uint32_t x, uint32_t y) {
+  X86Words *items = &d->plan->items;
+  const uint32_t *prev = items->words + items->count - ITEM_WORDS;
+  uint32_t r = prev[ITEM_TO];
+  if ((prev[ITEM_KIND] & 255) == KIND_VALUE && (r == x || r == y) &&
+      fact(d, r).pooled && (r == to || register_dead_after(d->f, d->pc + 1, r))) {
+    items->count -= ITEM_WORDS;
+  }
+}
+
 /* DETAIL is an operation of the wire format on doubles. */
 static void math(Dynamic *d, uint32_t detail, uint32_t to, uint32_t x, uint32_t y,
                  int typed) {
@@ -155,6 +169,9 @@ static void math(Dynamic *d, uint32_t detail, uint32_t to, uint32_t x, uint32_t 
                               (one ? KNOWN_Y : known(d, y, TAG_NUMBER, KNOWN_Y));
   int certain = bits == (KNOWN_X | KNOWN_Y);
   uint32_t left = number_operand(d, x), right = one ? 0 : number_operand(d, y);
+  if (certain) {
+    omit_constant(d, to, x, one ? NO_REGISTER : y);
+  }
   uint32_t *words = write(d, KIND_MATH, detail, certain ? TAG_NUMBER : TAG_UNKNOWN, to,
                           left, right, 0);
   words[ITEM_KIND] |= bits;
@@ -171,6 +188,9 @@ static void order(Dynamic *d, uint32_t predicate, uint32_t to, uint32_t x, uint3
             : known(d, x, TAG_NUMBER, KNOWN_X) | known(d, y, TAG_NUMBER, KNOWN_Y);
   int certain = bits == (KNOWN_X | KNOWN_Y);
   uint32_t left = number_operand(d, x), right = number_operand(d, y);
+  if (certain) {
+    omit_constant(d, to, x, y);
+  }
   uint32_t *words = write(d, KIND_ORDER, predicate, certain ? TAG_BOOLEAN : TAG_UNKNOWN,
                           to, left, right, 0);
   words[ITEM_KIND] |= bits;
@@ -197,8 +217,14 @@ static uint32_t *word(Dynamic *d, uint32_t kind, uint32_t detail, uint32_t type,
                       uint32_t tag, uint32_t to, uint32_t x, uint32_t y) {
   uint32_t bits = 0;
   if (type == ZX01_I32) {
+    uint32_t left = x, right = y;
     bits |= word_constant(d, x, &x) ? KNOWN_X : 0;
     bits |= y != NO_REGISTER && word_constant(d, y, &y) ? KNOWN_Y : 0;
+    if (bits && (kind == KIND_WORD_ORDER ||
+                 (kind == KIND_WORD && (detail < ZX01_SDIV || detail > ZX01_UREM)))) {
+      omit_constant(d, to, bits & KNOWN_X ? left : NO_REGISTER,
+                    bits & KNOWN_Y ? right : NO_REGISTER);
+    }
   }
   uint32_t *words = write(d, kind, detail, tag, to, x, y, 0);
   words[ITEM_KIND] |= bits | type << ITEM_TYPE_SHIFT;
