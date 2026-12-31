@@ -519,13 +519,13 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   }
   /* Supplying a native binding to a page is distinct from running the
      program in the C executor. Never reuse a page for an engine-only import. */
-  if (linked) {
-    for (size_t i = 0; i < d->web_features.heap->length; i++) {
-      const ZxHeap *feature = d->web_features.heap->items[i].heap;
-      if ((feature->length == 10 && web_ascii_at(feature, 0, "c-executor")) ||
-          (feature->length == 8 && web_ascii_at(feature, 0, "zoneinfo"))) {
-        return 0;
-      }
+  for (size_t i = 0; i < d->web_features.heap->length; i++) {
+    const ZxHeap *feature = d->web_features.heap->items[i].heap;
+    /* As in buildWeb, a clock import alone does not link the zone database. */
+    if ((feature->length == 10 && web_ascii_at(feature, 0, "c-executor")) ||
+        ((parts->zone || stock->opens) && feature->length == 8 &&
+         web_ascii_at(feature, 0, "zoneinfo"))) {
+      return 0;
     }
   }
   if (editing) {
