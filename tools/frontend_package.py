@@ -204,7 +204,7 @@ def package_main(root, description):
         parser.error("--jobs must be positive")
     standalone = COMPILER / "tools/standalone.py"
     if args.check:
-        # Link every archive but require only this frontend’s language oracle.
+        # Link the selected dependency closure and run only this package’s oracle.
         subprocess.run(["python3", str(standalone), "--sdk", str(args.sdk),
                         "--jobs", str(args.jobs), "--check", "--frontend", root.name,
                         *(["--build-dir", str(args.build_dir)]
@@ -212,7 +212,7 @@ def package_main(root, description):
                         *(["--committed"] if args.committed else [])], check=True)
         return
     build = load_module("compiler_build", standalone)
-    with build.staged_sources(args.sdk, committed=args.committed) as snapshot:
+    with build.staged_sources(args.sdk, committed=args.committed, frontends=[root.name]) as snapshot:
         stage, compiler, _, lock, revision, cache = snapshot
         tools = build.load_tools(compiler)
         staged = tools.load_package(root.name)

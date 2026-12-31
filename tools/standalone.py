@@ -52,7 +52,25 @@ def build_validator(spec_stage, output):
     return validator
 
 
-def build_runner(stage, output, cache, helper, flags, core, env):
+def provider_manifests(languages):
+    modules = ("lua", "time", "math", "json", "host", "process")
+    return [f"modules/{name}/native.json" for name in modules
+            if name != "lua" or name in languages]
+
+
+def write_registry(stage, manifests):
+    names = [json.loads((stage / path).read_text())["register"] for path in manifests]
+    if any(not name.isascii() or not name.isidentifier() for name in names):
+        raise ValueError("invalid native provider name")
+    lines = ['#include "zx/runtime.h"']
+    lines.extend(f"void {name}(ZxRuntime *, void *);" for name in names)
+    lines.append("void zx_runner_register(ZxRuntime *r, void *platform) {")
+    lines.extend(f"  {name}(r, platform);" for name in names)
+    lines.append("}")
+    (stage / "register.c").write_text("\n".join(lines) + "\n")
+
+
+def build_runner(stage, output, cache, helper, flags, core, env, languages=FRONTENDS):
     """Use the SDK's POSIX loader and its direct-image provider contracts."""
     def build(name, options, sources, libraries):
         target = output / name
@@ -75,20 +93,23 @@ def build_runner(stage, output, cache, helper, flags, core, env):
                    ["-Wl,--export-dynamic", "-lm", "-ldl", "-pthread"])
     runner.chmod(0o755)
     # The loader resolves these names beside the executable and checks their ABI.
-    modules = ("math", "json", "host", "lua", "time", "process")
-    native = provider_sources(*(f"modules/{name}/native.json" for name in modules))
+    # The SDK desktop registry includes the Lua compiler unconditionally.
+    # Generate the POSIX registry from exactly the manifests linked here.
+    manifests = provider_manifests(languages)
+    native = provider_sources(*manifests)
+    write_registry(stage, manifests)
     build("zx-modules.so", ["-fPIC"],
-          ["src/zx/provider_abi.c", "tools/runner/register.c", *native], ["-shared", "-lm"])
+          ["src/zx/provider_abi.c", "register.c", *native], ["-shared", "-lm"])
     build("zx-process.so", ["-fPIC", "-Imodules/host"],
           ["src/zx/provider_abi.c", "modules/json/host.c",
            *provider_sources("modules/process/service.json")], ["-shared", "-lm", "-ldl"])
     return runner
 
 
-def archive(repo, revision, output, paths=()):
+def archive(repo, revision, output, paths=(), *, prefix=""):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile() as stream:
-        run(["git", "-C", str(repo), "archive", revision, *paths], stdout=stream)
+        run(["git", "-C", str(repo), "archive", "--prefix=" + prefix, revision, *paths], stdout=stream)
         stream.seek(0)
         with tarfile.open(fileobj=stream) as source:
             source.extractall(output, filter="data")
@@ -140,7 +161,7 @@ def load_tools(compiler):
 
 
 @contextmanager
-def staged_sources(sdk, runtime=None, spec=None, committed=False):
+def staged_sources(sdk, runtime=None, spec=None, committed=False, frontends=None, *, prepare_records=False):
     """Export this compiler and its exact dependencies without changing checkouts.
 
     ``committed`` is False for working files, True for HEAD, or a revision."""
@@ -162,18 +183,70 @@ def staged_sources(sdk, runtime=None, spec=None, committed=False):
         stage = Path(temporary)
         archive(sdk, lock["revision"], stage,
                 ("src", "tools/compiler-cache.py", "tools/runner/sources.py",
-                 "tools/runner/register.c", "types", "LICENSE", "VERSION"))
+                 "types", "LICENSE", "VERSION"))
+        # git archive leaves submodule directories empty. Follow the locked SDK's
+        # own gitlinks, never HEAD in the platform or UI checkout.
+        mounts = subprocess.check_output(
+            ["git", "-C", str(sdk), "ls-tree", lock["revision"], "--", "src/platform", "src/ui"],
+            text=True)
+        for entry in mounts.splitlines():
+            mode, kind, pin, mount = entry.split()
+            if mode == "160000" and kind == "commit":
+                archive(sdk / mount, pin, stage, prefix=mount + "/")
         # The SDK's compiler is never a build input. Replace it with this repo.
         compiler = stage / "src/compiler"
         shutil.rmtree(compiler)
+        pins = module_pins(compiler_revision) if committed else {}
+        ignore = shutil.ignore_patterns(".git", "build", "__pycache__")
         if committed:
             archive(ROOT, compiler_revision, compiler)
-            for mount, pin in module_pins(compiler_revision).items():
-                archive(module_repo(mount), pin, compiler / mount)
         else:
-            shutil.copytree(ROOT, compiler, ignore=shutil.ignore_patterns(
-                ".git", "build", "__pycache__"))
+            def exclude(path, names):
+                return ignore(path, names) | ({"frontends", "shared"} if Path(path) == ROOT else set())
+            shutil.copytree(ROOT, compiler, ignore=exclude)
+
+        def export(mount):
+            if committed:
+                if mount in pins:
+                    archive(module_repo(mount), pins[mount], compiler / mount)
+            else:
+                shutil.copytree(ROOT / mount, compiler / mount, ignore=ignore)
+
+        seen = set()
+        if frontends:
+            tools = load_tools(compiler)
+            pending = list(frontends)
+            needs_jvm = False
+            while pending:
+                name = pending.pop()
+                if name in seen:
+                    continue
+                if name not in FRONTENDS:
+                    raise ValueError(f"unknown frontend dependency {name}")
+                seen.add(name)
+                export("frontends/" + name)
+                package = tools.load_package(name)
+                pending.extend(package.REQUIRES)
+                if (prepare_records and "c99" not in frontends and
+                        getattr(package, "RECORD_PROVIDERS", ())):
+                    # SDK records come from C sources and the shared parents.ts probe.
+                    pending.extend(("c99", "typescript"))
+                needs_jvm |= package.USES_JVM
+            if needs_jvm:
+                export("shared/jvm")
+        elif committed:
+            for mount in pins:
+                export(mount)
+        else:
+            for mount in ("frontends", "shared"):
+                export(mount)
+        optional = lock.get("frontend_modules", {})
+        required_modules = {module for language in seen
+                            for module in optional.get(language, ())}
+        optional_modules = {module for modules in optional.values() for module in modules}
         for name, revision in lock["modules"].items():
+            if frontends and name in optional_modules and name not in required_modules:
+                continue
             archive(sdk / "modules" / name, revision, stage / "modules" / name)
         runtime = (runtime or sdk / "zx-runtime").resolve(strict=True)
         runtime_origin = subprocess.check_output(
@@ -213,7 +286,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--frontend", action="append", choices=FRONTENDS, metavar="NAME",
-                        help="with --check, run only interoperability checks for NAME (repeatable)")
+                        help="build NAME and its dependencies and check NAME fixtures (repeatable)")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build",
                         help="final outputs and receipts; default: this compiler's build/")
     parser.add_argument("--committed", action="store_true",
@@ -230,16 +303,25 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     if args.revision:
         args.committed = args.revision
-    with staged_sources(sdk, args.runtime, args.spec, args.committed) as snapshot:
+    with staged_sources(sdk, args.runtime, args.spec, args.committed, args.frontend,
+                        prepare_records=True) as snapshot:
         stage, compiler, spec_stage, lock, compiler_revision, cache = snapshot
         sources = [f"src/compiler/{name}" for name in
                    (compiler / "tools/sources.list").read_text().split()]
         tools = load_tools(compiler)
-        packages = {name: tools.load_package(name, compiler / "frontends")
-                    for name in FRONTENDS}
+        languages = FRONTENDS
+        if args.frontend:
+            bootstrap = tools.load_module("bootstrap", compiler / "tools/bootstrap.py")
+            languages = sorted(bootstrap.select(args.frontend, portable=False))
+        packages = {name: tools.load_package(name, compiler / "frontends") for name in languages}
+        build_packages = packages.copy()
+        if "c99" not in packages and any(getattr(p, "RECORD_PROVIDERS", ()) for p in packages.values()):
+            for name in ("c99", "typescript"):
+                if name not in packages:
+                    build_packages[name] = tools.load_package(name, compiler / "frontends")
         receipts = {}
-        for name in tools.link_order(packages):
-            package = packages[name]
+        for name in tools.link_order(build_packages):
+            package = build_packages[name]
             receipts[name] = tools.build_archive(package, stage, output, cache / name)
             for unit in package.UNITS:
                 source = f"src/compiler/frontends/{name}/{unit}"
@@ -247,7 +329,6 @@ def main():
                     raise ValueError(f"source manifest must contain {source} exactly once")
                 sources.remove(source)
         tools.check_boundaries(receipts)
-        archives = [str(output / packages[name].ARCHIVE) for name in tools.link_order(packages)]
         core = [f"src/zx/{name}.c" for name in CORE] + ["src/pcre2.c"]
         sources += ["src/zx/execute.c", "modules/json/host.c", *core]
         sources += ["modules/asm/ziran_asm.c"]
@@ -260,29 +341,55 @@ def main():
         run([cc, "-std=c99", "-O2", "-o", str(helper), "src/compiler/tools/cache-retain.c"], cwd=stage)
         executable = output / "ziran-compile"
         env = dict(os.environ, MAKEFLAGS=f"-j{args.jobs}")
-        run([str(helper), "python3", "tools/compiler-cache.py", str(cache / "compiler"),
-             str(executable), *flags, "--", *sources, "--link",
-             *archives, "-lm"], cwd=stage, env=env)
-        executable.chmod(0o755)
+
+        def link(target, selected):
+            units, flags_for_selection = sources, []
+            if args.frontend:
+                units = bootstrap.language_sources(sources, selected)
+                flags_for_selection = bootstrap.selection_flags(selected)
+            archives = [str(output / selected[name].ARCHIVE) for name in tools.link_order(selected)]
+            # The cache keeps one set of flags per archive. Separate the two links.
+            archive_cache = cache / ("compiler" if target == executable else "record-producer")
+            run([str(helper), "python3", "tools/compiler-cache.py", str(archive_cache),
+                 str(target), *flags, *flags_for_selection, "--", *units, "--link",
+                 *archives, "-lm"], cwd=stage, env=env)
+            target.chmod(0o755)
+
+        if build_packages.keys() != packages.keys():
+            # Keep source readers out of the compiler that executes the fixture.
+            records = tools.load_module("library_records", compiler / "tools/library_records.py")
+            records.HOST.parent.mkdir(exist_ok=True)
+            link(records.HOST, build_packages)
+            records.ensure(languages, portable=False)
+        link(executable, packages)
+        pins = module_pins(compiler_revision) if args.committed else {}
+        if args.frontend:
+            pins = {mount: pin for mount, pin in pins.items()
+                    if any((compiler / mount).iterdir())}
         result = {"sdk": lock, "compiler_committed": bool(args.committed),
                   "compiler_revision": compiler_revision,
-                  "module_pins": module_pins(compiler_revision) if args.committed else {},
-                  "frontend_pins": frontend_pins(compiler_revision) if args.committed else {},
+                  "module_pins": pins,
+                  "frontend_pins": {path.split("/")[1]: pin for path, pin in pins.items()
+                                    if path.startswith("frontends/")},
                   "compiler_sources_sha256": {
                       str(path.relative_to(compiler)): hashlib.sha256(path.read_bytes()).hexdigest()
                       for path in sorted(compiler.rglob("*"))
                       if path.is_file() and "__pycache__" not in path.parts},
                   "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
-                  "frontends": receipts, "frontend_boundaries_checked": True}
+                  "frontends": {name: receipts[name] for name in packages},
+                  "record_producer_only": sorted(build_packages.keys() - packages.keys()),
+                  "frontend_boundaries_checked": True}
         if args.check:
             validator = build_validator(spec_stage, output)
             # Build an independent saved-image consumer from the same pinned SDK.
             runner = build_runner(stage, output, cache, helper,
-                                  [flag for flag in flags if flag != "-DZIRAN_NATIVE"], core, env)
+                                  [flag for flag in flags if flag != "-DZIRAN_NATIVE"], core, env, languages)
             result["runner_sha256"] = {
                 name: hashlib.sha256((output / name).read_bytes()).hexdigest()
                 for name in (runner.name, "zx-modules.so", "zx-process.so", validator.name)}
             env = dict(os.environ, ZIRAN_ROOT=str(stage))
+            env.pop("ZIRAN_PRELINK_READ", None)
+            env.pop("ZIRAN_PRELINK_WRITE", None)
             # BUILD_DIR belongs to the SDK checkout launcher, not this standalone tool.
             env.pop("BUILD_DIR", None)
             # Each frontend package checks its fixtures against its language oracle.

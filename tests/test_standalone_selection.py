@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import bootstrap
 import frontend_package
 import standalone
 
@@ -20,12 +21,14 @@ class SharedChecksStarted(Exception):
 class StandaloneSelection(unittest.TestCase):
     def run_checks(self, *options):
         calls = []
+        self.loaded = []
 
         def oracle(package, output):
             calls.append(package.name)
             return ""
 
         def package(name, frontends):
+            self.loaded.append(name)
             return SimpleNamespace(ROOT=frontends / name, ARCHIVE=f"{name}.a", UNITS=(),
                                    REQUIRES=(), FIXTURES=[(name, "fixture", oracle)])
 
@@ -44,6 +47,7 @@ class StandaloneSelection(unittest.TestCase):
             with (patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()),
                   patch.object(standalone, "staged_sources", return_value=nullcontext(snapshot)),
                   patch.object(standalone, "load_tools", return_value=frontend_package),
+                  patch.object(frontend_package, "load_module", return_value=bootstrap),
                   patch.object(frontend_package, "load_package", side_effect=package),
                   patch.object(frontend_package, "build_archive", return_value={"requires": [],
                                "imports": [], "exports": [], "dependency_sha256": {}}),
@@ -62,12 +66,14 @@ class StandaloneSelection(unittest.TestCase):
         calls, shared = self.run_checks("--frontend", "c99")
         self.assertEqual(calls.count("python"), 0)
         self.assertEqual(calls, ["c99"])
+        self.assertEqual(self.loaded, ["c99"])
         self.assertFalse(shared)
 
     def test_multiple_selections_run_once_each(self):
         calls, shared = self.run_checks("--frontend", "python", "--frontend", "c99",
                                         "--frontend", "python")
         self.assertCountEqual(calls, ["python", "c99"])
+        self.assertCountEqual(self.loaded, ["python", "typescript", "c99"])
         self.assertFalse(shared)
 
     def test_full_check_runs_every_frontend_and_enters_shared_checks(self):

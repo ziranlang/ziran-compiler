@@ -20,6 +20,7 @@ python3 tools/standalone.py --sdk /absolute/path/to/ziran --jobs 2 --check --com
 ```
 
 `sdk.lock.json` pins the SDK, its required module repositories, `zx-spec`, `zx-runtime` and `zx-runner`.
+The SDK revision supplies the exact `src/platform` and `src/ui` gitlinks.
 The spec checkout defaults to `SDK/spec/zx-spec`; use `--spec PATH` to select
 another checkout of that same repository. The runner lives at `SDK/zx-runner`. The runtime defaults to `SDK/zx-runtime`;
 use `--runtime PATH` for another checkout of that repository. All dependency objects must already
@@ -50,7 +51,16 @@ nested repositories recursively when setting up the SDK. Commit frontend changes
 in their own repository first, then advance the compiler pin and the SDK pin.
 
 Run `make -C frontends/c99 check SDK=/absolute/path/to/ziran` to check only C99
-fixtures. `make check SDK=...` selects changed frontend repositories from the
+fixtures. `--check --frontend NAME` stages the selected packages and follows
+`REQUIRES` for the compiler that runs the fixtures. When SDK records are needed,
+a separate producer in the same staging directory builds them from C sources
+and the shared TypeScript probe. The receipt lists producer-only readers under
+`record_producer_only`. They are excluded from the selected compiler.
+`frontend_modules` in `sdk.lock.json` lists the SDK modules that only specific
+frontends use. The standalone runner includes the Lua compiler provider only
+when the selection includes Lua.
+
+`make check SDK=...` selects changed frontend repositories from the
 working tree or the latest commit. Set `BASE` to compare a longer range. JVM
 changes select Java and Kotlin. Shared compiler changes run the full suite,
 which can also be requested with `make check-all SDK=...`.
