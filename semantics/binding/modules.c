@@ -570,7 +570,23 @@ typedef struct PendingC {
 } PendingC;
 #endif
 
+typedef struct ProjectFile {
+  Source source;
+  struct ProjectFile *next;
+} ProjectFile;
+
+typedef struct AmbientModule {
+  const char *name;
+  char *path;
+  Node *tree, *shorthand;
+  struct AmbientModule *next;
+} AmbientModule;
+
 typedef struct ImportCache {
+  ProjectFile *roots;
+  Node *quoted_modules;
+  AmbientModule *ambient;
+  int no_emit, allow_ts_extensions;
 #ifdef BATCH_C_IMPORTS
   PendingC *pending[256];
 #endif
@@ -819,6 +835,8 @@ static char *typed_implementation(char *candidate, const char *name) {
   return resolved;
 }
 
+#include "typescript_modules.h"
+
 static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
                              const char *name, int source, int allow_missing) {
   if (name[0] != '.' && !host_absolute(name)) {
@@ -833,6 +851,26 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       return sdk ? package_resolve_sdk(f, name, kind, sdk)
                  : package_resolve(f, name, kind);
     }
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+    if (!sdk && f->import_cache->no_emit &&
+        frontend_script_kind(from->path) == SCRIPT_TYPED && !(node->flags & F_ASYNC) &&
+        !package_has_mapping(f, name)) {
+      char *project = project_module(f, node, name);
+      if (project) {
+        return project;
+      }
+      if (!strchr(name, '/') || name[0] == '@' ||
+          frontend_script_kind(name) == SCRIPT_TYPED) {
+        if (allow_missing) {
+          return NULL;
+        }
+        source_error(
+            node->source, node->start,
+            "TS2307: Cannot find module '%s' or its corresponding type declarations.",
+            name);
+      }
+    }
+#endif
     ImportDomain domain = sdk ? SDK_IMPORT : PROJECT_IMPORT;
     ResolvedImport **slot = import_slot(f, name, kind, domain);
     if (*slot) {
@@ -2825,6 +2863,11 @@ static SourceModule *same_package_file(Frontend *f, const char *path, int file_o
 
 static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
                                  int runtime, const char *inline_source) {
+  for (AmbientModule *a = f->import_cache->ambient; a; a = a->next) {
+    if (path == a->path) {
+      return load_sources(f, path, builtins, runtime, "", NULL, 0, NULL, a->tree);
+    }
+  }
   return load_sources(f, path, builtins, runtime, inline_source, NULL, 0, NULL, NULL);
 }
 
@@ -3248,6 +3291,12 @@ parsed:
   }
   // Type declarations exist before traversing imports, including type cycles.
   for (Node *n = m->tree->items; n; n = n->next) {
+    /* Exporting an ambient enum also exports its paired type alias. */
+    if (n->kind == N_VARIABLES && (n->flags & F_AMBIENT) && (n->flags & F_EXPORT) &&
+        n->next && n->next->kind == N_TYPE && (n->next->flags & F_ENUM) && n->items &&
+        n->items->a && n->items->a->text && !strcmp(n->items->a->text, n->next->text)) {
+      n->next->flags |= F_EXPORT;
+    }
     if (n->kind == N_TYPE || n->kind == N_INTERFACE) {
       n->scope = m->scope;
       n->symbol = frontend_declare(f, m->scope, n->text, n, 1);
@@ -3474,6 +3523,9 @@ imports:
           if (!original && !is_type) {
             original = type_export(dependency, b->text);
           }
+          if (!original) {
+            original = shorthand_export(f, dependency, target, b->text, is_type);
+          }
           /* A type-only import can name a function or variable for typeof.
            * Its alias never enters runtime name lookup or module emission. */
           if ((is_type || !runtime) && (!original || !original->is_type)) {
@@ -3503,6 +3555,13 @@ imports:
           if (!runtime && !is_type && !original) {
             continue;
           }
+          if (!original && f->import_cache->no_emit &&
+              frontend_script_kind(m->path) == SCRIPT_TYPED && name[0] != '.' &&
+              !host_absolute(name)) {
+            source_error(b->source, b->start,
+                         "TS2305: Module '%s' has no exported member '%s'.", name,
+                         b->text);
+          }
           /* Only explicitly exported declarations can cross source modules. */
           if (f->loads_dynamic && !original && frontend_javascript(m)) {
             refuse_export(f, m, b);
@@ -3515,6 +3574,11 @@ imports:
           Symbol *s = frontend_declare(f, m->scope, b->a->text, b, original->is_type);
           s->alias = original;
           b->a->symbol = s;
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+          if (f->import_cache->no_emit && original->declaration) {
+            forward_const_enum(f, n, b->a->text, original->declaration);
+          }
+#endif
           if (runtime && !m->script && !original->is_type &&
               javascript_namespace_source(m->path)) {
             forward_live_export(m, s);
@@ -3531,9 +3595,7 @@ imports:
   for (Node *n = m->tree->items; n; n = n->next) {
     /* A quoted module in an external module augments an existing import.
      * Probe bare names without making a missing package a fatal load error. */
-    if ((n->kind == N_BLOCK ||
-         (n->kind == N_EMPTY && !(n->flags & F_FUNCTION_SIGNATURE))) &&
-        (n->flags & F_EXPORT) && n->text && n->name_start) {
+    if (quoted_module(n) && (n->flags & F_EXPORT)) {
       const char *name = n->text;
       ImportDomain domain = library_sdk(f, m->path) ? SDK_IMPORT : PROJECT_IMPORT;
       int found = name[0] == '.' || host_absolute(name)
@@ -3541,6 +3603,12 @@ imports:
                       : *import_slot(f, name, PACKAGE_SOURCE, domain) ||
                             *import_slot(f, name, PACKAGE_TYPES, domain) ||
                             package_has_mapping(f, name);
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+      if (!found && f->import_cache->no_emit && name[0] != '.' &&
+          !host_absolute(name)) {
+        found = project_module(f, n, name) != NULL;
+      }
+#endif
       if (!found) {
         source_diagnostic(
             n->source, n->name_start,
@@ -3895,12 +3963,38 @@ static void typescript_options(Frontend *f, const char *entry) {
   int depth = 0, options = 0;
   int strict = 1, receiver = -1, parameter = -1;
   for (lex_next(&l); l.token.kind != TOK_END; lex_next(&l)) {
-    if (l.token.kind == TOK_STRING && depth == 1 &&
-        !strcmp(l.token.text, "compilerOptions")) {
+    if (l.token.kind == TOK_STRING && depth == 1 && !strcmp(l.token.text, "files")) {
+      lex_next(&l);
+      if (token_take(&l, ":") && token_take(&l, "[")) {
+        ProjectFile **tail = &f->import_cache->roots;
+        while (l.token.kind == TOK_STRING) {
+          const char *name = l.token.text;
+          if (frontend_script_kind(name) == SCRIPT_TYPED) {
+            ProjectFile *file = source_alloc(&f->arena, sizeof *file);
+            file->source.path = host_absolute(name)
+                                    ? name
+                                    : package_path(&f->arena, f->entry_dir, name);
+            file->source.arena = &f->arena;
+            *tail = file;
+            tail = &file->next;
+          }
+          lex_next(&l);
+          if (!token_take(&l, ",")) {
+            break;
+          }
+        }
+        if (token_is(&l, "]")) {
+          continue;
+        }
+      }
+    } else if (l.token.kind == TOK_STRING && depth == 1 &&
+               !strcmp(l.token.text, "compilerOptions")) {
       lex_next(&l);
       options = token_take(&l, ":") && token_is(&l, "{");
     } else if (options && depth == 2 && l.token.kind == TOK_STRING &&
-               (!strcmp(l.token.text, "checkJs") || !strcmp(l.token.text, "strict") ||
+               (!strcmp(l.token.text, "noEmit") ||
+                !strcmp(l.token.text, "allowImportingTsExtensions") ||
+                !strcmp(l.token.text, "checkJs") || !strcmp(l.token.text, "strict") ||
                 !strcmp(l.token.text, "noImplicitThis") ||
                 !strcmp(l.token.text, "noImplicitAny"))) {
       const char *key = l.token.text;
@@ -3908,7 +4002,11 @@ static void typescript_options(Frontend *f, const char *entry) {
       if (token_take(&l, ":") && l.token.kind == TOK_NAME &&
           (token_is(&l, "true") || token_is(&l, "false"))) {
         int value = token_is(&l, "true");
-        if (!strcmp(key, "checkJs")) {
+        if (!strcmp(key, "noEmit")) {
+          f->import_cache->no_emit = value;
+        } else if (!strcmp(key, "allowImportingTsExtensions")) {
+          f->import_cache->allow_ts_extensions = value;
+        } else if (!strcmp(key, "checkJs")) {
           f->arena.check_js = value;
         } else if (!strcmp(key, "strict")) {
           strict = value;

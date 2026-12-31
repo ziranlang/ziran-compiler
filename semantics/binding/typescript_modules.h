@@ -1,0 +1,193 @@
+/* Source-only projects list their roots explicitly. Quoted declarations are
+ * separate module scopes, even when several share a declaration file. */
+static int quoted_module(Node *n) {
+  return (n->kind == N_BLOCK ||
+          (n->kind == N_EMPTY && !(n->flags & F_FUNCTION_SIGNATURE))) &&
+         n->text && n->name_start;
+}
+
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+static int pattern_matches(const char *, const char *);
+
+/* Collect declarations once. An external file contributes augmentations,
+ * which cannot establish the existence of a module on their own. */
+static void index_ambient_modules(Frontend *f) {
+  ImportCache *cache = f->import_cache;
+  Node **tail = &cache->quoted_modules;
+  for (ProjectFile *file = cache->roots; file; file = file->next) {
+    Source *s = &file->source;
+    if (!package_exists(s->path)) {
+      continue;
+    }
+    s->text = frontend_read_source(f, s->path, &s->length);
+    if (!strstr(s->text, "module") || !strstr(s->text, "declare")) {
+      continue;
+    }
+    Node *root = source_parse(s, 0);
+    int external = ends(s->path, ".mts");
+    for (Node *n = root->items; n; n = n->next) {
+      if (n->kind == N_IMPORT || n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
+        external = 1;
+      }
+    }
+    for (Node *n = root->items; n;) {
+      Node *next = n->next;
+      if (quoted_module(n)) {
+        if (external) {
+          n->flags |= F_EXPORT;
+        }
+        *tail = n;
+        tail = &n->next;
+        *tail = NULL;
+      }
+      n = next;
+    }
+  }
+  cache->roots = NULL;
+}
+
+static AmbientModule *ambient_module(Frontend *f, const char *name) {
+  ImportCache *cache = f->import_cache;
+  for (AmbientModule *a = cache->ambient; a; a = a->next) {
+    if (!strcmp(a->name, name)) {
+      return a;
+    }
+  }
+  if (cache->roots) {
+    index_ambient_modules(f);
+  }
+  /* Exact declarations win, otherwise use the longest matching prefix. */
+  Node *best = NULL;
+  size_t prefix = 0;
+  for (Node *n = cache->quoted_modules; n; n = n->next) {
+    if ((n->flags & F_EXPORT) || !pattern_matches(n->text, name)) {
+      continue;
+    }
+    const char *star = strchr(n->text, '*');
+    if (!star) {
+      best = n;
+      break;
+    }
+    if (!best || (size_t)(star - n->text) > prefix) {
+      best = n;
+      prefix = star - n->text;
+    }
+  }
+  if (!best) {
+    return NULL;
+  }
+  AmbientModule *a = source_alloc(&f->arena, sizeof *a);
+  a->name = name;
+  a->path = source_alloc(&f->arena,
+                         strlen(f->entry_dir) + strlen(name) + sizeof "/<ambient:>.ts");
+  sprintf(a->path, "%s/<ambient:%s>.ts", f->entry_dir, name);
+  a->tree = source_node(best->source, N_BLOCK, 0);
+  Node **tail = &a->tree->items;
+  for (Node *n = cache->quoted_modules; n; n = n->next) {
+    if (strcmp(n->text, (n->flags & F_EXPORT) ? name : best->text)) {
+      continue;
+    }
+    if (n->kind == N_EMPTY) {
+      a->shorthand = n;
+    }
+    /* Binding mutates nodes. Never share a wildcard body across names. */
+    *tail = frontend_copy_type_syntax(&f->arena, n->items);
+    while (*tail) {
+      Node *item = *tail;
+      if (item->kind == N_VARIABLES || item->kind == N_FUNCTION ||
+          item->kind == N_TYPE || item->kind == N_INTERFACE) {
+        item->flags |= F_EXPORT | F_AMBIENT;
+      }
+      tail = &item->next;
+    }
+  }
+  a->next = cache->ambient;
+  cache->ambient = a;
+  return a;
+}
+
+static char *project_module(Frontend *f, Node *request, const char *name) {
+  if (package_subpath(name)) {
+    char *dir = package_path(&f->arena, f->entry_dir, "node_modules");
+    char *base = package_path(&f->arena, dir, name);
+    const char *suffixes[] = {"",          ".ts",        ".tsx",       ".d.ts",
+                              "/index.ts", "/index.tsx", "/index.d.ts"};
+    char *candidate = source_alloc(&f->arena, strlen(base) + sizeof "/index.d.ts");
+    for (size_t i = 0; i < sizeof suffixes / sizeof *suffixes; i++) {
+      if (!i && frontend_script_kind(name) != SCRIPT_TYPED) {
+        continue;
+      }
+      sprintf(candidate, "%s%s", base, suffixes[i]);
+      char *resolved = regular_file(candidate);
+      if (!resolved) {
+        continue;
+      }
+      char *path = source_text(&f->arena, resolved, strlen(resolved));
+      free(resolved);
+      if (!i && !(request->flags & F_TYPE_ONLY) &&
+          !f->import_cache->allow_ts_extensions &&
+          (ends(name, ".ts") || ends(name, ".tsx") || ends(name, ".mts") ||
+           ends(name, ".cts"))) {
+        source_error(request->source, request->start,
+                     "TS5097: An import path can only end with a '%s' extension when "
+                     "'allowImportingTsExtensions' is enabled.",
+                     strrchr(name, '.'));
+      }
+      return path;
+    }
+  }
+  AmbientModule *a = ambient_module(f, name);
+  if (a) {
+    return a->path;
+  }
+  return NULL;
+}
+
+/* An ambient const enum re-export declares the same enum shape locally.
+ * Reading the enum itself to initialize a snapshot would violate TS2475. */
+static void forward_const_enum(Frontend *f, Node *request, const char *alias,
+                               Node *decl) {
+  if (strncmp(alias, "[[Reexport", 10) || decl->kind != N_BIND ||
+      !(decl->flags & F_AMBIENT) || !decl->a || !(decl->a->flags & F_CONST_ENUM_NAME)) {
+    return;
+  }
+  for (Node *n = request->next; n && n->kind == N_VARIABLES; n = n->next) {
+    Node *binding = n->items;
+    if (binding && binding->b && binding->b->kind == N_NAME &&
+        !strcmp(binding->b->text, alias)) {
+      n->flags |= F_AMBIENT | F_CONST;
+      binding->a->flags |= F_CONST_ENUM_NAME;
+      binding->annotation = frontend_copy_type_syntax(&f->arena, decl->annotation);
+      binding->b = NULL;
+      return;
+    }
+  }
+}
+
+#endif
+
+/* Shorthand declarations give each requested named export type any. Like
+ * other ambient bindings, values need a module slot for forwarded imports. */
+static Symbol *shorthand_export(Frontend *f, SourceModule *dependency,
+                                const char *target, const char *name, int is_type) {
+  for (AmbientModule *a = f->import_cache->ambient; a; a = a->next) {
+    if (a->path != target || !a->shorthand) {
+      continue;
+    }
+    Node *decl = source_node(a->shorthand->source, N_BIND, a->shorthand->start);
+    decl->flags = F_EXPORT | F_AMBIENT;
+    decl->a = source_node(decl->source, N_NAME, decl->start);
+    decl->a->text = name;
+    Symbol *s = frontend_declare(f, dependency->scope, name, decl, is_type);
+    s->type = frontend_primitive(f, TYPE_ANY);
+    decl->a->symbol = s;
+    s->module = dependency;
+    if (!is_type) {
+      s->slot = dependency->index < 0
+                    ? dependency->pending_slots++
+                    : f->runtime->program.modules[dependency->index].slots++;
+    }
+    return s;
+  }
+  return NULL;
+}
