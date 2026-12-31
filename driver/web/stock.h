@@ -76,6 +76,29 @@ static int web_ascii_at(const ZxHeap *text, size_t offset, const char *ascii) {
   return 1;
 }
 
+/* Match readNativeService: an operation name alone or quoted in a JSON request.
+ * Scan the final image because an edit can change only a request constant. */
+static int web_stock_suspends(Driver *d, const ZxProgram *p) {
+  const ZxHeap *waits = d->web_waits.heap;
+  for (size_t j = 0; j < waits->length; j += 2) {
+    const ZxHeap *op = waits->items[j].heap, *quoted = waits->items[j + 1].heap;
+    for (uint32_t i = 0; i < p->string_count; i++) {
+      const ZxHeap *text = p->strings[i].heap;
+      if (text->length == op->length &&
+          !memcmp(text->text, op->text, op->length * sizeof *op->text)) {
+        return 1;
+      }
+      for (size_t k = 0; k + quoted->length <= text->length; k++) {
+        if (text->text[k] == '"' && !memcmp(text->text + k, quoted->text,
+                                            quoted->length * sizeof *quoted->text)) {
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 /* Keep this in step with usesAsync in src/platform/web/execution.ts. */
 static int web_stock_async(const WebParts *parts, const ZxProgram *p) {
   if (parts->async || parts->operations[ZX_OP_AWAIT]) {
@@ -357,10 +380,11 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
    * For synchronous lists only an explicit direct selection replaces LLVM. */
   int waits = web_stock_async(parts, p);
   const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
-  int compiled = units && !waits && !typed;
+  int suspend = stock->services && web_stock_suspends(d, p);
+  int compiled = units && (!waits || suspend) && !typed;
   if ((compiled &&
        (!stock->natives || driver_environment(d, "ZIRAN_NATIVE_PROFILE"))) ||
-      (units && !waits && typed && strcmp(typed, "@selected"))) {
+      (units && (!waits || suspend) && typed && strcmp(typed, "@selected"))) {
     return 0;
   }
   const char *kind = view ? "view" : "console";
@@ -387,6 +411,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     const char *start = stock->natives, *at;
     if (stock->services) {
       name = suffix(d, name, "-services");
+      if (suspend) {
+        name = suffix(d, name, "-suspend");
+      }
       start = suffix(d, suffix(d, start, "\n"), stock->services);
       /* Registration order follows the service operands in string table order. */
       for (uint32_t i = 0; i < p->string_count; i++) {
@@ -485,7 +512,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     wasm_copy(&script, index, strlen(index));
     wasm_copy(&script, after.at, wasm_left(after));
   }
-  unsigned char flags = editing ? 1 : compiled ? 0 : 4;
+  /* Asyncify engines, like previews, are linked whole without part metadata. */
+  unsigned char flags = editing || suspend ? 1 : compiled ? 0 : 4;
   for (uint32_t i = 0; !editing && i < p->string_count && !(flags & 8); i++) {
     const ZxHeap *text = p->strings[i].heap;
     for (size_t j = 0; j + 11 <= text->length; j++) {
@@ -495,7 +523,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       }
     }
   }
-  parts->stock_mode = flags | (hosted && !editing ? 2 : 0);
+  parts->stock_mode = flags | (hosted && !editing && !suspend ? 2 : 0);
   parts->stock_wasm = wasm.at;
   parts->stock_length = wasm_left(wasm);
   DriverOutput files[] = {

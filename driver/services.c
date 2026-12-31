@@ -561,6 +561,17 @@ static void collect_web_service_modules(Driver *d, const char *directory,
   ZxValue web = get(d, descriptor, "web");
   if (web.type == ZX_OBJECT) {
     driver_web_files(d, directory, service, web);
+    ZxValue waits = get(d, web, "waits");
+    if (waits.type == ZX_ARRAY) {
+      for (size_t i = 0; i < waits.heap->length; i++) {
+        ZxValue op = waits.heap->items[i];
+        if (op.type == ZX_STRING && op.heap->length) {
+          zx_array_push(d->runtime, d->web_waits, op);
+          zx_array_push(d->runtime, d->web_waits,
+                        compiler_json_write(d->runtime, op, path));
+        }
+      }
+    }
   }
   ZxValue modules = get(d, descriptor, "webNatives");
   if (modules.type == ZX_VOID) {
@@ -582,6 +593,7 @@ static void collect_web_service_modules(Driver *d, const char *directory,
 
 char *driver_web_services(Driver *d) {
   d->web_service_modules = zx_array(d->runtime, NULL, 0);
+  d->web_waits = zx_array(d->runtime, NULL, 0);
   d->web_files = zx_array(d->runtime, NULL, 0);
   ZxValue names = service_names(d), directories = zx_object(d->runtime, NULL, NULL, 0);
   if (names.heap->length) {

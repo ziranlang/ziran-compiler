@@ -15,7 +15,7 @@ typedef struct {
   struct NativeDescriptor *native_descriptors;
   CompilerImage web_image;
   ZxValue web_service_modules;
-  ZxValue web_files;
+  ZxValue web_files, web_waits;
   /* What the linked modules ask of the web build in native.json. */
   ZxValue web_features, web_engine;
   /* NDK system libraries an Android build links, as "name\tmodule" texts. */
