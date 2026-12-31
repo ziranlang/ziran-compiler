@@ -592,24 +592,34 @@ static int value_query(Dynamic *d, const uint32_t *places) {
     return 0;
   }
   uint32_t callee = op->args[0];
-  const ZxInstruction *call = op + 1;
+  /* Keep an intervening argument copy in order. Neither end may alias
+   * the builtin, since a length miss can reload it after the copy. */
+  uint32_t offset = 1;
+  if (op[1].op == ZX_OP_MOVE && op[1].args[0] != callee && op[1].args[1] != callee &&
+      d->f->length - d->pc >= 3 && !places[d->pc + 2]) {
+    offset = 2;
+  }
+  const ZxInstruction *call = op + offset;
   const uint32_t *a = call->args;
   if (call->op != ZX_OP_CALL || call->count != (same ? 4u : 3u) || a[1] != callee ||
       a[2] == callee || (same && a[3] == callee)) {
     return 0;
   }
-  int live = a[0] != callee && !register_dead_after(d->f, d->pc + 2, callee);
+  int live = a[0] != callee && !register_dead_after(d->f, d->pc + offset + 1, callee);
   if (live) {
     general(d);
   }
-  if (length) {
-    /* A miss needs both original operations unless the builtin is already live. */
-    uint32_t load = live ? 0 : operands(d, 0, 0);
-    d->pc++;
-    uint32_t line = x86_line_of(d->f, d->pc);
+  uint32_t load = length && !live ? operands(d, 0, 0) : 0;
+  for (uint32_t i = 1; i <= offset; i++) {
+    uint32_t line = x86_line_of(d->f, ++d->pc);
     if (line) {
       d->plan->line = line & LINE_MASK;
     }
+    if (i < offset) {
+      operation(d);
+    }
+  }
+  if (length) {
     uint32_t *words = write(d, KIND_LENGTH, 0, TAG_NUMBER, a[0], a[2], load,
                             live ? 0 : ZX_OP_BUILTIN);
     aside(d, words);
@@ -698,9 +708,7 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
     plan->line = line ? line & LINE_MASK : plan->line;
     d.pc = pc;
     if (value_query(&d, places)) {
-      pc++;
-      line = x86_line_of(f, pc);
-      plan->line = line ? line & LINE_MASK : plan->line;
+      pc = d.pc;
     } else {
       operation(&d);
     }
