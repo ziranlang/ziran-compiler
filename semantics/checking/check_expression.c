@@ -5620,7 +5620,44 @@ static int jsx_has_attribute(Frontend *f, Node *n, const char *name) {
   return 0;
 }
 
+/* An empty ElementAttributesProperty selects the entire instance. A single
+ * member names the instance property to use instead of the constructor input. */
+static Type *jsx_class_props(Check *c, Node *n, Type *fn) {
+  Frontend *f = c->frontend;
+  Symbol *marker = frontend_find(n->scope, "JSX.ElementAttributesProperty", 1);
+  Type *props = fn->arity ? fn->parameters[0] : NULL;
+  if (marker) {
+    Symbol *field = frontend_symbol_type(f, marker)->properties;
+    if (field && field->next) {
+      Node *where = marker->declaration ? marker->declaration : n;
+      source_diagnostic(
+          where->source, where->start,
+          "TS2608: JSX.ElementAttributesProperty may not have more than one property.");
+      return NULL;
+    }
+    props = field ? check_property(f, fn->result, field->name) : fn->result;
+    if (!props && field) {
+      if (n->items) {
+        source_diagnostic(n->source, n->start,
+                          "TS2607: JSX element class does not support attributes "
+                          "because it lacks a '%s' property.",
+                          field->name);
+      }
+      return NULL;
+    }
+  }
+  Symbol *common = frontend_find(n->scope, "JSX.IntrinsicAttributes", 1);
+  if (common && (!props || props->kind != TYPE_ANY)) {
+    Type *extra = frontend_symbol_type(f, common);
+    props = props ? frontend_intersection(f, props, extra) : extra;
+  }
+  return props;
+}
+
 static Type *jsx(Check *c, Node *n) {
+  size_t diagnostics = n->source->arena->diagnostic_count;
+  Type *class_instance = NULL;
+  int excess = 0;
   Type *props = NULL;
   Symbol *renderer = frontend_jsx_runtime(c->frontend);
   Symbol *form_event = renderer ? NULL : frontend_jsx_form_event(c->frontend);
@@ -5651,10 +5688,10 @@ static Type *jsx(Check *c, Node *n) {
                    "TS2604: JSX element type '%s' does not have any "
                    "construct or call signatures",
                    n->text);
-    } else if (fn->arity) {
+    } else if (fn->arity || (fn->constructor && fn->result)) {
       /* Infer generic components from the same props object a direct call
        * would receive, before checking callbacks against its concrete fields. */
-      if (fn->syntax && fn->syntax->type_parameters) {
+      if (fn->arity && fn->syntax && fn->syntax->type_parameters) {
         Node *object = source_alloc(&c->frontend->arena, sizeof *object);
         *object = (Node){.kind = N_OBJECT,
                          .source = n->source,
@@ -5683,24 +5720,36 @@ static Type *jsx(Check *c, Node *n) {
           fn = instance;
         }
       }
-      props = fn->parameters[0];
-      if (!frontend_jsx_components(c->frontend) &&
+      if (fn->constructor && fn->result) {
+        class_instance = fn->result;
+        props = jsx_class_props(c, n, fn);
+      } else {
+        props = fn->parameters[0];
+      }
+      if (props && !frontend_jsx_components(c->frontend) &&
           lazy_children(check_property(c->frontend, props, "children"))) {
         n->flags |= F_THUNK;
       }
     }
   }
   Symbol *elements = tag ? frontend_find(n->scope, "JSX.IntrinsicElements", 1) : NULL;
+  if (tag && !elements && frontend_find(n->scope, "JSX.Element", 1)) {
+    source_diagnostic(n->source, n->start,
+                      "TS7026: JSX element implicitly has type 'any' because no "
+                      "interface JSX.IntrinsicElements exists.");
+  }
   if (elements) {
     Type *tags = frontend_symbol_type(c->frontend, elements);
     props = check_property(c->frontend, tags, tag);
     if (!props) {
-      source_diagnostic(n->source, n->start,
-                        "TS2339: Property '%s' does not exist on JSX.IntrinsicElements.",
-                        tag);
+      source_diagnostic(
+          n->source, n->start,
+          "TS2339: Property '%s' does not exist on JSX.IntrinsicElements.", tag);
     }
     n->flags |= F_JSX_ELEMENT;
   }
+  int declared = elements || class_instance;
+  const char *component = class_instance ? n->text : tag;
   for (Node *p = n->items; p; p = p->next) {
     if (p->flags & F_SPREAD) {
       /* Contextualize callbacks without requiring a complete props object. */
@@ -5728,10 +5777,12 @@ static Type *jsx(Check *c, Node *n) {
       continue;
     }
     Type *expected = props ? check_property(c->frontend, props, p->text) : NULL;
-    if (elements && props && !expected && !strchr(p->text, '-')) {
+    if (declared && props && props->kind != TYPE_ANY && !expected &&
+        !strchr(p->text, '-')) {
+      excess = 1;
       source_diagnostic(p->source, p->start,
                         "TS2322: Property '%s' does not exist on attributes for '%s'.",
-                        p->text, tag);
+                        p->text, component);
     }
     if (!intrinsic) {
       frontend_jsx_ignored(c->frontend, n, p);
@@ -5800,14 +5851,24 @@ static Type *jsx(Check *c, Node *n) {
     }
     require_type(p, value, expected);
   }
-  if (elements && props && props->kind == ZX_OBJECT) {
+  if (declared && !excess && props && props->kind == ZX_OBJECT) {
     for (Symbol *field = props->properties; field; field = field->next) {
       if (!field->optional && !jsx_has_attribute(c->frontend, n, field->name)) {
         source_diagnostic(n->source, n->start,
                           "TS2741: Property '%s' is missing in attributes for '%s'.",
-                          field->name, tag);
+                          field->name, component);
         break;
       }
+    }
+  }
+  if (class_instance && diagnostics == n->source->arena->diagnostic_count) {
+    Symbol *base = frontend_find(n->scope, "JSX.ElementClass", 1);
+    if (base &&
+        !check_assignable(class_instance, frontend_symbol_type(c->frontend, base), 0)) {
+      source_diagnostic(n->source, n->start,
+                        "TS2786: '%s' cannot be used as a JSX component. Its instance "
+                        "is not assignable to JSX.ElementClass.",
+                        n->text);
     }
   }
   for (Node *child = n->a; child; child = child->next) {
