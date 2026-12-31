@@ -38,6 +38,7 @@ class Selection(unittest.TestCase):
                 flags = bootstrap.selection_flags(chosen)
                 tree = name not in ('c99', 'lua')
                 self.assertEqual('src/compiler/codegen/lower.c' in paths, tree)
+                self.assertEqual('src/compiler/semantics/binding/tree_lexer.c' in paths, tree)
                 self.assertEqual('src/compiler/semantics/checking/jsx.c' in paths, tree)
                 self.assertEqual('-DZIRAN_WITHOUT_TREE' in flags, not tree)
                 self.assertEqual(any('/shared/jvm/' in path for path in paths),

@@ -31,7 +31,8 @@ LANGUAGES = sorted({path.split('/')[1] for path in
 # The checker and the lowering of trees, which only languages with trees use.
 TREES = ('semantics/types/types.c', 'semantics/types/type_operators.c',
          'semantics/types/member_lookup.c', 'semantics/types/object_spread.c',
-         'semantics/checking/', 'semantics/binding/bind.c', 'codegen/lower.c',
+         'semantics/checking/', 'semantics/binding/bind.c', 'semantics/binding/tree_lexer.c',
+         'codegen/lower.c',
          'codegen/regexp.c')
 
 

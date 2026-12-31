@@ -23,7 +23,7 @@ driver/packages/package_update.c
 core/strings.c
 core/profile.c
 core/diagnostics.c
-frontends/typescript/lexer.c
+semantics/binding/tree_lexer.c
 frontends/typescript/parser.c
 frontends/typescript/type_syntax.c
 frontends/typescript/jsx.c

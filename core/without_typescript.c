@@ -22,6 +22,7 @@ void source_reexports(Node *request, Node *exports, int website) {
   refuse(request->source->path);
 }
 
+#ifdef ZIRAN_WITHOUT_TREE
 void lex_next(Lexer *l) {
   refuse(l->source->path);
 }
@@ -34,6 +35,7 @@ int token_is(Lexer *l, const char *s) {
 int token_take(Lexer *l, const char *s) {
   return token_is(l, s);
 }
+#endif
 
 Node *parse_class_factory(Node *value) {
   (void)value;
