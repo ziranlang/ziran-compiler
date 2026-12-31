@@ -366,6 +366,18 @@ Type *frontend_indexed(Frontend *f, Type *object, Type *key) {
     return key->kind == TYPE_ANY || frontend_property_key(key) ? object : NULL;
   }
   if (key->kind == TYPE_SYMBOL) {
+    /* A unique symbol selects its declared member before a general symbol
+     * index. Compare declaration identities, including through aliases. */
+    if (key->syntax && key->syntax->kind == N_TYPE_NAME &&
+        !strcmp(key->syntax->text, "unique symbol")) {
+      for (Symbol *p = object->properties; p; p = p->next) {
+        Node *decl = p->declaration;
+        Node *name = decl && decl->kind == N_PROPERTY ? decl->d : NULL;
+        if (name && name->type && name->type->syntax == key->syntax) {
+          return check_property(f, object, p->name);
+        }
+      }
+    }
     return object->symbol_index;
   }
   int kind = key->kind == TYPE_LITERAL ? key->element->kind : key->kind;

@@ -357,10 +357,15 @@ static Type *utility_type(Frontend *f, Scope *scope, Node *use) {
       view->nonnull_generic = 1;
       return view;
     }
+    /* Both filters return a subset of the original keys. Preserve their
+     * owner when distributing over an open keyof, so a mapped parameter
+     * still permits T[K]. Concrete literal keys retain their own syntax. */
     if (result && base->syntax && base->syntax->kind == N_TYPE_KEYOF &&
-        !strcmp(name, "Extract") && keys && keys->kind == ZX_STRING &&
-        result->kind == ZX_STRING) {
-      Type *filtered = frontend_primitive(f, ZX_STRING);
+        (!strcmp(name, "Extract") || !strcmp(name, "Exclude")) &&
+        (result->kind == TYPE_UNION || result->kind == ZX_STRING ||
+         result->kind == ZX_NUMBER || result->kind == TYPE_SYMBOL)) {
+      Type *filtered = frontend_primitive(f, result->kind);
+      *filtered = *result;
       filtered->syntax = base->syntax;
       return filtered;
     }

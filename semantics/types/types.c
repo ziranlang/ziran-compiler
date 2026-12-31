@@ -4498,7 +4498,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         source_diagnostic(n->source, n->start,
                           "TS2536: Type cannot be used to index this object.");
       } else if (key && (key->kind == ZX_STRING || key->kind == ZX_NUMBER ||
-                         key->kind == TYPE_SYMBOL)) {
+                         (key->kind == TYPE_SYMBOL && !key->syntax))) {
         source_diagnostic(n->source, n->b->start,
                           "TS2537: Type has no matching index signature.");
       } else {
