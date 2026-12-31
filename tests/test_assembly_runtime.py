@@ -4,6 +4,7 @@ asm-roundtrip tools, Clang/LLD 19, Linux cross sysroots and QEMU user mode.
 """
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -47,7 +48,7 @@ def check(work):
     run_exports(work, image, 'assembly_runtime.c', defines, message, ['-Wl,--wrap=zx_ir_call'])
 
 
-def run_exports(work, image, harness, defines, message, hooks=()):
+def run_exports(work, image, harness, defines, message, hooks=(), typed=None):
     runtimes = {}
     for target, arch in EXPORTS.items():
         if arch not in runtimes:
@@ -57,9 +58,15 @@ def run_exports(work, image, harness, defines, message, hooks=()):
         run(ZIRAN, 'build', image, '--target', 'asm', '--arch', target, '-o', listing)
         obj = listing.with_suffix('.o')
         assemble(arch, listing, obj)
+        symbols = []
+        if typed:
+            text = listing.read_text()
+            for name, index in typed.items():
+                symbol, = re.findall(rf'^(zx_tu_[0-9a-f]+_{index}):', text, re.M)
+                symbols.append(f'-D{name}={symbol}')
         exe = work / target
         run(CLANG, *flags, '-fuse-ld=lld-19', '-static', '-Wl,--gc-sections',
-            *hooks, *defines, '-I', work, HERE / harness,
+            *hooks, *defines, *symbols, '-I', work, HERE / harness,
             obj, *objects, '-lm', '-pthread', '-o', exe)
         run(*TARGETS[arch][1], exe, expected=0)
         print(target, message, flush=True)

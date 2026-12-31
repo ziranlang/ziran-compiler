@@ -47,13 +47,16 @@ def check(work):
     src.unlink()
     info = json.loads(run(ZIRAN, 'inspect', image, '--details').stdout)
     defines = []
+    typed = {}
     for name in ('shift', 'invoke', 'small'):
-        wrapper, body = [i for i, f in enumerate(info['functionTable'])
+        _, body = [i for i, f in enumerate(info['functionTable'])
                          if f['module'] == info['root'] and f['name'] == name]
+        if name in ('small', 'shift'):
+            typed['DIRECT_' + name.upper()] = body
         defines.append(f'-D{name.upper()}={body}')
     (work / 'reference.inc').write_text(SOURCE)
     run_exports(work, image, 'assembly_aggregates.c', defines,
-                '64 small returns and 128 indirect aggregate returns passed')
+                '128 typed, 64 small and 128 indirect aggregate returns passed', typed=typed)
 
 
 if __name__ == '__main__':

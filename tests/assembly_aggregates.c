@@ -10,6 +10,17 @@ static ZxRuntime runtime;
 static Transform volatile transform = shift;
 static unsigned calls;
 
+/* Enter the emitted typed symbols from a separately compiled C caller. The
+ * hidden destination follows the ZX context, with the last double on the stack. */
+typedef unsigned SmallEntry(unsigned, ZxMemory *, void *, unsigned, unsigned, int);
+typedef unsigned ShiftEntry(unsigned, ZxMemory *, void *, unsigned, unsigned, unsigned,
+                            unsigned, unsigned, double, double, double, double, double,
+                            double, double, double, double);
+extern SmallEntry DIRECT_SMALL;
+extern ShiftEntry DIRECT_SHIFT;
+static SmallEntry *volatile small_entry = DIRECT_SMALL;
+static ShiftEntry *volatile shift_entry = DIRECT_SHIFT;
+
 /* The ZX ABI passes aggregate offsets, including the hidden destination.
  * Cross into the platform C ABI here, with a real indirect struct return. */
 static ZxValue host(ZxRuntime *r, ZxValue self, const ZxValue *a, size_t n) {
@@ -73,22 +84,32 @@ static int check(void) {
         memcmp(m->base + dest, &want, sizeof want) || m->base[dest + 4] != 0xa5) {
       return 3;
     }
+    memset(m->base + dest, 0xa5, sizeof(Tiny));
+    if (small_entry(32, m, NULL, dest, tiny, i + 3) != dest ||
+        memcmp(m->base + dest, &want, sizeof want) || m->base[dest + 4] != 0xa5) {
+      return 7;
+    }
     Big expected = invoke(transform, t, b, p, key, last);
-    for (unsigned j = 0; j < 2; ++j) {
+    for (unsigned j = 0; j < 3; ++j) {
       memset(m->base + dest, 0xa5, sizeof(Big));
-      args[1] = j ? zx_native_closure(&runtime, host, NULL, 0)
-                  : zx_direct_closure(&runtime, SHIFT);
-      args[2] = zx_number(tiny);
-      args[3] = zx_number(large);
-      args[4] = zx_number(packed);
-      args[5] = zx_number(key);
-      args[6] = zx_number(last);
-      ret = zx_call_direct(&runtime, INVOKE, args, 7);
+      if (j == 2) {
+        ret = zx_number(shift_entry(32, m, NULL, dest, tiny, large, packed, key, 1, 2,
+                                    3, 4, 5, 6, 7, 8, last));
+      } else {
+        args[1] = j ? zx_native_closure(&runtime, host, NULL, 0)
+                    : zx_direct_closure(&runtime, SHIFT);
+        args[2] = zx_number(tiny);
+        args[3] = zx_number(large);
+        args[4] = zx_number(packed);
+        args[5] = zx_number(key);
+        args[6] = zx_number(last);
+        ret = zx_call_direct(&runtime, INVOKE, args, 7);
+      }
       Big actual;
       memcpy(&actual, m->base + dest, sizeof actual);
       if (ret.type != ZX_NUMBER || ret.number != dest || actual.key != expected.key ||
           actual.x != expected.x || actual.y != expected.y) {
-        fprintf(stderr, "case %u host %u returned %g: %u %g %llx vs %u %g %llx\n", i, j,
+        fprintf(stderr, "case %u path %u returned %g: %u %g %llx vs %u %g %llx\n", i, j,
                 ret.number, actual.key, actual.x, actual.y, expected.key, expected.x,
                 expected.y);
         return 4;
