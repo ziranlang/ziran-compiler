@@ -971,22 +971,61 @@ static Node *jsdoc_declared(Node *list, const char *name) {
   return NULL;
 }
 
-/* Primitive constraints are closed over the standard types, so they can be
- * compared without evaluating a JS typedef as a runtime declaration. */
+/* Only pass closed JSDoc types to the ordinary relation checker. Names
+ * inside an open type may belong to a different template environment. */
+static int jsdoc_closed_type(Node *n, unsigned depth) {
+  if (!n || depth >= 64) {
+    return 0;
+  }
+  switch (n->kind) {
+  case N_TYPE_LITERAL:
+    return 1;
+  case N_TYPE_NAME:
+    return !n->items && typescript_predefined_type(n->text);
+  case N_TYPE_ARRAY:
+    return jsdoc_closed_type(n->a, depth + 1);
+  case N_TYPE_UNION:
+    return jsdoc_closed_type(n->a, depth + 1) && jsdoc_closed_type(n->b, depth + 1);
+  case N_TYPE_OBJECT:
+    if (n->a || n->b || n->c) {
+      return 0;
+    }
+    for (Node *prop = n->items; prop; prop = prop->next) {
+      if (!prop->text || prop->d || (prop->flags & F_MAPPED) ||
+          !jsdoc_closed_type(prop->annotation, depth + 1)) {
+        return 0;
+      }
+    }
+    return 1;
+  default:
+    return 0;
+  }
+}
+
 static void jsdoc_constraints(Frontend *f, Scope *scope, Node *ref, Node *decl) {
   Node *param = decl ? decl->type_parameters : NULL;
   for (Node *arg = ref->items; arg && param; arg = arg->next, param = param->next) {
     Node *bound = param->annotation;
-    if (!bound || bound->kind != N_TYPE_NAME ||
-        !typescript_predefined_type(bound->text) ||
-        (arg->kind != N_TYPE_LITERAL &&
-         (arg->kind != N_TYPE_NAME || !typescript_predefined_type(arg->text)))) {
+    if (bound && bound->kind == N_TYPE_NAME && !bound->items &&
+        !typescript_predefined_type(bound->text)) {
+      Node *alias = jsdoc_declared(ref->source->jsdoc_types, bound->text);
+      if (alias && !alias->type_parameters) {
+        bound = alias->annotation;
+      }
+    }
+    if (!jsdoc_closed_type(bound, 0) || !jsdoc_closed_type(arg, 0)) {
       continue;
     }
     Type *value = frontend_type(f, scope, arg);
     Type *constraint = frontend_type(f, scope, bound);
     if (!check_assignable(value, constraint, 0)) {
-      source_diagnostic(ref->source, ref->name_start + arg->start,
+      Node site = {.source = ref->source,
+                   .kind = arg->kind,
+                   .start = ref->name_start + arg->start};
+      if (check_missing_properties(&site, value, constraint)) {
+        continue;
+      }
+      source_diagnostic(site.source, site.start,
                         "TS2344: Type argument violates the constraint on '%s'.",
                         param->text);
     }
@@ -1089,6 +1128,10 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
   Source *s = m->tree->source;
   for (Node *ref = s->jsdoc_references; ref; ref = ref->next) {
     const char *name = ref->text;
+    if (ref->kind == N_TYPE_PARAMETER) {
+      jsdoc_constraints(f, m->scope, ref, ref);
+      continue;
+    }
     if (ref->kind == N_INTERFACE) {
       Symbol *sym = frontend_find(m->scope, name, 1);
       Node *decl = sym ? sym->declaration : NULL;
