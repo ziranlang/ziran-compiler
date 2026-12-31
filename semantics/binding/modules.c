@@ -374,6 +374,48 @@ char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
   return text;
 }
 
+#ifndef ZIRAN_WITHOUT_C99
+/* Resolve nested includes beside their caller, then use the project's
+ * src/ and include/ layout even for standalone, manifest-free sources. */
+static const char *assembly_include(void *context, const char *from, const char *name,
+                                    const char **resolved, size_t *length) {
+  Frontend *f = context;
+  char *dir = source_text(&f->arena, from, strlen(from));
+  host_parent(dir);
+  char *path =
+      host_realpath(host_absolute(name) ? name : package_path(&f->arena, dir, name));
+  if (!path && !host_absolute(name)) {
+    char *root = source_text(&f->arena, f->entry_dir, strlen(f->entry_dir));
+    char *src = NULL;
+    for (char *p = root; (p = strstr(p, "/src")); p += 4) {
+      if (!p[4] || p[4] == '/') {
+        src = p;
+      }
+    }
+    if (src) {
+      *src = 0;
+    }
+    path = host_realpath(package_path(&f->arena, root, name));
+    if (!path) {
+      char *headers = package_path(&f->arena, root, "include");
+      path = host_realpath(package_path(&f->arena, headers, name));
+    }
+  }
+  if (!path) {
+    return NULL;
+  }
+  *resolved = source_text(&f->arena, path, strlen(path));
+  free(path);
+  char *text = frontend_read_source(f, *resolved, length);
+  if (f->include_inputs) {
+    SourceOverlay *h = source_alloc(&f->arena, sizeof *h);
+    *h = (SourceOverlay){*resolved, text, *length, *f->include_inputs};
+    *f->include_inputs = h;
+  }
+  return text;
+}
+#endif
+
 /* A JavaScript or TypeScript source, as opposed to the languages that the
  * compiler lowers through the same tree. */
 static int ecmascript_source(const SourceModule *m) {
@@ -2867,8 +2909,9 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       zx_error("%s: this compiler has no assembly support", path);
 #else
       char *text, error[384] = {0};
-      if (!ziran_asm_lower_x86_64(m->source.text, m->source.length, ends(path, ".asm"),
-                                  &text, error, sizeof error)) {
+      ZiranAsmIncludes includes = {f, path, assembly_include};
+      if (!ziran_asm_lower_file(m->source.text, m->source.length, ends(path, ".asm"),
+                                &includes, &text, error, sizeof error)) {
         zx_error("%s: %s", path, *error ? error : "cannot lower assembly to ZX");
       }
       m->source.length = strlen(text);
