@@ -79,6 +79,18 @@ def check_contract(package, compiler):
     return version
 
 
+def module_imports(package, imports, headers):
+    """Check module APIs separately from frontend-to-frontend dependencies."""
+    declared = getattr(package, "MODULE_IMPORTS", {})
+    for header, names in declared.items():
+        if header not in headers:
+            raise AssertionError(f"{package.NAME} archive dependencies omit {header}")
+        missing = sorted(set(names) - set(imports))
+        if missing:
+            raise AssertionError(f"{package.NAME} missing imports from {header}: {missing}")
+    return declared
+
+
 def build_archive(package, sdk, output, cache):
     """Compile the package against ``sdk`` and record its exact interface."""
     sdk, output, cache = Path(sdk).resolve(), Path(output).resolve(), Path(cache).resolve()
@@ -124,6 +136,8 @@ def build_archive(package, sdk, output, cache):
             for path in resolved},
         "exports": exports,
         "imports": imports,
+        "module_imports": module_imports(package, imports,
+                                         {str(path.relative_to(sdk)) for path in resolved}),
         "requires": list(package.REQUIRES),
         "shared_header_sha256": hashlib.sha256(shared.read_bytes()).hexdigest(),
         "shared_header_rebuild_checked": True,

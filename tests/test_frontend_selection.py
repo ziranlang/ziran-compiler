@@ -74,6 +74,17 @@ class Selection(unittest.TestCase):
                     cwd=bootstrap.ROOT, text=True)
                 self.assertNotIn('frontends/typescript/', deps)
 
+    def test_jsx_html_dependency(self):
+        package = bootstrap.TOOLS['load_package']('typescript')
+        header = 'modules/text/html/document.h'
+        symbol = 'html_terminated_reference'
+        self.assertEqual(package.MODULE_IMPORTS[header], (symbol,))
+        check = bootstrap.TOOLS['module_imports']
+        with self.assertRaisesRegex(AssertionError, 'omit .*document.h'):
+            check(package, [symbol], [])
+        with self.assertRaisesRegex(AssertionError, symbol):
+            check(package, [], [header])
+
     def test_tree_without_parser(self):
         package = bootstrap.TOOLS['load_package']('go')
         package.REQUIRES = ()
