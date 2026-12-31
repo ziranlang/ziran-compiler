@@ -965,6 +965,8 @@ RULE void item_vector() {
                      : op == 28u ? T_F32
                                  : T_F64));
     with_number(1u, op == 10u ? value : op == 28u ? 0u : 0x44u, 0u);
+  } else if (op == 39u) {
+    put_rr(P66, 0u, 0x151u, made, use_float(x, 0u, T_V128));
   } else {
     /* The third operand of sha256rnds2 is always xmm0. */
     if (op == 15u) {
@@ -999,6 +1001,7 @@ RULE void item_vector() {
            : op == 26u              ? 0x1fau
            : op == 27u              ? 0x1fbu
            : op == 31u              ? 0x114u
+           : op == 40u              ? 0x115u
            : op == 32u              ? 0x1fcu
            : op == 33u              ? 0x1f8u
            : op == 34u              ? 0x164u

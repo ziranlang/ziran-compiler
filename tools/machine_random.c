@@ -434,9 +434,9 @@ static void memory_statement(Maker *m) {
 
 static void vector_statement(Maker *m) {
   static const unsigned char pairs[] = {
-      MX_EQUAL_8, MX_OR,     MX_AND,       MX_XOR,       MX_ADD_32,
-      MX_ADD_64,  MX_LOW_64, MX_HIGH_64,   MX_SUB_32,    MX_SUB_64,
-      MX_ADD_8,   MX_SUB_8,  MX_GREATER_8, MX_DISTANCE_8};
+      MX_EQUAL_8, MX_OR,     MX_AND,       MX_XOR,        MX_ADD_32,
+      MX_ADD_64,  MX_LOW_64, MX_HIGH_64,   MX_SUB_32,     MX_SUB_64,
+      MX_ADD_8,   MX_SUB_8,  MX_GREATER_8, MX_DISTANCE_8, MX_HIGH_F64};
   static const unsigned char sizes[ML_V128] = {1, 1, 2, 2, 4, 8, 4, 8};
   int64_t value, from;
   unsigned part;
@@ -466,6 +466,11 @@ static void vector_statement(Maker *m) {
     to = new_register(m, MT_V128);
     machine_op(m->f, MO_VECTOR, MT_V128, to, a, b)->kind =
         (unsigned char)((wide ? MX_ADD_F64 : MX_ADD_F32) + pick(m, 4));
+    if (wide && !pick(m, 4)) {
+      op = m->f->code + m->f->count - 1;
+      op->kind = MX_SQRT_F64;
+      op->b = MACHINE_NONE;
+    }
     /* What is equal to itself is no NaN. Two lanes at once would do, but not here. */
     store(m, MS_V128, address(m, MO_SYMBOL, m->arrays[0], 0), 0, to);
     for (unsigned k = 0; k < 2; k++) {
