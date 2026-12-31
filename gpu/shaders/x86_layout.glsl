@@ -85,7 +85,7 @@
 /* Kinds of items in functions with dynamic values. The bit for operand K, among those
  * that say which operands are registers, here says that the plan is sure of its tag, or
  * that it is an integer constant. */
-#define KIND_START 32u /* X has one bit for each saved register, starting at r12 */
+#define KIND_START 32u /* X saved registers from r12, Y private value slots or zero */
 #define SAVE_LOCALS 1u
 #define SAVE_ARGUMENTS 2u
 #define SAVE_STRINGS 4u

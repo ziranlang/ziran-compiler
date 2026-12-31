@@ -203,7 +203,10 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
       Elf64_Rela entry = {.r_offset = id * sizeof(uint64_t),
                           .r_info = ELF64_R_INFO((uint64_t)function, R_X86_64_64)};
       append(&table_relocations, &entry, sizeof entry);
-      frameless[id] = !plan->dynamic[id];
+      uint32_t head =
+          plan->functions.words[(size_t)index * FUNCTION_WORDS + FUNCTION_HEAD];
+      frameless[id] = !plan->dynamic[id] ||
+                      plan->items.words[(size_t)head * ITEM_WORDS + ITEM_Y] != 0;
     }
   }
   uint32_t locals = (uint32_t)(symbols.symbols.length / sizeof(Elf64_Sym));

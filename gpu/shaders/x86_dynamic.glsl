@@ -6,8 +6,9 @@
  * not fit goes aside to the function that the interpreter uses for the operation, as all
  * other operations do from the start.
  *
- * rbx is the context of the call, rbp the registers plus 128 bytes, so that sixteen of
- * them are near, r12 the locals, r13 the arguments, r14 the strings of the image and r15
+ * Pure leaves use a private register array and keep the result pointer in rbx.
+ * Otherwise rbx holds the context. rbp points 128 bytes into the array so sixteen of
+ * the registers are near, r12 the locals, r13 the arguments, r14 the strings of the image and r15
  * the linear memory if the function uses it. An operation leaves the eight bytes of its
  * result in xmm0, where the next one finds them. */
 
@@ -672,10 +673,14 @@ void put_capture() {
 
 /* ---------- calls and control flow ---------- */
 
+uint private_slots() {
+  return items[FUNCTION_FIELD(item_of, FUNCTION_HEAD) * ITEM_WORDS + ITEM_Y];
+}
+
 /* The return address and an even number of pushes need one alignment slot
  * before the next SysV call. The two unconditional pushes cancel out. */
 uint dynamic_room(uint saved) {
-  return 16u * FUNCTION_FIELD(item_of, FUNCTION_OUT) +
+  return 16u * (FUNCTION_FIELD(item_of, FUNCTION_OUT) + private_slots()) +
          ((COUNT_BITS(saved) & 1u) == 0u ? 8u : 0u);
 }
 
@@ -692,8 +697,19 @@ void item_start() {
   if (room != 0u) {
     put_with(1u, 5u, RSP, room);
   }
-  put_copy(1u, RBX, RDI);
-  put_rm(PLAIN, 1u, 0x8du, RBP, RSI, NO_INDEX, 128u);
+  if (private_slots() != 0u) {
+    /* No safepoint can see these temporaries. Start each as ZX_VOID just
+     * as the runtime does and remember the caller's single result slot. */
+    put_copy(1u, RBX, RSI);
+    put_stack(PLAIN, 1u, 0x8du, RBP, 128u);
+    put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+    for (uint i = 0u; i < private_slots(); i++) {
+      put_stack(PLAIN, 0u, 0x111u, 0u, i * 16u);
+    }
+  } else {
+    put_copy(1u, RBX, RDI);
+    put_rm(PLAIN, 1u, 0x8du, RBP, RSI, NO_INDEX, 128u);
+  }
   if ((saved & SAVE_LOCALS) != 0u) {
     put_copy(1u, R12, RCX);
   }
@@ -711,7 +727,13 @@ void item_start() {
 
 /* The number of the register with the result is the value returned. */
 void item_answer() {
-  put_number(RAX, ITEM(ITEM_X), 0u);
+  if (private_slots() != 0u) {
+    /* Read tag and payload separately to match the preceding stores. */
+    copy_to(RBX, 0u);
+    put_number(RAX, 0u, 0u);
+  } else {
+    put_number(RAX, ITEM(ITEM_X), 0u);
+  }
   uint saved = X_OF(FUNCTION_FIELD(item_of, FUNCTION_HEAD)), room = dynamic_room(saved);
   if (room != 0u) {
     put_with(1u, 0u, RSP, room);

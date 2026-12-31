@@ -542,7 +542,7 @@ static void operation(Dynamic *d) {
     break;
   }
   case ZX_OP_RETURN:
-    write(d, KIND_ANSWER, 0, 0, NO_REGISTER, a[0], 0, 0);
+    write(d, KIND_ANSWER, fact(d, a[0]).tag, 0, NO_REGISTER, a[0], 0, 0);
     break;
   default:
     general(d);
@@ -599,6 +599,41 @@ static void forget(Dynamic *d) {
   }
 }
 
+/* A frameless caller supplies a single result slot and no locals. Admit only
+ * bounded operations that cannot poll, trap, call a helper or touch the heap.
+ * In particular, checked operations need proof that their slow path is dead. */
+static int private_item(const uint32_t *words) {
+  uint32_t kind = words[ITEM_KIND], detail = kind >> ITEM_DETAIL_SHIFT;
+  switch (kind & 255) {
+  case KIND_VALUE:
+  case KIND_COPY:
+  case KIND_GIVEN:
+  case KIND_TAG:
+  case KIND_WORD_ORDER:
+  case KIND_EMPTY:
+  case KIND_ANSWER:
+    return 1;
+  case KIND_GO:
+    return !detail;
+  case KIND_WHEN:
+    return !detail && (kind & KNOWN_X);
+  case KIND_OPPOSITE:
+    return detail == TAG_NUMBER || detail == TAG_BOOLEAN;
+  case KIND_UNBOX:
+  case KIND_CHOOSE:
+    return (kind & KNOWN_X) != 0;
+  case KIND_MATH:
+  case KIND_ORDER:
+    return (kind & (KNOWN_X | KNOWN_Y)) == (KNOWN_X | KNOWN_Y);
+  case KIND_WORD:
+    return detail < OP_SDIV || detail > OP_UREM;
+  case KIND_CHANGE:
+    return (detail != 5 && detail != 6) || (kind & KNOWN_X);
+  default:
+    return 0;
+  }
+}
+
 void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   const ZxFunction *f = plan->program->functions + id;
   uint32_t *function = x86_add(&plan->functions, FUNCTION_WORDS);
@@ -645,10 +680,14 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   x86_add_item(plan, KIND_TAIL, 0, 0, NO_REGISTER, 0, 0, 0);
   /* Only the emitted items need these bases. General operations use the context. */
   uint32_t saved = 0;
+  int leaf = f->registers && f->registers <= 16 && f->length <= 96 && f->length &&
+             f->code[f->length - 1].op == ZX_OP_RETURN;
   for (uint32_t i = first; i < places[f->length]; i++) {
     uint32_t *words = plan->items.words + i * (size_t)ITEM_WORDS;
     uint32_t kind = words[ITEM_KIND] & 255;
+    leaf = leaf && private_item(words);
     if (kind == KIND_GO || kind == KIND_WHEN) {
+      leaf = leaf && words[ITEM_Z] < f->length;
       words[ITEM_Z] = places[words[ITEM_Z]];
     } else if (kind == KIND_LOCAL_GET || kind == KIND_LOCAL_SET) {
       saved |= SAVE_LOCALS;
@@ -660,7 +699,9 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
       saved |= SAVE_MEMORY;
     }
   }
-  plan->items.words[(size_t)function[FUNCTION_HEAD] * ITEM_WORDS + ITEM_X] = saved;
+  uint32_t *head = plan->items.words + (size_t)function[FUNCTION_HEAD] * ITEM_WORDS;
+  head[ITEM_X] = saved;
+  head[ITEM_Y] = leaf ? f->registers : 0;
   free(places);
   free(d.facts);
   free(d.boxed);
