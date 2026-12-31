@@ -30,6 +30,10 @@ typedef struct {
  * the test reads TURN after its new number is there. Returns 0 if there is none. */
 int machine_counter(const MachineTurns *, MachineCounter *);
 
+/* Number of turns of a single-block loop with constant limits, or zero if unknown. */
+uint32_t machine_trip_count(const MachineTurns *, const MachineCounter *,
+                            const MachineFlow *, uint32_t head);
+
 /* The symbol or stack object that register R is an address in, plus one, or 0. */
 uint32_t machine_base(const MachineTurns *, uint32_t r, unsigned char *is_symbol);
 

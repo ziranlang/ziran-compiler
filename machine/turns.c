@@ -82,6 +82,42 @@ int machine_counter(const MachineTurns *t, MachineCounter *c) {
   return bound != turn;
 }
 
+/* Constants in the loop must be written before their use, even in the first turn. */
+static int constant_at(const MachineTurns *t, uint32_t reg, uint32_t use) {
+  return reg >= t->f->parameter_count && t->writes[reg] == 1 &&
+         t->code[t->last[reg]].op == MO_CONST && t->inside[reg] <= use;
+}
+
+uint32_t machine_trip_count(const MachineTurns *t, const MachineCounter *c,
+                            const MachineFlow *flow, uint32_t head) {
+  const MachineBlock *block = flow->blocks + head;
+  if (!head || block->before_count != 2 || t->f->types[c->turn] != MT_I32 ||
+      t->writes[c->turn] != 2 || !constant_at(t, c->bound, c->test) ||
+      !constant_at(t, op_at(t, c->advance)->b, c->advance)) {
+    return 0;
+  }
+  /* The single incoming edge other than the back edge sets the initial value. */
+  uint32_t from = flow->edges[block->before];
+  if (from == head) {
+    from = flow->edges[block->before + 1];
+  }
+  const MachineBlock *entry = flow->blocks + from;
+  for (uint32_t i = entry->end; i > entry->first;) {
+    const MachineOp *op = t->code + --i;
+    if (op->to == c->turn) {
+      if (op->op != MO_CONST) {
+        return 0;
+      }
+      int64_t first = machine_number(op),
+              bound = machine_number(t->code + t->last[c->bound]);
+      return machine_compare(c->compare, MT_I32, first, bound)
+                 ? (uint32_t)bound - (uint32_t)first
+                 : 0;
+    }
+  }
+  return 0;
+}
+
 static uint32_t base_of(const MachineTurns *t, uint32_t r, int depth,
                         unsigned char *is_symbol) {
   if (t->writes[r] != 1 || r < t->f->parameter_count || depth == MOST_DEPTH) {
