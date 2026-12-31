@@ -4815,6 +4815,10 @@
 {"EventListenerObject",0,
 "\020\314\001 \177\220\200\020\026handleEvent\021\321\001\200\200\020\000\302\001\010void!\274\001\000V\014object\000\302"
 "\001\012Event",55},
+{"CryptoKey",0,
+"\020\314\001\240\177\220 \022algorithm\000\302\001\030KeyAlgorithm\240\177\220 \026extractabl"
+"e\000\302\001\016boolean\240\177\220 \010type\000\302\001\016KeyType \177\220 \014usages\001\310\001\000\302"
+"\001\020KeyUsage",106},
 {"EventTarget",0,
 "\020\314\001\240\177\220\200\020 addEventListener\021\321\001\200\200\020\000\302\001\010void\241\274\001\000V\010typ"
 "e\000\302\001\014string\241\274\001\000V\020callback\003\330\001\000\302\001DEventListenerOrE"
@@ -8288,14 +8292,23 @@
 "ng\240\177\030\030organization\000\302\001\014string\240\177\030\012phone\000\302\001\014string\240"
 "\177\030\024postalCode\000\302\001\014string\240\177\030\022recipient\000\302\001\014string\240\177"
 "\030\014region\000\302\001\014string \177\030\026sortingCode\000\302\001\014string",235},
-{"AesDerivedKeyParams",0,
-"\020\314\001\240\177\020\014length\000\302\001\014number \177\020\010name\000\302\001\014string",41},
-{"AesKeyAlgorithm",0,
-"\020\314\001\240\177\020\014length\000\302\001\014number \177\020\010name\000\302\001\014string",41},
-{"AesKeyGenParams",0,
-"\020\314\001\240\177\020\014length\000\302\001\014number \177\020\010name\000\302\001\014string",41},
-{"Algorithm",0,
-"\020\314\001 \177\020\010name\000\302\001\014string",21},
+{"AesCbcParams",2,
+" \014\020\314\001\240\177\020\004iv\000\302\001\030BufferSource \177\020\010name\000\302\001\014string",45},
+{"AesCtrParams",2,
+" \014\020\314\001\240\177\020\016counter\000\302\001\030BufferSource\240\177\020\014length\000\302\001\014nu"
+"mber \177\020\010name\000\302\001\014string",70},
+{"AesDerivedKeyParams",2,
+" \014\020\314\001\240\177\020\014length\000\302\001\014number \177\020\010name\000\302\001\014string",43},
+{"AesGcmParams",2,
+" \014\020\314\001\240\177\030\034additionalData\000\302\001\030BufferSource\240\177\020\004iv\000\302\001"
+"\030BufferSource\240\177\030\022tagLength\000\302\001\014number \177\020\010name\000\302\001\014"
+"string",102},
+{"AesKeyAlgorithm",2,
+" \014\020\314\001\240\177\020\014length\000\302\001\014number \177\020\010name\000\302\001\014string",43},
+{"AesKeyGenParams",2,
+" \014\020\314\001\240\177\020\014length\000\302\001\014number \177\020\010name\000\302\001\014string",43},
+{"Algorithm",2,
+" \014\020\314\001 \177\020\010name\000\302\001\014string",23},
 {"AllAcceptedCredentialsOptions",0,
 "\020\314\001\240\177\0200allAcceptedCredentialIds\001\310\001\000\302\001\014string\240\177\020\010"
 "rpId\000\302\001\014string \177\020\014userId\000\302\001\014string",82},
@@ -8603,12 +8616,17 @@
 "ntMode\003\330\001\003\330\001\000\337\001\203\002\026clamped-max\000\337\001\203\002\020explicit\000\337\001\203\002"
 "\006max \177\030*channelInterpretation\003\330\001\000\337\001\203\002\020discrete\000\337"
 "\001\203\002\020speakers",252},
-{"EcKeyAlgorithm",0,
-"\020\314\001\240\177\020\024namedCurve\000\302\001\014string \177\020\010name\000\302\001\014string",45},
-{"EcKeyGenParams",0,
-"\020\314\001\240\177\020\024namedCurve\000\302\001\014string \177\020\010name\000\302\001\014string",45},
-{"EcKeyImportParams",0,
-"\020\314\001\240\177\020\024namedCurve\000\302\001\014string \177\020\010name\000\302\001\014string",45},
+{"EcKeyAlgorithm",2,
+" \014\020\314\001\240\177\020\024namedCurve\000\302\001\014string \177\020\010name\000\302\001\014string",47},
+{"EcKeyGenParams",2,
+" \014\020\314\001\240\177\020\024namedCurve\000\302\001\014string \177\020\010name\000\302\001\014string",47},
+{"EcKeyImportParams",2,
+" \014\020\314\001\240\177\020\024namedCurve\000\302\001\014string \177\020\010name\000\302\001\014string",47},
+{"EcdhKeyDeriveParams",2,
+" \014\020\314\001\240\177\020\014public\000\302\001\022CryptoKey \177\020\010name\000\302\001\014string",46},
+{"EcdsaParams",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001.HashAlgorithmIdentifier \177\020\010name"
+"\000\302\001\014string",58},
 {"EffectTiming",0,
 "\020\314\001\240\177\030\012delay\000\302\001\014number\240\177\030\022direction\003\330\001\003\330\001\003\330\001\000\337\001\203"
 "\002\022alternate\000\337\001\203\002\042alternate-reverse\000\337\001\203\002\014normal\000\337"
@@ -9579,6 +9597,19 @@
 "\020\314\001\240\177\030\014newURL\000\302\001\014string\240\177\030\014oldURL\000\302\001\014string\240\177\030\016b"
 "ubbles\000\302\001\016boolean\240\177\030\024cancelable\000\302\001\016boolean \177\030\020co"
 "mposed\000\302\001\016boolean",113},
+{"HkdfParams",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001.HashAlgorithmIdentifier\240\177\020\010info"
+"\000\302\001\030BufferSource\240\177\020\010salt\000\302\001\030BufferSource \177\020\010name"
+"\000\302\001\014string",106},
+{"HmacImportParams",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001.HashAlgorithmIdentifier\240\177\030\014leng"
+"th\000\302\001\014number \177\020\010name\000\302\001\014string",78},
+{"HmacKeyAlgorithm",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001\030KeyAlgorithm\240\177\020\014length\000\302\001\014numbe"
+"r \177\020\010name\000\302\001\014string",67},
+{"HmacKeyGenParams",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001.HashAlgorithmIdentifier\240\177\030\014leng"
+"th\000\302\001\014number \177\020\010name\000\302\001\014string",78},
 {"IDBDatabaseInfo",0,
 "\020\314\001\240\177\030\010name\000\302\001\014string \177\030\016version\000\302\001\014number",42},
 {"IDBIndexParameters",0,
@@ -9629,8 +9660,8 @@
 "\014Window\000\302\001\010null\240\177\030\012which\000\302\001\014number\240\177\030\016bubbles\000\302\001"
 "\016boolean\240\177\030\024cancelable\000\302\001\016boolean \177\030\020composed\000\302\001"
 "\016boolean",296},
-{"KeyAlgorithm",0,
-"\020\314\001 \177\020\010name\000\302\001\014string",21},
+{"KeyAlgorithm",2,
+" \014\020\314\001 \177\020\010name\000\302\001\014string",23},
 {"KeySystemTrackConfiguration",0,
 "\020\314\001 \177\030\024robustness\000\302\001\014string",27},
 {"KeyboardEventInit",0,
@@ -9961,6 +9992,10 @@
 {"PaymentShippingOption",0,
 "\020\314\001\240\177\020\014amount\000\302\001*PaymentCurrencyAmount\240\177\020\004id\000\302\001\014"
 "string\240\177\020\012label\000\302\001\014string \177\030\020selected\000\302\001\016boolean",96},
+{"Pbkdf2Params",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001.HashAlgorithmIdentifier\240\177\020\024iter"
+"ations\000\302\001\014number\240\177\020\010salt\000\302\001\030BufferSource \177\020\010name"
+"\000\302\001\014string",106},
 {"PerformanceObserverInit",0,
 "\020\314\001\240\177\030\020buffered\000\302\001\016boolean\240\177\030\024entryTypes\001\310\001\000\302\001\014s"
 "tring \177\030\010type\000\302\001\014string",71},
@@ -10351,10 +10386,29 @@
 {"ResponseInit",0,
 "\020\314\001\240\177\030\016headers\000\302\001\026HeadersInit\240\177\030\014status\000\302\001\014numbe"
 "r \177\030\024statusText\000\302\001\014string",73},
+{"RsaHashedImportParams",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001.HashAlgorithmIdentifier \177\020\010name"
+"\000\302\001\014string",58},
+{"RsaHashedKeyAlgorithm",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001\030KeyAlgorithm\240\177\020\032modulusLength\000\302"
+"\001\014number\240\177\020\034publicExponent\000\302\001\024BigInteger \177\020\010name"
+"\000\302\001\014string",106},
+{"RsaHashedKeyGenParams",2,
+" \014\020\314\001\240\177\020\010hash\000\302\001.HashAlgorithmIdentifier\240\177\020\032modu"
+"lusLength\000\302\001\014number\240\177\020\034publicExponent\000\302\001\024BigInte"
+"ger \177\020\010name\000\302\001\014string",117},
+{"RsaKeyAlgorithm",2,
+" \014\020\314\001\240\177\020\032modulusLength\000\302\001\014number\240\177\020\034publicExpone"
+"nt\000\302\001\024BigInteger \177\020\010name\000\302\001\014string",82},
+{"RsaKeyGenParams",2,
+" \014\020\314\001\240\177\020\032modulusLength\000\302\001\014number\240\177\020\034publicExpone"
+"nt\000\302\001\024BigInteger \177\020\010name\000\302\001\014string",82},
+{"RsaOaepParams",2,
+" \014\020\314\001\240\177\030\012label\000\302\001\030BufferSource \177\020\010name\000\302\001\014string",48},
 {"RsaOtherPrimesInfo",0,
 "\020\314\001\240\177\030\002d\000\302\001\014string\240\177\030\002r\000\302\001\014string \177\030\002t\000\302\001\014string",48},
-{"RsaPssParams",0,
-"\020\314\001\240\177\020\024saltLength\000\302\001\014number \177\020\010name\000\302\001\014string",45},
+{"RsaPssParams",2,
+" \014\020\314\001\240\177\020\024saltLength\000\302\001\014number \177\020\010name\000\302\001\014string",47},
 {"SVGBoundingBoxOptions",0,
 "\020\314\001\240\177\030\016clipped\000\302\001\016boolean\240\177\030\010fill\000\302\001\016boolean\240\177\030\016"
 "markers\000\302\001\016boolean \177\030\014stroke\000\302\001\016boolean",87},
@@ -10694,6 +10748,8 @@
 "string",822},
 {"GPUObjectBase",2,
 " \014\020\314\001 \177\020\012label\000\302\001\014string",24},
+{"AlgorithmIdentifier",0,
+"\003\330\001\000\302\001\022Algorithm\000\302\001\014string",26},
 {"AllowSharedBufferSource",0,
 "\003\330\001\000\302\001\036ArrayBufferLike\020\302\001\036ArrayBufferView\000\302\001\036Arr"
 "ayBufferLike",60},
@@ -10732,6 +10788,8 @@
 "\002*work tel-country-code\000\337\001\203\002$work tel-extension\000"
 "\337\001\203\002\034work tel-local\000\337\001\203\002*work tel-local-prefix\000\337"
 "\001\203\002*work tel-local-suffix\000\337\001\203\002\042work tel-national",1632},
+{"BigInteger",0,
+"\020\302\001\024Uint8Array\000\302\001\026ArrayBuffer",29},
 {"BodyInit",0,
 "\003\330\001\000\302\001\034ReadableStream\000\302\001,XMLHttpRequestBodyInit",47},
 {"BufferSource",0,
@@ -10818,6 +10876,8 @@
 "\000\302\001\014number",10},
 {"HTMLOrSVGImageElement",0,
 "\003\330\001\000\302\001 HTMLImageElement\000\302\001\036SVGImageElement",42},
+{"HashAlgorithmIdentifier",0,
+"\000\302\001&AlgorithmIdentifier",23},
 {"HeadersInit",0,
 "\003\330\001\003\330\001\001\310\001\020\340\001\200\302\001\014string\000\302\001\014string\020\302\001\014Record\200\302\001\014st"
 "ring\000\302\001\014string\000\302\001\016Headers",73},
