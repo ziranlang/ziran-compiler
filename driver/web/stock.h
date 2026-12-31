@@ -42,10 +42,11 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
             ? driver_path(d, "/usr/share/zoneinfo", path + 10)
             : driver_path(d, d->root, path);
     const char *artifact = NULL;
-    if (!strncmp(path, "@c-service/", 11)) {
-      const char *key = path + 11, *slash = strchr(key, '/');
+    int c_service = !strncmp(path, "@c-service/", 11);
+    if (c_service || !strncmp(path, "@provider/", 10)) {
+      const char *key = path + (c_service ? 11 : 10), *slash = strchr(key, '/');
       if (!services || !scratch || !slash || !package_subpath(key)) {
-        zx_error("invalid C service input in %s", file);
+        zx_error("invalid web service input in %s", file);
       }
       /* Only a selected service can supply a directory and output name. */
       if (directories.type == ZX_NULL) {
@@ -54,9 +55,11 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
       }
       const char *service = source_text(&d->arena, key, slash - key);
       ZxValue field = package_field(d->runtime, directories, service);
-      const char *base = package_string(d->runtime, &d->arena, field, "C service path");
+      const char *base =
+          package_string(d->runtime, &d->arena, field,
+                         c_service ? "C service path" : "web service path");
       input_path = driver_path(d, base, slash + 1);
-      if (!strcmp(slash + 1, "service.json")) {
+      if (c_service && !strcmp(slash + 1, "service.json")) {
         artifact =
             driver_path(d, scratch, suffix(d, suffix(d, "service-", service), ".wasm"));
       }
