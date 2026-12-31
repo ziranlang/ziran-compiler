@@ -363,6 +363,30 @@ static int query_word(Dynamic *d, uint32_t to, uint32_t x) {
   return 1;
 }
 
+/* Range tests often compare a converted index with its original and then
+ * convert it again on the fallthrough path. Keep the first checked conversion
+ * (including its trap) and reuse its slot only across a pure comparison. */
+static int checked_index(const Dynamic *d, uint32_t to, uint32_t x) {
+  uint32_t end = x86_next(d->plan);
+  if (x == to || end - d->block_start < 3) {
+    return 0;
+  }
+  const uint32_t *branch = d->plan->items.words + (size_t)(end - 1) * ITEM_WORDS;
+  const uint32_t *compare = branch - ITEM_WORDS;
+  const uint32_t *cast = compare - ITEM_WORDS;
+  /* As in branch_after and finish_order, a forward branch in this block
+   * with flags alone leaves the comparison destination untouched. */
+  return (branch[ITEM_KIND] & 255) == KIND_WHEN && branch[ITEM_Y] &&
+         branch[ITEM_X] == compare[ITEM_TO] &&
+         !(branch[ITEM_KIND] >> ITEM_DETAIL_SHIFT) &&
+         (compare[ITEM_KIND] & (255 | KNOWN_X | KNOWN_Y)) ==
+             (KIND_ORDER | KNOWN_X | KNOWN_Y) &&
+         compare[ITEM_TO] != x &&
+         cast[ITEM_KIND] == (KIND_CHANGE | ZX01_F64 << ITEM_TYPE_SHIFT |
+                             ZX01_I32 << ITEM_RESULT_SHIFT | 6u << ITEM_DETAIL_SHIFT) &&
+         cast[ITEM_X] == x && cast[ITEM_TO] == to;
+}
+
 static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
                     uint32_t to, uint32_t x) {
   int checked = (mode == 5 || mode == 6) && type == ZX01_I32;
@@ -371,6 +395,17 @@ static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
     if (type == ZX01_I32 || type == ZX01_F32 || type == ZX01_F64) {
       d->facts[to].tag = TAG_NUMBER;
     }
+    return;
+  }
+  if (checked && mode == 6 && from == ZX01_F64 && checked_index(d, to, x)) {
+    d->facts[to] = (Fact){.tag = TAG_NUMBER, .integral = 1};
+    return;
+  }
+  /* Dynamic i32 slots already hold the unsigned value as an exact double.
+   * Treat widening as a copy so the next consumer can read its source. */
+  if (mode == 4 && from == ZX01_I32 && type == ZX01_F64) {
+    write(d, KIND_COPY, TAG_NUMBER, TAG_NUMBER, to, x, 0, 0);
+    d->facts[to].integral = 1;
     return;
   }
   int fits = checked && mode == 5 && fact(d, x).signed_word;
@@ -383,8 +418,7 @@ static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
   uint32_t *words = write(d, KIND_CHANGE, mode,
                           type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to, x, 0, 0);
   words[ITEM_KIND] |= from << ITEM_TYPE_SHIFT | type << ITEM_RESULT_SHIFT;
-  if (type == ZX01_I32 ||
-      (from == ZX01_I32 && type == ZX01_F64 && (mode == 3 || mode == 4))) {
+  if (type == ZX01_I32 || (from == ZX01_I32 && type == ZX01_F64 && mode == 3)) {
     d->facts[to].integral = 1;
   }
   if (fits) {
