@@ -408,19 +408,33 @@ static void web_stock_exports(WasmBuffer *script, const ZxProgram *p) {
   wasm_copy(script, "];\n", 3);
 }
 
+static void web_stock_descriptor(Driver *d, ZxSha256 *hash, const char *start) {
+  /* Replace a quoted SDK path prefix with a NUL, which cannot occur in
+     the JSON. Never conflate a relative path with an SDK source. */
+  const char *prefix = suffix(d, suffix(d, "\"", d->root), "/");
+  const char *at;
+  while ((at = strstr(start, prefix))) {
+    zx_sha256_update(hash, start, (size_t)(at - start));
+    zx_sha256_update(hash, "", 1);
+    start = at + strlen(prefix);
+  }
+  zx_sha256_update(hash, start, strlen(start));
+}
+
 /* Fixed browser bundles contain code compiled from this exact image. The
    preview host reads replacement images, so check executor eligibility again
    on every edit before reusing its shell. */
 static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
                           const ZxProgram *p, WebParts *parts, int editing) {
-  if (stock->natives || p->view >= 0 || driver_environment(d, "ZIRAN_WEB_TYPED") ||
+  if (stock->extended || p->view >= 0 || driver_environment(d, "ZIRAN_WEB_TYPED") ||
       driver_environment(d, "ZIRAN_WEB_ASSETS") ||
       driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS")) {
     return 0;
   }
   if (editing) {
-    if (parts->document_engine || parts->operations[ZX_OP_SERVICE] ||
-        parts->operations[ZX_OP_VALUE_SERVICE] || web_stock_mounted(p)) {
+    if (parts->document_engine || web_stock_mounted(p) ||
+        (!stock->services && (parts->operations[ZX_OP_SERVICE] ||
+                              parts->operations[ZX_OP_VALUE_SERVICE]))) {
       return 0;
     }
     for (uint32_t i = 0; i < p->string_count; i++) {
@@ -436,6 +450,13 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, digest);
     name = suffix(d, "document-", digest);
   }
+  if (stock->services) {
+    char digest[65];
+    ZxSha256 hash = zx_sha256_begin();
+    web_stock_descriptor(d, &hash, stock->services);
+    zx_sha256_finish(hash, digest);
+    name = suffix(d, suffix(d, name, "-services-"), digest);
+  }
   if (stock->prepare) {
     parts->provider = name;
     return 0;
@@ -443,7 +464,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   if (!package_exists(driver_path(d, stock->directory, suffix(d, name, ".pack")))) {
     return 0;
   }
-  WasmReader page = web_stock_pack(d, stock->directory, name, NULL, NULL);
+  WasmReader page = web_stock_pack(d, stock->directory, name, scratch, stock->services);
   WasmReader html = wasm_chunk(&page), script = wasm_chunk(&page);
   if (!wasm_left(html) || !wasm_left(script) || wasm_left(page)) {
     zx_error("invalid web SDK document payload for %s", name);
@@ -505,11 +526,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     /* Preserve registration and link order. The descriptor includes sources,
        include paths, features, files and ports. Zone data is pruned by use. */
     char digest[65];
-    /* Replace a quoted SDK path prefix with a NUL, which cannot occur in
-       the JSON. Never conflate a relative path with an SDK source. */
     ZxSha256 hash = zx_sha256_begin();
-    const char *prefix = suffix(d, suffix(d, "\"", d->root), "/");
-    const char *start = stock->natives, *at;
+    const char *start = stock->natives;
     if (stock->services) {
       name = suffix(d, name, "-services");
       start = suffix(d, suffix(d, start, "\n"), stock->services);
@@ -527,12 +545,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     if (suspend) {
       name = suffix(d, name, "-suspend");
     }
-    while ((at = strstr(start, prefix))) {
-      zx_sha256_update(&hash, start, (size_t)(at - start));
-      zx_sha256_update(&hash, "", 1);
-      start = at + strlen(prefix);
-    }
-    zx_sha256_update(&hash, start, strlen(start));
+    web_stock_descriptor(d, &hash, start);
     /* Selective LLVM bodies embed slots, constants and the image digest.
        Reuse them only for asset edits with an identical image and selection. */
     if (compiled) {

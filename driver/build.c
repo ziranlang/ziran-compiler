@@ -445,7 +445,8 @@ int driver_web(Driver *d, const char *output) {
     source_free(&arena);
   } else {
     int linked = strcmp(services, "{}") != 0;
-    WebStock stock = {.natives = extended || linked ? natives : NULL,
+    WebStock stock = {.extended = extended,
+                      .natives = extended || linked ? natives : NULL,
                       .services = linked ? services : NULL,
                       .prepare = driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER")};
     stock.directory = web_stock_directory(d, &stock);

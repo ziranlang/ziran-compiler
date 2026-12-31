@@ -83,6 +83,7 @@ static void web_indices(FILE *out, const char *key, const unsigned char *set,
 
 typedef struct {
   const char *directory, *natives, *prepare, *services;
+  int extended;
 } WebStock;
 
 static int web_ascii_at(const ZxHeap *, size_t, const char *);
@@ -172,7 +173,11 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
   /* Document users need the graph to select the executor. Keep the complete
    * part sets here in case that selection requires the Wasm engine. */
   if (parts.graph) {
-    fputs("{\"graph\":true}", out);
+    if (selected->provider) {
+      fprintf(out, "{\"graph\":true,\"document\":\"%s\"}", selected->provider);
+    } else {
+      fputs("{\"graph\":true}", out);
+    }
   } else {
     fprintf(out, "{\"view\":%d,\"root\":%u,\"asyncResult\":%s,\"modules\":[", p->view,
             p->root, parts.async ? "true" : "false");
