@@ -14,15 +14,24 @@ sys.path.insert(0, str(HERE.parents[2] / 'tests/asm-roundtrip'))
 from verify import CLANG, EXPORTS, TARGETS, ZIRAN, assemble, run, runtime_objects
 
 
+CAPTURES = '''
+function counter(seed: number): (x: number) => number {
+  let total = seed;
+  return (x: number) => { total += x; return total; };
+}
+apply(counter(0), 1);
+'''
+
+
 def check(work):
     src = work / 'callback.ts'
     image = work / 'callback.zx'
-    src.write_text(SOURCE)
+    src.write_text(SOURCE + CAPTURES)
     run(ZIRAN, 'build', src, '-o', image)
     src.unlink()
     info = json.loads(run(ZIRAN, 'inspect', image, '--details').stdout)
     ids = {f['name']: i for i, f in enumerate(info['functionTable']) if f['module'] == 0}
-    defines = [f'-D{name.upper()}={ids[name]}' for name in ('apply', 'add', 'sub')]
+    defines = [f'-D{name.upper()}={ids[name]}' for name in ('apply', 'add', 'sub', 'counter')]
     rows = callback_rows()
     (work / 'cases.inc').write_text(''.join(rows))
     runtimes = {}
@@ -39,7 +48,7 @@ def check(work):
             '-Wl,--wrap=zx_ir_call', *defines, '-I', work, HERE / 'assembly_runtime.c',
             obj, *objects, '-lm', '-pthread', '-o', exe)
         run(*TARGETS[arch][1], exe, expected=0)
-        print(target, len(rows) * 2, 'managed calls passed', flush=True)
+        print(target, len(rows) * 2, 'direct-closure and 64 captured calls passed', flush=True)
 
 
 if __name__ == '__main__':
