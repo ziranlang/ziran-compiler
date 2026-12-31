@@ -1000,6 +1000,12 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
   Source *s = m->tree->source;
   for (Node *ref = s->jsdoc_references; ref; ref = ref->next) {
     const char *name = ref->text;
+    if (ref->kind == N_NAME) {
+      if (!ref->a->symbol && !frontend_find(m->scope, name, 0)) {
+        source_diagnostic(s, ref->start, "TS2304: Cannot find name '%s'.", name);
+      }
+      continue;
+    }
     if (jsdoc_declared(ref->type_parameters, name) || jsdoc_declared(ref->a, name) ||
         jsdoc_declared(s->jsdoc_types, name) || !strcmp(name, "this") ||
         !strcmp(name, "function") || !strcmp(name, "Function") ||
@@ -1017,19 +1023,38 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
                   (jsdoc_module_value(decl->b) || parse_class_factory(decl->b))))) {
       continue;
     }
-    if (ref->items) {
-      continue;
-    }
 
     /* Intrinsic generic types have no lexical declaration for spelling
      * suggestions or for checking omitted arguments. */
     static const struct {
       const char *name;
       int arity;
-    } generics[] = {{"Map", 2},         {"ReadonlyMap", 2}, {"WeakMap", 2},
-                    {"Record", 2},      {"Array", 1},       {"ReadonlyArray", 1},
-                    {"Promise", 1},     {"PromiseLike", 1}, {"Set", 1},
-                    {"ReadonlySet", 1}, {"WeakSet", 1}};
+    } generics[] = {{"Map", 2},
+                    {"ReadonlyMap", 2},
+                    {"WeakMap", 2},
+                    {"Record", 2},
+                    {"Array", 1},
+                    {"ReadonlyArray", 1},
+                    {"Promise", 1},
+                    {"PromiseLike", 1},
+                    {"Set", 1},
+                    {"ReadonlySet", 1},
+                    {"WeakSet", 1},
+                    {"Pick", 2},
+                    {"Omit", 2},
+                    {"Exclude", 2},
+                    {"Extract", 2},
+                    {"Partial", 1},
+                    {"Required", 1},
+                    {"Readonly", 1},
+                    {"NonNullable", 1},
+                    {"Parameters", 1},
+                    {"ConstructorParameters", 1},
+                    {"ReturnType", 1},
+                    {"InstanceType", 1},
+                    {"Awaited", 1},
+                    {"NoInfer", 1},
+                    {"ThisParameterType", 1}};
 
     int arity = 0;
     const char *suggestion = NULL;
@@ -1049,6 +1074,13 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
       continue;
     }
     if (arity) {
+      int count = 0;
+      for (Node *arg = ref->items; arg; arg = arg->next) {
+        count++;
+      }
+      if (count == arity) {
+        continue;
+      }
       source_diagnostic(s, ref->start,
                         "TS2314: Generic type '%s' requires %d type argument(s).", name,
                         arity);
@@ -1062,8 +1094,9 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
     }
     Node *use = source_node(s, N_TYPE_NAME, ref->start);
     use->text = name;
+    size_t count = f->arena.diagnostic_count;
     frontend_type(f, m->scope, use);
-    if (decl && ref->b == decl && !type) {
+    if (ref->b && !type && f->arena.diagnostic_count > count) {
       source_diagnostic(s, ref->start,
                         "TS8030: The type of a function declaration must match the "
                         "function's signature.");
