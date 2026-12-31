@@ -3,6 +3,7 @@
 #ifndef ZIRAN_DRIVER_WEB_STOCK_H
 #define ZIRAN_DRIVER_WEB_STOCK_H
 #include "assets.h"
+#include "c_service.h"
 
 static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
                                  const char *scratch, const char *services) {
@@ -84,8 +85,7 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
     host_unmap(bytes, size);
     if (artifact) {
       WasmReader module = wasm_chunk(&r);
-      if (package_exists(artifact) || wasm_left(module) < 8 ||
-          memcmp(module.at, "\0asm\1\0\0\0", 8)) {
+      if (package_exists(artifact) || !web_c_service(module)) {
         zx_error("invalid web SDK C service module for %s", path);
       }
       driver_publish(
