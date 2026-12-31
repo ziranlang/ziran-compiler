@@ -10,6 +10,28 @@ HOST = ROOT / 'build/ziran-compile'
 ENV = dict(os.environ, ZIRAN_ROOT=str(ROOT))
 
 
+# Shared globals belong to the first of object.c and string-number.c.
+OBJECT_CASES = {
+    'classes.ts': '''const key = "answer" as const;
+class Base {
+  value = 1;
+  get [key]() { return this.value; }
+  set [key](v) { this.value = v; }
+}
+class Derived extends Base {}
+const d = new Derived();
+d[key] = 42;
+console.log(d[key]);
+''',
+    'patterns.js': '''const pattern = /[0-9]+/;
+const key = "exec";
+console.log(pattern[key]("x42")[0]);
+''',
+    'object-json.ts': 'class A {} console.log(new A().constructor.name, [1, 2].join("-"));',
+}
+OBJECT_CASES['number-first.js'] = 'Math.random();\n' + OBJECT_CASES['patterns.js']
+
+
 def check(work):
     def build(filename, text, expected=None, *, error=None):
         source = work / filename
@@ -36,21 +58,8 @@ def check(work):
     (work / 'items.ts').write_text('export const z = 2; export const a = 40;\n')
     build('namespace.ts', 'import * as ns from "./items.js";\n'
           'console.log(Object.keys(ns).join(","), ns.a + ns.z);\n', b'a,z 42\n')
-    build('classes.ts', '''const key = "answer" as const;
-class Base {
-  value = 1;
-  get [key]() { return this.value; }
-  set [key](v) { this.value = v; }
-}
-class Derived extends Base {}
-const d = new Derived();
-d[key] = 42;
-console.log(d[key]);
-''', b'42\n')
-    build('patterns.js', '''const pattern = /[0-9]+/;
-const key = "exec";
-console.log(pattern[key]("x42")[0]);
-''', b'42\n')
+    for name, text in OBJECT_CASES.items():
+        build(name, text, b'A 1-2\n' if name == 'object-json.ts' else b'42\n')
     build('patterns.py', '''import re
 values = {"n": "x42"}
 print(re.search("[0-9]+", values["n"]).group(0))

@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from test_tree_boundaries import OBJECT_CASES
 from library_records import check_inputs, check_owners, ensure, generate, groups_for, SHARED
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -123,10 +124,28 @@ def check_declarations(folder):
     build(source, folder / 'bad.zx', error='TS2345', ZIRAN_PRELINK_READ=str(folder))
 
 
+def check_object_layouts(folder):
+    for name, text in OBJECT_CASES.items():
+        source = folder / name
+        source.write_text(text)
+        baseline, replay = folder / 'source.zx', folder / 'read.zx'
+        parsed, types, before = build(source, baseline)
+        remaining, restored, after = build(source, replay, ZIRAN_PRELINK_READ=str(folder))
+        assert 'object.c' in parsed and 'string-number.c' in parsed, (name, parsed)
+        number_first = parsed.index('string-number.c') < parsed.index('object.c')
+        assert number_first == (name == 'number-first.js'), name
+        assert 'console.c' in parsed and ('json.c' in parsed) == (name == 'object-json.ts'), name
+        assert not remaining and not after['c99.modules.parsed'], name
+        assert before['c99.modules.parsed'] == after['library.records.read'], name
+        assert types == restored and baseline.read_bytes() == replay.read_bytes(), name
+        assert execute(replay) == execute(baseline), name
+
+
 def main(folder):
     with tempfile.TemporaryDirectory(prefix='declarations-') as tmp:
         check_declarations(Path(tmp))
     check_cache(folder)
+    check_object_layouts(folder)
     # Lua and JavaScript both export json.c, with distinct records and symbols.
     source = folder / 'decode.lua'
     source.write_text(groups_for({'lua'})['lua-json'][0]['decode.lua'] + '\n')

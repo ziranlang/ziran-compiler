@@ -130,6 +130,18 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
     while (required && prior && strcmp(library_id(f, prior->path), required)) {
       prior = prior->next;
     }
+    /* Modules are prepended. An older string-number unit already owns the
+     * tentative globals even when object.c also precedes this consumer. */
+    if (prior && required &&
+        !strcmp(required, PACKAGE_ID "ziran/javascript/object.c")) {
+      for (SourceModule *older = prior->next; older; older = older->next) {
+        if (!strcmp(library_id(f, older->path),
+                    PACKAGE_ID "ziran/javascript/string-number.c")) {
+          prior = NULL;
+          break;
+        }
+      }
+    }
     if (!required || prior) {
       variant = library_variants[i].prefix;
       break;

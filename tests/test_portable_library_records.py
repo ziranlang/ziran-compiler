@@ -55,10 +55,13 @@ def check(image, probes):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path, nargs='?')
-    parser.add_argument('--group', choices=['go', 'jvm', 'lua', 'pascal', 'python'], default='go')
+    parser.add_argument('--group', choices=['go', 'jvm', 'lua', 'pascal', 'python', 'typescript'], default='go')
     args = parser.parse_args()
     if args.image:
         check(args.image.resolve(), groups_for({'typescript'})['javascript'][0])
+    elif args.group == 'typescript':
+        from test_tree_boundaries import OBJECT_CASES
+        selected({'typescript'}, OBJECT_CASES)
     elif args.group == 'jvm':
         selected({'java', 'kotlin', 'typescript'}, {
             **{name: ROOT / 'src/compiler/frontends/kotlin/tests' / name for name in (
