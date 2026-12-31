@@ -1,4 +1,5 @@
 """Focused JSX checker regression cases. Run after make build/ziran-compile."""
+import json
 import os
 from pathlib import Path
 import re
@@ -72,5 +73,30 @@ def test_intrinsics():
     assert not errors, '\n'.join(errors)
 
 
+def test_preserve():
+    namespace = 'declare namespace JSX { interface IntrinsicElements { "A:box": { "a:b": number } } }'
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / 'view.tsx'
+        for strict, source, expected in [
+            (True, '<div />', 'TS7026'),
+            (False, '<div />', None),
+            (True, '<svg:path />', 'TS7026'),
+            (True, namespace + '<A:box a:b={1} />', None),
+            (True, namespace + '<A:box a:b="bad" />', 'TS2322'),
+            (True, namespace + '<A:missing />', 'TS2339'),
+        ]:
+            options = {'jsx': 'preserve', 'noImplicitAny': strict}
+            (path.parent / 'tsconfig.json').write_text(json.dumps({'compilerOptions': options}))
+            path.write_text(source)
+            result = subprocess.run([ROOT / 'build/ziran-compile', 'check', path.name],
+                                    cwd=tmp, env=dict(os.environ, ZIRAN_ROOT=str(ROOT)),
+                                    capture_output=True, text=True, timeout=10)
+            output = result.stderr + result.stdout
+            assert (result.returncode == 0) == (expected is None), (source, output)
+            if expected:
+                assert re.findall(r'\b(TS\d+):', output)[:1] == [expected], (source, output)
+
+
 if __name__ == '__main__':
+    test_preserve()
     test_intrinsics()

@@ -31,6 +31,9 @@ static Symbol *project_renderer(Frontend *f) {
   if (!root || !package_exists(package_path(&f->arena, root, PACKAGE_MANIFEST))) {
     return NULL;
   }
+  /* A native project owns its intrinsic vocabulary even when its editor
+   * configuration preserves JSX. */
+  f->jsx_preserve = 0;
   ZxValue jsx = package_map(f->runtime, &f->arena, root, "jsx");
   ZxValue renderer = package_field(f->runtime, jsx, "renderer");
   if (renderer.type == ZX_VOID) {

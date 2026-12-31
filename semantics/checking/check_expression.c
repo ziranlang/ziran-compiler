@@ -5661,7 +5661,8 @@ static Type *jsx(Check *c, Node *n) {
   Type *props = NULL;
   Symbol *renderer = frontend_jsx_runtime(c->frontend);
   Symbol *form_event = renderer ? NULL : frontend_jsx_form_event(c->frontend);
-  int intrinsic = !n->b && (!n->text[0] || (n->text[0] >= 'a' && n->text[0] <= 'z'));
+  int intrinsic = !n->b && (!n->text[0] || strchr(n->text, ':') ||
+                            (n->text[0] >= 'a' && n->text[0] <= 'z'));
   const char *tag = intrinsic && *n->text ? n->text : NULL;
   if (!intrinsic) {
     Type *fn;
@@ -5733,7 +5734,12 @@ static Type *jsx(Check *c, Node *n) {
     }
   }
   Symbol *elements = tag ? frontend_find(n->scope, "JSX.IntrinsicElements", 1) : NULL;
-  if (tag && !elements && frontend_find(n->scope, "JSX.Element", 1)) {
+  int preserve = !renderer && c->frontend->jsx_preserve;
+  if (tag && preserve) {
+    n->flags |= F_JSX_ELEMENT;
+  }
+  if (tag && !elements && c->frontend->arena.no_implicit_any &&
+      (preserve || frontend_find(n->scope, "JSX.Element", 1))) {
     source_diagnostic(n->source, n->start,
                       "TS7026: JSX element implicitly has type 'any' because no "
                       "interface JSX.IntrinsicElements exists.");
@@ -5787,7 +5793,7 @@ static Type *jsx(Check *c, Node *n) {
     if (!intrinsic) {
       frontend_jsx_ignored(c->frontend, n, p);
     }
-    int event = intrinsic && !elements && frontend_jsx_event(p);
+    int event = intrinsic && !preserve && !elements && frontend_jsx_event(p);
     if (event) {
       Type *handler = primitive(c, ZX_FUNCTION);
       handler->arity = handler->required =

@@ -700,7 +700,8 @@ static int followed_call(Node *n) {
 
 /* A JSX tag naming a component rather than an element of the platform. */
 static int component_tag(Node *n) {
-  return n->text && n->text[0] && !(n->text[0] >= 'a' && n->text[0] <= 'z');
+  return n->text && n->text[0] && !strchr(n->text, ':') &&
+         !(n->text[0] >= 'a' && n->text[0] <= 'z');
 }
 
 /* Whether a component tag makes an element that stores the component, instead

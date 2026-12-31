@@ -3789,10 +3789,11 @@ static uint32_t jsx(Function *f, Node *n) {
   const char *tag_name = n->text;
   int preserve = (n->flags & F_JSX_ELEMENT) || frontend_jsx_runtime(f->frontend);
   int fragment = !tag_name[0];
-  int intrinsic = !n->b && (fragment || (n->text[0] >= 'a' && n->text[0] <= 'z'));
+  int intrinsic = !n->b && (fragment || strchr(n->text, ':') ||
+                            (n->text[0] >= 'a' && n->text[0] <= 'z'));
   /* A component tag that makes an element takes its children as they are. */
   int element = preserve || (!intrinsic && frontend_jsx_components(f->frontend));
-  int svg = !strncmp(tag_name, "svg:", 4);
+  int svg = !preserve && !strncmp(tag_name, "svg:", 4);
   if (svg) {
     tag_name += 4;
   }
