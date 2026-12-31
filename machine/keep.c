@@ -122,6 +122,7 @@ typedef struct {
   uint32_t *symbol; /* whose address each register has, plus one, or 0 */
   uint32_t head;
   char *inside; /* the blocks of the present loop */
+  char *tests;  /* and those that can only leave it at its start */
 } Loop;
 
 /* PRIVATE does not know the constants that got a symbol after it was made. */
@@ -172,10 +173,69 @@ static uint32_t find_inside(Loop *l, uint32_t *list) {
   return size;
 }
 
+/* The block after block K if K is a small test that may leave the loop, which a copy in
+ * front of the loop can do for the first turn, else V_NONE. */
+static uint32_t behind_test(const Loop *l, uint32_t k) {
+  enum { MOST_COPIED = 16 };
+
+  const MachineBlock *b = l->flow.blocks + k;
+  const MachineOp *last = l->f->code + b->end - 1;
+  if (last->op != MO_BRANCH || b->end - b->first > MOST_COPIED) {
+    return V_NONE;
+  }
+  uint32_t yes = l->flow.label_block[last->b], no = l->flow.label_block[last->c];
+  if (l->inside[yes] == l->inside[no] || yes == l->head || no == l->head) {
+    return V_NONE;
+  }
+  for (const MachineOp *op = l->f->code + b->first; op < last; op++) {
+    switch (op->op) {
+    case MO_CONST:
+    case MO_SYMBOL:
+    case MO_COPY:
+    case MO_ADD:
+    case MO_SUB:
+    case MO_MUL:
+    case MO_AND:
+    case MO_OR:
+    case MO_XOR:
+    case MO_SHL:
+    case MO_COMPARE:
+    case MO_CONVERT:
+      break;
+    case MO_LOAD:
+      if (op->is_volatile) {
+        return V_NONE;
+      }
+      break;
+    default:
+      return V_NONE;
+    }
+  }
+  return l->inside[yes] ? yes : no;
+}
+
+/* Marks the tests that the loop begins with. Returns how many there are. */
+static uint32_t find_tests(Loop *l) {
+  enum { MOST_TESTS = 3 };
+
+  uint32_t count = 0;
+  memset(l->tests, 0, l->flow.count);
+  for (uint32_t k = l->head, next; count < MOST_TESTS; k = next) {
+    next = behind_test(l, k);
+    if (next == V_NONE || (k != l->head && l->flow.blocks[k].before_count != 1)) {
+      break;
+    }
+    l->tests[k] = 1;
+    count++;
+  }
+  return count;
+}
+
 /* Whether all accesses of S have one type, one happens in every turn, and a store
  * before the loop ends if there is any: another thread must not see a store that the
- * program does not do. */
-static int is_worth(const Loop *l, uint32_t s, int *stores) {
+ * program does not do. With AFTER_TESTS, as if the tests at its start could not leave
+ * the loop. */
+static int is_worth(const Loop *l, uint32_t s, int after_tests, int *stores) {
   const MachineFlow *flow = &l->flow;
   int always = 0, before_exits = 0;
   unsigned type = 0;
@@ -205,12 +265,12 @@ static int is_worth(const Loop *l, uint32_t s, int *stores) {
         if (to == l->head) {
           turns &= machine_dominates(flow, k, from);
         } else if (!l->inside[to]) {
-          exits &= machine_dominates(flow, k, from);
+          exits &= (after_tests && l->tests[from]) || machine_dominates(flow, k, from);
         }
       }
     }
     always |= turns;
-    before_exits |= exits;
+    before_exits |= exits && (turns || !after_tests);
   }
   return always && (!*stores || before_exits);
 }
@@ -241,8 +301,9 @@ static void redirect(const Loop *l, MachineOp *op, const uint32_t *labels) {
   }
 }
 
-/* Loads S in front of the loop, keeps it in a register there and stores it behind. */
-static void keep_symbol(Loop *l, uint32_t s, int stores) {
+/* Loads S in front of the loop, keeps it in a register there and stores it behind. If S
+ * is 0, copies the test at the start of the loop to the front of it instead. */
+static void change_loop(Loop *l, uint32_t s, int stores) {
   MachineFunction *f = l->f;
   const MachineFlow *flow = &l->flow;
   MachineOp load = {0}, store = {0};
@@ -250,13 +311,13 @@ static void keep_symbol(Loop *l, uint32_t s, int stores) {
     for (uint32_t i = flow->blocks[k].first; l->inside[k] && i < flow->blocks[k].end;
          i++) {
       const MachineOp *op = f->code + i;
-      if (variable_of(l, op) == s) {
+      if (s && variable_of(l, op) == s) {
         *(op->op == MO_LOAD ? &load : &store) = *op;
       }
     }
   }
   unsigned type = load.op ? load.type : store.type;
-  if (!load.op) {
+  if (s && !load.op) {
     load = store;
     load.op = MO_LOAD;
     load.kind = type == MT_I32   ? ML_I32
@@ -265,7 +326,7 @@ static void keep_symbol(Loop *l, uint32_t s, int stores) {
                                  : ML_F64;
     load.b = MACHINE_NONE;
   }
-  uint32_t kept = machine_register(f, type), blocks = flow->count;
+  uint32_t kept = s ? machine_register(f, type) : 0, blocks = flow->count;
   /* New operations in front of these blocks: the label there plus one, for the ways
    * from outside to the start and from inside to what follows. */
   uint32_t *enter = NEW(l->m, uint32_t, blocks + (size_t)1);
@@ -299,6 +360,11 @@ static void keep_symbol(Loop *l, uint32_t s, int stores) {
         machine_op(f, MO_JUMP, MT_VOID, MACHINE_NONE, own[k] - 1, MACHINE_NONE);
       }
       f->labels[made - 1] = (uint32_t)f->count;
+      for (uint32_t i = b->first; !s && i < b->end; i++) {
+        *machine_op(f, MO_NOTHING, 0, 0, 0, 0) = old[i];
+      }
+    }
+    if (made && s) {
       uint32_t address = machine_register(f, MT_I64);
       machine_op(f, MO_SYMBOL, MT_I64, address, s - 1, MACHINE_NONE);
       MachineOp *op = machine_op(f, MO_NOTHING, 0, 0, 0, 0);
@@ -310,7 +376,7 @@ static void keep_symbol(Loop *l, uint32_t s, int stores) {
     start[k] = (uint32_t)f->count;
     for (uint32_t i = b->first; i < b->end; i++) {
       MachineOp op = old[i];
-      if (l->inside[k] && variable_of(l, &op) == s) {
+      if (s && l->inside[k] && variable_of(l, &op) == s) {
         op = (MachineOp){.op = MO_COPY,
                          .type = (unsigned char)type,
                          .line = op.line,
@@ -342,11 +408,12 @@ static void keep_symbol(Loop *l, uint32_t s, int stores) {
 static int keep_one(Loop *l) {
   MachineFunction *f = l->f;
   uint32_t blocks, *list, best = 0, best_head = 0, most = 0;
-  int best_stores = 0;
+  int best_stores = 0, best_test = 0;
   machine_flow(l->m, f, &l->flow);
   blocks = l->flow.count;
   list = NEW(l->m, uint32_t, blocks + (size_t)1);
   l->inside = NEW(l->m, char, blocks + (size_t)1);
+  l->tests = NEW(l->m, char, blocks + (size_t)1);
   l->symbol = NEW(l->m, uint32_t, f->register_count + (size_t)1);
   int any = 0;
   for (size_t i = 0; i < f->count; i++) {
@@ -376,8 +443,13 @@ static int keep_one(Loop *l) {
     for (size_t i = 0; is_closed && i < f->count; i++) {
       uint32_t s = variable_of(l, f->code + i);
       int stores;
-      if (s && s != best && is_worth(l, s, &stores)) {
+      if (!s || s == best) {
+        continue;
+      }
+      int is_kept = is_worth(l, s, 0, &stores);
+      if (is_kept || (find_tests(l) && is_worth(l, s, 1, &stores))) {
         best = s;
+        best_test = !is_kept;
         best_head = l->head;
         best_stores = stores;
         most = size;
@@ -390,13 +462,13 @@ static int keep_one(Loop *l) {
   }
   l->head = best_head;
   find_inside(l, list);
-  keep_symbol(l, best, best_stores);
+  change_loop(l, best_test ? 0 : best, best_stores && !best_test);
   return 1;
 }
 
 int machine_keep(MachineMemory *m, const MachineUnit *u, const char *private,
                  MachineFunction *f) {
-  enum { MOST_KEPT = 4, MOST_BLOCKS = 400 };
+  enum { MOST_CHANGES = 8, MOST_BLOCKS = 400 };
 
   if (!f->count || !machine_ends(f, f->code + f->count - 1)) {
     return 0;
@@ -408,7 +480,7 @@ int machine_keep(MachineMemory *m, const MachineUnit *u, const char *private,
     }
   }
   int changed = 0;
-  for (int n = 0, more = 1; more && n < MOST_KEPT; n++) {
+  for (int n = 0, more = 1; more && n < MOST_CHANGES; n++) {
     MachineMemory mark = *m;
     Loop l = {.u = u, .f = f, .m = m, .private = private};
     more = f->label_count < MOST_BLOCKS && keep_one(&l);
@@ -492,9 +564,7 @@ static int disturbs(const MachineFunction *f, const MachineOp *op, const Address
   const MachineOp *load = f->code + a->at;
   switch (op->op) {
   case MO_STORE:
-    return op->is_volatile || op->aliases || load->aliases ||
-           (machine_bytes(op) == machine_bytes(load) &&
-            machine_is_float(op) == machine_is_float(load));
+    return op->is_volatile || may_share(op, load);
   case MO_MOVE:
   case MO_FILL:
   case MO_ATOMIC:

@@ -100,6 +100,7 @@ machine/vectors.c
 machine/ranges.c
 machine/memory.c
 machine/keep.c
+machine/halves.c
 machine/pairs.c
 machine/jumps.c
 machine/flow.c

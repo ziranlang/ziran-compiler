@@ -17,7 +17,9 @@ SOURCE = r'''
 static uint32_t seed = 7; static double total; static long calls; static int kind, *shared_at, shared, limit = 9; static float ratio = 1;
 static uint32_t next(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
 ALONE void fill(uint32_t *to, int n) { for (int i = 0; i < n; i++) to[i] = next(); }
-ALONE int text(int n) { char t[8]; int s = 0, i = 0; do { t[0] = (char)(next() % 5 + 'a'); t[1] = 0; char *p = malloc(4); strcpy(p, t); s += strcmp(p, "c") > 0; free(p); if (s > 20) return s; } while (++i < n); return -s; }
+ALONE int text(int n) { char t[8]; int s = 0; for (int i = 0; i < n; i++) { t[0] = (char)(next() % 5 + 'a'); t[1] = 0; char *p = malloc(4); strcpy(p, t); s += strcmp(p, "c") > 0; free(p); if (s > 20) return s; } return -s; }
+static int state = 5;
+ALONE int odd(const char *t) { int s = 0; for (int i = 0; t[i] && s < 90; i++) { state = state * 5 + t[i]; if (state % 7 == 3) continue; s += (int)strlen(t + i) + (state & 3); } return s; }
 ALONE int seen(void) { calls++; return (int)calls; }
 ALONE int through(int n) { int s = 0; for (int i = 0; i < n; i++) { calls += i; s ^= seen(); calls ^= 3; } return s; }
 ALONE int sometimes(const uint32_t *p, int n) { for (int i = 0; i < n; i++) if (p[i] & 4) kind = (int)p[i] & 63; return kind; }
@@ -35,7 +37,7 @@ ALONE int bytes(unsigned char *t, int n) { int i = 0, s = 0; for (;;) { while (t
 int main(void) {
   uint32_t p[300];
   for (int r = 0; r < 60; r++) {
-    fill(p, r * 5); printf("%u ", next()); printf("%d ", text(r)); printf("%d ", through(r)); printf("%d ", sometimes(p, r)); printf("%d ", nested(r)); printf("%g ", sums(p, r)); printf("%d ", leaks(r)); printf("%d ", bounded(r % 4 + 1)); limit = 9; printf("%d %ld ", cases(r), calls); calls %= 77;
+    fill(p, r * 5); printf("%u ", next()); printf("%d ", text(r)); printf("%d ", through(r)); printf("%d ", odd("another word" + r % 13)); state %= 1000; printf("%d ", sometimes(p, r)); printf("%d ", nested(r)); printf("%g ", sums(p, r)); printf("%d ", leaks(r)); printf("%d ", bounded(r % 4 + 1)); limit = 9; printf("%d %ld ", cases(r), calls); calls %= 77;
     quick((int32_t *)p, 0, r * 5 - 1); for (int i = 0; i < r * 5; i += 7) printf("%d ", (int32_t)p[i]);
     int v[40]; for (int i = 0; i < 40; i++) v[i] = (i * r) % 40; printf("%d ", moves(v, 40)); for (int i = 0; i < 40; i++) printf("%d ", v[i]);
     struct node n[12]; for (int i = 0; i < 12; i++) n[i] = (struct node){i < 11 ? n + i + 1 : 0, (i * r) % 11, i, (float)(i % 5)}; printf("%d ", chain(n, r % 9)); for (int i = 0; i < 12; i++) printf("%d %g ", n[i].b, n[i].f);
@@ -68,10 +70,12 @@ def main():
             subprocess.run([compiler, 'cc', '-O2', mode, 'keep.c', '-o', 'got'], cwd=root, check=True)
             if subprocess.check_output([root / 'got'], timeout=10) != expected:
                 raise AssertionError(f'wrong result with {mode}')
-            for name, kept in (('fill', True), ('text', True), ('through', False), ('leaks', False)):
-                loops = loops_of(root, name)
-                in_memory = any('[rip' in op and not op.startswith('lea') for loop in loops for op in loop)
-                if not loops or in_memory == kept:
+            for name, inside, kept in (('fill', 'shl', True), ('text', 'malloc', True), ('odd', 'strlen', True),
+                                       ('through', 'seen', False), ('leaks', 'add', False)):
+                loops = [loop for loop in loops_of(root, name) if any(inside in op for op in loop)]
+                free = [loop for loop in loops
+                        if not any('[rip' in op and not op.startswith('lea') for op in loop)]
+                if not loops or bool(free) != kept:
                     raise AssertionError((name, loops))
             loads = [op for op in max(loops_of(root, 'quick'), key=len) if re.search(r', *DWORD PTR', op)]
             if len(loads) > 3:

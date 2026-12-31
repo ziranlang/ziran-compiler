@@ -1463,6 +1463,9 @@ static void fold_operation(Fold *f, MachineOp op) {
     write(f, op);
     new_state(f, 0);
     return;
+  case MO_SECOND: /* It has no operands, but each call gives another one. */
+    write(f, op);
+    return;
   case MO_ATOMIC:
   case MO_FENCE:
   case MO_CALL:

@@ -18,8 +18,9 @@ enum {
   STRUCT_INLINE = 512,  /* marked, with a small struct argument and few calls */
   ONCE = 300,           /* with one call in the whole unit */
   FEW = 100,            /* all copies together of a local function that calls nothing */
-  LARGE_CALLER = 12000, /* gets nothing more, except what is small */
-  LARGE_FRAME = 256     /* bytes of stack objects that a caller does not want */
+  LARGE_CALLER = 12000, /* gets nothing more, except what is small or marked */
+  LARGEST_CALLER = 40000,
+  LARGE_FRAME = 256 /* bytes of stack objects that a caller does not want */
 };
 
 typedef struct {
@@ -162,7 +163,8 @@ static int wanted(const Inliner *in, const MachineFunction *caller, size_t calle
   if (facts->size <= SMALL) {
     return 1;
   }
-  if (f->cold || call->never || caller->cold || caller_size > LARGE_CALLER) {
+  if (f->cold || call->never || caller->cold ||
+      caller_size > (f->is_inline ? LARGEST_CALLER : LARGE_CALLER)) {
     return 0;
   }
   if (s->binding == MB_LOCAL && facts->calls == 1 && !facts->other_uses) {

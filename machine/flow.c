@@ -308,7 +308,6 @@ void machine_reads(MachineFunction *f, MachineOp *op, MachineVisit *visit, void 
   case MO_BRANCH:
   case MO_SWITCH:
   case MO_CALL_VALUE:
-  case MO_RETURN:
   case MO_VA_START:
   case MO_SAVED_REGISTERS:
     a = 1;

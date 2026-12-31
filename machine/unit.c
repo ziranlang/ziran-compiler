@@ -223,14 +223,15 @@ static const char *const shapes[MO_OPERATIONS] = {[MO_NOTHING] = "----",
                                                   [MO_SWITCH] = "-W--",
                                                   [MO_CALL] = "o---",
                                                   [MO_CALL_VALUE] = "oL--",
-                                                  [MO_RETURN] = "-o--",
+                                                  [MO_RETURN] = "-oo-",
                                                   [MO_UNREACHABLE] = "----",
                                                   [MO_TRAP] = "----",
                                                   [MO_VA_START] = "-L--",
                                                   [MO_SWITCH_STACK] = "-LL-",
                                                   [MO_SAVED_REGISTERS] = "-L--",
                                                   [MO_ALLOCATE] = "LLo-",
-                                                  [MO_VECTOR] = "oooo"};
+                                                  [MO_VECTOR] = "oooo",
+                                                  [MO_SECOND] = "T---"};
 
 static const char *const names[MO_OPERATIONS] = {"nothing",
                                                  "const",
@@ -286,7 +287,8 @@ static const char *const names[MO_OPERATIONS] = {"nothing",
                                                  "switch.stack",
                                                  "saved.registers",
                                                  "allocate",
-                                                 "vector"};
+                                                 "vector",
+                                                 "second"};
 
 /* What an operation gets as operand K: 0 no register, else a set of types. */
 static unsigned expected(const MachineOp *op, int k) {

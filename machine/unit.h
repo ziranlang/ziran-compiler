@@ -134,7 +134,8 @@ enum {
   MO_SWITCH,      /* a is an i32 or i64. b is the index of a MachineSwitch. */
   MO_CALL,        /* a is a symbol, b the index of a MachineCall */
   MO_CALL_VALUE,  /* a is a register with the address, b the index of a MachineCall */
-  MO_RETURN,      /* a is the result, or MACHINE_NONE */
+  MO_RETURN,      /* a is the result, or MACHINE_NONE. With KIND 1, a and b are the
+                     halves of a struct and not its address. */
   MO_UNREACHABLE, /* nothing gets here */
   MO_TRAP,        /* __builtin_trap */
   MO_VA_START,    /* fills the 24 bytes of a va_list at address a */
@@ -152,6 +153,10 @@ enum {
   MO_ALLOCATE,
   /* Vectors of 128 bits: KIND is MX_, and `value` its constant if it has one. */
   MO_VECTOR,
+  /* to = the second half of the struct that the last call gave, which itself has the
+   * first half as its result. VALUE is the register, 0 for rax or xmm0, 1 for xmm1 and
+   * 2 for rdx. halves.c makes these. */
+  MO_SECOND,
   MO_OPERATIONS
 };
 
@@ -214,7 +219,8 @@ typedef struct {
   unsigned char aliases;     /* A load or store that may touch what one of another type
                                 does: through a union, a char pointer or may_alias, or all
                                 of them with -fno-strict-aliasing. Without this, those of
-                                different sizes, or of an integer and a float, do not. */
+                                different sizes, or of an integer and a float, do not.
+                                2: only what one of the same size does. */
   unsigned char apart;       /* A store and another access in the same loops never touch
                                 the same bytes while these run if both have a number here
                                 and not the same one. rows.c finds that out. */
@@ -267,7 +273,8 @@ typedef struct {
 typedef struct {
   uint64_t size;
   uint32_t alignment;
-  unsigned char kept; /* No address leaves the function, if the reader knows it. */
+  unsigned char kept;   /* No address leaves the function, if the reader knows it. */
+  unsigned char passes; /* It only holds a struct for a call, see objects.c. */
 } MachineObject;
 
 typedef struct {

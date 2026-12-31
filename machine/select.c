@@ -21,6 +21,7 @@ typedef struct {
    * was CLAMP_OF before. */
   uint32_t clamped, clamp_of, clamp_join;
   double clamp_bound;
+  uint32_t second; /* the second half of the struct that the last call gave */
 } Select;
 
 enum { RAX = 0, RDX = 2, RSI = 6, RDI = 7, R11 = 11 };
@@ -684,6 +685,20 @@ static void result_of_call(Select *s, const MachineOp *op, const MachineCall *ca
   }
 }
 
+/* Takes the second half of a struct right after the call at OP, before anything else
+ * uses its register. */
+static void second_half(Select *s, const MachineOp *op) {
+  const MachineOp *end = s->f->code + s->facts.flow.blocks[s->facts.block].end;
+  s->second = V_NONE;
+  while (++op < end && op->op != MO_CALL && op->op != MO_CALL_VALUE) {
+    if (op->op == MO_SECOND) {
+      s->second = temporary(s, op->type);
+      step(s, K_MOVE, op->type, s->second)->x = V_FIXED + (uint32_t)op->value;
+      return;
+    }
+  }
+}
+
 static void call(Select *s, const MachineOp *op) {
   MachineFunction *f = s->f;
   const MachineCall call = f->calls[op->b];
@@ -769,6 +784,7 @@ static void call(Select *s, const MachineOp *op) {
   s->w->twice |= call.twice;
   if (!call.never) {
     result_of_call(s, op, &call);
+    second_half(s, op);
   }
 }
 
@@ -799,7 +815,10 @@ static void call_library(Select *s, int which, uint32_t to, uint32_t from, int64
 static void give_back(Select *s, const MachineOp *op) {
   const MachineValue *v = &s->f->result;
   uint32_t halves[2] = {V_NONE, V_NONE};
-  if (!v->type && v->size && op->a != MACHINE_NONE) {
+  if (op->kind) {
+    halves[0] = op->a;
+    halves[1] = op->b == MACHINE_NONE ? V_NONE : op->b;
+  } else if (!v->type && v->size && op->a != MACHINE_NONE) {
     if (v->halves[0] == MP_MEMORY) {
       Address to = {.base = s->hidden, .index = V_NONE}, from = flat_address(s, op->a);
       if (v->size > INLINE_BYTES) {
@@ -1699,6 +1718,9 @@ static void select_operation(Select *s, const MachineOp *op) {
     set_address(made, address_of(s, op->a, op->value));
     made->x = op->b;
     made->y = op->c;
+    break;
+  case MO_SECOND:
+    step(s, K_MOVE, op->type, op->to)->x = s->second;
     break;
   case MO_FENCE:
     if (!op->kind) {

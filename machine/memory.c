@@ -114,8 +114,7 @@ int machine_overlap(const MachineFacts *f, const MachineUnit *u, uint32_t at,
   const MachineOp *store = f->out + at;
   int64_t written = machine_bytes(store), read = machine_bytes(op);
   /* C lets only accesses with `aliases` touch an object of another type. */
-  if (!store->aliases && !op->aliases &&
-      (written != read || machine_is_float(store) != machine_is_float(op))) {
+  if (!may_share(store, op)) {
     return 0;
   }
   if (!unchanged(f, store->a, at) || (since != V_NONE && !unchanged(f, op->a, since))) {

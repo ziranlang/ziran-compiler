@@ -74,6 +74,9 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
                           MachineItems *items) {
   MachineFunction *f = u->functions[which];
   machine_reset(memory);
+  if (options->level) {
+    machine_halves(memory, f);
+  }
   MachineWork w = {.memory = memory,
                    .unit = u,
                    .f = f,

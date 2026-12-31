@@ -245,11 +245,16 @@ static void put_group(Items *g, uint32_t which, int incoming) {
 
 /* ---------- jumps ---------- */
 
+static int is_empty(const Items *g, const MachineStep *p) {
+  return p->kind == S_LABEL || p->kind == K_NOTHING ||
+         (p->kind == K_MOVE && p->to != V_OUT &&
+          place_of(g, p->to) == place_of(g, p->x));
+}
+
 /* The step that a label leads to. */
 static uint32_t step_at(const Items *g, uint32_t label) {
   uint32_t i = g->label_step[label];
-  while (i < g->w->step_count &&
-         (g->w->steps[i].kind == S_LABEL || g->w->steps[i].kind == K_NOTHING)) {
+  while (i < g->w->step_count && is_empty(g, g->w->steps + i)) {
     i++;
   }
   return i;
@@ -280,7 +285,7 @@ static int is_next(const Items *g, uint32_t label, uint32_t i) {
     const MachineStep *p = g->w->steps + i;
     if (p->kind == S_LABEL) {
       reached |= g->used[p->target];
-    } else if (reached && p->kind != K_NOTHING) {
+    } else if (reached && !is_empty(g, p)) {
       return 0;
     }
   }
@@ -405,12 +410,6 @@ static int put_loop_test(Items *g, uint32_t label, uint32_t i) {
     put_step(g, g->w->steps + at, i);
   }
   return 1;
-}
-
-static int is_empty(const Items *g, const MachineStep *p) {
-  return p->kind == S_LABEL || p->kind == K_NOTHING ||
-         (p->kind == K_MOVE && p->to != V_OUT &&
-          place_of(g, p->to) == place_of(g, p->x));
 }
 
 /* A jump back to a switch that is a few steps further on: these steps and the switch

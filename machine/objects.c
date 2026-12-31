@@ -532,6 +532,7 @@ static uint32_t temporary(Splitter *s, const MachineValue *v) {
   } else {
     object = machine_object(f, v->size, 8);
     f->objects[object].kept = 1;
+    f->objects[object].passes = 1;
     if (k < sizeof s->temporaries / sizeof *s->temporaries) {
       s->temporaries[k][0] = object;
       s->temporaries[k][1] = v->size;

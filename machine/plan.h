@@ -10,6 +10,7 @@
  *   loops.c     moves what is the same in every turn out of loops
  *   jumps.c     jumps over tests whose outcome is known
  *   flow.c      blocks, which is reached from which, loops
+ *   halves.c    structs that go from function to function in registers
  *   signs.c     which floats are never negative
  *   fold.c      known values, repeated and unused operations, division by constants
  *   memory.c    which loads and stores can touch the same bytes
@@ -145,6 +146,9 @@ int machine_ranges(MachineMemory *, const MachineUnit *, MachineFunction *);
 /* Calculates two neighbouring floats at once. Returns whether it changed F, so that
  * machine_fold has to look at it again. */
 int machine_pairs(MachineMemory *, const MachineUnit *, MachineFunction *);
+
+/* Passes the structs that machine_objects has in pieces without a way over memory. */
+void machine_halves(MachineMemory *, MachineFunction *);
 
 /* Which symbols of the unit only its own loads and stores can reach. The caller frees
  * the list. */
