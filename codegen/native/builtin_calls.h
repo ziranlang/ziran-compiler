@@ -190,6 +190,66 @@ static void word_division_helper(FILE *out) {
         out);
 }
 
+/* ARMv7 and baseline x86-64 have no integral rounding instruction. Remove
+ * fractional bits directly so standalone assembly doesn't need libm. For
+ * |x| < 1 retain only the sign. At 2^52 and above every finite value is
+ * integral, and infinities and NaNs also pass through unchanged. */
+static void rounding_helpers(FILE *out, int standalone) {
+  static const char *const ops[] = {"trunc", "floor", "ceil"};
+  if (standalone) {
+    fputs("define internal double @zx_integral(double %x, i32 %mode) alwaysinline "
+          "nounwind {\n"
+          "  %bits = bitcast double %x to i64\n"
+          "  %mag = and i64 %bits, 9223372036854775807\n"
+          "  %exp = lshr i64 %mag, 52\n"
+          "  %whole = icmp uge i64 %exp, 1075\n"
+          "  br i1 %whole, label %same, label %cut\n"
+          "same:\n  ret double %x\n"
+          "cut:\n"
+          "  %tiny = icmp ult i64 %exp, 1023\n"
+          "  %fraction = sub i64 1075, %exp\n"
+          "  %shift = select i1 %tiny, i64 63, i64 %fraction\n"
+          "  %mask = shl i64 -1, %shift\n"
+          "  %integer = and i64 %bits, %mask\n"
+          "  %value = bitcast i64 %integer to double\n"
+          "  %changed = icmp ne i64 %integer, %bits\n"
+          "  %negative = icmp slt i64 %bits, 0\n"
+          "  %direction = select i1 %negative, i32 1, i32 2\n"
+          "  %away = icmp eq i32 %direction, %mode\n"
+          "  %adjust = and i1 %changed, %away\n"
+          "  %unit = select i1 %negative, double -1.0, double 1.0\n"
+          "  %next = fadd double %value, %unit\n"
+          "  %result = select i1 %adjust, double %next, double %value\n"
+          "  ret double %result\n}\n",
+          out);
+  }
+  for (unsigned i = 0; i < 3; ++i) {
+    const char *op = ops[i];
+    fprintf(out,
+            "define internal double @zx_%s.f64(double %%x) alwaysinline nounwind {\n",
+            op);
+    if (standalone) {
+      fprintf(out, "  %%r = call double @zx_integral(double %%x, i32 %u)\n", i);
+    } else {
+      fprintf(out, "  %%r = call double @llvm.%s.f64(double %%x)\n", op);
+    }
+    fputs("  ret double %r\n}\n", out);
+    fprintf(out,
+            "define internal float @zx_%s.f32(float %%x) alwaysinline nounwind {\n",
+            op);
+    if (standalone) {
+      fprintf(out,
+              "  %%d = fpext float %%x to double\n"
+              "  %%v = call double @zx_integral(double %%d, i32 %u)\n"
+              "  %%r = fptrunc double %%v to float\n",
+              i);
+    } else {
+      fprintf(out, "  %%r = call float @llvm.%s.f32(float %%x)\n", op);
+    }
+    fputs("  ret float %r\n}\n", out);
+  }
+}
+
 /* The caller checks the divisor before entry. On 32-bit targets align its
  * top bit with the dividend, then subtract at most once per bit.
  * Quotients need every bit, remainders can stop as soon as rest < b.

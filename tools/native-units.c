@@ -206,7 +206,7 @@ int main(int argc, char **argv) {
   unsigned char *selected = malloc(program.function_count);
   assert(selected);
   memset(selected, 1, program.function_count);
-  compiler_llvm_units(argv[1], &program, image, 1, NULL, selected);
+  compiler_llvm_units(argv[1], &program, image, 1, NULL, selected, 0);
   free(regions);
   free(large_args);
   return 0;

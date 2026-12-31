@@ -2042,10 +2042,10 @@ static void typed_convert_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
 }
 
 static const char *float_function(uint32_t op) {
-  return op == ZX01_FLOOR  ? "floor"
-         : op == ZX01_CEIL ? "ceil"
-         : op == ZX01_SQRT ? "sqrt"
-                           : "trunc";
+  return op == ZX01_FLOOR  ? "zx_floor"
+         : op == ZX01_CEIL ? "zx_ceil"
+         : op == ZX01_SQRT ? "llvm.sqrt"
+                           : "zx_trunc";
 }
 
 /* Emit the total typed operations on f64 and i64 in place. The verified graph
@@ -2075,7 +2075,7 @@ static void typed_arithmetic(Emitter *e, const ZxInstruction *op, uint32_t pc) {
           "  %%x%u = load %s, ptr %%ap%u\n",
           pc, pc, pc, type, pc);
   if (root) {
-    fprintf(out, "  %%r%u = call double @llvm.%s.f64(double %%x%u)\n", pc,
+    fprintf(out, "  %%r%u = call double @%s.f64(double %%x%u)\n", pc,
             float_function(a[2]), pc);
   } else {
     address(e, pc, "b", a[4]);
@@ -2244,7 +2244,7 @@ static void i32_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
       fprintf(out,
               "  %%ap%u = getelementptr %%Value, ptr %%a%u, i32 0, i32 1\n"
               "  %%ad%u = load double, ptr %%ap%u\n"
-              "  %%tr%u = call double @llvm.trunc.f64(double %%ad%u)\n"
+              "  %%tr%u = call double @zx_trunc.f64(double %%ad%u)\n"
               "  %%lo%u = fcmp oge double %%tr%u, %s\n"
               "  %%hi%u = fcmp ole double %%tr%u, %s\n"
               "  %%ok%u = and i1 %%lo%u, %%hi%u\n"
@@ -2629,7 +2629,7 @@ static void dense_slot(FILE *out) {
           "  %%limit = uitofp i64 %%length to double\n"
           "  %%kp = getelementptr %%Value, ptr %%key, i32 0, i32 1\n"
           "  %%x = load double, ptr %%kp\n"
-          "  %%index = call double @llvm.trunc.f64(double %%x)\n"
+          "  %%index = call double @zx_trunc.f64(double %%x)\n"
           "  %%lo = fcmp oge double %%index, 0.0\n"
           "  %%hi = fcmp olt double %%index, %%limit\n"
           "  %%inside = and i1 %%lo, %%hi\n"
@@ -4172,7 +4172,7 @@ static uint32_t typed_float_op(TypedEmitter *t, uint32_t type, uint32_t op, uint
     return result;
   }
   if (ZX01_FLOAT_UNARY(op)) {
-    typed_printf(t->out, "  %%t%u = call %s @llvm.%s.%s(%s %%t%u)\n", result, ir,
+    typed_printf(t->out, "  %%t%u = call %s @%s.%s(%s %%t%u)\n", result, ir,
                  float_function(op), type == ZX01_F32 ? "f32" : "f64", ir, x);
     return result;
   }
@@ -6354,7 +6354,8 @@ static void heap_query(FILE *out, const char *name, int type, int builtin) {
           name, type, builtin);
 }
 
-static void declarations(FILE *out, const NativeCalls *calls) {
+static void declarations(FILE *out, const NativeCalls *calls, int inline_rounding) {
+  rounding_helpers(out, inline_rounding);
   context_reads(out, calls);
   remainder_helper(out);
   word_division_helper(out);
@@ -6763,7 +6764,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
    the image, profile selection or application-wide dispatch table. */
 void compiler_llvm_body(FILE *out, const ZxFunction *f, uint32_t id) {
   fputs("%Value = type {i32, double}\n", out);
-  declarations(out, NULL);
+  declarations(out, NULL, 0);
   if (body(out, f, id, 1, 1, NULL)) {
     dense_slot(out);
     string_unit(out);
@@ -6792,7 +6793,7 @@ void compiler_llvm_guest(FILE *out, const ZxFunction *functions,
     zx_error("out of memory");
   }
   fputs("%Value = type {i32, double}\n", out);
-  declarations(out, &calls);
+  declarations(out, &calls, 0);
   for (uint32_t i = 0; i < count; i++) {
     calls.scalar[i] = scalar_function(functions + i);
     calls.number_result[i] = calls.scalar[i] && number_result(functions + i);
@@ -6861,7 +6862,7 @@ void compiler_llvm(FILE *out, const ZxProgram *p, CompilerImage image,
   NativeCalls calls = native_calls(p, selected, typed);
   UnlikelyWays unlikely = unlikely_ways(p, typed);
   calls.unlikely = &unlikely;
-  declarations(out, &calls);
+  declarations(out, &calls, 0);
   StorageTargets storage = {0};
   calls.storage = &storage;
   for (uint32_t i = 0; i < p->function_count; i++) {
@@ -7071,7 +7072,7 @@ static unsigned char *without_startup(const ZxProgram *p) {
  * ZIRAN_NATIVE_PROFILE. */
 void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImage image,
                          int functions_only, const char *app_root,
-                         unsigned char *selected) {
+                         unsigned char *selected, int inline_rounding) {
   char digest[65];
   zx_sha256_hex((const char *)image.data, image.length, digest);
   if (!selected) {
@@ -7133,7 +7134,7 @@ void compiler_llvm_units(const char *directory, const ZxProgram *p, CompilerImag
       FILE *out = native_unit_open(directory, "unit.emit");
       fprintf(out, "source_filename = \"ZX-module-%s\"\n%%Value = type {i32, double}\n",
               names.modules[m]);
-      declarations(out, &calls);
+      declarations(out, &calls, inline_rounding);
       native_unit_pic(out);
       for (uint32_t f = first[m]; f; f = next[f - 1]) {
         if (typed[f - 1]) {

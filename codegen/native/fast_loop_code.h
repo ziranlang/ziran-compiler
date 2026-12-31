@@ -1224,9 +1224,9 @@ static int fast_bound(FastLoop *l, uint32_t pc, FILE *before, FastText *result) 
             n, n);
   } else {
     fprintf(before,
-            "  %%r%u = call double @llvm.%s.f64(double %%n%u)\n"
+            "  %%r%u = call double @%s.f64(double %%n%u)\n"
             "  %%i%u = call i64 @llvm.fptosi.sat.i64.f64(double %%r%u)\n",
-            n, up ? "ceil" : "floor", n, n, n);
+            n, float_function(up ? ZX01_CEIL : ZX01_FLOOR), n, n, n);
   }
   fprintf(before,
           "  %%o%u = fcmp uno double %%n%u, 0.0\n"
@@ -1668,7 +1668,7 @@ static void fast_operation(FastLoop *l, uint32_t pc, FILE *before) {
     FastText x = fast_double(l, pc, 3);
     fast_set_double(
         l, fast_at(l, pc, 0),
-        fast_emit(l, "call double @llvm.%s.f64(double %s)", float_function(a[2]), x.s));
+        fast_emit(l, "call double @%s.f64(double %s)", float_function(a[2]), x.s));
     return;
   }
   case ZX_OP_TYPED_CONVERT:

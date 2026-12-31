@@ -390,7 +390,7 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   } else if (selected) {
     const char *directory = driver_path(d, scratch, "compiled");
     driver_directory(driver_path(d, directory, "units.list"));
-    compiler_llvm_units(directory, &image.program, d->web_image, 1, NULL, selected);
+    compiler_llvm_units(directory, &image.program, d->web_image, 1, NULL, selected, 0);
   }
   compiler_dispose(&image);
   zx_raise_runtime(d->runtime);
@@ -764,8 +764,12 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
 #ifndef _WIN32
 static void native_llvm_compile(Driver *d, const char *scratch, const char *object,
                                 CompilerImage image, int assembly) {
+  /* AArch64 has FRINT instructions. Preserve native LLVM lowering for
+   * host builds and use standalone rounding for the other explicit targets. */
+  int inline_rounding = assembly && d->assembly_target &&
+                        strcmp(d->assembly_target[0], "--target=aarch64-linux-gnu");
   compiler_llvm_units(scratch, &d->runtime->program, image, 0,
-                      d->app_root ? d->app_root : "", NULL);
+                      d->app_root ? d->app_root : "", NULL, inline_rounding);
   const char *clang = driver_environment(d, "ZIRAN_CLANG");
   ZxValue flags[] = {zx_utf8(d->runtime, clang && *clang ? clang : "clang"),
                      zx_utf8(d->runtime, "-O2"),
