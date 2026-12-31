@@ -42,6 +42,12 @@ def check(work):
     defines = [f'-D{name.upper()}={ids[name]}' for name in names]
     rows = callback_rows()
     (work / 'cases.inc').write_text(''.join(rows))
+    message = (f'{len(rows) * 2} direct-closure, 64 captured, 32 reentrant calls and '
+               '16 exception/recovery pairs passed')
+    run_exports(work, image, 'assembly_runtime.c', defines, message, ['-Wl,--wrap=zx_ir_call'])
+
+
+def run_exports(work, image, harness, defines, message, hooks=()):
     runtimes = {}
     for target, arch in EXPORTS.items():
         if arch not in runtimes:
@@ -53,11 +59,10 @@ def check(work):
         assemble(arch, listing, obj)
         exe = work / target
         run(CLANG, *flags, '-fuse-ld=lld-19', '-static', '-Wl,--gc-sections',
-            '-Wl,--wrap=zx_ir_call', *defines, '-I', work, HERE / 'assembly_runtime.c',
+            *hooks, *defines, '-I', work, HERE / harness,
             obj, *objects, '-lm', '-pthread', '-o', exe)
         run(*TARGETS[arch][1], exe, expected=0)
-        print(target, len(rows) * 2, 'direct-closure, 64 captured, 32 reentrant calls and',
-              '16 exception/recovery pairs passed', flush=True)
+        print(target, message, flush=True)
 
 
 if __name__ == '__main__':
