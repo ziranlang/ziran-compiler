@@ -39,9 +39,10 @@ _Static_assert(ZX_LOAD_F32 == 6 && ZX_LOAD_F64 == 7 && ZX_LOAD_I64 == 5 &&
  * tell. TAG is TAG_UNKNOWN when it is unknown. */
 typedef struct {
   uint32_t tag;
-  uint32_t text;   /* a constant text, plus one */
-  uint32_t pooled; /* a constant number: where the data has it, or 0 */
-  uint64_t bits;   /* and its bits */
+  unsigned signed_word; /* known to fit in a signed i32 */
+  uint32_t text;        /* a constant text, plus one */
+  uint32_t pooled;      /* a constant number: where the data has it, or 0 */
+  uint64_t bits;        /* and its bits */
 } Fact;
 
 enum {
@@ -244,10 +245,13 @@ static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
     }
     return;
   }
+  int fits = checked && mode == 5 && fact(d, x).signed_word;
   uint32_t *words = write(d, KIND_CHANGE, mode,
                           type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to, x, 0, 0);
   words[ITEM_KIND] |= from << ITEM_TYPE_SHIFT | type << ITEM_RESULT_SHIFT;
-  if (checked) {
+  if (fits) {
+    words[ITEM_KIND] |= KNOWN_X;
+  } else if (checked) {
     aside(d, words);
   }
 }
@@ -439,11 +443,11 @@ static void operation(Dynamic *d) {
     break;
   case ZX_OP_UNARY:
     if (a[1] == 0) {
-      uint32_t bit = known(d, a[2], TAG_BOOLEAN, KNOWN_X);
-      uint32_t *words =
-          write(d, KIND_OPPOSITE, 0, bit ? TAG_BOOLEAN : TAG_UNKNOWN, a[0], a[2], 0, 0);
-      words[ITEM_KIND] |= bit;
-      aside(d, words);
+      uint32_t tag = fact(d, a[2]).tag;
+      uint32_t *words = write(d, KIND_OPPOSITE, tag, TAG_BOOLEAN, a[0], a[2], 0, 0);
+      if (tag != TAG_NUMBER && tag != TAG_BOOLEAN) {
+        aside(d, words);
+      }
     } else if (a[1] == 1) {
       math(d, ZX01_NEG, a[0], a[2], a[2], 0);
     } else {
@@ -454,10 +458,12 @@ static void operation(Dynamic *d) {
     if (a[1] == ZX01_F64 || a[1] == ZX01_BOOL) {
       uint32_t tag = a[1] == ZX01_F64 ? TAG_NUMBER : TAG_BOOLEAN;
       uint32_t bit = known(d, a[2], tag, KNOWN_X);
+      unsigned fits = fact(d, a[2]).signed_word;
       uint32_t *words = write(d, KIND_UNBOX, tag, tag, a[0], a[2], 0, 0);
       words[ITEM_KIND] |= bit;
       aside(d, words);
       d->facts[a[2]].tag = tag;
+      d->facts[a[0]].signed_word = fits;
     } else {
       general(d);
     }
@@ -581,6 +587,8 @@ static int value_query(Dynamic *d, const uint32_t *places) {
     return 1;
   }
   write(d, same ? KIND_SAME : KIND_TAG, 0, TAG_NUMBER, a[0], a[2], same ? a[3] : 0, 0);
+  /* The signed tag and the equality bit are both exact i32 values. */
+  d->facts[a[0]].signed_word = 1;
   return 1;
 }
 

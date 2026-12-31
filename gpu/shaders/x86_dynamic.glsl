@@ -347,7 +347,23 @@ void item_when() {
 }
 
 void item_opposite() {
-  bool checks = check_operand(0u, TAG_BOOLEAN);
+  uint tag = DETAIL_OF(item_at);
+  if (tag == TAG_NUMBER) {
+    /* UCOMISD sets ZF for equal and unordered operands. Both signed zeros
+     * and NaN therefore give true, exactly as in !zx_truth(number). */
+    put_rr(PLAIN, 0u, 0x157u, 1u, 1u);
+    put_value(P66, 0u, 0x12eu, 1u, ITEM(ITEM_X));
+    put_rr(PLAIN, 0u, 0x190u | CC_E, 0u, RAX);
+    put_rr(PLAIN, 0u, 0x1b6u, RAX, RAX);
+    put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+    put_rr(PF2, 0u, 0x12au, 0u, RAX);
+    store_result(TAG_BOOLEAN);
+    return;
+  }
+  bool checks = tag != TAG_BOOLEAN;
+  if (checks) {
+    check_tag(ITEM(ITEM_X), TAG_BOOLEAN);
+  }
   put_place(PF2, 0x110u, 0u, CODE_ONE);
   put_value(PF2, 0u, 0x15cu, 0u, ITEM(ITEM_X));
   store_result(TAG_BOOLEAN);
@@ -459,11 +475,15 @@ void item_change() {
   if (convert_mode == 5u || convert_mode == 6u) {
     load_value(0u, x);
     put_rr(PF2, 1u, 0x12cu, RAX, 0u);
-    check_low_word(convert_mode == 5u);
-    put_goto(FORM_LABEL, CC_NE, 0u);
+    if (!is_known(0u)) {
+      check_low_word(convert_mode == 5u);
+      put_goto(FORM_LABEL, CC_NE, 0u);
+    }
     put_rr(PLAIN, 0u, 0x8bu, RAX, RAX);
     store_word(TYPE_I32);
-    put_general();
+    if (!is_known(0u)) {
+      put_general();
+    }
     return;
   }
   if (to == TYPE_F64 && (from == TYPE_F32 || (from == TYPE_I32 && convert_mode == 4u))) {
