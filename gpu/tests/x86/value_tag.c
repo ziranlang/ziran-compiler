@@ -44,6 +44,15 @@ static zx_value classify(zx_value value) {
   return zxv_boolean(tag != 0 && tag != 7);
 }
 
+/* Comparing the tag directly must preserve a later numeric use. */
+static zx_value saved_tag(zx_value value) {
+  int tag = (int)zxv_value_type(value);
+  if (tag == 2) {
+    return value;
+  }
+  return tag == 0 ? zxv_number(-1) : zxv_number(tag);
+}
+
 static zx_value change_receiver(zx_value value, zx_value other) {
   int tag = (int)zxv_value_type(value);
   if (tag == 2) {
@@ -125,6 +134,8 @@ int main(void) {
       !zxv_same(zxv_call1(test, none), no) ||
       !zxv_same(zxv_call1(test, zxv_null()), no) ||
       !zxv_same(zxv_call1(test, zxv_number(0)), yes) ||
+      !zxv_same(zxv_call1(zxv_callback(saved_tag), zxv_null()), zxv_number(7)) ||
+      !zxv_same(zxv_call1(zxv_callback(saved_tag), none), zxv_number(-1)) ||
       !zxv_same(zxv_call2(zxv_callback(change_receiver), yes, none), none) ||
       !zxv_same(zxv_call2(zxv_callback(change_tag), yes, none), zxv_number(3))) {
     return 1;

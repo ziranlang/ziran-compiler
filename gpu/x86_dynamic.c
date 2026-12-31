@@ -1036,6 +1036,8 @@ static int private_item(const uint32_t *words) {
  * comparisons until either register is written, even on just one path. */
 static void reuse_leaf_tag(X86Plan *plan, uint32_t first, uint32_t end) {
   uint32_t source = NO_REGISTER, tag = NO_REGISTER;
+  uint32_t *query = NULL;
+  int live = 0, reused = 0;
   for (uint32_t i = first; i < end; i++) {
     uint32_t *w = plan->items.words + (size_t)i * ITEM_WORDS;
     uint32_t kind = w[ITEM_KIND] & 255;
@@ -1044,6 +1046,7 @@ static void reuse_leaf_tag(X86Plan *plan, uint32_t first, uint32_t end) {
         return;
       }
       if (kind == KIND_TAG && w[ITEM_Z] && w[ITEM_X] != w[ITEM_TO]) {
+        query = w;
         source = w[ITEM_X];
         tag = w[ITEM_TO];
       }
@@ -1053,10 +1056,26 @@ static void reuse_leaf_tag(X86Plan *plan, uint32_t first, uint32_t end) {
         (w[ITEM_KIND] & (KNOWN_X | KNOWN_Y)) == KNOWN_Y) {
       w[ITEM_X] = source;
       w[ITEM_Z] = 1;
+      reused = 1;
     }
+    /* Count even an immediate matching the register as a possible read. */
+    live |= w[ITEM_X] == tag || w[ITEM_Y] == tag || w[ITEM_Z] == tag;
     if (kind == KIND_EMPTY || w[ITEM_TO] == source || w[ITEM_TO] == tag) {
       return;
     }
+  }
+  if (reused && !live) {
+    /* All branches and their targets follow the query. Move the tail too.
+     * Relative distances between comparisons and branches stay unchanged. */
+    uint32_t *tail = plan->items.words + (size_t)end * ITEM_WORDS;
+    for (uint32_t *w = query + ITEM_WORDS; w < tail; w += ITEM_WORDS) {
+      uint32_t kind = w[ITEM_KIND] & 255;
+      if (kind == KIND_GO || kind == KIND_WHEN) {
+        w[ITEM_Z]--;
+      }
+    }
+    memmove(query, query + ITEM_WORDS, (size_t)(tail - query) * sizeof *query);
+    plan->items.count -= ITEM_WORDS;
   }
 }
 
