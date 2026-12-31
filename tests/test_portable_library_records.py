@@ -72,6 +72,8 @@ if __name__ == '__main__':
     elif args.group == 'python':
         selected({'python', 'typescript'}, {
             'main.py': ROOT / 'src/compiler/frontends/python/tests/main.py',
+            'patterns.py': 'import re\nprint(re.search("[0-9]+", "x42").group(0))',
+            'receiver.py': 'class C:\n    def add(self, x): return x + 1\nfn = C().add\nprint(fn(41))',
             'points.py': "s = 'a😀b'\nprint(s[1])",
             'methods.py': "import struct\ns = ' a😀b '\nprint(s.strip()[1])",
             'comprehension.py': 'print([i for i in range(4)])',
