@@ -1242,6 +1242,11 @@ Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
     }
     return p->optional ? check_union(f, p->type, frontend_undefined(f)) : p->type;
   }
+  if (object->kind == ZX_FUNCTION && !strcmp(name, "[Symbol.metadata]")) {
+    Node metadata = {.text = "DecoratorMetadata"};
+    return frontend_union(f, frontend_library_type(f, f->library, &metadata),
+                          frontend_primitive(f, ZX_NULL));
+  }
   return NULL;
 }
 
@@ -3606,6 +3611,12 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       s = frontend_jsx_alias(f, name);
     }
     if (!s || s->scope == f->library) {
+      /* TS 7.0 still exposes the deprecated string map under both names. */
+      if (!strcmp(name, "ImportAssertions")) {
+        Node attributes = *n;
+        attributes.text = "ImportAttributes";
+        return n->type = frontend_library_type(f, scope, &attributes);
+      }
       if (!f->exclude_dom && !strcmp(name, "webkitURL")) {
         Node url = *n;
         url.text = "URL";
@@ -3817,6 +3828,13 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       }
       t = frontend_library_type(f, scope, n);
       if (t) {
+        /* The newer library snapshot dropped assert, which remains optional
+           in TS 7.0. This declaration does not change import evaluation. */
+        if (!strcmp(name, "ImportCallOptions") && !check_property(f, t, "assert")) {
+          Node attributes = {.text = "ImportAttributes"};
+          property(f, t, "assert", frontend_library_type(f, f->library, &attributes),
+                   1);
+        }
         /* The generated declarations omit computed symbol names. Complete the
            protocol once, using the same iterator type as explicit annotations. */
         if (!strcmp(name, "Intl.Segments") &&
