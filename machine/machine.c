@@ -70,7 +70,8 @@ static void join_units(MachineUnit **units, size_t count) {
 /* ---------- units ---------- */
 
 static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
-                          const MachineOptions *options, MachineItems *items) {
+                          const char *private, const MachineOptions *options,
+                          MachineItems *items) {
   MachineFunction *f = u->functions[which];
   machine_reset(memory);
   MachineWork w = {.memory = memory,
@@ -89,6 +90,10 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
     }
     machine_jumps(memory, f);
     machine_fold(memory, u, f);
+    if (options->level > 1 && machine_keep(memory, u, private, f)) {
+      machine_jumps(memory, f);
+      machine_fold(memory, u, f);
+    }
     if (options->level > 1 && machine_expand(memory, f)) {
       machine_jumps(memory, f);
       machine_fold(memory, u, f);
@@ -108,6 +113,9 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
       machine_fold(memory, u, f);
     }
     if (options->level > 1 && machine_pairs(memory, u, f)) {
+      machine_fold(memory, u, f);
+    }
+    if (options->level > 1 && machine_reuse(memory, f)) {
       machine_fold(memory, u, f);
     }
     if (options->level > 1) {
@@ -134,9 +142,11 @@ static MachineItems plan_unit(MachineUnit *u, const MachineOptions *options) {
   if (!items.function_item) {
     zx_error("out of memory");
   }
+  char *private = machine_private(u);
   for (uint32_t k = 0; k < u->function_count; k++) {
-    plan_function(&memory, u, k, options, &items);
+    plan_function(&memory, u, k, private, options, &items);
   }
+  free(private);
   machine_release(&memory);
   machine_finish_items(&items);
   return items;

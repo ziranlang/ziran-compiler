@@ -13,6 +13,7 @@
  *   signs.c     which floats are never negative
  *   fold.c      known values, repeated and unused operations, division by constants
  *   memory.c    which loads and stores can touch the same bytes
+ *   keep.c      variables of the file and repeated loads in registers
  *   expand.c    writes out small loops around loops
  *   rows.c      two turns of a loop around two others at once
  *   jam.c       several turns of a loop around another loop, side by side
@@ -133,6 +134,19 @@ int machine_ranges(MachineMemory *, const MachineUnit *, MachineFunction *);
 /* Calculates two neighbouring floats at once. Returns whether it changed F, so that
  * machine_fold has to look at it again. */
 int machine_pairs(MachineMemory *, const MachineUnit *, MachineFunction *);
+
+/* Which symbols of the unit only its own loads and stores can reach. The caller frees
+ * the list. */
+char *machine_private(MachineUnit *);
+
+/* Keeps such variables in registers while loops run. Returns whether it changed F, so
+ * that machine_jumps and machine_fold have to look at it again. */
+int machine_keep(MachineMemory *, const MachineUnit *, const char *private,
+                 MachineFunction *);
+
+/* Uses what an earlier load found if it is still the same on every way. Returns whether
+ * it changed F, so that machine_fold has to look at it again. */
+int machine_reuse(MachineMemory *, MachineFunction *);
 
 /* Sends the jumps of F straight to where they end up. */
 void machine_jumps(MachineMemory *, MachineFunction *);
