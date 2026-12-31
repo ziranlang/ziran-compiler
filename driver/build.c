@@ -78,6 +78,17 @@ static int web_absent_native(const ZxHeap *name) {
          zx_name_is(name, "host.spliceOverlap");
 }
 
+/* No page can open the socket that the TCP calls of C run on. */
+static int web_socket_call(const ZxHeap *name) {
+  static const char prefix[] = "__c_tcp_";
+  for (size_t i = 0; prefix[i]; i++) {
+    if (i >= name->length || name->text[i] != prefix[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 /* For editor previews, only the application image changes on most builds.
    Match the host choices made in tools/web/build.ts before reusing its output.
    Service adapters and async validation still go through the full web builder. */
@@ -106,9 +117,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     if (fn->result == ZX_RESULT_ASYNC) {
       return NULL;
     }
-    ZxValue called = p->strings[fn->name];
-    /* No page can open the socket that the TCP calls of C run on. */
-    int absent = called.heap->length > 8 && !memcmp(called.heap->text, "__c_tcp_", 8);
+    int absent = web_socket_call(p->strings[fn->name].heap);
     int bytes = 0;
     for (uint32_t j = 0; j < fn->length; j++) {
       int op = fn->code[j].op;
