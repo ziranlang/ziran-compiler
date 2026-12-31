@@ -8,6 +8,11 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
 
 static int js_project_module(Node *tree) {
   for (Node *n = tree->items; n; n = n->next) {
+    /* Synthetic JSDoc @imports do not turn a script into a module. */
+    if (n->kind == N_IMPORT && (n->flags & F_TYPE_ONLY) &&
+        frontend_script_kind(tree->source->path) == SCRIPT_JS) {
+      continue;
+    }
     if (n->kind == N_IMPORT || n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
       return 1;
     }
@@ -149,6 +154,39 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
   }
   Scope *globals = NULL;
   size_t len = strlen(f->entry_dir);
+  /* Script type declarations are visible to checked JS. Keep the ambient
+   * module index intact and never create runtime slots for ambient classes. */
+  for (ProjectFile *file = js ? f->import_cache->roots : NULL; file;
+       file = file->next) {
+    char *path = regular_file(file->source.path);
+    if (!path) {
+      continue;
+    }
+    if (strncmp(path, f->entry_dir, len) || path[len] != '/' ||
+        !plain_typed_file(script_file(path))) {
+      free(path);
+      continue;
+    }
+    Source *source = source_alloc(&f->arena, sizeof *source);
+    source->arena = &f->arena;
+    source->path = source_text(&f->arena, path, strlen(path));
+    free(path);
+    source->text = frontend_read_source(f, source->path, &source->length);
+    Node *tree = parse_script_source(source, 0, 1);
+    if (!tree || js_project_module(tree)) {
+      continue;
+    }
+    for (Node *n = tree->items; n; n = n->next) {
+      if ((n->kind == N_TYPE || n->kind == N_INTERFACE) && n->text) {
+        if (!globals) {
+          globals = frontend_scope(f, m->scope->parent, NULL);
+          m->scope->parent = globals;
+        }
+        n->scope = globals;
+        n->symbol = frontend_declare(f, globals, n->text, n, 1);
+      }
+    }
+  }
   for (ProjectFile *file = f->import_cache->js_roots; file; file = file->next) {
     char *path = regular_file(file->source.path);
     if (!path) {

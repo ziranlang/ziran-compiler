@@ -20,6 +20,13 @@ def main():
     check(js_import, {'ex.ts': 'export interface Different {}'},
           [':1:15: TS2305:'], entry='use.js', **js)
     check(js_import, {'ex.ts': 'export default 1;'}, [':1:15: TS2614:'], entry='use.js', **js)
+    star = '/** @import * as f from "./use" */'
+    check(star, error=[':1:25: TS2306:'], entry='use.js', **js)
+    check(star + '\nexport const x = 1;', entry='use.js', **js)
+    check(star.replace('./use', './ex'), {'ex.js': 'const local = 1;'},
+          [':1:25: TS2306:'], entry='use.js', **js)
+    check(star.replace('./use', './ex'), {'ex.js': 'module.exports = {};'},
+          entry='use.js', **js)
     print('Checked require namespace tests passed')
 
 

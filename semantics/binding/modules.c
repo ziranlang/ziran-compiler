@@ -3929,6 +3929,16 @@ imports:
         SourceModule *dependency =
             load_module(f, target, builtins, runtime && values, NULL);
         f->loads_dynamic -= lazy;
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+        if (f->arena.check_js && f->import_cache->no_emit && (n->flags & F_TYPE_ONLY) &&
+            frontend_script_kind(m->path) == SCRIPT_JS && dependency->tree &&
+            frontend_script_kind(target) == SCRIPT_JS &&
+            !js_project_module(dependency->tree)) {
+          source_diagnostic(n->source, n->start, "TS2306: File '%s' is not a module.",
+                            target);
+          continue;
+        }
+#endif
         if (ends(target, ".json")) {
           check_json_members(m, n, dependency);
         }
