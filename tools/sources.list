@@ -92,6 +92,7 @@ machine/jumps.c
 machine/flow.c
 machine/fold.c
 machine/select.c
+machine/signs.c
 machine/registers.c
 machine/webs.c
 machine/split.c

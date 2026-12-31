@@ -10,6 +10,7 @@
  *   loops.c     moves what is the same in every turn out of loops
  *   jumps.c     jumps over tests whose outcome is known
  *   flow.c      blocks, which is reached from which, loops
+ *   signs.c     which floats are never negative
  *   fold.c      known values, repeated and unused operations, division by constants
  *   memory.c    which loads and stores can touch the same bytes
  *   ranges.c    between which numbers the counters of loops stay
@@ -88,6 +89,10 @@ int machine_ends(const MachineFunction *, const MachineOp *);
 /* The registers that an operation reads, up to all arguments of a call. */
 typedef void MachineVisit(void *, uint32_t *reg);
 void machine_reads(MachineFunction *, MachineOp *, MachineVisit *, void *);
+
+/* Finds floats that are compared with zero and never less. Returns whether there were
+ * some, so that machine_jumps has to look at F. */
+int machine_signs(MachineMemory *, MachineFunction *);
 
 /* Moves what is the same in every turn of a loop in front of it. */
 void machine_loops(MachineMemory *, const MachineUnit *, MachineFunction *);
