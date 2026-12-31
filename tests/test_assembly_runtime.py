@@ -48,7 +48,7 @@ def check(work):
     run_exports(work, image, 'assembly_runtime.c', defines, message, ['-Wl,--wrap=zx_ir_call'])
 
 
-def run_exports(work, image, harness, defines, message, hooks=(), typed=None):
+def run_exports(work, image, harness, defines, message, hooks=(), typed=None, peer=None):
     runtimes = {}
     for target, arch in EXPORTS.items():
         if arch not in runtimes:
@@ -64,9 +64,20 @@ def run_exports(work, image, harness, defines, message, hooks=(), typed=None):
             for name, index in typed.items():
                 symbol, = re.findall(rf'^(zx_tu_[0-9a-f]+_{index}):', text, re.M)
                 symbols.append(f'-D{name}={symbol}')
+        # Compile an independent caller in the opposite ARM instruction set.
+        # The harness and generated ZX entry share the selected mode.
+        extra = []
+        if peer:
+            peer_obj = work / (target + '-peer.o')
+            mode = other = []
+            if arch == 'arm32':
+                mode = ['-mthumb' if target == 'thumb2' else '-marm']
+                other = ['-marm' if target == 'thumb2' else '-mthumb']
+            run(CLANG, *flags, *other, '-O2', '-c', peer, '-o', peer_obj)
+            extra = [*mode, peer_obj]
         exe = work / target
         run(CLANG, *flags, '-fuse-ld=lld-19', '-static', '-Wl,--gc-sections',
-            *hooks, *defines, *symbols, '-I', work, HERE / harness,
+            *extra, *hooks, *defines, *symbols, '-I', work, HERE / harness,
             obj, *objects, '-lm', '-pthread', '-o', exe)
         run(*TARGETS[arch][1], exe, expected=0)
         print(target, message, flush=True)

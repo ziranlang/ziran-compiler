@@ -1,5 +1,5 @@
 #include "zx/heap.h"
-#include "zx/memory.h"
+#include "zx/typed.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include "variadic.h"
@@ -64,6 +64,64 @@ static Pair enter(unsigned key, double first, ...) {
   return out;
 }
 
+/* A native variadic caller receives a 64-bit register pair on ARMv7. Test
+ * both the typed entry and its managed ZX adapter with the same live list. */
+extern Word NESTED_ENTRY(unsigned, ZxMemory *, void *, Word, unsigned);
+static int managed;
+static unsigned nested_calls;
+
+static Word reenter(Word seed, ...) {
+  aligned();
+  va_list ap;
+  va_start(ap, seed);
+  unsigned char *p = runtime.memory.base + area;
+  for (int i = 0; i < 10; ++i) {
+    double x = va_arg(ap, double);
+    Word bits = va_arg(ap, Word);
+    memcpy(p + i * 16, &x, 8);
+    memcpy(p + i * 16 + 8, &bits, 8);
+  }
+  va_end(ap);
+  ++nested_calls;
+  if (!managed) {
+    return NESTED_ENTRY(32, &runtime.memory, NULL, seed, area);
+  }
+  ZxValue args[] = {{ZX_WORD, .word = seed}, zx_number(area)};
+  ZxValue out = zx_call_direct(&runtime, NESTEDSUM, args, 2);
+  if (out.type != ZX_WORD) {
+    abort();
+  }
+  return out.word;
+}
+
+static int check_nested(int t) {
+  Word seed = 0xfedcba9876543210ULL ^ (0x100000001ULL * t);
+  Triple v[6];
+  for (int i = 0; i < 6; ++i) {
+    float x = (t - 33) * (i + 1) * 0.125f;
+    v[i] = (Triple){x + i, x * 2 - 3, x * 3 + 0.25f};
+  }
+  /* Bypass the HFA argument and return path for the native oracle. */
+  Word bits =
+      nestedSum(seed, v[0].x, seed + 1, v[0].y, seed - 2, v[0].z, seed + 3, v[1].x,
+                seed - 4, v[1].y, seed + 5, v[1].z, seed - 6, v[2].x, seed + 7, v[3].y,
+                seed - 8, v[4].z, seed + 9, v[5].x, seed - 10);
+  Triple want = {bits & 0x3fffff, (bits >> 22) & 0x3fffff, bits >> 44};
+  unsigned stack = runtime.memory.stack;
+  for (managed = 0; managed < 2; ++managed) {
+    memset(runtime.memory.base + area, 0xa5, BUFFER);
+    Triple out = cross(reenter, seed, v[0], v[1], v[2], v[3], v[4], v[5]);
+    if (out.x != want.x || out.y != want.y || out.z != want.z ||
+        runtime.memory.stack != stack || runtime.depth || runtime.frame ||
+        runtime.memory.base[area + 160] != 0xa5) {
+      fprintf(stderr, "nested %d managed %d got %a %a %a expected %a %a %a\n", t,
+              managed, out.x, out.y, out.z, want.x, want.y, want.z);
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static Callback target;
 
 static ZxValue host(ZxRuntime *rt, ZxValue self, const ZxValue *args, size_t count) {
@@ -113,8 +171,15 @@ int main(void) {
   zx_load(&runtime, zx_image, zx_image_size);
   zx_native_bind(&runtime);
   zx_initialize(&runtime);
-  unsigned ids[] = {INVOKE, COLLECT};
-  for (int i = 0; i < 2; ++i) {
+#if defined(__arm__)
+  /* Thumb function pointers carry the instruction-set bit in bit zero. */
+  if (!(((uintptr_t)cross ^ (uintptr_t)reenter) & 1) ||
+      (((uintptr_t)NESTED_ENTRY ^ (uintptr_t)reenter) & 1)) {
+    return 7;
+  }
+#endif
+  unsigned ids[] = {INVOKE, COLLECT, NESTEDSUM, REDUCE};
+  for (unsigned i = 0; i < sizeof ids / sizeof *ids; ++i) {
     const ZxFunction *fn = &runtime.program.functions[ids[i]];
     if (!fn->native || fn->native == zx_interpret) {
       return 5;
@@ -133,6 +198,9 @@ int main(void) {
   ZxRoots roots = {runtime.roots, args, 4};
   runtime.roots = &roots;
   for (int t = 0; t < 64; ++t) {
+    if (!check_nested(t) || runtime.roots != &roots) {
+      return 6;
+    }
     unsigned key = 0xffffffdfu + t;
     double first = t * 0.125 - 5.75 + 0x1p-30;
     Pair want = invoke(collect, key, first);
@@ -167,5 +235,5 @@ int main(void) {
   }
   runtime.roots = roots.parent;
   zx_dispose(&runtime);
-  return callbacks == 128 ? 0 : 4;
+  return callbacks == 128 && nested_calls == 128 ? 0 : 4;
 }
