@@ -288,8 +288,24 @@ static const char *const *assembly_target(const char *arch) {
   /* Clang defaults to ARM state even for a thumbv7 Linux triple. */
   static const char *const thumb[] = {"--target=armv7-linux-gnueabihf", "-mthumb",
                                       NULL};
+  /* The triple selects base AAPCS. ThinLTO consumes IR, so pass the software
+   * arithmetic and register constraints to the final code generator too. */
+#define ARM_SOFT_FLAGS                                                                 \
+  "--target=armv7-linux-gnueabi", "-mfloat-abi=soft", "--start-no-unused-arguments",   \
+      "-Xlinker", "--plugin-opt=-mattr=+soft-float,-fpregs",                           \
+      "--end-no-unused-arguments"
+  static const char *const armel[] = {ARM_SOFT_FLAGS, NULL};
+  static const char *const thumb_soft[] = {ARM_SOFT_FLAGS, "-mthumb", NULL};
+#undef ARM_SOFT_FLAGS
   static const char *const aarch64[] = {"--target=aarch64-linux-gnu", NULL};
   static const char *const x86[] = {"--target=x86_64-linux-gnu", NULL};
+  if (!strcmp(arch, "armel") || !strcmp(arch, "arm32-soft") ||
+      !strcmp(arch, "armv7-soft")) {
+    return armel;
+  }
+  if (!strcmp(arch, "thumb2-soft") || !strcmp(arch, "thumbv7-soft")) {
+    return thumb_soft;
+  }
   if (!strcmp(arch, "thumb2") || !strcmp(arch, "thumb-2") || !strcmp(arch, "thumbv7")) {
     return thumb;
   }
@@ -303,7 +319,9 @@ static const char *const *assembly_target(const char *arch) {
   if (!strcmp(arch, "x86_64") || !strcmp(arch, "x86-64") || !strcmp(arch, "amd64")) {
     return x86;
   }
-  zx_error("unsupported --arch %s (expected arm32, thumb2, aarch64 or x86_64)", arch);
+  zx_error("unsupported --arch %s (expected arm32, thumb2, armel, thumb2-soft, aarch64 "
+           "or x86_64)",
+           arch);
   return NULL;
 }
 
@@ -324,7 +342,8 @@ static void usage(void) {
        "       ziran cc FILE.c|FILE.o ... [-O2] [-c] [-lNAME ...] [-o OUTPUT] [--gpu]\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
-       "       ziran build IMAGE.zx --target asm [--arch arm32|thumb2|aarch64|x86_64] "
+       "       ziran build IMAGE.zx --target asm [--arch "
+       "arm32|thumb2|armel|thumb2-soft|aarch64|x86_64] "
        "[-o FILE.s]\n"
        "       ziran build IMAGE.zx --target aot -o FILE.so [--gpu|--no-gpu]\n"
        "       ziran package SOURCE|IMAGE.zx -o DIRECTORY [--gpu|--no-gpu]\n"
@@ -602,7 +621,8 @@ int main(int argc, char **argv) {
       }
       const char *arch = argv[i][6] ? argv[i] + 7 : argv[++i];
       if (!arch || !*arch || *arch == '-') {
-        zx_error("--arch requires arm32, thumb2, aarch64 or x86_64");
+        zx_error(
+            "--arch requires arm32, thumb2, armel, thumb2-soft, aarch64 or x86_64");
       }
       d.assembly_target = assembly_target(arch);
     } else if (!strcmp(argv[i], "--sdk-from") && i + 1 < argc) {

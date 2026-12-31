@@ -159,6 +159,22 @@ remainderWord(12, 5); shiftWord(12, 5);
                 run(*build, '--arch=' + alias)
                 assert (work / 'answer.s').read_bytes() == listing, alias
 
+        # Soft arithmetic needs the GNU EABI runtime, unlike the freestanding
+        # probes above. Check the lowering before any runtime is linked.
+        for arch, aliases in [('armel', ('arm32-soft', 'armv7-soft')),
+                              ('thumb2-soft', ('thumbv7-soft',))]:
+            run(*build, '--arch', arch)
+            listing = (work / 'answer.s').read_bytes()
+            assert (b'.thumb_func' in listing) == (arch == 'thumb2-soft')
+            assert b'__aeabi_d' in listing and b'.fpu\tvfp' not in listing
+            run(CLANG, '--target=armv7-linux-gnueabi', '-mfloat-abi=soft',
+                '-c', 'answer.s', '-o', 'answer.o')
+            attrs = subprocess.check_output(['readelf', '-A', work / 'answer.o'])
+            assert b'Tag_ABI_VFP_args' not in attrs and b'Tag_FP_arch' not in attrs, attrs
+            for alias in aliases:
+                run(*build, '--arch=' + alias)
+                assert (work / 'answer.s').read_bytes() == listing, alias
+
         for options, diagnostic in (
             (['--target', 'asm', '--arch'], '--arch requires'),
             (['--target', 'asm', '--arch='], '--arch requires'),
