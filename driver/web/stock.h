@@ -690,9 +690,11 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
 /* The picker opens arbitrary images, so retain the whole view engine. The
    program supplied at build time selects providers and is never published. */
 static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratch,
-                            WebParts *parts, int editing) {
-  if (stock->prepare || stock->natives || d->web_engine.heap->length || editing ||
-      parts->operations[ZX_OP_SERVICE] || parts->operations[ZX_OP_VALUE_SERVICE] ||
+                            WebParts *parts, int editing, const ZxProgram *p,
+                            const unsigned char *services) {
+  int custom = stock->natives || parts->operations[ZX_OP_SERVICE] ||
+               parts->operations[ZX_OP_VALUE_SERVICE];
+  if (editing || (!custom && d->web_engine.heap->length) ||
       driver_environment(d, "ZIRAN_WEB_ASSETS") ||
       driver_environment(d, "ZIRAN_WEB_TYPED")) {
     const char *requested = driver_environment(d, "ZIRAN_WEB_STOCK");
@@ -703,13 +705,48 @@ static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratc
     return 0;
   }
   const char *dir = stock->directory;
-  if (!web_stock_available(d, dir, "shell-runner") ||
-      !web_stock_available(d, dir, "view-async-patterns")) {
+  const char *name = "view-async-patterns";
+  if (custom) {
+    /* The runner embeds the service list and engine imports, never guest code.
+       Keep mounted apps and request-dependent suspension choices distinct. */
+    ZxSha256 hash = zx_sha256_begin();
+    unsigned char flags[] = {p->view >= 0 && web_stock_mounted(p),
+                             web_stock_suspends(&d->executor_waits, p)};
+    zx_sha256_update(&hash, flags, sizeof flags);
+    for (uint32_t i = 0; i < p->string_count; i++) {
+      if (services[i]) {
+        const ZxHeap *text = p->strings[i].heap;
+        zx_sha256_update(&hash, text->text, text->length * sizeof *text->text);
+        zx_sha256_update(&hash, "", 1);
+      }
+    }
+    web_stock_descriptor(d, &hash, stock->natives ? stock->natives : "{}");
+    web_stock_descriptor(d, &hash, stock->services ? stock->services : "{}");
+    int zones = 0;
+    for (size_t i = 0; i < d->web_features.heap->length; i++) {
+      const ZxHeap *feature = d->web_features.heap->items[i].heap;
+      zones |= feature->length == 8 && web_ascii_at(feature, 0, "zoneinfo");
+    }
+    char digest[65];
+    zx_sha256_finish(hash, digest);
+    name = suffix(d, zones ? "runner-zones-" : "runner-provider-", digest);
+    if (stock->prepare) {
+      parts->provider = name;
+      return 0;
+    }
+  } else if (!web_stock_available(d, dir, "shell-runner")) {
     return 0;
   }
-  WasmReader engine = web_stock_pack(d, dir, "view-async-patterns", NULL, NULL);
+  if (!web_stock_available(d, dir, name)) {
+    return 0;
+  }
+  WasmReader engine = web_stock_pack(d, dir, name, scratch, stock->services);
   WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
-  WasmReader page = web_stock_pack(d, dir, "shell-runner", NULL, NULL);
+  WasmReader page =
+      custom ? wasm_chunk(&engine) : web_stock_pack(d, dir, "shell-runner", NULL, NULL);
+  if (custom) {
+    web_stock_notices(d, scratch, name, &engine);
+  }
   WasmReader html = wasm_chunk(&page), picker = wasm_chunk(&page),
              guest = wasm_chunk(&page);
   if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
@@ -743,7 +780,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     if (ahead) {
       zx_error("ZIRAN_WEB_AOT requires a fixed C engine without a native profile");
     }
-    return web_stock_runner(d, stock, scratch, parts, editing);
+    return web_stock_runner(d, stock, scratch, parts, editing, p, services);
   }
   if (ahead && (editing || parts->graph || stock->opens ||
                 driver_environment(d, "ZIRAN_WEB_TYPED") ||
