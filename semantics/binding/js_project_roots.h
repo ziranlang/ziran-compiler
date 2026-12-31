@@ -35,30 +35,6 @@ static int js_project_module(Node *tree) {
   return 0;
 }
 
-/* Parse declarations without checking the sibling's body as part of this
- * root. A syntax error belongs to the sibling's own check. */
-static Node *js_project_tree(Source *s) {
-  Arena *arena = s->arena;
-  jmp_buf trial, *outer = arena->trial;
-  int silent = arena->trial_silent, checked = arena->check_js;
-  size_t count = arena->diagnostic_count;
-  arena->trial = &trial;
-  arena->trial_silent = 1;
-  arena->check_js = 0;
-  Node *tree;
-  if (setjmp(trial)) {
-    tree = NULL;
-  } else {
-    tree = source_parse(s, 0);
-  }
-  arena->trial = outer;
-  arena->trial_silent = silent;
-  arena->check_js = checked;
-  if (arena->diagnostic_count != count) {
-    source_discard_diagnostics(arena, count);
-  }
-  return tree;
-}
 #endif
 
 static void import_js_project_roots(Frontend *f, SourceModule *m) {
@@ -74,7 +50,8 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
     if (!path) {
       continue;
     }
-    if (strncmp(path, f->entry_dir, len) || path[len] != '/' || !ends(path, ".js")) {
+    if (strncmp(path, f->entry_dir, len) || path[len] != '/' ||
+        frontend_script_kind(path) != SCRIPT_JS) {
       free(path);
       continue;
     }
@@ -82,7 +59,7 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
     source->path = source_text(&f->arena, path, strlen(path));
     free(path);
     source->text = frontend_read_source(f, source->path, &source->length);
-    Node *tree = js_project_tree(source);
+    Node *tree = parse_script_source(source, 0, 1);
     if (!tree || js_project_module(tree)) {
       continue;
     }

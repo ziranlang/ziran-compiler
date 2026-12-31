@@ -2,12 +2,13 @@
  * runtime import. Keep module-private namespaces out of the consumer scope. */
 static void jsx_project_declarations(Frontend *f) {
   SourceModule *entry = f->entry;
-  if (!f->arena.jsx_preserve || !entry->tree || !ends(entry->path, ".tsx")) {
+  if (!f->arena.jsx_preserve || !entry->tree || script_file(entry->path) != FILE_TSX) {
     return;
   }
   for (ProjectFile *file = f->import_cache->roots; file; file = file->next) {
     Source *s = &file->source;
-    if (!(ends(s->path, ".ts") || ends(s->path, ".tsx") || ends(s->path, ".d.mts") ||
+    ScriptFile kind = script_file(s->path);
+    if (!(plain_typed_file(kind) || ends(s->path, ".d.mts") ||
           ends(s->path, ".d.cts")) ||
         !package_exists(s->path)) {
       continue;
@@ -30,7 +31,7 @@ static void jsx_project_declarations(Frontend *f) {
     }
     /* A script contributes top-level declarations. External modules only
      * contribute declarations from explicit global augmentations. */
-    int external = ends(s->path, ".mts") || ends(s->path, ".cts");
+    int external = kind == FILE_MTS || kind == FILE_CTS;
     for (Node *n = m->tree->items; n; n = n->next) {
       if (n->kind == N_IMPORT || n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
         external = 1;

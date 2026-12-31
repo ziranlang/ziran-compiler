@@ -85,7 +85,7 @@ static SourceModule *commonjs_dependency(Frontend *f, SourceModule *m, Node *at,
     return NULL;
   }
   const char *path = resolve_request(f, m, at, name, 1, 1);
-  if (!path || !ends(path, ".js")) {
+  if (!path || frontend_script_kind(path) != SCRIPT_JS) {
     return NULL;
   }
   const char *previous = f->import_cache->js_query_path;

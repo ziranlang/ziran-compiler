@@ -34,7 +34,34 @@ static void check(const char *entry, const char *config, int strict, int nulls,
   }
 }
 
+static void script_names(void) {
+  Arena arena = {0};
+
+  const struct {
+    const char *source, *output;
+    unsigned kind;
+  } cases[] = {
+      {"lib/main.ts", "lib/main.js", SCRIPT_TYPED},
+      {"view.tsx", "view.js", SCRIPT_TYPED},
+      {"view.jsx", "view.js", SCRIPT_JSX},
+      {"lib/main.mts", "lib/main.mjs", SCRIPT_TYPED},
+      {"lib/main.cts", "lib/main.cjs", SCRIPT_TYPED},
+      {"lib/main.mjs", "lib/main.mjs", SCRIPT_MJS},
+      {"lib/main.cjs", "lib/main.cjs", SCRIPT_COMMONJS},
+      {"main.js", "main.js", SCRIPT_JS},
+      {"package://example/view.tsx", "package://example/view.js", SCRIPT_TYPED},
+      {"src.ts/no-suffix", "src.ts/no-suffix", 0},
+      {"logic.c", "logic.c", 0}};
+
+  for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+    assert(frontend_script_kind(cases[i].source) == cases[i].kind);
+    assert(!strcmp(frontend_script_output(&arena, cases[i].source), cases[i].output));
+  }
+  source_free(&arena);
+}
+
 int main(void) {
+  script_names();
   const char *entries[] = {"main.ts",  "main.js",  "main.tsx", "main.cts",
                            "main.mts", "main.jsx", "main.mjs", "main.cjs"};
   for (size_t i = 0; i < sizeof entries / sizeof *entries; i++) {

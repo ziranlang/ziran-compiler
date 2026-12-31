@@ -5072,14 +5072,7 @@ static uint32_t cached_object(Function *f, Node *n, SourceModule *target, int de
  * build directory. Use the emitted module extension and escape path delimiters. */
 static void module_metadata(Function *f, Node *name, uint32_t meta) {
   const char *source = frontend_module_file(f->frontend, f->module);
-  char *file = source_text(&f->frontend->arena, source, strlen(source));
-  char *extension = strrchr(file, '.');
-  if (extension && (!strcmp(extension, ".ts") || !strcmp(extension, ".tsx") ||
-                    !strcmp(extension, ".jsx"))) {
-    strcpy(extension, ".js");
-  } else if (extension && (!strcmp(extension, ".mts") || !strcmp(extension, ".cts"))) {
-    extension[2] = 'j';
-  }
+  const char *file = frontend_script_output(&f->frontend->arena, source);
   const char *base = strstr(file, "://") ? "" : "file:///";
   char *url = source_alloc(&f->frontend->arena, strlen(base) + 3 * strlen(file) + 1);
   strcpy(url, base);

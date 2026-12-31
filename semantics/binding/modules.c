@@ -498,24 +498,64 @@ static char *assembly_program(Frontend *f, const Source *entry, const char **fil
 }
 #endif
 
-/* A JavaScript or TypeScript source, as opposed to the languages that the
- * compiler lowers through the same tree. */
-unsigned frontend_script_kind(const char *path) {
-  static const struct {
-    const char *extension;
-    unsigned kind;
-  } scripts[] = {{".ts", SCRIPT_TYPED},  {".tsx", SCRIPT_TYPED},
-                 {".mts", SCRIPT_TYPED}, {".cts", SCRIPT_TYPED},
-                 {".js", SCRIPT_JS},     {".jsx", SCRIPT_JSX},
-                 {".mjs", SCRIPT_MJS},   {".cjs", SCRIPT_COMMONJS}};
+/* Keep source recognition, emitted names and import substitution in one
+ * table. A translated source can use the tree parser without being a script. */
+typedef enum {
+  FILE_OTHER,
+  FILE_TS,
+  FILE_TSX,
+  FILE_MTS,
+  FILE_CTS,
+  FILE_JS,
+  FILE_JSX,
+  FILE_MJS,
+  FILE_CJS
+} ScriptFile;
 
+static const struct {
+  const char *extension;
+  unsigned kind;
+  ScriptFile emitted, implementation;
+} script_files[] = {[FILE_OTHER] = {NULL, 0, FILE_OTHER, FILE_OTHER},
+                    [FILE_TS] = {".ts", SCRIPT_TYPED, FILE_JS, FILE_OTHER},
+                    [FILE_TSX] = {".tsx", SCRIPT_TYPED, FILE_JS, FILE_OTHER},
+                    [FILE_MTS] = {".mts", SCRIPT_TYPED, FILE_MJS, FILE_OTHER},
+                    [FILE_CTS] = {".cts", SCRIPT_TYPED, FILE_CJS, FILE_OTHER},
+                    [FILE_JS] = {".js", SCRIPT_JS, FILE_JS, FILE_TS},
+                    [FILE_JSX] = {".jsx", SCRIPT_JSX, FILE_JS, FILE_TS},
+                    [FILE_MJS] = {".mjs", SCRIPT_MJS, FILE_MJS, FILE_MTS},
+                    [FILE_CJS] = {".cjs", SCRIPT_COMMONJS, FILE_CJS, FILE_CTS}};
+
+static ScriptFile script_file(const char *path) {
   const char *extension = strrchr(path, '.');
-  for (size_t i = 0; extension && i < sizeof scripts / sizeof *scripts; i++) {
-    if (!strcmp(extension, scripts[i].extension)) {
-      return scripts[i].kind;
+  for (size_t i = 1; extension && i < sizeof script_files / sizeof *script_files; i++) {
+    if (!strcmp(extension, script_files[i].extension)) {
+      return (ScriptFile)i;
     }
   }
-  return 0;
+  return FILE_OTHER;
+}
+
+unsigned frontend_script_kind(const char *path) {
+  return script_files[script_file(path)].kind;
+}
+
+static int plain_typed_file(ScriptFile file) {
+  return file == FILE_TS || file == FILE_TSX;
+}
+
+/* import.meta names the output, while the module ID keeps its source name. */
+const char *frontend_script_output(Arena *arena, const char *path) {
+  ScriptFile file = script_file(path), emitted = script_files[file].emitted;
+  if (file == emitted) {
+    return path;
+  }
+  const char *suffix = script_files[emitted].extension;
+  size_t prefix = strlen(path) - strlen(script_files[file].extension);
+  char *out = source_alloc(arena, prefix + strlen(suffix) + 1);
+  memcpy(out, path, prefix);
+  strcpy(out + prefix, suffix);
+  return out;
 }
 
 int frontend_relative_script(const char *name) {
@@ -809,32 +849,55 @@ static char *regular_file(const char *name) {
  * its implementation first, preserving the original spelling for the cache.
  * A declaration file cannot provide an executable module. */
 static char *typed_implementation(char *candidate, const char *name) {
-  const char *ext = strrchr(name, '.');
-  if (!ext) {
-    return NULL;
-  }
-  const char *replacement = NULL;
-  if (!strcmp(ext, ".js") || !strcmp(ext, ".jsx")) {
-    replacement = ".ts";
-  } else if (!strcmp(ext, ".mjs")) {
-    replacement = ".mts";
-  } else if (!strcmp(ext, ".cjs")) {
-    replacement = ".cts";
-  } else {
+  ScriptFile source = script_file(name);
+  ScriptFile replacement = script_files[source].implementation;
+  if (!replacement) {
     return NULL;
   }
   char *suffix = strrchr(candidate, '.');
   if (suffix - candidate >= 2 && !strncmp(suffix - 2, ".d", 2)) {
     return NULL;
   }
-  strcpy(suffix, replacement);
+  strcpy(suffix, script_files[replacement].extension);
   char *resolved = regular_file(candidate);
-  if (!resolved && !strcmp(replacement, ".ts")) {
-    strcpy(suffix, ".tsx");
+  if (!resolved && replacement == FILE_TS) {
+    strcpy(suffix, script_files[FILE_TSX].extension);
     resolved = regular_file(candidate);
   }
-  strcpy(suffix, ext);
+  strcpy(suffix, script_files[source].extension);
   return resolved;
+}
+
+/* The entry and ambient declarations report errors normally. A checked JS
+ * sibling contributes declarations only. Its syntax errors belong to its own
+ * check, so restore the enclosing diagnostics and parser state on either exit. */
+static Node *parse_script_source(Source *s, int website, int sibling) {
+  Arena *arena = s->arena;
+  jmp_buf trial, *outer = arena->trial;
+  int silent = arena->trial_silent, checked = arena->check_js;
+  size_t count = arena->diagnostic_count;
+  Node *tree;
+  if (sibling) {
+    arena->trial = &trial;
+    arena->trial_silent = 1;
+    arena->check_js = 0;
+    if (setjmp(trial)) {
+      tree = NULL;
+      goto restore;
+    }
+  }
+  tree = source_parse(s, website);
+  if (!sibling) {
+    return tree;
+  }
+restore:
+  arena->trial = outer;
+  arena->trial_silent = silent;
+  arena->check_js = checked;
+  if (arena->diagnostic_count != count) {
+    source_discard_diagnostics(arena, count);
+  }
+  return tree;
 }
 
 #include "typescript_modules.h"
@@ -854,7 +917,8 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
                  : package_resolve(f, name, kind);
     }
 #ifndef ZIRAN_WITHOUT_TYPESCRIPT
-    int checked_js = f->arena.check_js && ends(from->path, ".js") && !from->script;
+    int checked_js = f->arena.check_js &&
+                     frontend_script_kind(from->path) == SCRIPT_JS && !from->script;
     if (!sdk && f->import_cache->no_emit &&
         (frontend_script_kind(from->path) == SCRIPT_TYPED || checked_js) &&
         !(node->flags & F_ASYNC) && !package_has_mapping(f, name)) {
@@ -923,10 +987,10 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
     return NULL;
   }
   if (!resolved && source) {
-    strcpy(candidate + length, ".ts");
+    strcpy(candidate + length, script_files[FILE_TS].extension);
     resolved = host_realpath(candidate);
     if (!resolved) {
-      strcpy(candidate + length, ".tsx");
+      strcpy(candidate + length, script_files[FILE_TSX].extension);
       resolved = host_realpath(candidate);
     }
     if (!resolved && (typed || substitute) && f->import_cache->no_emit) {
@@ -942,7 +1006,7 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       resolved = regular_file(candidate);
     }
     if (!resolved && substitute && f->arena.check_js && f->import_cache->no_emit) {
-      strcpy(candidate + length, ".js");
+      strcpy(candidate + length, script_files[FILE_JS].extension);
       resolved = regular_file(candidate);
       if (!resolved) {
         strcpy(candidate + length, "/index.js");
@@ -1955,9 +2019,10 @@ static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
   Symbol **tail = &space->type->properties;
   Scope *scope =
       dependency->scope->queries ? dependency->scope->queries : dependency->scope;
-  Scope *exports = ends(dependency->path, ".js") && dependency->type_exports
-                       ? dependency->type_exports
-                       : scope;
+  Scope *exports =
+      frontend_script_kind(dependency->path) == SCRIPT_JS && dependency->type_exports
+          ? dependency->type_exports
+          : scope;
   if (exports == dependency->type_exports &&
       !strncmp(space->name, "[[TypeImport", 12)) {
     space->namespace_module = dependency;
@@ -2073,7 +2138,7 @@ static int declares_binding(Node *tree, const char *name) {
 /* A project source receives each [globals] name it uses and does not declare,
  * as if it imported that name from the mapped package entry. */
 static void import_globals(Frontend *f, SourceModule *m) {
-  if (!ends(m->path, ".ts") && !ends(m->path, ".tsx")) {
+  if (!plain_typed_file(script_file(m->path))) {
     return;
   }
   ZxValue globals = package_globals(f);
@@ -2371,8 +2436,9 @@ static void require_javascript_library(Frontend *f, SourceModule *m, Scope *buil
       break;
     }
   }
-  if (*dependency || !(allowed || ends(path, ".ts") || ends(path, ".tsx") ||
-                       ends(path, ".js") || ends(path, ".mjs") || ends(path, ".jsx") ||
+  ScriptFile file = script_file(path);
+  if (*dependency || !(allowed || plain_typed_file(file) ||
+                       (script_files[file].kind & SCRIPT_JAVASCRIPT) ||
                        ends(path, ".html") || ends(path, ".htm"))) {
     return;
   }
@@ -3170,7 +3236,7 @@ static int accept_module(Frontend *f, SourceModule *m,
 
 static void parse_module(Frontend *f, SourceModule *m) {
   (void)f;
-  m->tree = source_parse(&m->source, m->script);
+  m->tree = parse_script_source(&m->source, m->script, 0);
 }
 
 static void declare_module(Frontend *f, SourceModule *m) {
@@ -3930,7 +3996,8 @@ imports:
               }
             }
           }
-          if (!original && is_type && f->arena.check_js && ends(target, ".js") &&
+          if (!original && is_type && f->arena.check_js &&
+              frontend_script_kind(target) == SCRIPT_JS &&
               !strncmp(b->a->text, "[[TypeImport", 12) && dependency->type_exports) {
             missing_commonjs_member(b->source, b->start, dependency, b->text);
             /* Bind the erroneous reference to prevent a second diagnostic
@@ -4143,7 +4210,8 @@ imports:
                      "TS1192: Module has no default export.");
       }
     }
-    if (f->arena.check_js && f->import_cache->no_emit && ends(m->path, ".js")) {
+    if (f->arena.check_js && f->import_cache->no_emit &&
+        frontend_script_kind(m->path) == SCRIPT_JS) {
       check_commonjs_queries(f, m);
     }
     if (f->import_cache->no_emit && m->scope->queries &&
@@ -4174,7 +4242,8 @@ imports:
       vars->items->b = value->a;
     }
     frontend_bind_queries(f, m);
-    if (f->arena.check_js && f->import_cache->no_emit && ends(m->path, ".js")) {
+    if (f->arena.check_js && f->import_cache->no_emit &&
+        frontend_script_kind(m->path) == SCRIPT_JS) {
       publish_commonjs(f, m);
     }
     *tail = NULL;
@@ -4494,7 +4563,8 @@ static void typescript_options(Frontend *f, const char *entry) {
         ProjectFile **typed = &types, **js = &scripts;
         while (l.token.kind == TOK_STRING) {
           const char *name = l.token.text;
-          if (frontend_script_kind(name) == SCRIPT_TYPED || ends(name, ".js")) {
+          unsigned root_kind = frontend_script_kind(name);
+          if (root_kind == SCRIPT_TYPED || root_kind == SCRIPT_JS) {
             ProjectFile *file = source_alloc(&f->arena, sizeof *file);
             file->source.path =
                 host_absolute(name) ? name : package_path(&f->arena, dir, name);
@@ -4502,7 +4572,7 @@ static void typescript_options(Frontend *f, const char *entry) {
             if (!strcmp(file->source.path, entry)) {
               root = file->source.path;
             }
-            if (ends(name, ".js")) {
+            if (root_kind == SCRIPT_JS) {
               *js = file;
               js = &file->next;
             } else {

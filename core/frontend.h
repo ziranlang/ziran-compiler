@@ -65,6 +65,7 @@ enum {
 };
 
 unsigned frontend_script_kind(const char *path);
+const char *frontend_script_output(Arena *, const char *path);
 int frontend_javascript_source(const Source *);
 int frontend_relative_script(const char *);
 int frontend_javascript(SourceModule *);

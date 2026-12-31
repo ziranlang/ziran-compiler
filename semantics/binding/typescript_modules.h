@@ -23,8 +23,8 @@ static void index_ambient_modules(Frontend *f) {
     if (!strstr(s->text, "module") || !strstr(s->text, "declare")) {
       continue;
     }
-    Node *root = source_parse(s, 0);
-    int external = ends(s->path, ".mts");
+    Node *root = parse_script_source(s, 0, 0);
+    int external = script_file(s->path) == FILE_MTS;
     for (Node *n = root->items; n; n = n->next) {
       if (n->kind == N_IMPORT || n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
         external = 1;
@@ -108,8 +108,13 @@ static AmbientModule *ambient_module(Frontend *f, const char *name) {
 
 static char *package_source_file(Frontend *f, const char *directory, const char *name) {
   char *base = package_path(&f->arena, directory, name);
-  const char *suffixes[] = {"",          ".ts",        ".tsx",       ".d.ts",
-                            "/index.ts", "/index.tsx", "/index.d.ts"};
+  const char *suffixes[] = {"",
+                            script_files[FILE_TS].extension,
+                            script_files[FILE_TSX].extension,
+                            ".d.ts",
+                            "/index.ts",
+                            "/index.tsx",
+                            "/index.d.ts"};
   char *candidate = source_alloc(&f->arena, strlen(base) + sizeof "/index.d.ts");
   for (size_t i = 0; i < sizeof suffixes / sizeof *suffixes; i++) {
     if (!i && frontend_script_kind(name) != SCRIPT_TYPED) {
@@ -270,8 +275,8 @@ static void missing_commonjs_member(Source *source, size_t start,
                                     SourceModule *dependency, const char *name) {
   const char *path = dependency->path;
   size_t length = strlen(path);
-  if (ends(path, ".js")) {
-    length -= 3;
+  if (frontend_script_kind(path) == SCRIPT_JS) {
+    length -= strlen(script_files[FILE_JS].extension);
   }
   source_diagnostic(source, start,
                     "TS2694: Namespace '\"%.*s\".export=' has no exported member '%s'.",
