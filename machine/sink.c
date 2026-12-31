@@ -1,12 +1,18 @@
 /* Moves a load or a calculation into the only branch that uses it, so that the others
  * do not wait for it:
  *
- *   a = load p; b = load q; r = c ? a : b    loads one of them */
+ *   a = load p; b = load q; r = c ? a : b    loads one of them
+ *
+ * And lets a calculation that changes its operand in place wait for the last other use
+ * of it, which saves a copy:
+ *
+ *   y = rotate x; z = x & w; use y    becomes    z = w & x; y = rotate x; use y */
 #include "plan.h"
 
 enum {
-  MOST_BLOCKS = 6,     /* between the operation and what reads it */
-  MOST_OPERATIONS = 80 /* and the operations there */
+  MOST_BLOCKS = 6,      /* between the operation and what reads it */
+  MOST_OPERATIONS = 80, /* and the operations there */
+  MOST_WAITED = 24      /* operations of a block that one goes behind */
 };
 
 typedef struct {
@@ -15,6 +21,7 @@ typedef struct {
   uint32_t *block_of;       /* each operation */
   uint32_t *reads, *writes; /* each register: how many operations do it */
   uint32_t *read_at;        /* and the last one that reads it */
+  uint32_t *written_at;     /* and the last one that writes it */
   uint32_t *target;         /* each operation: the one it goes in front of, plus one */
   uint32_t at;              /* the operation that `see` counts */
 } Sink;
@@ -139,6 +146,115 @@ static void rewrite(Sink *s, MachineMemory *m) {
   }
 }
 
+static void count_uses(Sink *s) {
+  MachineFunction *f = s->f;
+  size_t registers = f->register_count + (size_t)1;
+  memset(s->reads, 0, registers * sizeof *s->reads);
+  memset(s->writes, 0, registers * sizeof *s->writes);
+  for (s->at = 0; s->at < f->count; s->at++) {
+    MachineOp *op = f->code + s->at;
+    machine_reads(f, op, see, s);
+    if (op->to != MACHINE_NONE) {
+      s->writes[op->to]++;
+      s->written_at[op->to] = s->at;
+    }
+    if (op->op == MO_OVERFLOW) {
+      s->writes[op->c]++;
+      s->written_at[op->c] = s->at;
+    }
+  }
+}
+
+/* ---------- in place ---------- */
+
+/* The processor writes the result over the first operand. */
+static int is_in_place(const Sink *s, const MachineOp *op) {
+  if (op->type != MT_I32 && op->type != MT_I64) {
+    return 0;
+  }
+  switch (op->op) {
+  case MO_NEG:
+  case MO_NOT:
+    return 1;
+  case MO_ROTL:
+  case MO_SHL:
+  case MO_SHR:
+  case MO_SAR:
+  case MO_AND:
+  case MO_OR:
+  case MO_XOR:
+    return s->writes[op->b] == 1 && s->f->code[s->written_at[op->b]].op == MO_CONST;
+  default:
+    return 0;
+  }
+}
+
+/* A register that only the block from FIRST to END knows. */
+static int is_local(const Sink *s, uint32_t reg, uint32_t first, uint32_t end) {
+  return reg >= s->f->parameter_count && s->writes[reg] == 1 &&
+         s->written_at[reg] >= first && s->written_at[reg] < end;
+}
+
+typedef struct {
+  uint32_t reg, other;
+  uint32_t count, other_count;
+} Reads;
+
+static void see_reads(void *data, uint32_t *reg) {
+  Reads *r = data;
+  r->count += *reg == r->reg;
+  r->other_count += *reg == r->other;
+}
+
+/* Puts the operation at I behind the last use of its operand, if that is in the same
+ * block and can write over its other operand instead. */
+static int wait_in_block(Sink *s, uint32_t first, uint32_t i, uint32_t end) {
+  MachineFunction *f = s->f;
+  MachineOp op = f->code[i];
+  if (!is_in_place(s, &op) || !is_local(s, op.a, first, i) || s->writes[op.to] != 1 ||
+      op.b == op.a || s->reads[op.a] < 2) {
+    return 0;
+  }
+  Reads r = {.reg = op.a, .other = op.to};
+  uint32_t last = i;
+  while (r.count + 1 < s->reads[op.a]) {
+    if (++last >= end || last - i > MOST_WAITED) {
+      return 0;
+    }
+    MachineOp *next = f->code + last;
+    machine_reads(f, next, see_reads, &r);
+    if (r.other_count || next->op == MO_OVERFLOW || next->op == MO_ATOMIC) {
+      return 0;
+    }
+  }
+  MachineOp *user = f->code + last;
+  if ((user->op != MO_ADD && user->op != MO_AND && user->op != MO_OR &&
+       user->op != MO_XOR) ||
+      (user->type != MT_I32 && user->type != MT_I64) || user->a == user->b) {
+    return 0;
+  }
+  uint32_t other = user->a == op.a ? user->b : user->a;
+  if (!is_local(s, other, first, last) || s->reads[other] != 1) {
+    return 0;
+  }
+  unsigned made_by = f->code[s->written_at[other]].op;
+  if (made_by == MO_CONST || made_by == MO_LOAD || made_by == MO_SYMBOL ||
+      made_by == MO_STACK) {
+    return 0; /* It may be part of the instruction. */
+  }
+  user->b = op.a;
+  user->a = other;
+  for (uint32_t k = i; k < last; k++) {
+    f->code[k] = f->code[k + 1];
+    if (f->code[k].to != MACHINE_NONE) {
+      s->written_at[f->code[k].to] = k;
+    }
+  }
+  f->code[last] = op;
+  s->written_at[op.to] = last;
+  return 1;
+}
+
 void machine_sink(MachineMemory *m, MachineFunction *f) {
   int branches = 0;
   for (size_t i = 0; i < f->count; i++) {
@@ -147,9 +263,6 @@ void machine_sink(MachineMemory *m, MachineFunction *f) {
       return;
     }
     branches |= op->op == MO_BRANCH || op->op == MO_SWITCH;
-  }
-  if (!branches) {
-    return;
   }
   MachineMemory mark = *m;
   Sink s = {.f = f};
@@ -160,21 +273,27 @@ void machine_sink(MachineMemory *m, MachineFunction *f) {
   s.reads = NEW(m, uint32_t, registers);
   s.writes = NEW(m, uint32_t, registers);
   s.read_at = NEW(m, uint32_t, registers);
+  s.written_at = NEW(m, uint32_t, registers);
   int any = 0;
   for (uint32_t b = 0; b < s.flow.count; b++) {
     for (uint32_t i = s.flow.blocks[b].first; i < s.flow.blocks[b].end; i++) {
       s.block_of[i] = b;
     }
   }
-  for (s.at = 0; s.at < f->count; s.at++) {
-    MachineOp *op = f->code + s.at;
-    machine_reads(f, op, see, &s);
-    if (op->to != MACHINE_NONE) {
-      s.writes[op->to]++;
+  count_uses(&s);
+  int moved = 0;
+  for (uint32_t b = 0; b < s.flow.count; b++) {
+    const MachineBlock *block = s.flow.blocks + b;
+    for (uint32_t i = block->end; block->order && i-- > block->first;) {
+      moved |= wait_in_block(&s, block->first, i, block->end);
     }
-    if (op->op == MO_OVERFLOW) {
-      s.writes[op->c]++;
-    }
+  }
+  if (!branches) {
+    machine_back(m, mark);
+    return;
+  }
+  if (moved) {
+    count_uses(&s);
   }
   /* From the end, so that what an operation reads can follow it. */
   for (uint32_t b = s.flow.count; b--;) {
