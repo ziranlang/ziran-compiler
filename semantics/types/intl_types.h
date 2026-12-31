@@ -16,14 +16,25 @@ Type *frontend_locales_argument(Frontend *f) {
 /* Use the ordinary template literal matcher for the ES2023 number format
  * signatures. An arbitrary string is not a StringNumericLiteral. */
 static Type *intl_numeric_string(Frontend *f) {
-  static const char text[] = "`${number}` | 'Infinity' | '-Infinity' | '+Infinity'";
   Source *source = source_alloc(&f->arena, sizeof *source);
-  source->arena = &f->arena;
-  source->path = "Intl.StringNumericLiteral";
-  source->text = text;
-  source->length = sizeof text - 1;
-  extern Node *compiler_parse_type(Source *);
-  return frontend_type(f, f->library, compiler_parse_type(source));
+  *source =
+      (Source){.arena = &f->arena, .path = "Intl.StringNumericLiteral", .text = ""};
+  Node *pattern = source_node(source, N_TYPE_TEMPLATE, 0);
+  Node *span = pattern->items = source_node(source, N_STRING, 0);
+  span->next = source_node(source, N_STRING, 0);
+  span->text = span->next->text = "";
+  span->a = source_node(source, N_TYPE_NAME, 0);
+  span->a->text = "number";
+  static const char *const infinities[] = {"Infinity", "-Infinity", "+Infinity"};
+  for (size_t i = 0; i < sizeof infinities / sizeof *infinities; i++) {
+    Node *choice = source_node(source, N_TYPE_UNION, 0);
+    choice->a = pattern;
+    choice->b = source_node(source, N_TYPE_LITERAL, 0);
+    choice->b->flags = TOK_STRING;
+    choice->b->text = infinities[i];
+    pattern = choice;
+  }
+  return frontend_type(f, f->library, pattern);
 }
 
 static Type *intl_namespace(Frontend *f) {

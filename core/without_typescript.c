@@ -38,10 +38,6 @@ int token_take(Lexer *l, const char *s) {
 #endif
 
 #ifndef ZIRAN_WITHOUT_TREE
-Node *compiler_parse_type(Source *s) {
-  refuse(s->path);
-}
-
 Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
   (void)f, (void)scope, (void)usage;
   return NULL;
