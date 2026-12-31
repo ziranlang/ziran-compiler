@@ -2466,6 +2466,36 @@ static int check_overrides(Frontend *f, Type *instance, Type *base, Node *constr
   return incompatible;
 }
 
+/* Computed accessors retain separate runtime descriptors. Once both keys
+ * resolve to the same literal or unique symbol, share their contextual type. */
+static void pair_computed_accessors(Node *getter, Node *setter) {
+  getter->flags &= ~F_READONLY;
+  if (setter->annotation) {
+    if (!getter->b->annotation) {
+      getter->b->annotation = setter->annotation;
+    }
+    return;
+  }
+  for (Node *part = setter->c->items; part; part = part->next) {
+    Node *method = part->a;
+    /* A decorated descriptor reads the replacement binding. Its initializer
+     * still owns the original signature and untyped setter parameter. */
+    if (method->kind == N_NAME && method->symbol && method->symbol->declaration &&
+        method->symbol->declaration->kind == N_BIND) {
+      method = method->symbol->declaration->b;
+    }
+    if (!strcmp(part->text, "set") && method && method->kind == N_FUNCTION &&
+        method->items) {
+      Node *value = method->items;
+      while (value->next) { /* A method on the prototype has its receiver first. */
+        value = value->next;
+      }
+      setter->annotation = value->annotation = getter_type(getter->b);
+      setter->flags &= ~F_OMITTED;
+    }
+  }
+}
+
 /* A repeated property access in a computed name is a collision only if it
  * denotes one specific key. Its getter and setter still run as separate
  * definitions, so both expressions are evaluated in declaration order. */
@@ -2486,7 +2516,7 @@ static void check_computed_member(Check *c, Node *members, Node *field) {
       return;
     }
     if (field->c && other->c && !!field->b != !!other->b) {
-      parse_pair_computed_accessors(field->b ? field : other, field->b ? other : field);
+      pair_computed_accessors(field->b ? field : other, field->b ? other : field);
       continue;
     }
     int methods = !field->c && !other->c && (field->flags & F_METHOD_NAME) &&

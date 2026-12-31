@@ -37,31 +37,9 @@ int token_take(Lexer *l, const char *s) {
 }
 #endif
 
-Node *parse_class_factory(Node *value) {
-  (void)value;
-  return NULL;
-}
-
-int typescript_predefined_type(const char *name) {
-  (void)name;
-  return 0;
-}
-
 #ifndef ZIRAN_WITHOUT_TREE
-/* Direct tree producers do not create TypeScript class factories or
- * ambient declarations. Text type requests still need the named parser. */
 Node *compiler_parse_type(Source *s) {
   refuse(s->path);
-}
-
-void parse_pair_computed_accessors(Node *getter, Node *setter) {
-  (void)setter;
-  refuse(getter->source->path);
-}
-
-Node *parse_class_receiver(Node *factory) {
-  (void)factory;
-  return NULL;
 }
 
 Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {

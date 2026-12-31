@@ -3,11 +3,60 @@
 #include "source.h"
 #include <string.h>
 
-/* Parser operations used by tree consumers without exposing parser state. */
-int typescript_predefined_type(const char *);
-Node *parse_class_factory(Node *);
+/* Predefined type identifiers are legal value names. Only the reserved
+ * keywords in this list cause a parse error at a type declaration. */
+static inline int typescript_predefined_type(const char *name) {
+  static const char *const reserved[] = {
+      "any",       "number", "string",  "boolean", "symbol", "bigint", "object",
+      "undefined", "never",  "unknown", "void",    "null",   NULL};
+  for (size_t i = 0; reserved[i]; i++) {
+    if (!strcmp(name, reserved[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Keep the class shape available to derived classes and the binder even
+ * when the constructor lives inside its own lexical environment. */
+static inline Node *parse_class_factory(Node *value) {
+  if (!value || (value->flags & F_CLASS)) {
+    return value;
+  }
+  if (value->kind != N_CALL || value->a->kind != N_FUNCTION ||
+      value->a->a->kind != N_BLOCK || !(value->a->a->flags & F_CLASS)) {
+    return NULL;
+  }
+  Node *first = value->a->a->items;
+  if (!(first->items->b->flags & F_CLASS)) {
+    first = first->next;
+  }
+  return first->items->b;
+}
+
+static inline Node *class_node(Node *at, int kind, const char *text) {
+  Node *n = source_node(at->source, kind, at->start);
+  n->text = text;
+  return n;
+}
+
+/* A paired setter parameter and a static getter property both use the
+ * inferred result type of the getter. */
+static inline Node *getter_type(Node *method) {
+  if (method->annotation) {
+    return method->annotation;
+  }
+  Node *index = class_node(method, N_TYPE_INDEX, NULL);
+  index->a = class_node(method, N_TYPE_OBJECT, NULL);
+  Node *prop = index->a->items = class_node(method, N_PROPERTY, "value");
+  prop->b = method;
+  prop->c = class_node(method, N_OBJECT, NULL);
+  index->b = class_node(method, N_TYPE_LITERAL, prop->text);
+  index->b->flags = TOK_STRING;
+  return index;
+}
+
 Node *parse_class_receiver(Node *);
-void parse_pair_computed_accessors(Node *getter, Node *setter);
 
 /* Append a node or chain, preserving source order and the final tail. */
 static inline void parse_append(Node **head, Node **tail, Node *node) {

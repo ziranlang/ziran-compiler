@@ -12,6 +12,37 @@ static int eval_variable(Symbol *);
 
 #include "bind_literal.h"
 
+/* Base TypeScript constructors allocate their receiver before evaluating
+ * parameter defaults. Derived constructors initialize it at super() instead. */
+Node *parse_class_receiver(Node *factory) {
+  if (!(factory->flags & F_CLASS) || !factory->a || factory->a->kind != N_BLOCK ||
+      frontend_javascript_source(factory->source)) {
+    return NULL;
+  }
+  Node *first = factory->a->items;
+  Node *binding = first && first->kind == N_VARIABLES ? first->items : NULL;
+  if (!binding || binding->next || binding->a->kind != N_NAME ||
+      strcmp(binding->a->text, "this") || !binding->b || binding->b->kind != N_CAST ||
+      !binding->b->a) {
+    return NULL;
+  }
+  /* Base-class allocation precedes parameter defaults. Optimized instance
+   * layouts and shared prototypes still allocate the same receiver here.
+   * A derived constructor must wait for its explicit super call. */
+  Node *value = binding->b->a;
+  if (value->kind == N_CAST) {
+    value = value->a;
+  }
+  if (value->kind != N_OBJECT &&
+      !(value->kind == N_UNARY && !strcmp(value->text, "[[ClassInstance]]")) &&
+      !(value->kind == N_CALL && value->a->kind == N_GET &&
+        !strcmp(value->a->text, "create") && value->a->a->kind == N_NAME &&
+        !strcmp(value->a->a->text, "Object"))) {
+    return NULL;
+  }
+  return first;
+}
+
 /* Bind once before registering the module, so selected compatibility
  * dependencies keep their ordinary position before the importing module. */
 static uint32_t module_slot(Frontend *f, SourceModule *m) {
