@@ -158,6 +158,10 @@ void put_general() {
   put_helper(item_at);
   if (ITEM(ITEM_TO) != NO_REGISTER) {
     put_value(PF2, 0u, 0x110u, 0u, ITEM(ITEM_TO));
+    if (KIND_OF(item_at) == KIND_CHANGE) {
+      /* Match the integer register left by the inline checked conversion. */
+      put_rr(PF2, 1u, 0x12cu, RAX, 0u);
+    }
   }
   put_back(1u);
 }
@@ -439,11 +443,49 @@ void item_choose() {
 
 /* ---------- integers ---------- */
 
+/* store_word leaves the unsigned i32 in rax. Only follow the fallthrough
+ * edge of a comparison that uses flags alone. No helper or incoming jump
+ * may intervene. Copies and constants use rcx and xmm0, never rax. */
+bool word_ready(uint r) {
+  uint j = item_at;
+  for (uint n = 0u; n < 6u; n++) {
+    if (labels[j] != 0u) {
+      return false;
+    }
+    j--;
+    uint kind = KIND_OF(j);
+    if (kind == KIND_WHEN && labels[j] == 0u && DETAIL_OF(j) == 0u &&
+        items[j * ITEM_WORDS + ITEM_Y] != 0u && KIND_OF(j - 1u) == KIND_ORDER &&
+        TO_OF(j - 1u) == X_OF(j) &&
+        ((items[(j - 1u) * ITEM_WORDS] >> ITEM_OPERANDS_SHIFT) & 3u) == 3u) {
+      j--;
+      continue;
+    }
+    if (kind == KIND_COPY && TO_OF(j) == r) {
+      r = X_OF(j);
+      continue;
+    }
+    if (TO_OF(j) == r) {
+      if (kind == KIND_CHANGE) {
+        return RESULT_OF(j) == TYPE_I32 && (DETAIL_OF(j) == 5u || DETAIL_OF(j) == 6u);
+      }
+      return kind == KIND_WORD && TYPE_OF(j) == TYPE_I32 &&
+             (DETAIL_OF(j) < OP_SDIV || DETAIL_OF(j) > OP_UREM);
+    }
+    if (kind != KIND_COPY && kind != KIND_VALUE && kind != KIND_STRING) {
+      return false;
+    }
+  }
+  return false;
+}
+
 /* Loads operand K, an i32 kept as a double or an i64, or the constant it is. */
 void load_word(uint reg, uint k, uint type) {
   uint operand = ITEM(ITEM_X + k);
   if (is_known(k)) {
     put_number(reg, operand, 0u);
+  } else if (type == TYPE_I32 && word_ready(operand)) {
+    put_copy(0u, reg, RAX);
   } else if (type == TYPE_I64) {
     if (is_ready(item_at, operand)) {
       put_rr(P66, 1u, 0x17eu, 0u, reg);
@@ -707,6 +749,10 @@ void item_length() {
 void item_index() {
   uint x = ITEM(ITEM_X), y = ITEM(ITEM_Y), index = ITEM(ITEM_Z);
   bool constant_index = DETAIL_OF(item_at) == 1u;
+  bool in_rax = !constant_index && word_ready(y);
+  if (in_rax) {
+    put_copy(0u, RCX, RAX);
+  }
   check_operand(0u, TAG_ARRAY);
   put_value(PLAIN, 1u, 0x8bu, RAX, x);
   put_rm(P66, 0u, 0x83u, 7u, RAX, NO_INDEX, HEAP_BUILTIN);
@@ -721,17 +767,19 @@ void item_index() {
     put_goto(FORM_LABEL, CC_BE, 0u);
   } else {
     check_operand(1u, TAG_NUMBER);
-    load_value(0u, y);
     /* Unsigned comparison also rejects negatives and the conversion
      * sentinel for infinities, NaN and overflow. Check fractions by round trip. */
-    put_rr(PF2, 1u, 0x12cu, RCX, 0u);
+    if (!in_rax) {
+      load_value(0u, y);
+      put_rr(PF2, 1u, 0x12cu, RCX, 0u);
+    }
     put_number(RDX, 0xffffffffu, 0u);
     put_rr(PLAIN, 1u, 0x3bu, RCX, RDX);
     put_goto(FORM_LABEL, CC_AE, 0u);
     put_rm(PLAIN, 1u, 0x3bu, RCX, RAX, NO_INDEX, HEAP_LENGTH);
     put_goto(FORM_LABEL, CC_AE, 0u);
     /* Integer results still need both bounds checks. */
-    if (DETAIL_OF(item_at) != 2u) {
+    if (!in_rax && DETAIL_OF(item_at) != 2u) {
       put_rr(PLAIN, 0u, 0x157u, 1u, 1u);
       put_rr(PF2, 1u, 0x12au, 1u, RCX);
       put_rr(P66, 0u, 0x12eu, 1u, 0u);

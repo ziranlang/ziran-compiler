@@ -31,6 +31,18 @@ static zx_value one_based(zx_value array, zx_value key) {
   return zxv_undefined();
 }
 
+/* Carry an unsigned word through arithmetic, a repeated operand and a
+ * branch join. The original value remains live on the other edge. */
+static zx_value wrapped(zx_value array, zx_value key) {
+  unsigned start = (unsigned)zxv_as_number(key);
+  unsigned next = start + 1u;
+  unsigned index = next * next;
+  if (next > 1u) {
+    index = start - 1u;
+  }
+  return zxv_get(array, zxv_number(index));
+}
+
 static zx_value number_at(zx_value array, zx_value key) {
   return zxv_number(zxv_as_number(zxv_get(array, key)));
 }
@@ -79,6 +91,14 @@ int main(void) {
       !zxv_same(zxv_call2(get, a, zxv_number(3)), none) ||
       !zxv_same(zxv_call2(get, a, zero), none) ||
       !zxv_same(zxv_call2(get, a, zxv_boolean(1)), none)) {
+    return 1;
+  }
+  zx_value wrap = zxv_callback(wrapped);
+  if (!zxv_same(zxv_call2(wrap, a, zxv_number(4294967295.0)), answer) ||
+      !zxv_same(zxv_call2(wrap, a, zero), one) ||
+      !zxv_same(zxv_call2(wrap, a, one), answer) ||
+      !zxv_same(zxv_call2(wrap, a, zxv_number(2)), one) ||
+      !zxv_same(zxv_call2(wrap, a, zxv_number(4294967294.0)), none)) {
     return 1;
   }
   if (measured(a, 3) != -2 || measured(a, 2) != 0) {
