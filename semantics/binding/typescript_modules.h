@@ -94,6 +94,13 @@ static AmbientModule *ambient_module(Frontend *f, const char *name) {
     *tail = frontend_copy_type_syntax(&f->arena, n->items);
     while (*tail) {
       Node *item = *tail;
+      /* An ambient export assignment forwards its entity through the
+       * synthetic default import, retaining the original binding. */
+      if (item->kind == N_EXPR && item->a && item->a->kind == N_NAME) {
+        item->kind = N_EXPORT;
+        item->text = NULL;
+        item->flags |= F_EXPORT | F_DEFAULT;
+      }
       if (item->kind == N_VARIABLES || item->kind == N_FUNCTION ||
           item->kind == N_TYPE || item->kind == N_INTERFACE) {
         item->flags |= F_EXPORT | F_AMBIENT;

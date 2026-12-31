@@ -231,6 +231,17 @@ Symbol *frontend_declare(Frontend *f, Scope *scope, const char *name, Node *node
         }
         return s;
       }
+      /* An ambient namespace augments the function value. Keep all of its
+       * call signatures alongside the namespace's named properties. */
+      if (!is_type && first && first->kind == N_BIND && node->kind == N_BIND &&
+          (first->flags & node->flags & F_AMBIENT) && (first->flags & F_TEMPLATE) &&
+          first->annotation && first->annotation->kind == N_TYPE_FUNCTION &&
+          node->annotation && node->annotation->kind == N_TYPE_OBJECT &&
+          (node->annotation->flags & F_NAMESPACE) && !node->annotation->a) {
+        node->annotation->a = first->annotation;
+        first->annotation = node->annotation;
+        return s;
+      }
       /* Ambient function declarations repeat under one name as overloads.
        * Chain the signatures so calls consider every declaration. */
       if (!is_type && first && first->kind == N_BIND && node->kind == N_BIND &&
@@ -1926,6 +1937,48 @@ static Symbol *query_export(SourceModule *m, const char *name) {
     }
   }
   return s;
+}
+
+/* Imports inside quoted declarations belong to the declaration's block,
+ * not the enclosing script. Bind export assignments to their imported value
+ * after ordinary block binding, without exposing the alias to sibling blocks. */
+static void bind_ambient_assignments(Frontend *f, SourceModule *m) {
+  for (Node *block = m->tree->items; block; block = block->next) {
+    if (!quoted_module(block) || block->kind != N_BLOCK) {
+      continue;
+    }
+    for (Node *expr = block->items; expr; expr = expr->next) {
+      /* The containing script checks the expression but owns no default
+       * export slot. Only the separate ambient module publishes it. */
+      if (expr->kind == N_EXPORT && (expr->flags & F_DEFAULT)) {
+        expr->kind = N_EXPR;
+        expr->flags &= ~(F_DEFAULT | F_EXPORT);
+      }
+      if (expr->kind != N_EXPR || !expr->a || expr->a->kind != N_NAME) {
+        continue;
+      }
+      for (Node *n = block->items; n; n = n->next) {
+        if (n->kind != N_IMPORT || (n->flags & F_TYPE_ONLY)) {
+          continue;
+        }
+        for (Node *b = n->items; b; b = b->next) {
+          if ((b->flags & F_TYPE_ONLY) || !strcmp(b->text, "*") ||
+              strcmp(b->a->text, expr->a->text)) {
+            continue;
+          }
+          const char *path = resolve_request(f, m, n, n->text, 1, 0);
+          SourceModule *dep = load_module(f, path, f->builtins, 0, NULL);
+          if (!query_export(dep, b->text) && !type_export(dep, b->text)) {
+            source_error(b->source, b->start,
+                         "TS2305: Module '%s' has no exported member '%s'.", n->text,
+                         b->text);
+          }
+          /* The validated alias is declaration-only. It has no runtime slot. */
+          expr->kind = N_EMPTY;
+        }
+      }
+    }
+  }
 }
 
 static void import_type_alias(Frontend *f, SourceModule *m, Node *binding,
@@ -4282,6 +4335,9 @@ imports:
             : NULL;
     import_js_project_roots(f, m);
     frontend_bind(f, m);
+    if (f->import_cache->no_emit && frontend_script_kind(m->path) == SCRIPT_TYPED) {
+      bind_ambient_assignments(f, m);
+    }
     for (; slots; slots = slots->next) {
       if (slots->item->symbol) {
         slots->item->symbol->export_slot = slots->name->symbol;

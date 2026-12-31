@@ -45,6 +45,17 @@ def main():
     check('import {x} from "./missing";', error='TS2307:')
     check('import {x} from "unknown"; declare module "unknown" { let x: number; }',
           error='TS2307:')
+    ambient = {"external.d.ts": (
+        'declare module "lib" { export function run(): void; '
+        'export namespace run { var alias: typeof run; export {alias as default}; } '
+        'export default run; } '
+        'declare module "api" { import {run as invoke} from "lib"; export = invoke; }')}
+    check('import call from "api"; call();', ambient)
+    check(ambient['external.d.ts'], entry='external.d.ts')
+    check(ambient['external.d.ts'].replace('run as invoke', 'missing as invoke'),
+          error=['TS2305:'], entry='external.d.ts')
+    check('declare module "lib" { export const x: number; export namespace x { '
+          'var member: number; } }', error='TS2451:', entry='external.d.ts')
     modules = {'types.ts': 'declare module "*.foo" { let shared: string; interface T { p: number } }',
                'extra.ts': 'export {}; declare module "a.foo" { let extra: number; }'}
     check('import {shared, extra} from "a.foo"; import {T} from "b.foo"; '
