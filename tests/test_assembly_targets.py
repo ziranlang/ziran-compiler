@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Linux cross-export smoke test. Requires Clang, LLD and QEMU user mode."""
+import math
 import os
 from pathlib import Path
 import platform
+import random
+import struct
 import subprocess
+import sys
 import tempfile
 
 ZIRAN = Path(__file__).resolve().parents[3] / 'ziran'
@@ -30,14 +34,34 @@ static int check(unsigned index, double expected) {
   return (index == 1 && slot != 0) || slot >= 16 || regs[slot].tag != 1 || regs[slot].number != expected ||
          __builtin_signbit(regs[slot].number) != __builtin_signbit(expected);
 }
+// Nonnumeric arguments need runtime dispatch. Fail on any such call here.
+void zx_op_ARITH(void *ctx, const unsigned *ops, unsigned count) {
+  __builtin_trap();
+}
+typedef union { unsigned long long bits; double value; } Binary64;
+static const Binary64 cases[][3] = {
+#include "cases.inc"
+};
+static int dynamic_remainders(void) {
+  if (!zx_bodies[6]) return 1;
+  for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
+    Value args[] = {{1, cases[i][0].value}, {1, cases[i][1].value}};
+    unsigned slot = zx_bodies[6](0, regs, args, 0, 2);
+    if (slot >= 16 || regs[slot].tag != 1) return 1;
+    Binary64 result = {.value = regs[slot].number};
+    if (__builtin_isnan(cases[i][2].value) ? !__builtin_isnan(result.value)
+                                          : result.bits != cases[i][2].bits) return 1;
+  }
+  return 0;
+}
 #if defined(__x86_64__)
 // Linux enters directly, without the return address expected by the C ABI.
 __attribute__((force_align_arg_pointer))
 #endif
 void _start(void) {
-  int failed = zx_image_size != IMAGE_SIZE || zx_body_count != 6 || zx_bodies[0] ||
+  int failed = zx_image_size != IMAGE_SIZE || zx_body_count != 7 || zx_bodies[0] ||
                check(1, 42.0) || check(2, 1.0) || check(3, -1.5) ||
-               check(4, -0.0) || check(5, 3.0);
+               check(4, -0.0) || check(5, 3.0) || dynamic_remainders();
 #if defined(__arm__)
   register int status asm("r0") = failed;
   register int number asm("r7") = 1;
@@ -54,12 +78,31 @@ void _start(void) {
 '''
 
 
+def remainder_cases():
+    # Inputs and expected bits are linked separately from the saved ZX image.
+    tiny = math.ulp(0.0)
+    big = sys.float_info.max
+    pairs = [(43, 7), (2**32 - 1, 65537), (2**32 - 1, 65536), (2**32, 3),
+             (1, 3), (-8, 4), (8, -4), (-0.0, 3), (0, -1), (1, 0), (1, -0.0),
+             (-9.5, 4), (5, -2.25), (big, big), (big, big / 2), (big, tiny * 3),
+             (tiny * 7, tiny * 3), (-tiny, tiny), (1, math.inf), (math.inf, 2),
+             (math.nan, 1), (1, math.nan), (1, 0.1), (2, math.nextafter(1, 2))]
+    rng = random.Random(1013)
+    for _ in range(96):
+        pairs.append((rng.randrange(2**32), rng.randrange(1, 2**30)))
+        pairs.append(struct.unpack('<dd', rng.randbytes(16)))
+    for x, y in pairs:
+        expected = math.fmod(x, y) if math.isfinite(x) and y else math.nan
+        bits = struct.unpack('<QQQ', struct.pack('<ddd', x, y, expected))
+        yield '{' + ', '.join('{%#xULL}' % b for b in bits) + '},\n'
+
+
 def main():
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
 
         def run(*args):
-            subprocess.run(args, cwd=work, check=True)
+            subprocess.run(args, cwd=work, check=True, timeout=30)
 
         # Finite constant remainders must link without libm or ARM division helpers.
         (work / 'answer.js').write_text('''
@@ -68,11 +111,13 @@ function whole() { return 43 % 7; }
 function fractional() { return -9.5 % 4; }
 function signedZero() { return -8 % 4; }
 function nested() { return (4294967299 % 16) % 7; }
-answer(); whole(); fractional(); signedZero(); nested();
+function remainder(x, y) { return x % y; }
+answer(); whole(); fractional(); signedZero(); nested(); remainder(12, 5);
 ''')
         (work / 'entry.c').write_text(ENTRY)
         run(ZIRAN, 'build', 'answer.js', '--target', 'zx', '-o', 'answer.zx')
         (work / 'answer.js').unlink()
+        (work / 'cases.inc').write_text(''.join(remainder_cases()))
         size = (work / 'answer.zx').stat().st_size
         build = [ZIRAN, 'build', 'answer.zx', '--target', 'asm', '-o', 'answer.s']
         run(*build)
