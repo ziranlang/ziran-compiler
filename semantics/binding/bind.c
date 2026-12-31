@@ -1,5 +1,5 @@
 #include "tree_builtins.h"
-#include "../../frontends/typescript/namespace.h"
+#include "namespace.h"
 #include "../../../ui/html/document.h"
 #include "../../core/methods.h"
 #include <math.h>

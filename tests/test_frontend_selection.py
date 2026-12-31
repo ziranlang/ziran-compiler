@@ -61,6 +61,19 @@ class Selection(unittest.TestCase):
                     self.assertEqual(marker in loader, language == 'typescript', marker)
                 self.assertIn('"print"', loader)
 
+    def test_parser_free_headers(self):
+        for language in ('c99', 'lua', 'go'):
+            with self.subTest(language=language):
+                flags = bootstrap.selection_flags({language})
+                units = ['semantics/binding/modules.c', 'core/without_typescript.c']
+                if '-DZIRAN_WITHOUT_TREE' not in flags:
+                    units += ['semantics/binding/bind.c', 'semantics/checking/check_expression.c',
+                              'semantics/checking/jsx.c', 'codegen/lower.c']
+                deps = subprocess.check_output(
+                    ['cc', '-MM', '-Isrc', *flags, *('src/compiler/' + unit for unit in units)],
+                    cwd=bootstrap.ROOT, text=True)
+                self.assertNotIn('frontends/typescript/', deps)
+
     def test_tree_without_parser(self):
         package = bootstrap.TOOLS['load_package']('go')
         package.REQUIRES = ()

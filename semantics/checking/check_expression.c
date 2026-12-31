@@ -1,6 +1,5 @@
 #include "check.h"
 #include "../../core/tree.h"
-#include "../../frontends/typescript/parser.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

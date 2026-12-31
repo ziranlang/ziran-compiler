@@ -3,6 +3,12 @@
 #include "source.h"
 #include <string.h>
 
+/* Parser operations used by tree consumers without exposing parser state. */
+int typescript_predefined_type(const char *);
+Node *parse_class_factory(Node *);
+Node *parse_class_receiver(Node *);
+void parse_pair_computed_accessors(Node *getter, Node *setter);
+
 /* Append a node or chain, preserving source order and the final tail. */
 static inline void parse_append(Node **head, Node **tail, Node *node) {
   if (!node) {

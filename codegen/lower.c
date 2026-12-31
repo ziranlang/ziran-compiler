@@ -13,8 +13,8 @@
 #include "../core/regexp.h"
 #include "../driver/web/resource_mime.h"
 #include "../frontends/c99/c99.h"
-#include "../frontends/typescript/namespace.h"
-#include "../frontends/typescript/parser.h"
+#include "../semantics/binding/namespace.h"
+#include "../core/tree.h"
 #include "../semantics/checking/check.h"
 #include <math.h>
 #include <stdlib.h>

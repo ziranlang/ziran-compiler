@@ -1,10 +1,12 @@
 /* Constant script sources can be compiled into the enclosing ZX image. No
  * document or runtime compiler is required by a standalone executable. */
-#include "../../frontends/typescript/parser.h"
+#include "../../core/tree.h"
 
 static int with_block(Node *);
 
 #ifndef ZIRAN_WITHOUT_TYPESCRIPT
+#include "../../frontends/typescript/parser.h"
+
 static Source *literal_source(Node *at, const char *text, size_t length) {
   Source *s = source_alloc(at->source->arena, sizeof *s);
   *s = (Source){at->source->path, text, length, at->source->arena, .evaluated = 1};
