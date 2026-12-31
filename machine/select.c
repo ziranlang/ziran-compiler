@@ -1057,6 +1057,92 @@ static int table_covers(const Select *s, uint32_t x, uint64_t *range) {
   return 0;
 }
 
+/* Finds one of up to three places by one bit per value: the processor guesses these
+ * jumps better than one through a table. Returns 0 if there are more places or values.
+ */
+static int choose_bits(Select *s, unsigned type, uint32_t x, const Case *cases,
+                       uint32_t count, uint32_t other) {
+  enum { MOST_PLACES = 3, BITS = 64 };
+
+  uint32_t places[MOST_PLACES], used = 0;
+  uint64_t masks[MOST_PLACES] = {0}, found = 0;
+  int64_t low = cases[0].value, high = cases[count - 1].value;
+  low = low >= 0 && high < BITS ? 0 : low;
+  uint64_t range = (uint64_t)high - (uint64_t)low;
+  if (range >= BITS || !fits(low) || low == INT32_MIN) {
+    return 0;
+  }
+  for (uint32_t k = 0; k < count; k++) {
+    uint32_t n = 0;
+    if (cases[k].block == other) {
+      continue;
+    }
+    while (n < used && places[n] != cases[k].block) {
+      n++;
+    }
+    if (n == MOST_PLACES) {
+      return 0;
+    }
+    places[n] = cases[k].block;
+    used += n == used;
+    masks[n] |= (uint64_t)1 << (cases[k].value - low);
+    found |= masks[n];
+  }
+  if (!used) {
+    step(s, K_JUMP, MT_VOID, V_NONE)->target = other;
+    return 1;
+  }
+  if (low) {
+    uint32_t from = temporary(s, type);
+    MachineStep *made = step(s, K_ALU, type, from);
+    made->detail = A_ADD;
+    made->x = x;
+    made->y = V_NUMBER;
+    made->value = -low;
+    x = from;
+  }
+  uint32_t next = new_label(s);
+  branch_on(s, type, MC_UGT, x, (int64_t)range, other, next);
+  place(s, next);
+  int is_full = found == UINT64_MAX >> (BITS - 1 - range);
+  if (used == 1 && is_full) {
+    step(s, K_JUMP, MT_VOID, V_NONE)->target = places[0];
+    return 1;
+  }
+  type = range < 32 ? MT_I32 : MT_I64;
+  uint32_t one = temporary(s, type), bit = temporary(s, type);
+  step(s, K_NUMBER, type, one)->value = 1;
+  MachineStep *made = step(s, K_SHIFT, type, bit);
+  made->detail = 4;
+  made->x = one;
+  made->y = x;
+  for (uint32_t n = 0; n < used; n++) {
+    int is_last = n + 1 == used;
+    if (is_last && is_full) {
+      step(s, K_JUMP, MT_VOID, V_NONE)->target = places[n];
+      break;
+    }
+    int64_t mask = type == MT_I32 ? (int32_t)masks[n] : (int64_t)masks[n];
+    Condition c = {.type = type,
+                   .which = MC_NE,
+                   .flags = FLAG_TEST,
+                   .x = bit,
+                   .y = V_NUMBER,
+                   .value = mask,
+                   .number = V_NONE};
+    if (!fits(mask)) {
+      c.y = temporary(s, type);
+      step(s, K_NUMBER, type, c.y)->value = mask;
+    }
+    next = is_last ? other : new_label(s);
+    branch(s, c, places[n], next);
+    if (!is_last) {
+      place(s, next);
+    }
+  }
+  return 1;
+}
+
 static void choose(Select *s, unsigned type, uint32_t x, const Case *cases,
                    uint32_t count, uint32_t other) {
   if (count <= 4) {
@@ -1070,6 +1156,9 @@ static void choose(Select *s, unsigned type, uint32_t x, const Case *cases,
     if (!count) {
       step(s, K_JUMP, MT_VOID, V_NONE)->target = other;
     }
+    return;
+  }
+  if (s->w->level > 1 && choose_bits(s, type, x, cases, count, other)) {
     return;
   }
   uint64_t range = (uint64_t)cases[count - 1].value - (uint64_t)cases[0].value;

@@ -61,6 +61,30 @@ int main(void) {
 '''
 
 
+COPIES = r'''
+#include <stdio.h>
+typedef struct { int type; union { double number; void *heap; unsigned long word; }; } V; typedef struct { float x, y, z; } P; typedef struct { int a; char b[3]; } Q; typedef struct { double x; int n; } M; typedef struct { char t[16]; } C;
+#define A __attribute__((noinline))
+A V mk(int n) { return (V){n, {n * 1.5}}; } A P mp(int n) { return (P){n, n + 1, n + 2}; } A Q mq(int n) { return (Q){n, {n, n + 1, 3}}; } A M mm(int n) { return (M){n, -n}; } A C mc(int n) { C c = {{0}}; c.t[n & 15] = 'x'; c.t[15] = n; return c; }
+A void use(void *p, int n) { for (int i = 0; i < n; i++) ((unsigned char *)p)[i] ^= 1; }
+A double pv(V v, V w) { V *p = &v; use(p, 4); w.type += 1; use(&w, 8); return v.type * 1000 + v.number + w.type + w.number; }
+A float pp(P v, P w) { use(&v, 0); use(&w, 0); return v.x + v.y * 2 + v.z * 3 + w.z; }
+A int pq(Q v, int k, Q w) { use(&v, 7); use(&w, 1); return v.a + v.b[k] * 7 + v.b[2] + w.a; }
+A double pm(M v, C c, long a, long b, long d, C e) { use(&v, 9); use(&c, 16); use(&e, 3); return v.x + v.n + c.t[15] + c.t[1] + a + b + d + e.t[15]; }
+A void put(V *r, int i, int j) { r[i] = mk(j); r[mk(i).type + 1] = mk(j + i); }
+A void putp(P *r, int i) { r[i] = mp(i); } A void putq(Q *r, int i) { r[i] = mq(i); } A void putm(M *r, int i) { r[i] = mm(i); } A void putc_(C *r, int i) { r[i] = mc(i); }
+A V twice(V v, V *out) { *out = v; use(out, 1); return v; }
+A V order(V *p) { V old = *p; *p = mk((int)p->number + 1); return old; }
+int main(void) {
+  V r[9] = {{0}}; P p[9]; Q q[9]; M m[9]; C c[9];
+  for (int i = 0; i < 8; i++) { put(r, i, i * 3); putp(p, i); putq(q, i); putm(m, i); putc_(c, i); V o, t = twice(r[i], &o), z = order(r + i);
+    printf("%d %g %d %g %d %g %d %g ", r[i].type, r[i].number, o.type, o.number, t.type, t.number, z.type, z.number);
+    printf("%g %g %d %g %d %d %g ", pv(r[i], t), pp(p[i], p[0]), pq(q[i], i % 3, q[0]), pm(m[i], c[i], 1, 2, 3, c[0]), q[i].b[1], c[i].t[i], m[i].x + m[i].n);
+    printf("%g\n", p[i].x * 100 + p[i].y * 10 + p[i].z); }
+}
+'''
+
+
 def code_of(root, name):
     text = subprocess.check_output(['objdump', '-d', '-Mintel', '--no-show-raw-insn', '--disassemble=' + name,
                                     'got'], cwd=root, text=True)
@@ -75,13 +99,15 @@ def main():
     compiler = parser.parse_args().compiler.resolve()
     with tempfile.TemporaryDirectory(prefix='machine-halves-') as folder:
         root = Path(folder)
-        (root / 'halves.c').write_text(SOURCE)
-        subprocess.run(['cc', '-O0', '-w', 'halves.c', '-o', 'expected'], cwd=root, check=True)
-        expected = subprocess.check_output([root / 'expected'])
+        for name, source in (('copies', COPIES), ('halves', SOURCE)):
+            (root / f'{name}.c').write_text(source)
+            subprocess.run(['cc', '-O0', '-w', f'{name}.c', '-o', name], cwd=root, check=True)
         for level in ('-O0', '-O1', '-O2', '-O3'):
-            subprocess.run([compiler, 'cc', level, 'halves.c', '-o', 'got'], cwd=root, check=True)
-            if subprocess.check_output([root / 'got'], timeout=10) != expected:
-                raise AssertionError(f'wrong result with {level}')
+            for name in ('copies', 'halves'):
+                subprocess.run([compiler, 'cc', level, f'{name}.c', '-o', 'got'], cwd=root, check=True)
+                if (subprocess.check_output([root / 'got'], timeout=10)
+                        != subprocess.check_output([root / name], timeout=10)):
+                    raise AssertionError(f'wrong result of {name} with {level}')
             if level != '-O2':
                 continue
             for name in ('same', 'num', 'add', 'pick', 'load'):

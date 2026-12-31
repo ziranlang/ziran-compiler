@@ -37,6 +37,7 @@ typedef struct {
   char *is_split;    /* whether a parameter is the first half of a struct */
   uint32_t straight; /* the first operation that surely ran before the present one */
   uint32_t next;     /* the old operation after the present one */
+  uint32_t *moved;   /* the first half that a copy of a whole struct stores, plus one */
   int is_trial;      /* It finds the WANTED loads, and its code is thrown away. */
 } Halves;
 
@@ -309,6 +310,60 @@ static uint32_t find_loaded(const Halves *h, const MachineValue *v, uint32_t add
   return h->reads[address] == count + 1 ? count : V_NONE;
 }
 
+/* ---------- copies ---------- */
+
+/* Whether V has only halves that one store can write. */
+static int is_storable(const MachineValue *v) {
+  for (unsigned k = 0; k < 2; k++) {
+    uint32_t size = v->halves[k] == MP_NONE ? 8 : half_size(v, k);
+    if (size != 8 && size != 4) {
+      return 0;
+    }
+  }
+  return in_registers(v);
+}
+
+static int is_copy(const MachineOp *op, uint32_t from, uint32_t size) {
+  return op->op == MO_MOVE && op->b == from && op->a != from && !op->is_volatile &&
+         op->value == size;
+}
+
+/* The copy in the same block that alone uses the struct V at ADDRESS that the call at
+ * AT gives, or V_NONE. */
+static uint32_t find_copy(const Halves *h, const MachineValue *v, uint32_t address,
+                          uint32_t at) {
+  if (!is_storable(v) || !is_passing(h, address) || h->reads[address] != 2) {
+    return V_NONE;
+  }
+  for (uint32_t i = at + 1; i < h->old_count && !h->label[i]; i++) {
+    if (is_copy(h->old + i, address, v->size)) {
+      return i;
+    }
+  }
+  return V_NONE;
+}
+
+/* Stores the SIZE bytes in the registers from FIRST on where OP, a copy, has them go.
+ */
+static void store_halves(Halves *h, const MachineOp *op, uint32_t first) {
+  MachineFunction *f = h->f;
+  for (uint32_t k = 0; 8 * k < op->value; k++) {
+    uint32_t from = first + k;
+    int is_wide = op->value - 8 * k >= 8;
+    unsigned type = f->types[from];
+    if (type == MT_I64 && !is_wide) {
+      from = convert(h, MV_WRAP, type = MT_I32, from);
+    }
+    MachineOp *made = machine_op(f, MO_STORE, type, MACHINE_NONE, op->a, from);
+    made->kind = type == MT_F64   ? MS_F64
+                 : type == MT_F32 ? MS_F32
+                 : is_wide        ? MS_I64
+                                  : MS_I32;
+    made->value = 8 * k;
+    made->aliases = 1;
+  }
+}
+
 /* ---------- operations ---------- */
 
 /* OP, a load of the half R from byte AT on. */
@@ -344,9 +399,14 @@ static void write_call(Halves *h, uint32_t i) {
     }
   }
   MachineValue result = call.result;
-  uint32_t loads = V_NONE, halves[2] = {V_NONE, V_NONE};
+  uint32_t loads = V_NONE, copy = V_NONE, halves[2] = {V_NONE, V_NONE};
   if (in_registers(&result) && !call.never) {
     loads = find_loaded(h, &result, result.reg, i);
+    copy = loads ? find_copy(h, &result, result.reg, i) : V_NONE;
+  }
+  if (copy != V_NONE) {
+    loads = 0;
+    h->moved[copy] = (uint32_t)f->register_count + 1;
   }
   if (loads != V_NONE) {
     for (unsigned n = 0; n < 2 && result.halves[n] != MP_NONE; n++) {
@@ -416,6 +476,12 @@ static void write_operation(Halves *h, uint32_t i) {
     return;
   case MO_RETURN:
     if (write_return(h, i)) {
+      return;
+    }
+    break;
+  case MO_MOVE:
+    if (h->moved[i] || (op->b < f->parameter_count && h->is_split[op->b])) {
+      store_halves(h, op, h->moved[i] ? h->moved[i] - 1 : op->b);
       return;
     }
     break;
@@ -498,8 +564,9 @@ static void renumber(void *data, uint32_t *reg) {
   *reg = ((Numbers *)data)->numbers[*reg];
 }
 
-/* Makes two parameters of a struct in two registers if the function only loads from it.
- * Its loads then have the number of the first half as their address. */
+/* Makes two parameters of a struct in two registers if the function only loads from it
+ * or copies all of it. Its loads then have the number of the first half as their
+ * address. */
 static void split_parameters(Halves *h) {
   MachineFunction *f = h->f;
   uint32_t old = f->parameter_count, integers, floats = 0, count = 0;
@@ -516,6 +583,10 @@ static void split_parameters(Halves *h) {
         op->value + machine_bytes(op) <= f->parameters[op->a].size &&
         op->value % 8 + machine_bytes(op) <= 8) {
       n.loads[op->a]++;
+    }
+    if (op->op == MO_MOVE && op->b < old && is_storable(f->parameters + op->b) &&
+        is_copy(op, op->b, f->parameters[op->b].size)) {
+      n.loads[op->b]++;
     }
     if (op->to < old) {
       n.reads[op->to]++; /* Then it does not stay the parameter. */
@@ -653,6 +724,7 @@ void machine_halves(MachineMemory *m, MachineFunction *f) {
   h.gone = NEW(m, char, f->count + 1);
   h.wanted = NEW(m, char, f->count + 1);
   h.full = NEW(m, uint32_t, f->count + 1);
+  h.moved = NEW(m, uint32_t, f->count + 1);
   uint32_t *starts = NEW(m, uint32_t, f->count + 1);
   for (uint32_t k = 0; k < f->parameter_count; k++) {
     h.writes[k] = 1;
