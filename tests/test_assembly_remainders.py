@@ -68,7 +68,9 @@ int s32(int x, int y) { return x % y; }
 unsigned u32(unsigned x, unsigned y) { return x % y; }
 long long s64(long long x, long long y) { return x % y; }
 unsigned long long u64(unsigned long long x, unsigned long long y) { return x % y; }
-int main(void) { return s32(43,7) + u32(17,5) + s64(17,3) + u64(17,4); }
+long long sd64(long long x, long long y) { return x / y; }
+unsigned long long ud64(unsigned long long x, unsigned long long y) { return x / y; }
+int main(void) { return sd64(43,7) + ud64(17,3) + s32(43,7) + u32(17,5) + s64(17,3) + u64(17,4); }
 '''
 INTEGER_ENTRY = r'''
 typedef unsigned long long U;
@@ -76,7 +78,9 @@ extern int S32(unsigned, void *, void *, int, int);
 extern unsigned U32(unsigned, void *, void *, unsigned, unsigned);
 extern long long S64(unsigned, void *, void *, long long, long long);
 extern U U64(unsigned, void *, void *, U, U);
-static const U cases[][6] = {
+extern long long SD64(unsigned, void *, void *, long long, long long);
+extern U UD64(unsigned, void *, void *, U, U);
+static const U cases[][8] = {
 #include "cases.inc"
 };
 static __attribute__((noreturn)) void finish(int);
@@ -93,10 +97,14 @@ static int checks(void) {
     }
     if ((U)S64(32, 0, 0, p[0], p[1]) != p[4]) return 3;
     if (U64(32, 0, 0, p[0], p[1]) != p[5]) return 4;
+    if ((U)SD64(32, 0, 0, p[0], p[1]) != p[6]) return 8;
+    if (UD64(32, 0, 0, p[0], p[1]) != p[7]) return 9;
   }
-  expected = TRAP;
+  expected = TRAP == 1 ? 1 : 2;
   if (TRAP == 1) S32(32, 0, 0, 123, 0);
-  else U64(32, 0, 0, 123, 0);
+  else if (TRAP == 2) U64(32, 0, 0, 123, 0);
+  else if (TRAP == 3) SD64(32, 0, 0, 123, 0);
+  else UD64(32, 0, 0, 123, 0);
   return 6;
 }
 '''
@@ -117,6 +125,8 @@ def integer_cases():
             sx, sy = (a ^ high) - high, (b ^ high) - high
             magnitude = abs(sx) % abs(sy) if b else 0
             row.extend([(-magnitude if sx < 0 else magnitude) & mask, a % b if b else 0])
+        quotient = abs(sx) // abs(sy)
+        row.extend([(-quotient if (sx < 0) != (sy < 0) else quotient) & mask, x // y])
         yield '{' + ', '.join('%#xULL' % n for n in row) + '},\n'
 
 
@@ -173,9 +183,9 @@ def check(work, filename, source):
             trap = re.search(r'@zx_ir_typed_failure\(ptr %mem, ptr %trace, i32 [12], i32 (\d+),', body)
             if trap:
                 line = source.splitlines()[int(trap[1]) - 1]
-                name = re.search(r'\b([su]' + bits + r')\(', line)[1].upper()
+                name = re.search(r'\b([su]d?' + bits + r')\(', line)[1].upper()
                 entries[name] = index
-        assert set(entries) == {'S32', 'U32', 'S64', 'U64'}, entries
+        assert set(entries) == {'S32', 'U32', 'S64', 'U64', 'SD64', 'UD64'}, entries
     elif narrow:
         ids, = re.findall(r'define internal float @zx_t(\d+)\([^\n]*\) alwaysinline', ir)
         entries = {'REM': ids}
@@ -199,7 +209,7 @@ def check(work, filename, source):
             symbol, = re.findall(r'^(zx_tu_[0-9a-f]+_' + index + '):', listing, re.M)
             flags.append(f'-D{name}={symbol}')
         runner = [] if platform.machine() in names else [emulator]
-        for trap in ((1, 2) if integer else (0,)):
+        for trap in ((1, 2, 3, 4) if integer else (0,)):
             run(CLANG, target, '-fuse-ld=lld', '-ffreestanding', '-nostdlib', '-static',
                 '-Wl,--gc-sections', '-O2', *flags, f'-DTRAP={trap}', 'entry.c', 'app.o', '-o', 'check')
             run(*runner, './check')

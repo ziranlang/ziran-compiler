@@ -4091,47 +4091,30 @@ static uint32_t typed_divide(TypedEmitter *t, uint32_t type, uint32_t op, uint32
   typed_printf(t->out, "  %%t%u = icmp eq %s %%t%u, 0\n", zero, ir, y);
   typed_trap(t, zero, type == ZX01_I64 ? 2 : 1);
   uint32_t result = typed_temp(t);
-  if (op == ZX01_SREM || op == ZX01_UREM) {
-    int sign = op == ZX01_SREM;
-    uint32_t rem = result;
-    if (type == ZX01_I32) {
-      uint32_t a = typed_temp(t), b = typed_temp(t);
-      typed_printf(t->out,
-                   "  %%t%u = %cext i32 %%t%u to i64\n"
-                   "  %%t%u = %cext i32 %%t%u to i64\n",
-                   a, sign ? 's' : 'z', x, b, sign ? 's' : 'z', y);
-      x = a;
-      y = b;
-      rem = typed_temp(t);
-    }
-    typed_printf(t->out, "  %%t%u = call i64 @zx_%crem64(i64 %%t%u, i64 %%t%u)\n", rem,
-                 sign ? 's' : 'u', x, y);
-    if (type == ZX01_I32) {
-      typed_printf(t->out, "  %%t%u = trunc i64 %%t%u to i32\n", result, rem);
-    }
-    return result;
-  }
-  if (type == ZX01_I32) {
+  int sign = op == ZX01_SDIV || op == ZX01_SREM;
+  int divide = op == ZX01_SDIV || op == ZX01_UDIV;
+  if (type == ZX01_I32 && divide) {
     typed_printf(t->out, "  %%t%u = call i32 @zx_div32(i32 %%t%u, i32 %%t%u, i1 %s)\n",
-                 result, x, y, op == ZX01_SDIV ? "true" : "false");
+                 result, x, y, sign ? "true" : "false");
     return result;
   }
-  if (op == ZX01_UDIV) {
-    typed_printf(t->out, "  %%t%u = udiv %s %%t%u, %%t%u\n", result, ir, x, y);
-    return result;
+  uint32_t wide = result;
+  if (type == ZX01_I32) {
+    uint32_t a = typed_temp(t), b = typed_temp(t);
+    typed_printf(t->out,
+                 "  %%t%u = %cext i32 %%t%u to i64\n"
+                 "  %%t%u = %cext i32 %%t%u to i64\n",
+                 a, sign ? 's' : 'z', x, b, sign ? 's' : 'z', y);
+    x = a;
+    y = b;
+    wide = typed_temp(t);
   }
-  const char *minimum = "-9223372036854775808";
-  uint32_t low = typed_temp(t), minus = typed_temp(t), both = typed_temp(t),
-           safe = typed_temp(t), raw = typed_temp(t);
-  typed_printf(
-      t->out,
-      "  %%t%u = icmp eq %s %%t%u, %s\n  %%t%u = icmp eq %s %%t%u, -1\n"
-      "  %%t%u = and i1 %%t%u, %%t%u\n  %%t%u = select i1 %%t%u, %s 1, %s %%t%u\n"
-      "  %%t%u = sdiv %s %%t%u, %%t%u\n",
-      low, ir, x, minimum, minus, ir, y, both, low, minus, safe, both, ir, ir, y, raw,
-      ir, x, safe);
-  typed_printf(t->out, "  %%t%u = select i1 %%t%u, %s %s, %s %%t%u\n", result, both, ir,
-               minimum, ir, raw);
+  typed_printf(t->out,
+               "  %%t%u = call i64 @zx_%cdivrem64(i64 %%t%u, i64 %%t%u, i1 %s)\n", wide,
+               sign ? 's' : 'u', x, y, divide ? "true" : "false");
+  if (type == ZX01_I32) {
+    typed_printf(t->out, "  %%t%u = trunc i64 %%t%u to i32\n", result, wide);
+  }
   return result;
 }
 
@@ -6372,7 +6355,7 @@ static void declarations(FILE *out, const NativeCalls *calls) {
   context_reads(out, calls);
   remainder_helper(out);
   word_division_helper(out);
-  integer_remainder_helpers(out);
+  wide_division_helpers(out);
   wide_number_helpers(out);
   heap_query(out, "byte_string", ZX_STRING, ZX_HEAP_BYTES);
   heap_query(out, "closure", ZX_FUNCTION, ZX_HEAP_CLOSURE);
