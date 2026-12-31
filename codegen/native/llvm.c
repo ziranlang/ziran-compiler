@@ -2323,18 +2323,18 @@ static void i32_op(Emitter *e, const ZxInstruction *op, uint32_t pc) {
             "  %%nz%u = icmp ne i32 %s, 0\n"
             "  br i1 %%nz%u, label %%hit%u, label %%dyn%u\nhit%u:\n",
             pc, rhs, pc, pc, pc, pc);
-    if (kind == ZX01_SDIV || kind == ZX01_SREM) {
-      /* Widen to i64 so INT32_MIN / -1 matches zx_i32 without UB. */
+    /* Managed bodies (including function-pointer calls) need the same
+     * freestanding division as typed leaves. Wrapping i32 arithmetic gives
+     * a zero remainder even for INT32_MIN / -1. */
+    int sign = kind == ZX01_SDIV || kind == ZX01_SREM;
+    int rem = kind == ZX01_SREM || kind == ZX01_UREM;
+    fprintf(out, "  %%%s%u = call i32 @zx_div32(i32 %s, i32 %s, i1 %s)\n",
+            rem ? "q" : "res", pc, lhs, rhs, sign ? "true" : "false");
+    if (rem) {
       fprintf(out,
-              "  %%sx%u = sext i32 %s to i64\n"
-              "  %%sy%u = sext i32 %s to i64\n"
-              "  %%q%u = %s i64 %%sx%u, %%sy%u\n"
-              "  %%res%u = trunc i64 %%q%u to i32\n",
-              pc, lhs, pc, rhs, pc, kind == ZX01_SDIV ? "sdiv" : "srem", pc, pc, pc,
-              pc);
-    } else {
-      fprintf(out, "  %%res%u = %s i32 %s, %s\n", pc,
-              kind == ZX01_UDIV ? "udiv" : "urem", lhs, rhs);
+              "  %%product%u = mul i32 %%q%u, %s\n"
+              "  %%res%u = sub i32 %s, %%product%u\n",
+              pc, pc, rhs, pc, lhs, pc);
     }
     fprintf(out,
             "  %%v%u = uitofp i32 %%res%u to double\n"
