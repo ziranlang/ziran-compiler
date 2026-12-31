@@ -774,7 +774,9 @@ static void native_llvm_compile(Driver *d, const char *scratch, const char *obje
                      zx_utf8(d->runtime, LLVM_INLINE_LIMIT)};
   ZxValue arguments = zx_array(d->runtime, flags, sizeof flags / sizeof *flags);
   if (assembly && d->assembly_target) {
-    zx_array_push(d->runtime, arguments, zx_utf8(d->runtime, d->assembly_target));
+    for (const char *const *flag = d->assembly_target; *flag; flag++) {
+      zx_array_push(d->runtime, arguments, zx_utf8(d->runtime, *flag));
+    }
   }
   ZxValue fields[] = {arguments, zx_utf8(d->runtime, scratch),
                       zx_utf8(d->runtime, object)};

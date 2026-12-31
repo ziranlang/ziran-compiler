@@ -10,6 +10,7 @@ ZIRAN = Path(__file__).resolve().parents[3] / 'ziran'
 CLANG = os.environ.get('ZIRAN_CLANG', 'clang')
 TARGETS = (
     ('armv7-linux-gnueabihf', 'qemu-arm', ('arm32', 'arm', 'armv7', 'armv7l', 'armhf')),
+    ('armv7-linux-gnueabihf', 'qemu-arm', ('thumb2', 'thumb-2', 'thumbv7')),
     ('aarch64-linux-gnu', 'qemu-aarch64', ('aarch64', 'arm64')),
     ('x86_64-linux-gnu', 'qemu-x86_64', ('x86_64', 'x86-64', 'amd64')),
 )
@@ -61,6 +62,8 @@ def main():
             target = '--target=' + triple
             run(*build, '--arch', names[0])
             listing = (work / 'answer.s').read_bytes()
+            if names[0] in ('arm32', 'thumb2'):
+                assert (b'.thumb_func' in listing) == (names[0] == 'thumb2')
             run(CLANG, target, '-c', 'answer.s', '-o', 'answer.o')
             run(CLANG, target, '-fuse-ld=lld', '-ffreestanding', '-nostdlib', '-static',
                 '-O2', f'-DIMAGE_SIZE={size}', 'entry.c', 'answer.o', '-o', 'answer')
@@ -72,6 +75,10 @@ def main():
 
         for options, diagnostic in (
             (['--target', 'asm', '--arch'], '--arch requires'),
+            (['--target', 'asm', '--arch='], '--arch requires'),
+            (['--target', 'asm', '--arch', '--arch=thumb2'], '--arch requires'),
+            (['--target', 'asm', '--arch=thumb2', '--arch=arm32'], 'only once'),
+            (['--target', 'asm', '--arch=thumb1'], 'unsupported --arch thumb1'),
             (['--target', 'asm', '--arch', 'mips'], 'unsupported --arch mips'),
             (['--target', 'asm', '--arch', 'arm', '--arch=amd64'], 'only once'),
             (['--target', 'native', '--arch', 'arm64'], '--arch requires build'),

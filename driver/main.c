@@ -283,18 +283,27 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
   zx_load(runtime, image.data, image.length);
 }
 
-static const char *assembly_target(const char *arch) {
+static const char *const *assembly_target(const char *arch) {
+  static const char *const arm[] = {"--target=armv7-linux-gnueabihf", NULL};
+  /* Clang defaults to ARM state even for a thumbv7 Linux triple. */
+  static const char *const thumb[] = {"--target=armv7-linux-gnueabihf", "-mthumb",
+                                      NULL};
+  static const char *const aarch64[] = {"--target=aarch64-linux-gnu", NULL};
+  static const char *const x86[] = {"--target=x86_64-linux-gnu", NULL};
+  if (!strcmp(arch, "thumb2") || !strcmp(arch, "thumb-2") || !strcmp(arch, "thumbv7")) {
+    return thumb;
+  }
   if (!strcmp(arch, "arm32") || !strcmp(arch, "arm") || !strcmp(arch, "armv7") ||
       !strcmp(arch, "armv7l") || !strcmp(arch, "armhf")) {
-    return "--target=armv7-linux-gnueabihf";
+    return arm;
   }
   if (!strcmp(arch, "aarch64") || !strcmp(arch, "arm64")) {
-    return "--target=aarch64-linux-gnu";
+    return aarch64;
   }
   if (!strcmp(arch, "x86_64") || !strcmp(arch, "x86-64") || !strcmp(arch, "amd64")) {
-    return "--target=x86_64-linux-gnu";
+    return x86;
   }
-  zx_error("unsupported --arch %s (expected arm32, aarch64 or x86_64)", arch);
+  zx_error("unsupported --arch %s (expected arm32, thumb2, aarch64 or x86_64)", arch);
   return NULL;
 }
 
@@ -314,8 +323,8 @@ static void usage(void) {
        "       ziran cc FILE.c|FILE.o ... [-O2] [-c] [-lNAME ...] [-o OUTPUT] [--gpu]\n"
        "       ziran run [DIRECTORY|SOURCE|IMAGE.zx] [--] [ARGUMENT...]\n"
        "       ziran run --target zx|zx01 [DIRECTORY|SOURCE] [--] [ARGUMENT...]\n"
-       "       ziran build IMAGE.zx --target asm [--arch arm32|aarch64|x86_64] [-o "
-       "FILE.s]\n"
+       "       ziran build IMAGE.zx --target asm [--arch arm32|thumb2|aarch64|x86_64] "
+       "[-o FILE.s]\n"
        "       ziran build IMAGE.zx --target aot -o FILE.so [--gpu|--no-gpu]\n"
        "       ziran package SOURCE|IMAGE.zx -o DIRECTORY [--gpu|--no-gpu]\n"
        "       ziran build SOURCE|IMAGE.zx [--target zx|zx01|native|web|windows] "
@@ -592,7 +601,7 @@ int main(int argc, char **argv) {
       }
       const char *arch = argv[i][6] ? argv[i] + 7 : argv[++i];
       if (!arch || !*arch || *arch == '-') {
-        zx_error("--arch requires arm32, aarch64 or x86_64");
+        zx_error("--arch requires arm32, thumb2, aarch64 or x86_64");
       }
       d.assembly_target = assembly_target(arch);
     } else if (!strcmp(argv[i], "--sdk-from") && i + 1 < argc) {
