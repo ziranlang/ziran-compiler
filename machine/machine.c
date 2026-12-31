@@ -104,6 +104,7 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
     }
     if (options->level > 1) {
       machine_sink(memory, f);
+      machine_exits(memory, f);
     }
   }
   machine_select(&w);

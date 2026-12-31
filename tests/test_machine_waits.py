@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check calculations that wait for the last use of an operand, short strings that are
 compared in place in loops, room for jumps in front of loops, the places of the cases of
-switches in loops, and small functions with many numbers, against the host compiler."""
+switches in loops, ways out of loops, and small functions with many numbers, against the host compiler."""
 
 import argparse
 from pathlib import Path
@@ -12,6 +12,7 @@ import tempfile
 SOURCE = r'''
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #define ROTATE(v, n) ((v) << (n) | (v) >> (32 - (n)))
 #define ALONE __attribute__((noinline))
@@ -86,9 +87,18 @@ static uint32_t next(void) {
 }
 ALONE uint32_t draw(int n) { uint32_t sum = 0; while (n-- > 0) sum += next() % 1000; return sum; }
 ALONE uint32_t toss(int n) { uint32_t sum = 0; while (n-- > 0) sum ^= next() >> 7; return sum; }
+/* Every way out of these loops belongs behind them. */
+ALONE int leave(const int *p, int n, int x) { for (int i = 0; ; i++) { if (i >= n) return -1; if (p[i] == x) return i * 3 + x; if (p[i] < 0) { if (x & 1) return p[i]; return n; } } }
+ALONE int nest(const int *p, int n, int x) { int s = 0; for (int i = 0; i < n; i++) { for (int k = 0; k < i; k++) { s += p[k] * k; if (s > x) { printf("out %d\n", s); return s - k; } } if (s == 7) { for (int q = 0; q < 5; q++) s += q; return s; } s ^= p[i]; } return s; }
+ALONE int back(int n) { int s = 0; top: s += n; if (n-- > 0) { if (s == 21) { s++; goto end; } if (s > 100) return s; goto top; } end: return s * 2; }
+ALONE int stop(int n) { for (;;) { if (n > 50) { printf("%d\n", n); return n; } if (n == -1) abort(); switch (n % 5) { case 0: n += 3; break; case 1: return n; case 2: n *= 3; break; case 3: if (n & 1) return -n; n++; break; default: n += 2; } } }
 ALONE int once(const char *a, const char *b) { return strcmp(a, b) == 0; }
 
+static void leave_all(void) {
+  int p[12]; for (int s = 0; s < 40; s++) { for (int i = 0; i < 12; i++) p[i] = (i * 7 + s * 5) % 23 - (i > 9); for (int x = 0; x < 25; x++) { printf("%d ", leave(p, 12, x)); printf("%d ", nest(p, 12, x * 9)); printf("%d ", back(x)); printf("%d\n", stop(s + x)); } }
+}
 int main(void) {
+  leave_all();
   static const char *const list[] = {
     "", "a", "ab", "abc", "abcdefg", "abcdefgh", "abcdefghi", "abcdefgi", "abcdefghijk\xff",
     "abcdefghijk\x01", "\xff", "\x7f", "a\xff", "abcdefg\x80", "abcdefx", "abcdefghijklmnopqrstuvwxyz"};
@@ -182,6 +192,8 @@ def main():
             # The table may follow the code and look like jumps.
             if len(cases) < 6 or any(at % 16 for at in cases[:6]):
                 raise AssertionError([hex(at) for at in cases[:6]])
+            if any(op.startswith('ret') for op in loop_of(code_of(root, 'leave'))):
+                raise AssertionError('a way out is in the middle of a loop')
             for name in ('draw', 'toss'):
                 if any(op.startswith('call') for _, op in code_of(root, name)):
                     raise AssertionError(f'{name} calls a small function')
@@ -189,7 +201,7 @@ def main():
                 compared = [op for _, op in code_of(root, name) if re.match(r'cmp .*0x8$', op)]
                 if len(compared) != limit:
                     raise AssertionError((name, compared))
-    print('PASS waiting calculations, strings of 0 to 26 bytes in and outside loops, jumps of loops, cases of switches and small functions')
+    print('PASS waiting calculations, strings of 0 to 26 bytes in and outside loops, jumps of loops, cases of switches, ways out of loops and small functions')
 
 
 if __name__ == '__main__':

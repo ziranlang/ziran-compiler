@@ -127,6 +127,9 @@ int machine_pairs(MachineMemory *, const MachineUnit *, MachineFunction *);
 /* Sends the jumps of F straight to where they end up. */
 void machine_jumps(MachineMemory *, MachineFunction *);
 
+/* Moves blocks that only lead out of F from the middle of its loops to its end. */
+void machine_exits(MachineMemory *, MachineFunction *);
+
 /* The number that MO_CONST writes. An i32 may be there without its sign. */
 static inline int64_t machine_number(const MachineOp *op) {
   return op->type == MT_I32 ? (int32_t)op->value : op->value;

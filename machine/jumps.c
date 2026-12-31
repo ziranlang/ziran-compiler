@@ -352,3 +352,91 @@ void machine_jumps(MachineMemory *m, MachineFunction *f) {
   forget_labels(m, f);
   machine_back(m, mark);
 }
+
+/* Marks the blocks that lie between the start and the end of a loop but only lead out
+ * of F. Returns how many operations they have. */
+static size_t find_exits(MachineMemory *m, const MachineFunction *f,
+                         const MachineFlow *flow, char *exits) {
+  uint32_t blocks = flow->count, *sorted = NEW(m, uint32_t, blocks + (size_t)1);
+  uint32_t reached = 0;
+  for (uint32_t k = 0; k < blocks; k++) {
+    if (flow->blocks[k].order) {
+      sorted[flow->blocks[k].order - 1] = k;
+      reached++;
+    }
+  }
+  /* From the end: what goes only to such blocks is one too. */
+  for (uint32_t n = reached; n-- > 0;) {
+    const MachineBlock *b = flow->blocks + sorted[n];
+    exits[sorted[n]] = 1;
+    for (uint32_t e = 0; e < b->next_count; e++) {
+      uint32_t to = flow->edges[b->next + e];
+      exits[sorted[n]] &= flow->blocks[to].order > b->order && exits[to];
+    }
+  }
+  /* The last block of a loop, seen from each block before it */
+  uint32_t *until = NEW(m, uint32_t, blocks + (size_t)1);
+  for (uint32_t k = 0; k < blocks; k++) {
+    for (uint32_t e = 0; flow->blocks[k].order && e < flow->blocks[k].next_count; e++) {
+      uint32_t to = flow->edges[flow->blocks[k].next + e];
+      until[to] = to <= k && k > until[to] ? k : until[to];
+    }
+  }
+  for (uint32_t k = 0, end = 0; k < blocks; k++) {
+    end = until[k] > end ? until[k] : end;
+    exits[k] &= k < end;
+  }
+  /* Nothing may run into them or out of them, and none may jump back up. */
+  for (int changed = 1; changed;) {
+    changed = 0;
+    for (uint32_t k = 0; k < blocks; k++) {
+      const MachineBlock *b = flow->blocks + k;
+      int stays = !k || (!exits[k - 1] && !machine_ends(f, f->code + b->first - 1)) ||
+                  !machine_ends(f, f->code + b->end - 1);
+      for (uint32_t e = 0; e < b->next_count; e++) {
+        stays |= !exits[flow->edges[b->next + e]];
+      }
+      if (exits[k] && stays) {
+        exits[k] = 0;
+        changed = 1;
+      }
+    }
+  }
+  size_t count = 0;
+  for (uint32_t k = 0; k < blocks; k++) {
+    count += exits[k] ? flow->blocks[k].end - flow->blocks[k].first : 0;
+  }
+  return count;
+}
+
+/* `for (;;) { if (x) return y; ... }` jumps over the way out in every turn if that
+ * stands there. */
+void machine_exits(MachineMemory *m, MachineFunction *f) {
+  if (!f->count || !machine_ends(f, f->code + f->count - 1)) {
+    return;
+  }
+  MachineMemory mark = *m;
+  MachineFlow flow;
+  machine_flow(m, f, &flow);
+  char *exits = NEW(m, char, flow.count + (size_t)1);
+  size_t moved = find_exits(m, f, &flow, exits);
+  if (moved) {
+    MachineOp *code = RAW(m, MachineOp, f->count);
+    uint32_t *place = NEW(m, uint32_t, flow.count + (size_t)1);
+    uint32_t stay = 0, end = (uint32_t)(f->count - moved);
+    for (uint32_t k = 0; k < flow.count; k++) {
+      const MachineBlock *b = flow.blocks + k;
+      uint32_t *at = exits[k] ? &end : &stay, count = b->end - b->first;
+      place[k] = *at;
+      memcpy(code + *at, f->code + b->first, count * sizeof *code);
+      *at += count;
+    }
+    memcpy(f->code, code, f->count * sizeof *code);
+    for (size_t k = 0; k < f->label_count; k++) {
+      if (flow.label_block[k] != V_NONE) {
+        f->labels[k] = place[flow.label_block[k]];
+      }
+    }
+  }
+  machine_back(m, mark);
+}
