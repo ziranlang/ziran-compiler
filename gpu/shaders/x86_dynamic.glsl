@@ -629,10 +629,12 @@ void item_empty() {
 void item_length() {
   uint x = ITEM(ITEM_X);
   put_value(PLAIN, 1u, 0x8bu, RAX, x);
-  put_rm(PLAIN, 0u, 0x83u, 7u, RBP, NO_INDEX, tag_place(x));
-  with_number(1u, TAG_STRING);
-  put_goto(FORM_SKIP, CC_E, 2u);
-  check_tag(x, TAG_ARRAY);
+  if (!is_known(0u)) {
+    put_rm(PLAIN, 0u, 0x83u, 7u, RBP, NO_INDEX, tag_place(x));
+    with_number(1u, TAG_STRING);
+    put_goto(FORM_SKIP, CC_E, 2u);
+    check_tag(x, TAG_ARRAY);
+  }
   put_rm(P66, 0u, 0x83u, 7u, RAX, NO_INDEX, HEAP_BUILTIN);
   with_number(1u, 0u);
   put_goto(FORM_LABEL, CC_NE, 0u);
@@ -655,7 +657,7 @@ void item_length() {
 void item_index() {
   uint x = ITEM(ITEM_X), y = ITEM(ITEM_Y), index = ITEM(ITEM_Z);
   bool constant_index = DETAIL_OF(item_at) == 1u;
-  check_tag(x, TAG_ARRAY);
+  check_operand(0u, TAG_ARRAY);
   put_value(PLAIN, 1u, 0x8bu, RAX, x);
   put_rm(P66, 0u, 0x83u, 7u, RAX, NO_INDEX, HEAP_BUILTIN);
   with_number(1u, 0u);

@@ -1,5 +1,5 @@
 /* From x86_shrink.comp by tools/gpu-shaders.py. Do not edit.
- * Sources 95c8dfdc7e5b986dc59d86e2677295d741e6994209964c6b8f30709ce4b72662 */
+ * Sources b9d608b64c1707dd4a3ecc65caa3fcba4f089c9b04463e8d4d5f8a7cde0c9963 */
 /* clang-format off */
 static const uint32_t gpu_x86_shrink_words[] = {
   0x07230203, 0x00010600, 0x0008000b, 0x000000fe, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,

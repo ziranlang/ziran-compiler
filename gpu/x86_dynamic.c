@@ -393,6 +393,7 @@ static void indexed_read(Dynamic *d, uint32_t to, uint32_t base, uint32_t key) {
   uint32_t offset = operands(d, 0, 0);
   /* The runtime GET for holes, views and property access uses these too. */
   uint32_t *args = d->plan->data.words + offset / sizeof(uint32_t);
+  bits |= known(d, base, TAG_ARRAY, KNOWN_X);
   forward_inputs(d, to, NO_REGISTER, args + 1, 2);
   base = args[1];
   key = args[2];
@@ -421,8 +422,10 @@ static void property(Dynamic *d, uint32_t key, int read) {
   if (name->length == 9 && !memcmp(name->text, proto, sizeof proto)) {
     general(d);
   } else if (read && name->length == 6 && !memcmp(name->text, length, sizeof length)) {
-    uint32_t *words =
-        write(d, KIND_LENGTH, 0, TAG_UNKNOWN, to, d->f->code[d->pc].args[1], 0, 0);
+    uint32_t base = d->f->code[d->pc].args[1];
+    uint32_t array = known(d, base, TAG_ARRAY, KNOWN_X);
+    uint32_t *words = write(d, KIND_LENGTH, 0, TAG_UNKNOWN, to, base, 0, 0);
+    words[ITEM_KIND] |= array;
     words[ITEM_DATA] = operands(d, 0, 0);
     words[ITEM_LINE] |= HELPER_GET_LENGTH << HELPER_SHIFT;
   } else {
@@ -513,6 +516,32 @@ static uint32_t across_copies(Dynamic *d, uint32_t test, uint32_t target) {
     break;
   }
   return 0;
+}
+
+/* A false test jumps away. On the fallthrough of a tag equality the
+ * receiver is an array, even if a move copied it before the branch.
+ * Follow just one copy chain. Jump targets forget all facts as usual. */
+static void array_fallthrough(Dynamic *d, uint32_t test, uint32_t distance) {
+  uint32_t end = x86_next(d->plan);
+  if (end - d->block_start < distance) {
+    return;
+  }
+  const uint32_t *item = d->plan->items.words + (size_t)(end - distance) * ITEM_WORDS;
+  uint32_t kind = item[ITEM_KIND], r = item[ITEM_X];
+  if ((kind & 255) != KIND_WORD_ORDER || (kind >> ITEM_DETAIL_SHIFT) != 0 ||
+      !item[ITEM_Z] || item[ITEM_Y] != TAG_ARRAY || item[ITEM_TO] != test ||
+      r == test) {
+    return;
+  }
+  for (uint32_t i = 1; i < distance; i++) {
+    item += ITEM_WORDS;
+    if (item[ITEM_X] == r) {
+      r = item[ITEM_TO];
+    } else if (item[ITEM_TO] == r) {
+      return;
+    }
+  }
+  d->facts[r] = (Fact){.tag = TAG_ARRAY};
 }
 
 /* A forward branch can consume the comparison flags alone if neither
@@ -744,6 +773,9 @@ static void operation(Dynamic *d) {
         known(d, a[0], TAG_BOOLEAN, KNOWN_X) | known(d, a[0], TAG_NUMBER, KNOWN_Y);
     int flags = flags_only(d, a[0], a[1]);
     uint32_t distance = !flags && a[1] > d->pc ? across_copies(d, a[0], a[1]) : 0;
+    if (flags || distance) {
+      array_fallthrough(d, a[0], distance ? distance : 1);
+    }
     uint32_t *branch =
         write(d, KIND_WHEN, a[1] <= d->pc, 0, NO_REGISTER, a[0], flags, a[1]);
     branch[ITEM_KIND] |= bit;
@@ -818,8 +850,10 @@ static int value_query(Dynamic *d, const uint32_t *places) {
     }
   }
   if (length) {
+    uint32_t array = known(d, x, TAG_ARRAY, KNOWN_X);
     uint32_t *words =
         write(d, KIND_LENGTH, 0, TAG_NUMBER, a[0], x, load, live ? 0 : ZX_OP_BUILTIN);
+    words[ITEM_KIND] |= array;
     aside(d, words);
     /* The generic CALL on a length miss must read the same argument. */
     d->plan->data.words[words[ITEM_DATA] / sizeof(uint32_t) + 2] = x;
