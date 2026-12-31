@@ -1019,13 +1019,18 @@ static int table_covers(const Select *s, uint32_t x, uint64_t *range) {
   if ((uint64_t)limit <= *range) {
     return 1;
   }
+  /* The case arms can share a latch, for example the increment of a for
+   * loop. Count those arms even if only the latch jumps to the switch. */
   const MachineFlow *flow = &facts->flow;
   const MachineBlock *block = flow->blocks + facts->block;
   unsigned returns = 0;
   for (uint32_t k = 0; k < block->before_count; k++) {
     uint32_t from = flow->edges[block->before + k];
-    if (flow->blocks[from].order && machine_dominates(flow, facts->block, from) &&
-        ++returns >= 3) {
+    const MachineBlock *tail = flow->blocks + from;
+    if (!tail->order || !machine_dominates(flow, facts->block, from)) {
+      continue;
+    }
+    if (++returns >= 3 || (tail->next_count == 1 && tail->before_count >= 3)) {
       *range = (uint64_t)limit;
       return 1;
     }

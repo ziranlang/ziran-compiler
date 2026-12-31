@@ -105,6 +105,22 @@ unsigned dispatch(const unsigned char *p, int count) {
   }
   return result;
 }
+unsigned shared_increment(const unsigned char *code) {
+  unsigned total = 3;
+  for (int i = 0;; ++i) {
+    switch (code[i]) {
+      case 0: total += 17; break;
+      case 1: total *= 7; break;
+      case 2: total >>= 3; break;
+      case 4: total -= 11; break;
+      case 5: total ^= 23; break;
+      case 6: total |= 16; break;
+      default:
+        if (code[i] == 255) return total;
+        total += code[i];
+    }
+  }
+}
 #define PICK(name, value) int name(int x) { switch (value) { \\
   case 0: return 11; case 1: return 4; case 3: return 7; \\
   case 5: return 13; case 7: return 23; default: return 29; } }
@@ -119,6 +135,7 @@ int main(void) {
     printf("%u %d %d %d %d\\n", dispatch(code, i+1), masked(i), partial(i),
            signed_byte(i), offset(i));
   }
+  printf("%u\\n", shared_increment(code));
 }
 """)
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-O0", "dispatch.c", "-o", "ref"],
