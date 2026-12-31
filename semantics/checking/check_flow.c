@@ -1509,7 +1509,31 @@ void check_narrow(Check *c, Node *n, int truth) {
          * declared union. No constituent has been ruled out on this path. */
         return;
       }
-      int builtin = frontend_builtin(n->b);
+      Node *constructor = n->b;
+      Node reference;
+      /* Errors from another Window have the same instance shape. Resolve only
+       * a realm's built-in constructor, never an arbitrary object's property. */
+      if (truth && (constructor->kind == N_GET || (constructor->kind == N_INDEX &&
+                                                   constructor->b->kind == N_STRING))) {
+        Type *realm = frontend_infer(f, c->scope, constructor->a);
+        if (realm->library_name && (!strcmp(realm->library_name, "Window") ||
+                                    !strcmp(realm->library_name, "globalThis"))) {
+          const char *key =
+              constructor->kind == N_GET ? constructor->text : constructor->b->text;
+          Symbol *symbol =
+              frontend_find(realm->scope ? realm->scope : f->builtins, key, 0);
+          if (symbol && symbol->scope == f->builtins &&
+              ZX_ERROR_CONSTRUCTOR(symbol->builtin)) {
+            reference = (Node){.kind = N_NAME,
+                               .symbol = symbol,
+                               .text = key,
+                               .source = constructor->source,
+                               .start = constructor->start};
+            constructor = &reference;
+          }
+        }
+      }
+      int builtin = frontend_builtin(constructor);
       if (builtin == ZX_BUILTIN_ARRAY || builtin == ZX_BUILTIN_OBJECT) {
         Type *before = check_known(c, n->a);
         if (!before && n->a->kind == N_NAME && (n->a->flags & F_UNASSIGNED_READ)) {
@@ -1545,7 +1569,7 @@ void check_narrow(Check *c, Node *n, int truth) {
           /* Built-in constructors carry their instance shape in call
            * inference, including Date methods and Error properties. */
           Node call = {.kind = N_CALL,
-                       .a = n->b,
+                       .a = constructor,
                        .flags = F_CONSTRUCT,
                        .source = n->source,
                        .start = n->start};
