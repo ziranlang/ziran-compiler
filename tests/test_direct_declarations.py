@@ -37,14 +37,16 @@ def check(work):
     assert reject.returncode and not output.exists()
     assert 'zxv_type_source requires TypeScript' in reject.stderr, reject.stderr
 
-    for name, body in {
+    exports = {
         'json': 'zxv_json_stringify(zxv_string("value"))',
         'regexp': 'zxv_import("ziran/javascript/regexp.c", "installRegExp")',
-    }.items():
+    }
+    for name in ('json', 'regexp', 'both'):
         source = work / (name + '.c')
+        body = ''.join('zxv_export("' + (key if name == 'both' else 'value') + '", ' + expr + ');'
+                       for key, expr in exports.items() if name in (key, 'both'))
         source.write_text('#include <ziran_value.h>\n'
-                          'static void zx_module_init(void) { '
-                          'zxv_export("value", ' + body + '); }\n')
+                          'static void zx_module_init(void) { ' + body + ' }\n')
         full = work / (name + '.zx')
         direct = work / (name + '-direct.zx')
         run('build/ziran-compile', 'source', source, '-o', full)

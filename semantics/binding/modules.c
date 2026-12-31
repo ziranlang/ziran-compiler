@@ -2931,12 +2931,12 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       goto parsed;
     }
     m->c99 = c;
-    if (m->needs_javascript_json &&
+    if (m->required_libraries[LIBRARY_JSON] &&
         !(f->console_without_json && ends(m->path, "/javascript/console.c"))) {
       require_javascript_library(f, m, builtins, &m->javascript_json,
                                  "javascript/json");
     }
-    if (m->needs_javascript_regexp) {
+    if (m->required_libraries[LIBRARY_REGEXP]) {
       require_javascript_library(f, m, builtins, &m->javascript_regexp,
                                  "javascript/regexp");
     }
@@ -3277,7 +3277,7 @@ imports:
               ModuleImport *edge = source_alloc(&f->arena, sizeof *edge);
               *edge = (ModuleImport){.target = dependency, .next = m->requested};
               m->requested = edge;
-              m->needs_javascript_proxy |= PROXY_MODULE_OBJECTS;
+              m->required_libraries[LIBRARY_PROXY] |= PROXY_MODULE_OBJECTS;
               dependency->namespace_used = dependency->object_maker = 1;
             }
           } else if (!(n->flags & F_IMPORT_DEFER)) {
@@ -3312,7 +3312,7 @@ imports:
               continue;
             }
             if (runtime && (n->flags & F_IMPORT_DEFER)) {
-              m->needs_javascript_proxy |= PROXY_ALL;
+              m->required_libraries[LIBRARY_PROXY] |= PROXY_ALL;
               dependency->defer_target = 1;
               b->b->flags |= F_IMPORT_DEFER;
             }
@@ -3482,14 +3482,14 @@ imports:
   }
   if (runtime) {
     frontend_bind(f, m);
-    if (m->needs_javascript_console) {
+    if (m->required_libraries[LIBRARY_CONSOLE]) {
       /* Only the outermost standalone module has already seen every
        * dependency that could replace a method before a call. */
       m->console_text_only = !m->console_requires_object && !m->next && !m->script &&
                              !m->receiver_imports && !f->website;
       for (SourceModule *dep = f->modules; dep && m->console_text_only;
            dep = dep->next) {
-        if (dep != m && (dep->needs_javascript_console ||
+        if (dep != m && (dep->required_libraries[LIBRARY_CONSOLE] ||
                          ends(dep->path, "/javascript/console.c"))) {
           m->console_text_only = 0;
         }
@@ -3500,34 +3500,35 @@ imports:
                                    "javascript/console");
       }
     }
-    if (m->needs_javascript_math) {
+    if (m->required_libraries[LIBRARY_MATH]) {
       require_javascript_library(f, m, builtins, &m->javascript_math,
                                  "javascript/math");
     }
-    if (m->needs_javascript_json) {
+    if (m->required_libraries[LIBRARY_JSON]) {
       require_javascript_library(f, m, builtins, &m->javascript_json,
                                  "javascript/json");
     }
-    if (m->needs_javascript_object & OBJECT_ACCESSORS) {
-      m->needs_javascript_object |= m->needs_javascript_object >> OBJECT_NAMED;
+    if (m->required_libraries[LIBRARY_OBJECT] & OBJECT_ACCESSORS) {
+      m->required_libraries[LIBRARY_OBJECT] |=
+          m->required_libraries[LIBRARY_OBJECT] >> OBJECT_NAMED;
     }
     if (m->escapes_object) {
-      m->needs_javascript_object = OBJECT_ALL;
+      m->required_libraries[LIBRARY_OBJECT] = OBJECT_ALL;
     }
-    m->needs_javascript_object &= OBJECT_ALL;
-    if (m->needs_javascript_object) {
+    m->required_libraries[LIBRARY_OBJECT] &= OBJECT_ALL;
+    if (m->required_libraries[LIBRARY_OBJECT]) {
       require_javascript_library(f, m, builtins, &m->javascript_object,
                                  "javascript/object");
     }
-    if (m->needs_javascript_reflect) {
+    if (m->required_libraries[LIBRARY_REFLECT]) {
       require_javascript_library(f, m, builtins, &m->javascript_reflect,
                                  "javascript/reflect");
     }
-    if (m->needs_javascript_proxy) {
+    if (m->required_libraries[LIBRARY_PROXY]) {
       require_javascript_library(f, m, builtins, &m->javascript_proxy,
                                  "javascript/proxy");
     }
-    if (m->needs_javascript_promise) {
+    if (m->required_libraries[LIBRARY_PROMISE]) {
       require_javascript_library(f, m, builtins, &m->javascript_promise,
                                  "javascript/promise");
     }
@@ -3537,7 +3538,7 @@ imports:
     }
     int prototypes =
         ecmascript_source(m) || (m->language && m->language->prototype_methods);
-    if (m->needs_javascript_primitive &&
+    if (m->required_libraries[LIBRARY_PRIMITIVE] &&
         !(m->language && m->language->nonnull_primitives)) {
       m->prototypes |=
           1u << PROTOTYPE_WRAPPER | 1u << PROTOTYPE_SYMBOL | 1u << PROTOTYPE_BIG;
@@ -3551,83 +3552,84 @@ imports:
     if (prototypes) {
       m->prototypes |= 1u << PROTOTYPE_OBJECT;
     }
-    if (m->needs_javascript_function && prototypes) {
+    if (m->required_libraries[LIBRARY_FUNCTION] && prototypes) {
       m->prototypes |= 1u << PROTOTYPE_FUNCTION;
     }
-    if (m->needs_javascript_array_async) {
+    if (m->required_libraries[LIBRARY_ARRAY_ASYNC]) {
       require_javascript_library(f, m, builtins, &m->javascript_array_async,
                                  "javascript/array-async");
     }
     f->iterators |= m->iterators;
-    if (m->needs_javascript_iterator ||
+    if (m->required_libraries[LIBRARY_ITERATOR] ||
         (m->iterators && f->iterators == (ITERATORS_KEPT | ITERATOR_METHODS))) {
       require_javascript_library(f, m, builtins, &m->javascript_iterator,
                                  "javascript/iterator");
     }
-    if (m->needs_javascript_collections) {
+    if (m->required_libraries[LIBRARY_COLLECTIONS]) {
       require_javascript_library(f, m, builtins, &m->javascript_collections,
                                  "javascript/collections");
     }
-    if (m->needs_javascript_arguments) {
+    if (m->required_libraries[LIBRARY_ARGUMENTS]) {
       require_javascript_library(f, m, builtins, &m->javascript_arguments,
                                  "javascript/arguments");
     }
-    if (m->needs_javascript_tables) {
+    if (m->required_libraries[LIBRARY_TABLES]) {
       require_javascript_library(f, m, builtins, &m->javascript_tables,
                                  "javascript/collection-source");
     }
     for (int kind = 0; kind < SOURCE_METHOD_KINDS; kind++) {
-      if (m->needs_javascript_methods >> kind & 1) {
+      if (m->required_libraries[LIBRARY_METHODS] >> kind & 1) {
         require_javascript_library(f, m, builtins, &m->javascript_methods[kind],
                                    source_method_libraries[kind]);
       }
     }
-    if (m->needs_javascript_disposable) {
+    if (m->required_libraries[LIBRARY_DISPOSABLE]) {
       require_javascript_library(f, m, builtins, &m->javascript_disposable,
                                  "javascript/disposable");
     }
-    if (m->needs_javascript_async_disposable) {
+    if (m->required_libraries[LIBRARY_ASYNC_DISPOSABLE]) {
       require_javascript_library(f, m, builtins, &m->javascript_async_disposable,
                                  "javascript/async-disposable");
     }
-    if (m->needs_javascript_regexp) {
+    if (m->required_libraries[LIBRARY_REGEXP]) {
       require_javascript_library(f, m, builtins, &m->javascript_regexp,
                                  "javascript/regexp");
     }
-    if (m->needs_javascript_date) {
+    if (m->required_libraries[LIBRARY_DATE]) {
       require_javascript_library(f, m, builtins, &m->javascript_date,
                                  "javascript/date");
     }
-    if (m->needs_javascript_date && m->needs_date_locale) {
+    if (m->required_libraries[LIBRARY_DATE] &&
+        m->required_libraries[LIBRARY_DATE_LOCALE]) {
       require_javascript_library(f, m, builtins, &m->javascript_date_locale,
                                  "javascript/date-locale");
     }
-    if (m->needs_javascript_locale) {
+    if (m->required_libraries[LIBRARY_LOCALE]) {
       require_javascript_library(f, m, builtins, &m->javascript_locale,
                                  "javascript/locale");
     }
-    if (m->needs_javascript_intl) {
+    if (m->required_libraries[LIBRARY_INTL]) {
       require_javascript_library(f, m, builtins, &m->javascript_intl,
                                  "javascript/intl");
     }
-    if (m->needs_javascript_clone) {
+    if (m->required_libraries[LIBRARY_CLONE]) {
       require_javascript_library(f, m, builtins, &m->javascript_clone,
                                  "javascript/clone");
       f->clone_library = m->javascript_clone;
     }
-    if (m->needs_javascript_predicates) {
+    if (m->required_libraries[LIBRARY_PREDICATES]) {
       require_javascript_library(f, m, builtins, &m->javascript_predicates,
                                  "javascript/number-predicates");
     }
-    if (m->needs_javascript_escape) {
+    if (m->required_libraries[LIBRARY_ESCAPE]) {
       require_javascript_library(f, m, builtins, &m->javascript_escape,
                                  "javascript/escape");
     }
-    if (m->needs_javascript_encoding) {
+    if (m->required_libraries[LIBRARY_ENCODING]) {
       require_javascript_library(f, m, builtins, &m->javascript_encoding,
                                  "javascript/encoding");
     }
-    if (m->needs_javascript_temporal) {
+    if (m->required_libraries[LIBRARY_TEMPORAL]) {
       require_javascript_library(f, m, builtins, &m->javascript_temporal,
                                  "javascript/temporal");
     }

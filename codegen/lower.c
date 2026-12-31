@@ -7297,7 +7297,7 @@ static void install_libraries(Function *f, int realm) {
                                         "installDefineProperties", "installSeal",
                                         "installClosed",           "installNames"};
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
-      if (module->needs_javascript_object >> i & 1) {
+      if (module->required_libraries[LIBRARY_OBJECT] >> i & 1) {
         install_library(f, module->javascript_object, parts[i]);
       }
     }
@@ -7313,7 +7313,7 @@ static void install_libraries(Function *f, int realm) {
   if (module->javascript_reflect) {
     install_library(f, module->javascript_reflect, "installReflect");
   }
-  if (module->needs_javascript_proxy & PROXY_ALL) {
+  if (module->required_libraries[LIBRARY_PROXY] & PROXY_ALL) {
     install_library(f, module->javascript_proxy, "installProxy");
   }
   if (module->javascript_promise) {

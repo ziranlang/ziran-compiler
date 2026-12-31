@@ -100,7 +100,7 @@ static void note_tables(SourceModule *m, Node *n) {
   Node *table = NULL;
   if (n->kind == N_CALL && (n->flags & F_CONSTRUCT)) {
     table = frontend_reference(n->a);
-    m->needs_javascript_tables |=
+    m->required_libraries[LIBRARY_TABLES] |=
         n->items && names_table(table) && strstr(table->text, "Map");
   } else if (n->kind == N_BINARY && !strcmp(n->text, "instanceof")) {
     table = frontend_reference(n->b);
@@ -110,7 +110,7 @@ static void note_tables(SourceModule *m, Node *n) {
   if (table && names_table(table)) {
     m->known_table = table;
   } else if (names_table(n) && n != m->known_table) {
-    m->needs_javascript_tables = m->changes_tables = 1;
+    m->required_libraries[LIBRARY_TABLES] = m->changes_tables = 1;
   }
 }
 
@@ -270,7 +270,8 @@ static Node *iterated_operand(Node *n) {
 
 static void note_iterators(SourceModule *m, Node *n) {
   if (symbol_key(n, "asyncDispose")) {
-    m->needs_javascript_promise = m->needs_javascript_async_disposable = 1;
+    m->required_libraries[LIBRARY_PROMISE] =
+        m->required_libraries[LIBRARY_ASYNC_DISPOSABLE] = 1;
   }
   if (n != m->iterated && !(n->flags & F_SPREAD) && makes_iterator(m, n)) {
     m->iterators |= ITERATORS_KEPT;

@@ -93,7 +93,7 @@ Node *frontend_module_member(const Node *member) {
 }
 
 void frontend_use_module(SourceModule *m, Node *object) {
-  m->needs_javascript_proxy |= PROXY_MODULE_OBJECTS;
+  m->required_libraries[LIBRARY_PROXY] |= PROXY_MODULE_OBJECTS;
   object->symbol->module_object = MODULE_OBJECT_USED;
   object->symbol->namespace_module->namespace_used = 1;
 }

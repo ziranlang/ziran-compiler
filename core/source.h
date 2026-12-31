@@ -1,6 +1,7 @@
 #ifndef ZIRAN_SOURCE_H
 #define ZIRAN_SOURCE_H
 #include "compiler_image.h"
+#include "library_requirements.h"
 #include <setjmp.h>
 #include <stdarg.h>
 
@@ -646,42 +647,26 @@ struct SourceModule {
   const char *image_origin;
   int index, state;
   uint32_t pending_slots; /* Reserved before dependency registration. */
-  int needs_javascript_json;
-  unsigned needs_javascript_object; /* The parts of the library, as below. */
   unsigned console_members;
-  int needs_javascript_console, console_requires_object, console_text_only;
-  int needs_javascript_math; /* Resolved value references only. */
+  int console_requires_object, console_text_only;
   int writes_marked; /* Operand analysis already marked assignments in this tree. */
   int inlines_math;  /* Calls that are operations, unless Math changes. */
   int changes_math;  /* Math itself is a value here. */
-  int needs_javascript_reflect;
-  int needs_javascript_proxy; /* PROXY_ parts of the library. */
-  int needs_javascript_promise, awaits;
-  int needs_javascript_primitive;   /* Boolean, Symbol and BigInt methods. */
-  int needs_javascript_function;    /* Function.prototype methods. */
-  int reflects_prototypes;          /* Reflection or a pattern can reach any of them. */
-  int escapes_wrappers;             /* Boolean, Symbol, BigInt or Object as a value. */
-  int escapes_symbol;               /* The Symbol function as a value. */
-  int escapes_big;                  /* The BigInt function is used as a value. */
-  int escapes_object_statics;       /* Object's static methods are read at run time. */
-  int escapes_object;               /* Any of them, not only those named. */
-  int reads_object_statics;         /* Object.name for a static method. */
-  int lists_exports;                /* Its exports are being listed. */
-  int needs_javascript_array_async; /* Array.fromAsync */
-  int needs_javascript_disposable, needs_javascript_async_disposable;
-  int needs_javascript_iterator;
-  int needs_javascript_collections;
-  int needs_javascript_arguments; /* A function names its arguments. */
+  int awaits;
+  int reflects_prototypes;    /* Reflection or a pattern can reach any of them. */
+  int escapes_wrappers;       /* Boolean, Symbol, BigInt or Object as a value. */
+  int escapes_symbol;         /* The Symbol function as a value. */
+  int escapes_big;            /* The BigInt function is used as a value. */
+  int escapes_object_statics; /* Object's static methods are read at run time. */
+  int escapes_object;         /* Any of them, not only those named. */
+  int reads_object_statics;   /* Object.name for a static method. */
+  int lists_exports;          /* Its exports are being listed. */
   Node *language_values; /* Gives the built-in values that texts of the module name. */
-  int needs_javascript_tables; /* A Map or Set may be filled by the language's rules. */
-  int changes_tables;          /* Code may change how one of those adds entries. */
-  unsigned needs_javascript_methods; /* A bit for each kind of plain value. */
-  const Node *called_member;         /* The member whose call is being bound. */
-  unsigned iterators;                /* ITERATORS_KEPT and ITERATOR_METHODS */
-  Node *iterated;    /* The operand whose reader binding just reached. */
+  int changes_tables;    /* Code may change how one of those adds entries. */
+  const Node *called_member; /* The member whose call is being bound. */
+  unsigned iterators;        /* ITERATORS_KEPT and ITERATOR_METHODS */
+  Node *iterated;            /* The operand whose reader binding just reached. */
   Node *known_table; /* Map or Set as the operand of a use that changes nothing. */
-  int needs_javascript_temporal;
-  int needs_javascript_intl;
   int needs_atomics_tag;
 
   /* The one function that the name eval or runScript gives, its variable and what
@@ -695,7 +680,6 @@ struct SourceModule {
     } *uses;
   } evals, scripts;
 
-  int needs_javascript_clone;
   int asks_page; /* typeof with window, document or self */
 
   /* The other names of the page in this module, asked about with typeof or used. */
@@ -705,15 +689,8 @@ struct SourceModule {
     struct PageName *next;
   } *page_names;
 
-  int needs_javascript_encoding; /* TextEncoder or TextDecoder */
-  int needs_javascript_predicates;
-  int needs_javascript_escape; /* escape or unescape */
-  int needs_javascript_locale; /* toLocaleString, localeCompare, normalize. */
-  int needs_date_locale;       /* toLocaleString and the like with operands */
-  int needs_javascript_regexp;
-  int changes_regexp;        /* Code may replace a method of RegExp objects. */
-  int changes_last_index;    /* Code may give lastIndex something else than a count. */
-  int needs_javascript_date; /* More than Date.now(), which is the clock. */
+  int changes_regexp;     /* Code may replace a method of RegExp objects. */
+  int changes_last_index; /* Code may give lastIndex something else than a count. */
   // Browser scripts publish a callable body. Normal VM initialization only
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
@@ -730,6 +707,7 @@ struct SourceModule {
   uint32_t evaluator;
   // Ordered static imports only. Dynamic imports start a separate evaluation.
   ModuleImport *imports;
+  unsigned required_libraries[LIBRARY_COUNT];
   LibraryRequest *libraries;
   Node *missing_request;     /* Unresolved static dependency of this graph. */
   const char *link_error;    /* What is wrong there, if it is a SyntaxError. */

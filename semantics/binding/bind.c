@@ -73,7 +73,8 @@ int frontend_console_call(Node *call) {
  * function prototypes. Lowering keeps each installer only where a computed
  * key may name one of its methods; reflection keeps all of them. */
 static void reach_prototype_methods(SourceModule *m, int reflects) {
-  m->needs_javascript_primitive = m->needs_javascript_function = 1;
+  m->required_libraries[LIBRARY_PRIMITIVE] = m->required_libraries[LIBRARY_FUNCTION] =
+      1;
   m->reflects_prototypes |= reflects;
 }
 
@@ -238,7 +239,7 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
       return;
     }
     if (key->kind != N_STRING) {
-      m->needs_javascript_object |= OBJECT_ACCESSORS;
+      m->required_libraries[LIBRARY_OBJECT] |= OBJECT_ACCESSORS;
       reach_prototype_methods(m, 0);
       return;
     }
@@ -246,28 +247,28 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
   }
   if (name && (!strcmp(name, "valueOf") || !strcmp(name, "toString") ||
                !strcmp(name, "description") || !strcmp(name, "__proto__"))) {
-    m->needs_javascript_primitive = 1;
+    m->required_libraries[LIBRARY_PRIMITIVE] = 1;
   }
   if (name && (!strcmp(name, "call") || !strcmp(name, "apply") ||
                !strcmp(name, "bind") || !strcmp(name, "toString"))) {
-    m->needs_javascript_function = 1;
+    m->required_libraries[LIBRARY_FUNCTION] = 1;
   }
   if (name) {
-    m->needs_javascript_object |= object_part(name) << OBJECT_NAMED;
+    m->required_libraries[LIBRARY_OBJECT] |= object_part(name) << OBJECT_NAMED;
   }
   if (name && (!strcmp(name, "constructor") || !strcmp(name, "__defineGetter__") ||
                !strcmp(name, "__defineSetter__") || !strcmp(name, "__lookupGetter__") ||
                !strcmp(name, "__lookupSetter__"))) {
-    m->needs_javascript_object |=
+    m->required_libraries[LIBRARY_OBJECT] |=
         !strcmp(name, "constructor") ? OBJECT_ANY : OBJECT_ACCESSORS;
   }
   if (name && (!strcmp(name, "toLocaleString") || !strcmp(name, "localeCompare") ||
                !strcmp(name, "normalize"))) {
-    m->needs_javascript_locale = 1;
+    m->required_libraries[LIBRARY_LOCALE] = 1;
   }
   /* This method of a Date returns an object of the other class. */
   if (name && !strcmp(name, "toTemporalInstant")) {
-    m->needs_javascript_temporal = 1;
+    m->required_libraries[LIBRARY_TEMPORAL] = 1;
   }
 }
 
@@ -337,7 +338,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   Symbol *resolved = frontend_resolve(symbol);
   if (resolved && resolved->builtin == -2 &&
       (!strcmp(resolved->name, "isFinite") || !strcmp(resolved->name, "isNaN"))) {
-    m->needs_javascript_predicates = 1;
+    m->required_libraries[LIBRARY_PREDICATES] = 1;
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Math")) {
     double constant;
     if (parent && parent->kind == N_GET && !(m->tree->flags & F_WEB_SCRIPT) &&
@@ -345,12 +346,12 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
          (outer && outer->a == parent && frontend_math_operation(outer)))) {
       m->inlines_math = 1;
     } else {
-      m->needs_javascript_math = 1;
+      m->required_libraries[LIBRARY_MATH] = 1;
       m->changes_math |= !parent;
     }
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "console")) {
-    m->needs_javascript_console = 1;
+    m->required_libraries[LIBRARY_CONSOLE] = 1;
     if (parent && (parent->kind == N_GET ||
                    (parent->kind == N_INDEX && parent->b->kind == N_STRING))) {
       /* A missing literal key observes undefined without claiming any export. */
@@ -367,7 +368,7 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
       m->console_requires_object = 1;
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Object")) {
-    m->needs_javascript_object |= object_parts(parent);
+    m->required_libraries[LIBRARY_OBJECT] |= object_parts(parent);
     /* Object(value) makes wrapper objects, and these members list the
      * non-enumerable methods of a prototype. Other members never reach them. */
     if (!parent || parent->kind != N_GET || !strcmp(parent->text, "getPrototypeOf") ||
@@ -377,75 +378,77 @@ static void require_namespace(SourceModule *m, Symbol *symbol, Node *parent,
   } else if (resolved && resolved->builtin == -2 &&
              (!strcmp(resolved->name, "JSON") ||
               !strcmp(resolved->name, "parseJson"))) {
-    m->needs_javascript_json = 1;
+    m->required_libraries[LIBRARY_JSON] = 1;
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "Reflect")) {
     if (python_receiver_call(m, parent, outer)) {
       return;
     }
-    m->needs_javascript_reflect = 1;
+    m->required_libraries[LIBRARY_REFLECT] = 1;
     /* An escaped Reflect namespace can inspect all inherited properties. */
     if (!parent || parent->kind != N_GET || !outer || outer->kind != N_CALL ||
         outer->a != parent) {
-      m->needs_javascript_object |= OBJECT_ANY;
+      m->required_libraries[LIBRARY_OBJECT] |= OBJECT_ANY;
       reach_prototype_methods(m, 1);
     } else if (!strcmp(parent->text, "get") || !strcmp(parent->text, "has") ||
                !strcmp(parent->text, "getOwnPropertyDescriptor")) {
       require_object_key(m, NULL, outer->items ? outer->items->next : NULL);
     } else if (!strcmp(parent->text, "ownKeys")) {
-      m->needs_javascript_object |= OBJECT_ANY;
+      m->required_libraries[LIBRARY_OBJECT] |= OBJECT_ANY;
       reach_prototype_methods(m, 1);
     }
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Proxy")) {
-    m->needs_javascript_proxy |= PROXY_ALL;
+    m->required_libraries[LIBRARY_PROXY] |= PROXY_ALL;
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "Promise")) {
-    m->needs_javascript_promise = 1;
+    m->required_libraries[LIBRARY_PROMISE] = 1;
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "Iterator")) {
     /* "#open" and "#call" are the engine's own functions, for generated code. */
-    m->needs_javascript_iterator |= !parent || (!literal_member(parent, "#open") &&
-                                                !literal_member(parent, "#call"));
+    m->required_libraries[LIBRARY_ITERATOR] |=
+        !parent ||
+        (!literal_member(parent, "#open") && !literal_member(parent, "#call"));
   } else if (resolved &&
              ((resolved->builtin == ZX_BUILTIN_BOOLEAN &&
                !strcmp(resolved->name, "Boolean")) ||
               (resolved->builtin == -2 && (!strcmp(resolved->name, "Symbol") ||
                                            !strcmp(resolved->name, "BigInt"))))) {
-    m->needs_javascript_primitive = 1;
+    m->required_libraries[LIBRARY_PRIMITIVE] = 1;
   } else if (resolved && resolved->builtin == FRONTEND_DISPOSABLE_STACK) {
-    m->needs_javascript_disposable = 1;
+    m->required_libraries[LIBRARY_DISPOSABLE] = 1;
     m->iterators |= ITERATOR_METHODS;
   } else if (resolved && resolved->builtin == FRONTEND_ASYNC_DISPOSABLE_STACK) {
-    m->needs_javascript_promise = m->needs_javascript_async_disposable = 1;
+    m->required_libraries[LIBRARY_PROMISE] =
+        m->required_libraries[LIBRARY_ASYNC_DISPOSABLE] = 1;
   } else if (resolved && resolved->builtin == FRONTEND_REGEXP) {
-    m->needs_javascript_regexp = 1;
+    m->required_libraries[LIBRARY_REGEXP] = 1;
     m->changes_regexp |=
         !parent || parent->kind != N_CALL || !(parent->flags & F_CONSTRUCT);
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Date")) {
     /* Direct Date.now() uses the clock operation. A method value needs its
      * identity and descriptors from the Date adapter. */
-    m->needs_javascript_date |= !parent || parent->kind != N_GET ||
-                                strcmp(parent->text, "now") || !outer ||
-                                outer->kind != N_CALL || outer->a != parent;
+    m->required_libraries[LIBRARY_DATE] |= !parent || parent->kind != N_GET ||
+                                           strcmp(parent->text, "now") || !outer ||
+                                           outer->kind != N_CALL || outer->a != parent;
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "Temporal")) {
-    m->needs_javascript_temporal = 1;
+    m->required_libraries[LIBRARY_TEMPORAL] = 1;
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              !strcmp(resolved->name, "structuredClone")) {
-    m->needs_javascript_clone = 1;
+    m->required_libraries[LIBRARY_CLONE] = 1;
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_MEMBER &&
              (!strcmp(resolved->name, "escape") ||
               !strcmp(resolved->name, "unescape"))) {
-    m->needs_javascript_escape = 1;
+    m->required_libraries[LIBRARY_ESCAPE] = 1;
   } else if (resolved && resolved->builtin == FRONTEND_WINDOW_CONSTRUCTOR &&
              (!strcmp(resolved->name, "TextEncoder") ||
               !strcmp(resolved->name, "TextDecoder"))) {
-    m->needs_javascript_encoding = 1;
+    m->required_libraries[LIBRARY_ENCODING] = 1;
   } else if (resolved && resolved->builtin == -2 &&
              !strcmp(resolved->name, "Atomics")) {
     m->needs_atomics_tag = 1;
   } else if (resolved && resolved->builtin == -2 && !strcmp(resolved->name, "Intl")) {
-    m->needs_javascript_intl = 1;
+    m->required_libraries[LIBRARY_INTL] = 1;
   }
 }
 
@@ -1313,7 +1316,7 @@ static Symbol *declare_arguments(Frontend *f, SourceModule *m, Scope *scope) {
   Symbol *s = frontend_declare(f, scope, "arguments", scope->owner, 0);
   scope->arguments = s;
   s->type = frontend_arguments(f);
-  m->needs_javascript_arguments = 1;
+  m->required_libraries[LIBRARY_ARGUMENTS] = 1;
   if (sloppy_scope(m, scope)) {
     link_arguments(f, m, scope, s);
   }
@@ -2566,37 +2569,39 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   /* A string can name the member too, as in "fromAsync" in Array. */
   if (literal_member(n, "fromAsync") ||
       (n->kind == N_STRING && !strcmp(n->text, "fromAsync"))) {
-    m->needs_javascript_promise = m->needs_javascript_array_async = 1;
+    m->required_libraries[LIBRARY_PROMISE] =
+        m->required_libraries[LIBRARY_ARRAY_ASYNC] = 1;
   }
   /* So can it name one that the locale library adds to numbers. */
   if (n->kind == N_STRING && !strcmp(n->text, "toLocaleString")) {
-    m->needs_javascript_locale = 1;
+    m->required_libraries[LIBRARY_LOCALE] = 1;
   }
   m->awaits |= n->kind == N_AWAIT;
   if (uses_promises(n)) {
-    m->needs_javascript_promise = 1;
+    m->required_libraries[LIBRARY_PROMISE] = 1;
   }
-  m->needs_javascript_regexp |= n->kind == N_REGEXP;
+  m->required_libraries[LIBRARY_REGEXP] |= n->kind == N_REGEXP;
   m->changes_regexp |= changes_regexp(n);
   m->changes_last_index |= changes_last_index(n);
   note_iterators(m, n);
-  m->needs_javascript_collections |= names_collection_method(n);
+  m->required_libraries[LIBRARY_COLLECTIONS] |= names_collection_method(n);
   note_tables(m, n);
   unsigned kinds = converts_operand(m, n);
-  m->needs_javascript_methods |= kinds & ~(unsigned)PATTERN_OPERANDS;
-  m->needs_javascript_regexp |= (kinds & PATTERN_OPERANDS) != 0;
+  m->required_libraries[LIBRARY_METHODS] |= kinds & ~(unsigned)PATTERN_OPERANDS;
+  m->required_libraries[LIBRARY_REGEXP] |= (kinds & PATTERN_OPERANDS) != 0;
   if (names_view(n)) {
-    m->needs_javascript_methods |= 1u << SOURCE_VIEW_METHOD;
+    m->required_libraries[LIBRARY_METHODS] |= 1u << SOURCE_VIEW_METHOD;
     f->names_views = 1;
   }
   if (n->kind == N_UNARY && !strcmp(n->text, "[[ClassHeritage]]")) {
     f->unusual_views |= names_view(frontend_reference(n->a));
   }
   if (unusual_array(m, n)) {
-    m->needs_javascript_methods |= 1u << SOURCE_ARRAY_METHOD;
+    m->required_libraries[LIBRARY_METHODS] |= 1u << SOURCE_ARRAY_METHOD;
     f->unusual_arrays = 1;
   }
-  m->needs_date_locale |= n->kind == N_CALL && locale_date_call(n);
+  m->required_libraries[LIBRARY_DATE_LOCALE] |=
+      n->kind == N_CALL && locale_date_call(n);
   switch (n->kind) {
   case N_BLOCK:
     f->withs |= with_block(n);
@@ -2815,7 +2820,7 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
   case N_CALL:
     if ((n->flags & F_IMPORT_DEFER) && n->a->kind == N_NAME &&
         !strcmp(n->a->text, "import")) {
-      m->needs_javascript_proxy |= PROXY_ALL;
+      m->required_libraries[LIBRARY_PROXY] |= PROXY_ALL;
       f->computed_defer = 1;
     }
     if (n->a->kind == N_NAME && !strcmp(n->a->text, "eval") && n->items &&

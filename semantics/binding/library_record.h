@@ -143,7 +143,8 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
   if (f->console_without_json && !strcmp(leaf, "console.c")) {
     leaf = "console-no-json.c";
   }
-  char *path = source_alloc(&f->arena, strlen(dir) + strlen(variant) + strlen(leaf) + 7);
+  char *path =
+      source_alloc(&f->arena, strlen(dir) + strlen(variant) + strlen(leaf) + 7);
   sprintf(path, "%s/%s%s.zlib", dir, variant, leaf);
   return path;
 }
@@ -257,7 +258,7 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   r->json_module = record_word(
       r, m->javascript_json ? (uint32_t)m->javascript_json->index : UINT32_MAX);
   if (r->reading && r->json_module != UINT32_MAX) {
-    m->needs_javascript_json = 1;
+    m->required_libraries[LIBRARY_JSON] = 1;
     require_javascript_library(f, m, f->builtins, &m->javascript_json,
                                "javascript/json");
   }

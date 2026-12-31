@@ -439,7 +439,7 @@ static void link_operator_rules(Frontend *f) {
     f->changes_math |= m->changes_math;
   }
   for (SourceModule *m = f->modules; math && m && !f->changes_math; m = m->next) {
-    f->changes_math = (m->inlines_math || m->needs_javascript_math) &&
+    f->changes_math = (m->inlines_math || m->required_libraries[LIBRARY_MATH]) &&
                       changes_math(m->tree, NULL, NULL);
   }
   unsigned rules = frontend_operand_rules(f);
