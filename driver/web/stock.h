@@ -419,15 +419,36 @@ static void web_stock_exports(WasmBuffer *script, const ZxProgram *p) {
   wasm_copy(script, "];\n", 3);
 }
 
+static const char *web_stock_prefix(Driver *d, const char *root) {
+  ZxValue path = zx_utf8(d->runtime, suffix(d, root, "/"));
+  size_t length;
+  char *json = zx_to_utf8_bytes(
+      d->runtime, compiler_json_write(d->runtime, path, "web SDK path"), &length);
+  const char *prefix = source_text(&d->arena, json, length - 1);
+  free(json);
+  return prefix;
+}
+
 static void web_stock_descriptor(Driver *d, ZxSha256 *hash, const char *start) {
-  /* Replace a quoted SDK path prefix with a NUL, which cannot occur in
-     the JSON. Never conflate a relative path with an SDK source. */
-  const char *prefix = suffix(d, suffix(d, "\"", d->root), "/");
-  const char *at;
-  while ((at = strstr(start, prefix))) {
-    zx_sha256_update(hash, start, (size_t)(at - start));
-    zx_sha256_update(hash, "", 1);
-    start = at + strlen(prefix);
+  /* SDK inputs and project services can move independently. Use distinct
+     markers outside JSON, keeping the original SDK marker for existing packs.
+     Only match the beginning of a string, never an escaped quote inside it. */
+  const char *sdk = web_stock_prefix(d, d->root);
+  const char *project = d->project_root ? web_stock_prefix(d, d->project_root) : NULL;
+  size_t sdk_size = strlen(sdk), project_size = project ? strlen(project) : 0;
+  int quoted = 0;
+  for (const char *at = start; *at; at++) {
+    if (quoted && *at == '\\' && at[1]) {
+      at++;
+    } else if (*at == '"' && (quoted = !quoted)) {
+      int from_sdk = !strncmp(at, sdk, sdk_size);
+      if (from_sdk || (project && !strncmp(at, project, project_size))) {
+        zx_sha256_update(hash, start, (size_t)(at - start));
+        zx_sha256_update(hash, "\0", from_sdk ? 1 : 2);
+        start = at + (from_sdk ? sdk_size : project_size);
+        at = start - 1;
+      }
+    }
   }
   zx_sha256_update(hash, start, strlen(start));
 }
