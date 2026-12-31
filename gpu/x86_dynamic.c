@@ -161,6 +161,38 @@ static void omit_constant(Dynamic *d, uint32_t to, uint32_t x, uint32_t y) {
   }
 }
 
+/* Walk backward through dead copies within this block. Substitute all
+ * occurrences together so repeated operands and copy chains stay ordered.
+ * A call through a value still needs the register holding the callee. */
+static void forward_inputs(Dynamic *d, uint32_t to, uint32_t keep, uint32_t *inputs,
+                           uint32_t count) {
+  X86Words *items = &d->plan->items;
+  while (x86_next(d->plan) > d->block_start) {
+    const uint32_t *prev = items->words + items->count - ITEM_WORDS;
+    uint32_t r = prev[ITEM_TO], source = prev[ITEM_X];
+    /* A proven unbox preserves both the tag and the payload. An unproven
+     * one must still run its type check, even if the result is dead. */
+    uint32_t kind = prev[ITEM_KIND] & 255;
+    int identity =
+        kind == KIND_COPY || (kind == KIND_UNBOX && (prev[ITEM_KIND] & KNOWN_X));
+    if (!identity || (source & POOLED) || r == keep ||
+        (r != to && !register_dead_after(d->f, d->pc + 1, r))) {
+      break;
+    }
+    int used = 0;
+    for (uint32_t k = 0; k < count; k++) {
+      if (inputs[k] == r) {
+        inputs[k] = source;
+        used = 1;
+      }
+    }
+    if (!used) {
+      break;
+    }
+    items->count -= ITEM_WORDS;
+  }
+}
+
 /* DETAIL is an operation of the wire format on doubles. */
 static void math(Dynamic *d, uint32_t detail, uint32_t to, uint32_t x, uint32_t y,
                  int typed) {
@@ -213,6 +245,29 @@ static int word_constant(const Dynamic *d, uint32_t r, uint32_t *value) {
   return 1;
 }
 
+/* A value tag already has the exact i32 bits needed by a comparison.
+ * Bypass the double and the converted word only when both die here and
+ * no other edge can arrive between the query and the comparison. */
+static int tag_comparison(Dynamic *d, uint32_t to, uint32_t *x) {
+  X86Words *items = &d->plan->items;
+  if (x86_next(d->plan) < d->block_start + 2) {
+    return 0;
+  }
+  const uint32_t *change = items->words + items->count - ITEM_WORDS;
+  const uint32_t *tag = change - ITEM_WORDS;
+  uint32_t kind = change[ITEM_KIND], r = tag[ITEM_TO];
+  if ((kind & 255) != KIND_CHANGE || (kind >> ITEM_DETAIL_SHIFT) != 5 ||
+      !(kind & KNOWN_X) || change[ITEM_TO] != *x || change[ITEM_X] != r ||
+      (tag[ITEM_KIND] & 255) != KIND_TAG ||
+      (*x != to && !register_dead_after(d->f, d->pc + 1, *x)) ||
+      (r != *x && r != to && !register_dead_after(d->f, d->pc + 1, r))) {
+    return 0;
+  }
+  *x = tag[ITEM_X];
+  items->count -= 2 * ITEM_WORDS;
+  return 1;
+}
+
 /* An operation on integers. Y is NO_REGISTER if there is just one operand. */
 static uint32_t *word(Dynamic *d, uint32_t kind, uint32_t detail, uint32_t type,
                       uint32_t tag, uint32_t to, uint32_t x, uint32_t y) {
@@ -227,7 +282,9 @@ static uint32_t *word(Dynamic *d, uint32_t kind, uint32_t detail, uint32_t type,
                     bits & KNOWN_Y ? right : NO_REGISTER);
     }
   }
-  uint32_t *words = write(d, kind, detail, tag, to, x, y, 0);
+  int compare_tag =
+      kind == KIND_WORD_ORDER && bits == KNOWN_Y && tag_comparison(d, to, &x);
+  uint32_t *words = write(d, kind, detail, tag, to, x, y, compare_tag);
   words[ITEM_KIND] |= bits | type << ITEM_TYPE_SHIFT;
   return words;
 }
@@ -276,6 +333,9 @@ static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
     return;
   }
   int fits = checked && mode == 5 && fact(d, x).signed_word;
+  if (!checked || fits) {
+    forward_inputs(d, to, NO_REGISTER, &x, 1);
+  }
   uint32_t *words = write(d, KIND_CHANGE, mode,
                           type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to, x, 0, 0);
   words[ITEM_KIND] |= from << ITEM_TYPE_SHIFT | type << ITEM_RESULT_SHIFT;
@@ -301,33 +361,6 @@ static void copy(Dynamic *d, uint32_t kind, uint32_t to, uint32_t x, uint32_t y,
   }
   if (to != NO_REGISTER) {
     d->facts[to] = f;
-  }
-}
-
-/* Walk backward through dead copies within this block. Substitute all
- * occurrences together so repeated operands and copy chains stay ordered.
- * A call through a value still needs the register holding the callee. */
-static void forward_inputs(Dynamic *d, uint32_t to, uint32_t keep, uint32_t *inputs,
-                           uint32_t count) {
-  X86Words *items = &d->plan->items;
-  while (x86_next(d->plan) > d->block_start) {
-    const uint32_t *prev = items->words + items->count - ITEM_WORDS;
-    uint32_t r = prev[ITEM_TO], source = prev[ITEM_X];
-    if ((prev[ITEM_KIND] & 255) != KIND_COPY || (source & POOLED) || r == keep ||
-        (r != to && !register_dead_after(d->f, d->pc + 1, r))) {
-      break;
-    }
-    int used = 0;
-    for (uint32_t k = 0; k < count; k++) {
-      if (inputs[k] == r) {
-        inputs[k] = source;
-        used = 1;
-      }
-    }
-    if (!used) {
-      break;
-    }
-    items->count -= ITEM_WORDS;
   }
 }
 
@@ -438,6 +471,29 @@ static void typed(Dynamic *d, const uint32_t *a) {
     general(d);
     d->facts[a[0]].tag = TAG_NUMBER;
   }
+}
+
+/* A register copy uses only moves, preserving integer comparison flags.
+ * Link the two items only within one block and when the copies and both
+ * successors leave the boolean unused. Floating comparisons can take a
+ * runtime path, so keep those adjacent to their branch. */
+static uint32_t across_copies(Dynamic *d, uint32_t test, uint32_t target) {
+  uint32_t end = x86_next(d->plan);
+  for (uint32_t i = end; i > d->block_start;) {
+    uint32_t *item = d->plan->items.words + (size_t)--i * ITEM_WORDS;
+    uint32_t kind = item[ITEM_KIND] & 255;
+    if (kind == KIND_COPY && item[ITEM_TO] != test && item[ITEM_X] != test) {
+      continue;
+    }
+    if (kind == KIND_WORD_ORDER && end - i > 1 && item[ITEM_TO] == test &&
+        register_dead_after(d->f, d->pc + 1, test) &&
+        register_dead_after(d->f, target, test)) {
+      item[ITEM_DATA] = end - i;
+      return end - i;
+    }
+    break;
+  }
+  return 0;
 }
 
 /* A forward branch can consume the comparison flags alone if neither
@@ -666,8 +722,11 @@ static void operation(Dynamic *d) {
     uint32_t bit =
         known(d, a[0], TAG_BOOLEAN, KNOWN_X) | known(d, a[0], TAG_NUMBER, KNOWN_Y);
     int flags = flags_only(d, a[0], a[1]);
-    write(d, KIND_WHEN, a[1] <= d->pc, 0, NO_REGISTER, a[0], flags, a[1])[ITEM_KIND] |=
-        bit;
+    uint32_t distance = !flags && a[1] > d->pc ? across_copies(d, a[0], a[1]) : 0;
+    uint32_t *branch =
+        write(d, KIND_WHEN, a[1] <= d->pc, 0, NO_REGISTER, a[0], flags, a[1]);
+    branch[ITEM_KIND] |= bit;
+    branch[ITEM_DATA] = distance;
     break;
   }
   case ZX_OP_RETURN:

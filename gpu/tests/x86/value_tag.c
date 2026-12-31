@@ -4,6 +4,10 @@
 
 static void show(zx_value value) {
   printf("%d %d\n", (int)zxv_value_type(value), (int)zxv_value_type(value));
+  int live = (int)zxv_value_type(value);
+  printf("%d %d %d %d %d\n", (int)zxv_value_type(value) == 4,
+         (int)zxv_value_type(value) < 3, (int)zxv_value_type(value) >= 1, live != 0,
+         live);
 }
 
 static void compare(zx_value x, zx_value y) {

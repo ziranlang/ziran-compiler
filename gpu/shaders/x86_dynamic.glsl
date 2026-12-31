@@ -261,6 +261,9 @@ void put_truth(uint r, uint target) {
 
 /* The flags of the comparison become a boolean, and stay as they are. */
 void finish_order() {
+  if (KIND_OF(item_at) == KIND_WORD_ORDER && ITEM(ITEM_DATA) != 0u) {
+    return; /* Only moves separate the comparison and the branch. */
+  }
   uint branch = branch_after(item_at);
   if (branch != NO_ITEM && items[branch * ITEM_WORDS + ITEM_Y] != 0u) {
     return;
@@ -342,6 +345,10 @@ bool branches_on_same(uint i) {
 }
 
 void item_when() {
+  if (ITEM(ITEM_DATA) != 0u) {
+    put_jump(condition_of(item_at - ITEM(ITEM_DATA)) ^ 1u);
+    return;
+  }
   if (branches_on_same(item_at - 1u)) {
     put_rr(PLAIN, 0u, 0x85u, RAX, RAX);
     put_jump(CC_E);
@@ -492,6 +499,13 @@ void item_word() {
 }
 
 void item_word_order() {
+  if (ITEM(ITEM_Z) != 0u) {
+    /* Compare the original tag against the right-hand i32 constant. */
+    put_rm(PLAIN, 0u, 0x81u, 7u, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
+    with_number(4u, ITEM(ITEM_Y));
+    finish_order();
+    return;
+  }
   uint type = TYPE_OF(item_at);
   load_word(RCX, 1u, type);
   load_word(RAX, 0u, type);
