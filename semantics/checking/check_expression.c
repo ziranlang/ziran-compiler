@@ -5637,7 +5637,8 @@ static Type *jsx_managed_props(Check *c, Node *n, Symbol *managed, Type *compone
 
 /* An empty ElementAttributesProperty selects the entire instance. A single
  * member names the instance property to use instead of the constructor input. */
-static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props) {
+static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props,
+                             int *intersection) {
   Frontend *f = c->frontend;
   Symbol *marker = frontend_jsx_interface(f, n, "JSX.ElementAttributesProperty");
   Type *props = fn->arity ? fn->parameters[0] : NULL;
@@ -5693,6 +5694,7 @@ static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props) 
     return extra;
   }
   if (extra) {
+    *intersection = props != NULL;
     props = props ? frontend_intersection(f, props, extra) : extra;
   }
   return props;
@@ -5702,7 +5704,7 @@ static Type *jsx(Check *c, Node *n) {
   size_t diagnostics = n->source->arena->diagnostic_count;
   Type *class_instance = NULL;
   Symbol *managed = NULL;
-  int primitive_props = 0;
+  int primitive_props = 0, intersection = 0;
   int excess = 0;
   Type *props = NULL;
   Symbol *renderer = frontend_jsx_runtime(c->frontend);
@@ -5770,7 +5772,7 @@ static Type *jsx(Check *c, Node *n) {
       }
       if (fn->constructor && fn->result) {
         class_instance = fn->result;
-        props = jsx_class_props(c, n, fn, &primitive_props);
+        props = jsx_class_props(c, n, fn, &primitive_props, &intersection);
       } else {
         managed = frontend_jsx_interface(c->frontend, n, "JSX.LibraryManagedAttributes");
         props = jsx_managed_props(c, n, managed, fn, fn->parameters[0]);
@@ -5908,9 +5910,16 @@ static Type *jsx(Check *c, Node *n) {
   if (declared && !excess && props && props->kind == ZX_OBJECT) {
     for (Symbol *field = props->properties; field; field = field->next) {
       if (!field->optional && !jsx_has_attribute(c->frontend, n, field->name)) {
-        source_diagnostic(n->source, n->start,
-                          "TS2741: Property '%s' is missing in attributes for '%s'.",
-                          field->name, component);
+        if (intersection) {
+          source_diagnostic(n->source, n->start,
+                            "TS2322: Attributes for '%s' are not assignable to the "
+                            "combined props type. Property '%s' is missing.",
+                            component, field->name);
+        } else {
+          source_diagnostic(n->source, n->start,
+                            "TS2741: Property '%s' is missing in attributes for '%s'.",
+                            field->name, component);
+        }
         break;
       }
     }
@@ -5932,12 +5941,16 @@ static Type *jsx(Check *c, Node *n) {
     }
   }
   for (Node *child = n->a; child; child = child->next) {
+    size_t before = n->source->arena->diagnostic_count;
     Type *value =
         check_expression(c, child->kind == N_JSX_EXPR ? child->a : child, NULL);
     if (child->kind == N_JSX_EXPR && (child->flags & F_SPREAD)) {
       Type *spread = jsx_spread_type(c->frontend, value);
-      if (spread->kind != TYPE_ANY && spread->kind != TYPE_NEVER &&
-          frontend_kind(spread) != ZX_ARRAY) {
+      /* An unresolved expression recovers as any. Unlike an explicit any,
+       * that error type cannot establish an array-valued spread child. */
+      int dynamic = spread->kind == TYPE_ANY &&
+                    before == n->source->arena->diagnostic_count;
+      if (!dynamic && frontend_kind(spread) != ZX_ARRAY) {
         source_diagnostic(child->source, child->start,
                           "TS2609: JSX spread child must be an array type.");
       }
