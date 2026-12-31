@@ -198,8 +198,9 @@ enum {
   MX_FIRST_32,   /* movd, low i32 */
   MX_FIRST_F32,  /* to = the float in the lowest lane of a */
   MX_FIRST_F64,
-  MX_SQRT_F64, /* sqrtpd */
-  MX_HIGH_F64, /* unpckhpd: to = the high lanes of a and b */
+  MX_SQRT_F64,    /* sqrtpd */
+  MX_HIGH_F64,    /* unpckhpd: to = the high lanes of a and b */
+  MX_COMPARE_F64, /* cmppd a, b, value: all bits of a lane or none */
   MX_KINDS
 };
 

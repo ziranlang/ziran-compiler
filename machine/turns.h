@@ -2,8 +2,8 @@
 #define ZIRAN_MACHINE_TURNS_H
 #include "facts.h"
 
-/* What vectors.c, jam.c and rows.c share: they put a loop in front of another one that
- * does several of its turns at once. */
+/* What vectors.c, jam.c, rows.c and lanes.c share: they put a loop in front of another
+ * one that does several of its turns at once. */
 
 /* The operations of a loop in the order in which a turn does them, its test last. */
 typedef struct {
@@ -102,7 +102,7 @@ typedef struct {
 } MachineInsertion;
 
 /* Writes the new code. It goes on at label OLD, where the old loop is, or at LEAVE,
- * where that one goes at last. */
+ * where that one goes at last, or MACHINE_NONE if LATCH has no branch. */
 typedef void MachineWrite(void *data, uint32_t what, uint32_t old, uint32_t leave);
 
 /* Writes F again, with new code where NEWS, one for each block, wants some. Everything

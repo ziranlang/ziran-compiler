@@ -469,6 +469,13 @@ static void write_vector(const Writer *w, const MachineOp *op) {
       [MX_PAIR_F64] = "_mm_castpd_si128(_mm_setr_pd(r%u, r%u))",
       [MX_SQRT_F64] = "_mm_castpd_si128(_mm_sqrt_pd(_mm_castsi128_pd(r%u)))",
       [MX_HIGH_F64] = "DOUBLES(_mm_unpackhi_pd, r%u, r%u)"};
+  if (op->kind == MX_COMPARE_F64) {
+    static const char *const how[8] = {"eq",  "lt",  "le",  "unord",
+                                       "neq", "nlt", "nle", "ord"};
+    fprintf(w->out, "DOUBLES(_mm_cmp%s_pd, r%u, r%u);\n", how[op->value & 7], op->a,
+            op->b);
+    return;
+  }
   if (op->kind >= MX_KINDS || !calls[op->kind]) {
     fprintf(w->out, "\n#error vector operation %u\n", op->kind);
     return;

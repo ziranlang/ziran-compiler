@@ -159,10 +159,10 @@ class RandomTurns:
         return [*lines, "  return s + t * 3 + sum * 5 + last + k;", "}"]
 
 
-def compare(compiler, seed, functions, levels, folder):
+def compare(make, compiler, seed, functions, levels, folder):
     """The differences of one program from GCC's."""
     source = folder / f"{seed}.c"
-    source.write_text(RandomTurns(seed, functions).text)
+    source.write_text(make(seed, functions).text)
     wanted = result(["gcc", "-O0", "-ffp-contract=off", "-Wl,--no-as-needed", "-lm"], source, folder / f"{seed}.gcc")
     if not wanted or wanted[0] != 0:
         return [f"seed {seed}: GCC's program gives {wanted}"]
@@ -179,8 +179,8 @@ def compare(compiler, seed, functions, levels, folder):
     return wrong
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def main(make=RandomTurns, about=__doc__):
+    parser = argparse.ArgumentParser(description=about, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--compiler", type=Path, default=ROOT / "build/ziran-compile")
     parser.add_argument("--first", type=int, default=1)
     parser.add_argument("--count", type=int, default=100)
@@ -190,12 +190,12 @@ def main():
     parser.add_argument("--print", type=int, metavar="SEED", help="only print the program of this seed")
     options = parser.parse_args()
     if options.print is not None:
-        print(RandomTurns(options.print, options.functions).text, end="")
+        print(make(options.print, options.functions).text, end="")
         return 0
     levels, compiler, wrong = options.levels.split(","), options.compiler.resolve(), 0
     with tempfile.TemporaryDirectory(prefix="ziran-turns-") as folder, ThreadPoolExecutor(options.jobs) as pool:
         seeds = range(options.first, options.first + options.count)
-        for lines in pool.map(lambda seed: compare(compiler, seed, options.functions, levels, Path(folder)), seeds):
+        for lines in pool.map(lambda seed: compare(make, compiler, seed, options.functions, levels, Path(folder)), seeds):
             wrong += bool(lines)
             if lines:
                 print("\n".join(lines), flush=True)

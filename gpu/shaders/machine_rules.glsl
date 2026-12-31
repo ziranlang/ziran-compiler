@@ -1002,6 +1002,7 @@ RULE void item_vector() {
            : op == 27u              ? 0x1fbu
            : op == 31u              ? 0x114u
            : op == 40u              ? 0x115u
+           : op == 41u              ? 0x1c2u
            : op == 32u              ? 0x1fcu
            : op == 33u              ? 0x1f8u
            : op == 34u              ? 0x164u
@@ -1011,7 +1012,7 @@ RULE void item_vector() {
            : op == 20u || op == 24u ? 0x159u
                                     : 0x15eu,
            made, other);
-    if (op == 12u) {
+    if (op == 12u || op == 41u) {
       with_number(1u, value, 0u);
     }
   }

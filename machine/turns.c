@@ -254,9 +254,12 @@ void machine_insert(MachineMemory *m, MachineFunction *f, const MachineFlow *flo
     if (news[b].is_new) {
       uint32_t old = machine_label(f);
       f->line = code[block->first].line;
+      const MachineOp *back = branch_of(code, flow, news[b].latch);
+      if (!back && news[b].latch + 1 == b) { /* It goes on with this block. */
+        machine_op(f, MO_JUMP, MT_VOID, MACHINE_NONE, old, MACHINE_NONE);
+      }
       machine_place(f, before[b] - 1);
-      write(data, news[b].what, old,
-            target(&r, branch_of(code, flow, news[b].latch)->c));
+      write(data, news[b].what, old, back ? target(&r, back->c) : MACHINE_NONE);
       machine_place(f, old);
     }
     for (uint32_t i = block->first; i < block->end; i++) {
@@ -265,7 +268,7 @@ void machine_insert(MachineMemory *m, MachineFunction *f, const MachineFlow *flo
       /* What goes back to a loop stays. */
       if (op.op == MO_BRANCH && is_latch[b]) {
         op.c = target(&r, op.c);
-      } else {
+      } else if (op.op != MO_JUMP || !is_latch[b]) {
         redirect(&r, &op);
       }
       *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;

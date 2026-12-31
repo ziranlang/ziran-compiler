@@ -17,8 +17,9 @@
  *   expand.c    writes out small loops around loops
  *   rows.c      two turns of a loop around two others at once
  *   jam.c       several turns of a loop around another loop, side by side
+ *   lanes.c     several turns at once of a loop whose inner one waits for its floats
  *   vectors.c   several turns of a loop at once, with SSE2
- *   turns.c     the counters of loops and new ones in front of them, for these three
+ *   turns.c     the counters of loops and new ones in front of them, for these four
  *   ranges.c    between which numbers the counters of loops stay
  *   pairs.c     two floats at once that go to neighbouring places
  *   sink.c      loads and calculations into the only branch that uses them
@@ -122,6 +123,11 @@ int machine_rows(MachineMemory *, const MachineUnit *, MachineFunction *);
 /* Lets a loop around another loop do several of its turns side by side. Returns whether
  * it changed F, so that machine_fold has to look at it again. */
 int machine_jam(MachineMemory *, const MachineUnit *, MachineFunction *);
+
+/* Lets a loop around one that runs until its floats say so do several turns at once.
+ * Returns whether it changed F, so that machine_jumps and machine_fold have to look at
+ * it again. */
+int machine_lanes(MachineMemory *, MachineFunction *);
 
 /* Lets loops over arrays do several turns at once. Returns whether it changed F, so
  * that machine_fold has to look at it again. */

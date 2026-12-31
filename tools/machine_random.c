@@ -528,6 +528,11 @@ static void vector_statement(Maker *m) {
     op = machine_op(m->f, MO_VECTOR, MT_V128, to, a, MACHINE_NONE);
     op->kind = MX_SHUFFLE_32;
     op->value = pick(m, 256);
+    if (pick(m, 2)) {
+      op->kind = MX_COMPARE_F64;
+      op->b = b;
+      op->value = pick(m, 8);
+    }
     put(m, MT_V128, to);
     break;
   default:
