@@ -350,6 +350,25 @@ static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
   }
 }
 
+/* A call reads its arguments before writing the result. If the next move
+ * consumes the temporary's last use, write directly to the destination.
+ * A jump into the move must still see the original register. */
+static int redirect_call(Dynamic *d, uint32_t to, uint32_t x) {
+  if (x86_next(d->plan) <= d->block_start) {
+    return 0;
+  }
+  X86Words *items = &d->plan->items;
+  uint32_t *prev = items->words + items->count - ITEM_WORDS;
+  uint32_t kind = prev[ITEM_KIND] & 255;
+  if (prev[ITEM_TO] != x || (kind != KIND_CALL_ID && kind != KIND_CALL_VALUE) ||
+      !register_dead_after(d->f, d->pc + 1, x)) {
+    return 0;
+  }
+  prev[ITEM_TO] = to;
+  d->facts[to] = d->facts[x];
+  return 1;
+}
+
 /* Copies register X to a place that Y and Z name. */
 static void copy(Dynamic *d, uint32_t kind, uint32_t to, uint32_t x, uint32_t y,
                  uint32_t z) {
@@ -566,7 +585,9 @@ static void operation(Dynamic *d) {
     d->facts[a[0]].text = a[1] + 1;
     break;
   case ZX_OP_MOVE:
-    copy(d, KIND_COPY, a[0], a[1], 0, 0);
+    if (!redirect_call(d, a[0], a[1])) {
+      copy(d, KIND_COPY, a[0], a[1], 0, 0);
+    }
     break;
   case ZX_OP_ARGUMENT:
     if (a[1] < f->arity) {
