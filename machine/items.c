@@ -6,11 +6,12 @@
 typedef struct {
   const MachineWork *w;
   MachineItems *out;
-  size_t first;         /* item of this function */
-  unsigned char *used;  /* the labels that something goes to */
-  uint32_t *label_step; /* where each label stands */
-  uint32_t *label_item; /* and the item there */
-  uint32_t *table_item; /* the first word of each table */
+  size_t first;           /* item of this function */
+  unsigned char *used;    /* the labels that something goes to */
+  unsigned char *is_head; /* and those that begin a small loop */
+  uint32_t *label_step;   /* where each label stands */
+  uint32_t *label_item;   /* and the item there */
+  uint32_t *table_item;   /* the first word of each table */
   uint32_t *early;     /* for a label at the end of a loop: the one of its copy, or 0 */
   uint32_t *end_first; /* for the start of a loop: the first step of its end, or 0 */
   uint32_t *end_last;  /* and the last one, which jumps back */
@@ -475,6 +476,9 @@ static void put_step(Items *g, const MachineStep *p, uint32_t i) {
   uint32_t *made;
   switch (p->kind) {
   case S_LABEL:
+    if (g->is_head[p->target]) {
+      item(g, K_PAD, 0, 0, 1);
+    }
     g->label_item[p->target] = (uint32_t)g->out->count;
     return;
   case S_PARAMETERS:
@@ -686,6 +690,39 @@ static void put_end(Items *g, uint32_t i, int reached) {
   put_branch(g, steps + last, i - 1);
 }
 
+/* Marks the labels of small loops without another one in them, which jump back to there
+ * from below. What makes room for these jumps goes in front of the loop. */
+static void find_heads(Items *g) {
+  const MachineWork *w = g->w;
+  uint32_t *last = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
+  for (uint32_t i = 0; i < w->step_count; i++) {
+    const MachineStep *p = w->steps + i;
+    if (p->kind == K_JUMP || p->kind == K_BRANCH) {
+      uint32_t to = end_of(g, p->target);
+      last[to] = g->label_step[to] < i ? i : last[to];
+      to = p->kind == K_BRANCH ? end_of(g, p->other) : to;
+      last[to] = g->label_step[to] < i ? i : last[to];
+    }
+  }
+  uint32_t around = V_NONE; /* the loop that began last */
+  for (uint32_t i = 0; i < w->step_count; i++) {
+    const MachineStep *p = w->steps + i;
+    if (p->kind == S_LABEL && last[p->target]) {
+      if (around != V_NONE && last[around] > i) {
+        g->is_head[around] = 0;
+      }
+      around = p->target;
+      g->is_head[around] = 1;
+    }
+  }
+  for (uint32_t i = 0; i < w->step_count; i++) {
+    /* These have their end in front, so the start is in the middle. */
+    for (uint32_t k = i; g->end_first[i] && w->steps[k].kind == S_LABEL; k++) {
+      g->is_head[w->steps[k].target] = 0;
+    }
+  }
+}
+
 /* Whether the jump or branch at step I leaves out a jump to what comes next. */
 static int runs_on(const Items *g, uint32_t i) {
   const MachineStep *p = g->w->steps + i;
@@ -698,6 +735,7 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   Items g = {.w = w, .out = out, .first = out->count};
   g.label_step = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
   g.label_item = NEW(w->memory, uint32_t, 2 * w->label_count + (size_t)1);
+  g.is_head = NEW(w->memory, unsigned char, w->label_count + (size_t)1);
   g.early = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
   g.end_first = NEW(w->memory, uint32_t, w->step_count + (size_t)1);
   g.end_last = NEW(w->memory, uint32_t, w->step_count + (size_t)1);
@@ -727,6 +765,7 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   }
   if (w->level > 1) {
     find_ends(&g);
+    find_heads(&g);
   }
   uint32_t *made = item(&g, K_HEAD, 0, 0, 0);
   made[MI_X] = w->saved;
@@ -751,7 +790,11 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   for (size_t k = g.first; k < out->count; k++) {
     uint32_t *words = out->words + MI_WORDS * k, kind = words[MI_KIND] & 255;
     if (kind == K_JUMP || kind == K_BRANCH || kind == K_WORD) {
-      words[MI_TO] = g.label_item[words[MI_TO]];
+      uint32_t to = words[MI_TO] = g.label_item[words[MI_TO]];
+      if (kind != K_WORD && to <= k && to > g.first &&
+          (out->words[MI_WORDS * (to - 1)] & 255) == K_PAD) {
+        out->words[MI_WORDS * (to - 1) + MI_TO] = (uint32_t)k;
+      }
     } else if (kind == K_TABLE) {
       words[MI_TO] = g.table_item[words[MI_TO]];
     }

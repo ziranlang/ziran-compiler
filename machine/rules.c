@@ -14,6 +14,8 @@ STATE uint mode;
 #include "../gpu/shaders/machine_layout.glsl"
 #include "../gpu/shaders/machine_rules.glsl"
 
+enum { MOST_LOOP_ITEMS = 64 };
+
 static void *numbers(size_t count) {
   void *made = calloc(count + 1, sizeof(uint));
   if (!made) {
@@ -22,19 +24,60 @@ static void *numbers(size_t count) {
   return made;
 }
 
+static uint32_t kind_of(const uint32_t *words, size_t i) {
+  return words[MI_WORDS * i] & 255;
+}
+
+/* What a jump of SIZE bytes needs in front of it at AT. */
+static uint32_t pad_of(uint32_t at, uint32_t size) {
+  uint32_t left = LINE - at % LINE;
+  return size >= left && size <= MOST_PAD ? left : 0;
+}
+
+/* How many pads the items from I to END need if the first one is at AT. */
+static uint32_t pads_in(const uint32_t *words, const uint32_t *sizes, size_t i,
+                        size_t end, uint32_t at) {
+  uint32_t pads = 0;
+  for (; i <= end; i++) {
+    uint32_t size = kind_of(words, i) == K_PAD ? pad_of(at, sizes[i + 1]) : sizes[i];
+    pads += kind_of(words, i) == K_PAD && size;
+    at += size;
+  }
+  return pads;
+}
+
+/* The pad at I is in front of a small loop, whose last jump is the item END. As many
+ * bytes there as leave the fewest pads in the loop, where they would run every time. */
+static uint32_t pad_of_loop(const uint32_t *words, const uint32_t *sizes, size_t i,
+                            size_t end, uint32_t at) {
+  if (end <= i || end - i > MOST_LOOP_ITEMS) {
+    return 0;
+  }
+  uint32_t best = 0, fewest = pads_in(words, sizes, i + 1, end, at);
+  for (uint32_t size = 1; fewest && size <= MOST_PAD; size++) {
+    uint32_t pads = pads_in(words, sizes, i + 1, end, at + size);
+    if (pads < fewest) {
+      fewest = pads;
+      best = size;
+    }
+  }
+  return best;
+}
+
 uint32_t machine_places(const uint32_t *words, const uint32_t *from, uint32_t *to,
                         size_t count, uint32_t start, int last) {
   uint32_t at = start;
   for (size_t i = 0; i < count; i++) {
     uint32_t size = from[i];
-    if (last && (words[MI_WORDS * i] & 255) == K_PAD) {
-      uint32_t left = LINE - (at - start) % LINE,
-               next = i + 1 < count ? from[i + 1] : 0;
-      if (i + 1 < count && (words[MI_WORDS * (i + 1)] & 255) == K_WORD) {
+    if (last && kind_of(words, i) == K_PAD) {
+      uint32_t next = i + 1 < count ? from[i + 1] : 0;
+      if (words[MI_WORDS * i] >> MI_DETAIL_SHIFT & 63) {
+        size = pad_of_loop(words, from, i, words[MI_WORDS * i + MI_TO], at - start);
+      } else if (i + 1 < count && kind_of(words, i + 1) == K_WORD) {
         /* Table entries are four-byte offsets or eight-byte addresses. */
-        size = left & (next - 1);
+        size = (LINE - (at - start) % LINE) & (next - 1);
       } else {
-        size = next >= left && next <= MOST_PAD ? left : 0;
+        size = pad_of(at - start, next);
       }
     }
     to[i] = at;

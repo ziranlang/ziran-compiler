@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Check calculations that wait for the last use of an operand, short strings that are
+compared in place in loops, and room for jumps in front of loops, against the host compiler."""
+
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+SOURCE = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define ROTATE(v, n) ((v) << (n) | (v) >> (32 - (n)))
+#define ALONE __attribute__((noinline))
+ALONE uint32_t mix(uint32_t a, uint32_t b) {
+  a += b ^ 0x5bd1e995u;
+  uint32_t turned = ROTATE(a, 13);
+  return turned + (a & ~b);
+}
+ALONE uint64_t shifts(uint64_t a, uint64_t b) {
+  a = a * 3 + b;
+  uint64_t down = a >> 7, inverse = ~a, up = a << 9;
+  uint64_t both = (b ^ 21) + a;
+  return (down ^ up) * both - inverse;
+}
+/* The first value is needed again, in the next turn or behind the loop. */
+ALONE uint32_t kept(uint32_t a, uint32_t b, int n) {
+  uint32_t total = 0;
+  for (int i = 0; i < n; i++) {
+    uint32_t turned = ROTATE(a, 5), mixed = a ^ (b + 9);
+    total += turned * mixed;
+    b = a + turned;
+    a = mixed | 1;
+  }
+  return total ^ a;
+}
+ALONE uint32_t twice(uint32_t a, uint32_t b) {
+  uint32_t x = a * 7, y = ~x, z = y + b;
+  uint32_t w = (b >> 3) & x;
+  return z ^ w ^ y;
+}
+ALONE double bits(uint32_t turns) {
+  uint32_t state[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  for (uint32_t i = 0; i < turns; i++) {
+    uint32_t a = state[i & 7], b = state[(i + 3) & 7];
+    a += ROTATE(b, 7) ^ (b >> 3);
+    a = ROTATE(a, 13) + (a & ~b) + i;
+    state[i & 7] = a;
+  }
+  return state[0] ^ state[5];
+}
+
+ALONE int find(const char *const *list, int n, const char *text) {
+  for (int i = 0; i < n; i++) if (!strcmp(list[i], text)) return i;
+  return -1;
+}
+ALONE int order(const char *const *list, int n, const char *text) {
+  int sum = 0;
+  for (int i = 0; i < n; i++) {
+    int c = strcmp(list[i], text);
+    sum = sum * 3 + (c > 0) - (c < 0);
+  }
+  return sum;
+}
+ALONE int once(const char *a, const char *b) { return strcmp(a, b) == 0; }
+
+int main(void) {
+  static const char *const list[] = {
+    "", "a", "ab", "abc", "abcdefg", "abcdefgh", "abcdefghi", "abcdefgi", "abcdefghijk\xff",
+    "abcdefghijk\x01", "\xff", "\x7f", "a\xff", "abcdefg\x80", "abcdefx", "abcdefghijklmnopqrstuvwxyz"};
+  enum { N = sizeof list / sizeof *list };
+  uint32_t a = 1, b = 7;
+  uint64_t c = 3;
+  for (int i = 0; i < 3000; i++) {
+    a = a * 1664525 + 1013904223; b ^= a >> 5; c = c * 6364136223846793005u + b;
+    printf("%u %llu %u %u\n", mix(a, b), (unsigned long long)shifts(c, a), kept(a, b, i % 9), twice(a, b));
+  }
+  for (uint32_t n = 0; n < 40; n++) printf("%g ", bits(n));
+  for (int i = 0; i < N; i++) {
+    char text[32];
+    strcpy(text, list[i]);
+    printf("%d %d %d\n", find(list, N, text), order(list, N, text), once(list[i], text));
+    text[strlen(text)] = 'z'; text[strlen(list[i]) + 1] = 0;
+    printf("%d %d\n", find(list, N, text), order(list, N, text));
+  }
+}
+'''
+
+# The last byte of each text is the last one of a page, and the next page has no access.
+EDGE = r'''
+#include <string.h>
+#include <sys/mman.h>
+__attribute__((noinline)) int count(char *a, char *b, int n) {
+  int same = 0;
+  for (int i = 0; i < n; i++) same += strcmp(a + i, b + i) == 0;
+  return same;
+}
+int main(void) {
+  char *two[2];
+  for (int k = 0; k < 2; k++) {
+    two[k] = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (two[k] == MAP_FAILED || mprotect(two[k] + 4096, 4096, PROT_NONE)) return 1;
+    memset(two[k] + 4076, 'q', 19);
+  }
+  return count(two[0] + 4076, two[1] + 4076, 20) != 20;
+}
+'''
+
+
+def code_of(root, name):
+    text = subprocess.check_output(['objdump', '-d', '-Mintel', '--no-show-raw-insn', '--disassemble=' + name,
+                                    'got'], cwd=root, text=True)
+    lines = re.findall(r'^ +([0-9a-f]+):\t(.*)$', text, re.M)
+    assert lines, text
+    return [(int(at, 16), op) for at, op in lines]
+
+
+def loop_of(code):
+    """The instructions of the last loop, from where its last jump goes back to."""
+    back = [(int(m[1], 16), at) for at, op in code if (m := re.match(r'j\w+ +([0-9a-f]+)', op)) and int(m[1], 16) < at]
+    first, last = back[-1]
+    return [op for at, op in code if first <= at <= last]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compiler', type=Path, required=True)
+    compiler = parser.parse_args().compiler.resolve()
+    with tempfile.TemporaryDirectory(prefix='machine-waits-') as folder:
+        root = Path(folder)
+        (root / 'waits.c').write_text(SOURCE)
+        (root / 'edge.c').write_text(EDGE)
+        subprocess.run(['cc', '-O0', '-w', 'waits.c', '-o', 'expected'], cwd=root, check=True)
+        expected = subprocess.check_output([root / 'expected'])
+        for mode in ('-pie', '-no-pie'):
+            subprocess.run([compiler, 'cc', '-O2', mode, 'waits.c', '-o', 'got'], cwd=root, check=True)
+            if subprocess.check_output([root / 'got'], timeout=10) != expected:
+                raise AssertionError(f'wrong result with {mode}')
+            subprocess.run([compiler, 'cc', '-O2', mode, 'edge.c', '-o', 'edge'], cwd=root, check=True)
+            subprocess.run([root / 'edge'], check=True, timeout=10)
+            loop = loop_of(code_of(root, 'bits'))
+            # Two turns of 18 operations, the counter and its test, without a copy of A.
+            if any(op.startswith('nop') for op in loop) or sum(op.startswith('mov ') for op in loop) > 10:
+                raise AssertionError('\n'.join(loop))
+            for name, limit in (('find', 1), ('once', 0)):
+                compared = [op for _, op in code_of(root, name) if re.match(r'cmp .*0x8$', op)]
+                if len(compared) != limit:
+                    raise AssertionError((name, compared))
+    print('PASS waiting calculations, strings of 0 to 26 bytes in and outside loops, and jumps of loops')
+
+
+if __name__ == '__main__':
+    main()
