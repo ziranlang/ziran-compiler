@@ -354,6 +354,11 @@ static void put_table(Items *g, const MachineStep *p) {
 
 /* The words of all tables, behind the code. */
 static void put_words(Items *g) {
+  /* All tables in this unit have the same entry size. Align the first
+   * one once so a dispatch never reads across two cache lines. */
+  if (g->w->tables_count) {
+    put_pad(g);
+  }
   for (uint32_t n = 0; n < g->w->tables_count; n++) {
     MachineMoves table = g->w->tables[n];
     uint32_t first = g->table_item[n] = (uint32_t)g->out->count;

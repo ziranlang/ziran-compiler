@@ -30,7 +30,12 @@ uint32_t machine_places(const uint32_t *words, const uint32_t *from, uint32_t *t
     if (last && (words[MI_WORDS * i] & 255) == K_PAD) {
       uint32_t left = LINE - (at - start) % LINE,
                next = i + 1 < count ? from[i + 1] : 0;
-      size = next >= left && next <= MOST_PAD ? left : 0;
+      if (i + 1 < count && (words[MI_WORDS * (i + 1)] & 255) == K_WORD) {
+        /* Table entries are four-byte offsets or eight-byte addresses. */
+        size = left & (next - 1);
+      } else {
+        size = next >= left && next <= MOST_PAD ? left : 0;
+      }
     }
     to[i] = at;
     if (size > UINT32_MAX / 4 - at) {

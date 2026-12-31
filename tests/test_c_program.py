@@ -9,6 +9,7 @@ Needs x86-64 Linux with glibc and a C compiler, whose objects it links as well.
 import argparse
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import tempfile
@@ -145,6 +146,18 @@ int main(void) {
             done = self.cc("-O2", option, "dispatch.c")
             self.assertEqual((done.returncode, done.stderr), (0, ""))
             self.assertEqual(subprocess.check_output([self.folder / "a.out"]), expected)
+            assembly = subprocess.check_output(
+                ["objdump", "-Mintel", "--no-show-raw-insn", "--disassemble=shared_increment",
+                 self.folder / "a.out"], text=True)
+            # PIC dispatch loads a table address relative to the instruction pointer.
+            # A fixed executable indexes an array of absolute code addresses directly.
+            if option == "-pie":
+                pattern, width = r"lea\s+\w+,\[rip[^\]]*\]\s*#\s*([0-9a-f]+)", 4
+            else:
+                pattern, width = r"jmp\s+QWORD PTR \[\w+\*8\+0x([0-9a-f]+)\]", 8
+            tables = {int(address, 16) for address in re.findall(pattern, assembly)}
+            self.assertEqual(len(tables), 1, assembly[:1200])
+            self.assertEqual(tables.pop() % width, 0)
 
     def test_loop_byte_copies(self):
         """Unaligned repeated words, scalar tails and a changing byte in the next loop."""
