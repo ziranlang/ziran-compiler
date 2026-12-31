@@ -470,7 +470,8 @@ static int web_stock_available(Driver *d, const char *directory, const char *nam
    preview host reads replacement images, so check executor eligibility again
    on every edit before reusing its shell. */
 static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
-                          const ZxProgram *p, WebParts *parts, int editing) {
+                          const ZxProgram *p, WebParts *parts, int editing,
+                          const unsigned char *services) {
   if ((stock->extended && !stock->services) || p->view >= 0 ||
       driver_environment(d, "ZIRAN_WEB_TYPED")) {
     return 0;
@@ -497,9 +498,22 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   if (stock->services) {
     char digest[65];
     ZxSha256 hash = zx_sha256_begin();
+    /* The built-in apps adapter has no manifest entry. A document opening
+       embedded images may also call apps, even with identical directories. */
+    if (stock->opens) {
+      unsigned char apps = 0;
+      for (uint32_t i = 0; i < p->string_count; i++) {
+        const ZxHeap *text = p->strings[i].heap;
+        if (services[i] && text->length == 4 && web_ascii_at(text, 0, "apps")) {
+          apps = 1;
+          break;
+        }
+      }
+      zx_sha256_update(&hash, &apps, 1);
+    }
     unsigned char suspend = web_stock_suspends(d, p);
     zx_sha256_update(&hash, &suspend, 1);
-    if (stock->extended) {
+    if (stock->extended || stock->opens) {
       web_stock_descriptor(d, &hash, stock->natives);
     }
     web_stock_descriptor(d, &hash, stock->services);
@@ -563,7 +577,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   const char *directory = stock->directory;
   int view = p->view >= 0;
   if (parts->graph) {
-    return !stock->opens && web_stock_page(d, stock, scratch, p, parts, editing);
+    return web_stock_page(d, stock, scratch, p, parts, editing, services);
   }
   if (stock->prepare && !stock->natives) {
     return 0;
