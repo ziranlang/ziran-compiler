@@ -549,6 +549,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       name = suffix(d, name, "-suspend");
     }
     web_stock_descriptor(d, &hash, start);
+    ZxSha256 reusable = hash;
+    const char *base = name;
+    const char *variant = parts->zone ? "-zones-" : "-provider-";
     /* Selective LLVM bodies embed slots, constants and the image digest.
        Reuse them only for asset edits with an identical image and selection. */
     if (compiled) {
@@ -557,10 +560,18 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       zx_sha256_update(&hash, d->web_image.data, d->web_image.length);
     }
     zx_sha256_finish(hash, digest);
-    name = suffix(d, suffix(d, name, parts->zone ? "-zones-" : "-provider-"), digest);
+    name = suffix(d, suffix(d, name, variant), digest);
     if (stock->prepare) {
       parts->provider = name;
       return 0;
+    }
+    /* Prefer a prepared image-specific engine. After an edit a numeric list
+       can also bind to the same provider without embedded LLVM units. */
+    if (compiled && !suspend &&
+        !package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
+      zx_sha256_finish(reusable, digest);
+      name = suffix(d, suffix(d, base, variant), digest);
+      automatic = 1;
     }
     if (!package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
       return 0;
