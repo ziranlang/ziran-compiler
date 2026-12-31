@@ -2,6 +2,8 @@
  * that nobody uses, and multiplication and division by a constant. */
 #include "facts.h"
 
+enum { WAYS = 4 };
+
 /* A state of memory. */
 typedef struct {
   uint32_t store;  /* the MO_STORE in OUT that made it plus one, or 0 */
@@ -15,7 +17,8 @@ typedef struct {
   MachineFacts facts;
   uint32_t count, capacity; /* of facts.out */
   uint32_t registers;       /* room in the lists of facts */
-  uint32_t *table; /* operations by what they calculate: their number plus one */
+  uint32_t *table; /* operations by what they calculate: their number plus one. WAYS of
+                      them that follow each other share a hash, the newest first. */
   uint32_t mask;
   /* Every write to memory begins another state of it, and so does a block that is
    * reached with different ones. */
@@ -350,29 +353,22 @@ static int is_slow(const MachineOp *op) {
          (op->op == MO_CONVERT && (op->kind == MV_SIGNED || op->kind == MV_UNSIGNED));
 }
 
-/* An earlier operation in OUT with the same result, or V_NONE. */
-static uint32_t find_same(const Fold *f, const MachineOp *op, uint32_t slot) {
-  uint32_t at = f->table[slot];
-  if (!at--) {
-    return V_NONE;
-  }
+/* Whether operation AT in OUT has the result of OP, and still has it. */
+static int gives_same(const Fold *f, const MachineOp *op, uint32_t at) {
   const MachineOp *old = f->facts.out + at;
   if (old->op != op->op || old->type != op->type || old->kind != op->kind ||
       old->result != op->result || old->value != op->value || old->to == MACHINE_NONE ||
       definition(&f->facts, old->to) != at) {
-    return V_NONE;
+    return 0;
   }
   if (at < f->facts.block_start && op->op != MO_LOAD && !is_slow(op)) {
-    return V_NONE;
+    return 0;
   }
   if (op->op == MO_LOAD && !still_there(f, op, f->state_of[at])) {
-    return V_NONE;
+    return 0;
   }
-  if (!same_operand(f, op->a, old->a, at) || !same_operand(f, op->b, old->b, at) ||
-      !same_operand(f, op->c, old->c, at)) {
-    return V_NONE;
-  }
-  return at;
+  return same_operand(f, op->a, old->a, at) && same_operand(f, op->b, old->b, at) &&
+         same_operand(f, op->c, old->c, at);
 }
 
 /* Writes OP, or a copy of the result if the same is there already. */
@@ -381,13 +377,16 @@ static void write_once(Fold *f, MachineOp op) {
     write(f, op);
     return;
   }
-  uint32_t slot = hash_of(f, &op) & f->mask, same = find_same(f, &op, slot);
-  if (same != V_NONE) {
-    write_copy(f, &op, f->facts.out[same].to);
-    return;
+  uint32_t *ways = f->table + (hash_of(f, &op) & f->mask);
+  for (int k = 0; k < WAYS && ways[k]; k++) {
+    if (gives_same(f, &op, ways[k] - 1)) {
+      write_copy(f, &op, f->facts.out[ways[k] - 1].to);
+      return;
+    }
   }
   write(f, op);
-  f->table[slot] = f->count;
+  memmove(ways + 1, ways, (WAYS - 1) * sizeof *ways);
+  ways[0] = f->count;
 }
 
 static uint32_t made(Fold *f, uint32_t line, unsigned op, unsigned type, unsigned kind,
@@ -1651,7 +1650,7 @@ void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *funct
     size *= 2;
   }
   f.table = NEW(m, uint32_t, size);
-  f.mask = size - 1;
+  f.mask = size - WAYS; /* the first of a group */
   size_t blocks = f.facts.flow.count + (size_t)1;
   uint32_t *starts = NEW(m, uint32_t, blocks), *ends = NEW(m, uint32_t, blocks);
   uint32_t *sorted = NEW(m, uint32_t, blocks);

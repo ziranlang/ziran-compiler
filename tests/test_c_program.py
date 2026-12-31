@@ -221,6 +221,23 @@ int main(void) { int a[2][3] = {{1, 2, 3}, {4, 5, 6}}; printf("%d", (*last(2, 3,
             ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
             self.assertEqual((ran.returncode, ran.stdout), (0, wanted), level)
 
+    def test_repeated_products(self):
+        """Each of many products is calculated once, also with others that look like it between its two uses."""
+        factors = range(100003, 100603, 2)
+        (self.folder / "same.c").write_text(
+            "long same(long *p, long x) {\nlong s = 0;\n"
+            + "".join(f"p[{at}] = x * {factor};\n" for at, factor in enumerate(factors))
+            + "".join(f"s ^= x * {factor};\n" for factor in factors) + "return s;\n}\n"
+            + "int printf(const char *, ...);\nint main(void) { long p[300]; printf(\"%ld\", same(p, 7)); return 0; }\n")
+        done = self.cc("-O2", "same.c")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        wanted = 0
+        for factor in factors:
+            wanted ^= 7 * factor
+        self.assertEqual(int(subprocess.check_output([self.folder / "a.out"])), wanted)
+        code = subprocess.check_output(["objdump", "-Mintel", "-d", "--disassemble=same", self.folder / "a.out"], text=True)
+        self.assertEqual(code.count("imul"), len(factors))
+
     def test_nested_loops(self):
         """Turns of an outer loop side by side give the bytes that they give one after another."""
         (self.folder / "nests.c").write_text(r"""
