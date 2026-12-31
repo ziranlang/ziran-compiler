@@ -1399,6 +1399,53 @@ static int float_choice(Select *s, const MachineOp *branch_op) {
   return 1;
 }
 
+/* A comparison or the low bit is already 0 or 1. In `if (bit) n++` use it
+ * as the amount to add, when the arm only updates N and rejoins the other path. */
+static int count_if(Select *s, const MachineOp *branch_op) {
+  const MachineFacts *facts = &s->facts;
+  const MachineFlow *flow = &facts->flow;
+  uint32_t k = facts->block, yes = flow->label_block[branch_op->b];
+  uint32_t join = flow->label_block[branch_op->c];
+  if (yes != k + 1 || yes >= flow->count || yes == join) {
+    return 0;
+  }
+  const MachineBlock *arm = flow->blocks + yes;
+  uint32_t count = arm->end - arm->first;
+  const MachineOp *one = s->f->code + arm->first;
+  if (arm->before_count != 1 || arm->next_count != 1 ||
+      flow->edges[arm->next] != join ||
+      (count != 3 && (count != 4 || one[3].op != MO_JUMP))) {
+    return 0;
+  }
+  const MachineOp *add = one + 1, *save = one + 2;
+  unsigned type = branch_op->type;
+  if ((type != MT_I32 && type != MT_I64) || one->op != MO_CONST || add->op != MO_ADD ||
+      save->op != MO_COPY || add->type != type || add->b != one->to ||
+      save->a != add->to || s->reads[one->to] != 1 || s->reads[add->to] != 1 ||
+      original(facts, add->a) != original(facts, save->to)) {
+    return 0;
+  }
+  int64_t amount = machine_number(one), mask;
+  uint32_t at = definition(facts, branch_op->a);
+  if (at == V_NONE || (amount != 1 && amount != -1)) {
+    return 0;
+  }
+  const MachineOp *test = facts->out + at;
+  if (test->op != MO_COMPARE &&
+      !(test->op == MO_AND && was_number(facts, test->b, at, &mask) && mask == 1)) {
+    return 0;
+  }
+  MachineStep *made = step(s, K_ALU, type, save->to);
+  made->detail = amount == 1 ? A_ADD : A_SUB;
+  made->x = add->a;
+  made->y = branch_op->a;
+  if (join != k + 2) {
+    step(s, K_JUMP, MT_VOID, V_NONE)->target = join;
+  }
+  s->skip = 1;
+  return 1;
+}
+
 static void select_operation(Select *s, const MachineOp *op) {
   MachineStep *made;
   int64_t value;
@@ -1670,7 +1717,7 @@ static void select_operation(Select *s, const MachineOp *op) {
     step(s, K_JUMP, MT_VOID, V_NONE)->target = s->facts.flow.label_block[op->a];
     break;
   case MO_BRANCH:
-    if (float_choice(s, op)) {
+    if (float_choice(s, op) || count_if(s, op)) {
       break;
     }
     branch(s, condition_of(s, op->a), s->facts.flow.label_block[op->b],
