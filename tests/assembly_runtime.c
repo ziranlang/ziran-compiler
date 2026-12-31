@@ -130,11 +130,38 @@ static int native_calls(void) {
   return status;
 }
 
+/* A thrown number must escape APPLY before its complement runs. Then call
+ * through the same entry again to catch stale frames or protection state. */
+static int protected_calls(void) {
+  ZxValue apply = zx_direct_closure(&runtime, APPLY);
+  ZxRoots *roots = runtime.roots;
+  uint32_t stack = runtime.memory.stack;
+  for (unsigned i = 0; i < 16; i++) {
+    input.number = i - 7.5;
+    for (unsigned retry = 0; retry < 2; retry++) {
+      ZxValue args[] = {zx_direct_closure(&runtime, retry ? ADD : RAISEVALUE),
+                        zx_number(input.number)};
+      expected = args[0].heap;
+      calls = 0;
+      ZxValue result;
+      int ok = zx_protected_call(&runtime, apply, args, 2, &result);
+      expected = NULL;
+      double want = retry ? ~(int)(input.number + 3.25) : input.number;
+      if (ok != (int)retry || calls != 1 || result.type != ZX_NUMBER ||
+          result.number != want || runtime.frame || runtime.depth ||
+          runtime.memory.stack != stack || runtime.roots != roots) {
+        return 7;
+      }
+    }
+  }
+  return 0;
+}
+
 int main(void) {
   zx_load(&runtime, zx_image, zx_image_size);
   zx_native_bind(&runtime);
   zx_initialize(&runtime);
-  const unsigned ids[] = {ADD, SUB, APPLY, COUNTER, BRIDGE};
+  const unsigned ids[] = {ADD, SUB, APPLY, COUNTER, BRIDGE, RAISEVALUE};
   for (unsigned i = 0; i < sizeof ids / sizeof *ids; i++) {
     if (!compiled(ids[i])) {
       return 1;
@@ -161,6 +188,9 @@ int main(void) {
   runtime.roots = roots.parent;
   if (!status) {
     status = native_calls();
+  }
+  if (!status) {
+    status = protected_calls();
   }
   zx_dispose(&runtime);
   return status;

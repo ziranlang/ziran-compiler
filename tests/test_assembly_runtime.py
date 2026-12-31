@@ -26,6 +26,7 @@ export function bridge(host: Host, x: number): number {
   const callback = counter(x);
   return host(callback, x, true, "ZX", -2.25, 5, false, 7, 8, x + 9.5);
 }
+export function raiseValue(x: number): number { throw x; }
 '''
 
 
@@ -37,7 +38,8 @@ def check(work):
     src.unlink()
     info = json.loads(run(ZIRAN, 'inspect', image, '--details').stdout)
     ids = {f['name']: i for i, f in enumerate(info['functionTable']) if f['module'] == info['root']}
-    defines = [f'-D{name.upper()}={ids[name]}' for name in ('apply', 'add', 'sub', 'counter', 'bridge')]
+    names = ('apply', 'add', 'sub', 'counter', 'bridge', 'raiseValue')
+    defines = [f'-D{name.upper()}={ids[name]}' for name in names]
     rows = callback_rows()
     (work / 'cases.inc').write_text(''.join(rows))
     runtimes = {}
@@ -54,7 +56,8 @@ def check(work):
             '-Wl,--wrap=zx_ir_call', *defines, '-I', work, HERE / 'assembly_runtime.c',
             obj, *objects, '-lm', '-pthread', '-o', exe)
         run(*TARGETS[arch][1], exe, expected=0)
-        print(target, len(rows) * 2, 'direct-closure, 64 captured and 32 reentrant calls passed', flush=True)
+        print(target, len(rows) * 2, 'direct-closure, 64 captured, 32 reentrant calls and',
+              '16 exception/recovery pairs passed', flush=True)
 
 
 if __name__ == '__main__':
