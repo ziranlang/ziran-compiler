@@ -597,11 +597,21 @@ static int short_magic(uint32_t d, unsigned bits, uint64_t *factor, unsigned *sh
  * Kaser and Kurz, Faster Remainder by Direct Computation). The caller corrects
  * negative dividends to round toward zero. */
 static uint32_t divide_word(Fold *f, uint32_t line, uint32_t x, uint32_t d, int uns) {
-  uint32_t wide =
-      made(f, line, MO_CONVERT, MT_I32, uns ? MV_ZERO : MV_SIGN, MT_I64, x, V_NONE);
   uint64_t factor;
   unsigned shift;
-  if (short_magic(d, uns ? 32 : 31, &factor, &shift)) {
+  int low = short_magic(d, uns ? 32 : 31, &factor, &shift);
+  if (!low && uns && !(d & 1)) {
+    /* floor(x / (2^k * odd)) = floor((x >> k) / odd). The smaller
+     * dividend can admit an immediate multiplier instead of a wide mul. */
+    unsigned k = (unsigned)power_of(d & (0u - d));
+    if (short_magic(d >> k, 32 - k, &factor, &shift) && factor <= INT32_MAX) {
+      x = made(f, line, MO_SHR, MT_I32, 0, MT_I32, x, number(f, line, MT_I32, k));
+      low = 1;
+    }
+  }
+  uint32_t wide =
+      made(f, line, MO_CONVERT, MT_I32, uns ? MV_ZERO : MV_SIGN, MT_I64, x, V_NONE);
+  if (low) {
     wide = made(f, line, MO_MUL, MT_I64, 0, MT_I64, wide,
                 number(f, line, MT_I64, (int64_t)factor));
     wide = made(f, line, uns ? MO_SHR : MO_SAR, MT_I64, 0, MT_I64, wide,
