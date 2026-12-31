@@ -5,7 +5,7 @@
 #include "assets.h"
 
 static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
-                                 const char *scratch) {
+                                 const char *scratch, const char *services) {
   const char *file = driver_path(d, dir, suffix(d, name, ".pack"));
   size_t length;
   const char *data = driver_read(d, file, &length);
@@ -22,6 +22,7 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
   if (!wasm_is(wasm_chunk(&r), suffix(d, "zx-web-v1/", name))) {
     zx_error("wrong web SDK variant or ABI: %s", file);
   }
+  ZxValue directories = zx_null();
   size_t count = 0;
   for (;;) {
     WasmReader input = wasm_chunk(&r);
@@ -40,6 +41,26 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
         !strncmp(path, "@zoneinfo/", 10) && path[10] && path[10] != '/'
             ? driver_path(d, "/usr/share/zoneinfo", path + 10)
             : driver_path(d, d->root, path);
+    const char *artifact = NULL;
+    if (!strncmp(path, "@c-service/", 11)) {
+      const char *key = path + 11, *slash = strchr(key, '/');
+      if (!services || !scratch || !slash || !package_subpath(key)) {
+        zx_error("invalid C service input in %s", file);
+      }
+      /* Only a selected service can supply a directory and output name. */
+      if (directories.type == ZX_NULL) {
+        directories = compiler_json_read(d->runtime, zx_utf8(d->runtime, services),
+                                         "web service directories");
+      }
+      const char *service = source_text(&d->arena, key, slash - key);
+      ZxValue field = package_field(d->runtime, directories, service);
+      const char *base = package_string(d->runtime, &d->arena, field, "C service path");
+      input_path = driver_path(d, base, slash + 1);
+      if (!strcmp(slash + 1, "service.json")) {
+        artifact =
+            driver_path(d, scratch, suffix(d, suffix(d, "service-", service), ".wasm"));
+      }
+    }
     char *resolved = host_realpath(input_path);
     size_t size;
     const char *bytes = resolved ? host_map_regular(resolved, &size) : NULL;
@@ -58,6 +79,15 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
                      1);
     }
     host_unmap(bytes, size);
+    if (artifact) {
+      WasmReader module = wasm_chunk(&r);
+      if (package_exists(artifact) || wasm_left(module) < 8 ||
+          memcmp(module.at, "\0asm\1\0\0\0", 8)) {
+        zx_error("invalid web SDK C service module for %s", path);
+      }
+      driver_publish(
+          &(DriverOutput){artifact, (const char *)module.at, wasm_left(module)}, 1);
+    }
     count++;
   }
   if (!count) {
@@ -179,6 +209,7 @@ static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
   if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
       (driver_environment(d, "ZIRAN_WEB_ASSETS") && stock->prepare) ||
+      (stock->services && driver_environment(d, "ZIRAN_WASM_CC")) ||
       driver_environment(d, "ZIRAN_WEB_WAITS") ||
       driver_environment(d, "ZIRAN_WEB_AOT") ||
       driver_environment(d, "ZIRAN_WEB_RUNNER") || driver_environment(d, "CPATH") ||
@@ -469,10 +500,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       return 0;
     }
   }
-  WasmReader engine = web_stock_pack(d, directory, name, scratch);
+  WasmReader engine = web_stock_pack(d, directory, name, scratch, stock->services);
   WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
-  WasmReader page =
-      stock->services ? wasm_chunk(&engine) : web_stock_pack(d, directory, shell, NULL);
+  WasmReader page = stock->services ? wasm_chunk(&engine)
+                                    : web_stock_pack(d, directory, shell, NULL, NULL);
   unsigned hosted = stock->services ? wasm_byte(&page) : 0;
   if (hosted > 1 || (hosted && !view && (compiled || typed))) {
     zx_error("incompatible hosted web SDK service for %s", name);
