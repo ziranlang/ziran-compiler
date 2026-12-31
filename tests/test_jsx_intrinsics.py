@@ -55,10 +55,10 @@ declare var Panel: { new(props: { id: number }): {} };
 
 NATIVE = [
     (MANAGED + '<Item id={1} renderer="html" />', None),
-    (MANAGED + '<Item id={1} />', 'TS2741'),
+    (MANAGED + '<Item id={1} />', 'TS2322'),
     (MANAGED + '<Panel id={1} renderer="html" />', None),
     (MANAGED + '<Panel id={1} renderer={2} />', 'TS2322'),
-    (MANAGED + '<Panel renderer="html" />', 'TS2741'),
+    (MANAGED + '<Panel renderer="html" />', 'TS2322'),
     (CLASS + '<Widget name="ok" ref={{id: 1}} />', None),
     (CLASS + '<Widget name="ok" />', 'TS2322'),
     (CLASS + '<Widget name="ok" ref={1} />', 'TS2322'),

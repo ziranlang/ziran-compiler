@@ -5910,7 +5910,8 @@ static Type *jsx(Check *c, Node *n) {
   if (declared && !excess && props && props->kind == ZX_OBJECT) {
     for (Symbol *field = props->properties; field; field = field->next) {
       if (!field->optional && !jsx_has_attribute(c->frontend, n, field->name)) {
-        if (intersection) {
+        if (intersection ||
+            (props->syntax && props->syntax->kind == N_TYPE_INTERSECTION)) {
           source_diagnostic(n->source, n->start,
                             "TS2322: Attributes for '%s' are not assignable to the "
                             "combined props type. Property '%s' is missing.",
