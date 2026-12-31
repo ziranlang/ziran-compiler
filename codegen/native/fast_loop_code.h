@@ -393,7 +393,9 @@ static void fast_store(FastLoop *l, const uint32_t *now, const uint64_t *set) {
     }
     static const char *const type[] = {NULL, "i1", "double", "i32", "i32", "i64"};
     fprintf(out, "  %%x%u = load %s, ptr %%w%u\n", n, type[w->cls], web);
-    if (w->cls != FAST_NUMBER) {
+    if (w->cls == FAST_WIDE) {
+      fprintf(out, "  %%f%u = call double @zx_wide_number(i64 %%x%u)\n", n, n);
+    } else if (w->cls != FAST_NUMBER) {
       fprintf(out, "  %%f%u = %sitofp %s %%x%u to double\n", n,
               w->cls >= FAST_INT ? "s" : "u", type[w->cls], n);
     }
@@ -558,8 +560,10 @@ static FastText fast_double(FastLoop *l, uint32_t pc, uint32_t k) {
   }
   const char *type = w->cls == FAST_WIDE ? "i64" : "i32";
   FastText x = fast_load(l, w, type);
-  return fast_emit(l, "%citofp %s %s to double", w->cls == FAST_WORD ? 'u' : 's', type,
-                   x.s);
+  if (w->cls == FAST_WIDE) {
+    return fast_emit(l, "call double @zx_wide_number(i64 %s)", x.s);
+  }
+  return fast_emit(l, "%citofp i32 %s to double", w->cls == FAST_WORD ? 'u' : 's', x.s);
 }
 
 /* An operand modulo 2^32. */
@@ -799,7 +803,7 @@ static void fast_set_int(FastLoop *l, const FastWeb *d, FastText x, double low,
     }
     fprintf(l->out, "  store i32 %s, ptr %%w%u\n", i.s, web);
   } else {
-    fast_set_double(l, d, fast_emit(l, "sitofp i64 %s to double", x.s));
+    fast_set_double(l, d, fast_emit(l, "call double @zx_wide_number(i64 %s)", x.s));
   }
 }
 
@@ -1357,8 +1361,8 @@ static void fast_arithmetic(FastLoop *l, uint32_t pc, FILE *before) {
         return;
       }
       /* Nothing left of something negative is a negative zero. */
-      x = fast_emit(l, "sitofp i64 %s to double", x.s);
-      y = fast_emit(l, "sitofp i64 %s to double", y.s);
+      x = fast_emit(l, "call double @zx_wide_number(i64 %s)", x.s);
+      y = fast_emit(l, "call double @zx_wide_number(i64 %s)", y.s);
       fast_set_double(l, d,
                       fast_emit(l,
                                 "call double @llvm.copysign.f64(double %s, double %s)",
@@ -1384,10 +1388,12 @@ static void fast_arithmetic(FastLoop *l, uint32_t pc, FILE *before) {
     }
     r = fast_emit(l, "sdiv i64 %s, %s", x.s, y.s);
   } else if (k == 4) {
-    if (!(fast_constant(l, pc, 3, &c) && c)) {
+    if (fast_constant(l, pc, 3, &c) && c) {
+      r = fast_emit(l, "srem i64 %s, %s", x.s, y.s);
+    } else {
       fast_check(l, fast_emit(l, "icmp ne i64 %s, 0", y.s));
+      r = fast_emit(l, "call i64 @zx_srem64(i64 %s, i64 %s)", x.s, y.s);
     }
-    r = fast_emit(l, "srem i64 %s, %s", x.s, y.s);
     if (d->wants & WANTS_SIGN && fast_at(l, pc, 2)->low < 0) {
       FastText some = fast_emit(l, "icmp ne i64 %s, 0", r.s);
       FastText plus = fast_emit(l, "icmp sge i64 %s, 0", x.s);

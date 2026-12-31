@@ -65,12 +65,7 @@ static int checks(void) {
 '''
 
 START = r'''
-#if defined(__x86_64__)
-// Linux enters directly, without the return address expected by the C ABI.
-__attribute__((force_align_arg_pointer))
-#endif
-void _start(void) {
-  int failed = checks();
+static __attribute__((noreturn)) void finish(int failed) {
 #if defined(__arm__)
   register int status asm("r0") = failed;
   register int number asm("r7") = 1;
@@ -84,6 +79,11 @@ void _start(void) {
 #endif
   __builtin_unreachable();
 }
+#if defined(__x86_64__)
+// Linux enters directly, without the return address expected by the C ABI.
+__attribute__((force_align_arg_pointer))
+#endif
+void _start(void) { finish(checks()); }
 '''
 
 

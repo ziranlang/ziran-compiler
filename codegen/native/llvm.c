@@ -4086,9 +4086,28 @@ static uint32_t typed_divide(TypedEmitter *t, uint32_t type, uint32_t op, uint32
   typed_printf(t->out, "  %%t%u = icmp eq %s %%t%u, 0\n", zero, ir, y);
   typed_trap(t, zero, type == ZX01_I64 ? 2 : 1);
   uint32_t result = typed_temp(t);
-  if (op == ZX01_UDIV || op == ZX01_UREM) {
-    typed_printf(t->out, "  %%t%u = %s %s %%t%u, %%t%u\n", result,
-                 op == ZX01_UDIV ? "udiv" : "urem", ir, x, y);
+  if (op == ZX01_SREM || op == ZX01_UREM) {
+    int sign = op == ZX01_SREM;
+    uint32_t rem = result;
+    if (type == ZX01_I32) {
+      uint32_t a = typed_temp(t), b = typed_temp(t);
+      typed_printf(t->out,
+                   "  %%t%u = %cext i32 %%t%u to i64\n"
+                   "  %%t%u = %cext i32 %%t%u to i64\n",
+                   a, sign ? 's' : 'z', x, b, sign ? 's' : 'z', y);
+      x = a;
+      y = b;
+      rem = typed_temp(t);
+    }
+    typed_printf(t->out, "  %%t%u = call i64 @zx_%crem64(i64 %%t%u, i64 %%t%u)\n", rem,
+                 sign ? 's' : 'u', x, y);
+    if (type == ZX01_I32) {
+      typed_printf(t->out, "  %%t%u = trunc i64 %%t%u to i32\n", result, rem);
+    }
+    return result;
+  }
+  if (op == ZX01_UDIV) {
+    typed_printf(t->out, "  %%t%u = udiv %s %%t%u, %%t%u\n", result, ir, x, y);
     return result;
   }
   const char *minimum = type == ZX01_I64 ? "-9223372036854775808" : "-2147483648";
@@ -4098,11 +4117,11 @@ static uint32_t typed_divide(TypedEmitter *t, uint32_t type, uint32_t op, uint32
       t->out,
       "  %%t%u = icmp eq %s %%t%u, %s\n  %%t%u = icmp eq %s %%t%u, -1\n"
       "  %%t%u = and i1 %%t%u, %%t%u\n  %%t%u = select i1 %%t%u, %s 1, %s %%t%u\n"
-      "  %%t%u = %s %s %%t%u, %%t%u\n",
+      "  %%t%u = sdiv %s %%t%u, %%t%u\n",
       low, ir, x, minimum, minus, ir, y, both, low, minus, safe, both, ir, ir, y, raw,
-      op == ZX01_SDIV ? "sdiv" : "srem", ir, x, safe);
+      ir, x, safe);
   typed_printf(t->out, "  %%t%u = select i1 %%t%u, %s %s, %s %%t%u\n", result, both, ir,
-               op == ZX01_SDIV ? minimum : "0", ir, raw);
+               minimum, ir, raw);
   return result;
 }
 
@@ -6291,6 +6310,7 @@ static void heap_query(FILE *out, const char *name, int type, int builtin) {
 static void declarations(FILE *out, const NativeCalls *calls) {
   context_reads(out, calls);
   remainder_helper(out);
+  integer_remainder_helpers(out);
   heap_query(out, "byte_string", ZX_STRING, ZX_HEAP_BYTES);
   heap_query(out, "closure", ZX_FUNCTION, ZX_HEAP_CLOSURE);
   /* Compare immutable short keys without constructing a builtin call. The
