@@ -34,7 +34,7 @@ semantics/binding/modules.c
 codegen/link.c
 semantics/binding/bind.c
 semantics/types/types.c
-frontends/typescript/library.c
+semantics/types/library.c
 semantics/types/type_operators.c
 semantics/checking/check.c
 semantics/checking/jsx.c

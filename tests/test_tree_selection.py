@@ -25,6 +25,8 @@ def check(work):
         options = bootstrap.portable_options(selected)
     assert not any('/frontends/typescript/' in path for path in units + sources)
     assert 'src/compiler/codegen/lower.c' in units and 'src/compiler/codegen/lower.c' in sources
+    for paths in (units, sources):
+        assert 'src/compiler/semantics/types/library.c' in paths
     native = 'build/ziran-compile-c99-tree'
     env = dict(os.environ, ZIRAN_ROOT=str(root))
 

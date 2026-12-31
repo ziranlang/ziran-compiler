@@ -37,13 +37,7 @@ int token_take(Lexer *l, const char *s) {
 }
 #endif
 
-#ifndef ZIRAN_WITHOUT_TREE
-Type *frontend_library_type(Frontend *f, Scope *scope, Node *usage) {
-  (void)f, (void)scope, (void)usage;
-  return NULL;
-}
-
-#else
+#ifdef ZIRAN_WITHOUT_TREE
 static _Noreturn void refuse_program(const Frontend *f) {
   refuse(f->entry ? f->entry->path : f->modules ? f->modules->path : "program");
 }
