@@ -14,11 +14,27 @@ tag.parameters[0] = 'externref';
 options.traceStack = true;
 table.initial = 2;
 table.address = 'i64';
+declare const result: WebAssembly.WebAssemblyInstantiatedSource;
+const exportsMap: WebAssembly.Exports = result.instance.exports;
+const compiled: WebAssembly.Module = result.module;
+const entry: WebAssembly.ModuleImportDescriptor = {name: 'inc', module: 'env', kind: 'function'};
+const exported: WebAssembly.ModuleExportDescriptor = {name: 'step', kind: entry.kind};
+const compile: WebAssembly.WebAssemblyCompileOptions = {builtins: ['js-string'], importedStringConstants: null};
+const vector: keyof WebAssembly.ValueTypeMap = 'v128';
+declare const counter: WebAssembly.Global<'i64'>;
+const value: bigint = counter.value;
 '''
 with tempfile.TemporaryDirectory() as folder:
     source = Path(folder) / 'descriptors.ts'
     for extra, diagnostic in [
         ('', None),
+        ('entry.kind = "unknown";', 'TS2322'),
+        ('exported.module;', 'TS2339'),
+        ('compile.builtins = [5];', 'TS2322'),
+        ('compile.importedStringConstants = 1;', 'TS2322'),
+        ('result.instance.exports = exportsMap;', 'TS2540'),
+        ('const bad: keyof WebAssembly.ValueTypeMap = "i16";', 'TS2322'),
+        ('counter.value = 3;', 'TS2322'),
         ('table.initial = "bad";', 'TS2322'),
         ('table.element = "f64";', 'TS2322'),
         ('table.address = "i16";', 'TS2322'),
@@ -36,4 +52,4 @@ with tempfile.TemporaryDirectory() as folder:
         assert result.returncode == int(bool(diagnostic)), (extra, result.stderr[:600])
         if diagnostic:
             assert diagnostic in result.stderr, (extra, result.stderr[:600])
-print('PASS WebAssembly table, tag and exception declarations')
+print('PASS WebAssembly module, value, table, tag and exception declarations')
