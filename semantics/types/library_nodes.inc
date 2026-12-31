@@ -3793,6 +3793,18 @@
 {"__lib.Record187",0,
 "\020\314\001\240\177\020\010read\000\302\001\014number \177\020\016written\000\302\001\014number",42},
 {NULL, 0, NULL, 0},
+{"WebAssembly.MemoryDescriptor",0,
+"\020\314\001\240\177\030\016address\003\330\001\000\337\001\203\002\006i32\000\337\001\203\002\006i64\240\177\020\016initial\000\302"
+"\001\014number\240\177\030\016maximum\000\302\001\014number \177\030\014shared\000\302\001\016boole"
+"an",98},
+{"WindowOrWorkerGlobalScope",0,
+"\020\314\001\240\177\220\200\020\042createImageBitmap\021\321\001\200\200\020\020\302\001\016Promise\000\302\001\026I"
+"mageBitmap\241\274\001\000V\012image\000\302\001\042ImageBitmapSource!\275\001\010\000V"
+"\016options\000\302\001$ImageBitmapOptions \177\220\200\020\042createImageB"
+"itmap\021\321\001\200\200\020\020\302\001\016Promise\000\302\001\026ImageBitmap\241\274\001\000V\012image"
+"\000\302\001\042ImageBitmapSource\241\274\001\000V\004sx\000\302\001\014number\241\274\001\000V\004sy\000"
+"\302\001\014number\241\274\001\000V\004sw\000\302\001\014number\241\274\001\000V\004sh\000\302\001\014number!\275\001"
+"\010\000V\016options\000\302\001$ImageBitmapOptions",321},
 {"AbortSignalEventMap",0,
 "\020\314\001 \177\020\012abort\000\302\001\012Event",21},
 {"AbstractWorkerEventMap",0,
@@ -10727,6 +10739,10 @@
 "ffer",52},
 {"CSSNumberish",0,
 "\003\330\001\000\302\001\014number\000\302\001\036CSSNumericValue",32},
+{"CanvasImageSource",0,
+"\003\330\001\003\330\001\003\330\001\003\330\001\003\330\001\000\302\001*HTMLOrSVGImageElement\000\302\001 HTML"
+"VideoElement\000\302\001\042HTMLCanvasElement\000\302\001\026ImageBitmap"
+"\000\302\001\036OffscreenCanvas\000\302\001\024VideoFrame",129},
 {"ConstrainBoolean",0,
 "\003\330\001\000\302\001\016boolean\000\302\0014ConstrainBooleanParameters",44},
 {"ConstrainBooleanOrDOMString",0,
@@ -10800,12 +10816,16 @@
 "\000\302\001\014number",10},
 {"GPUTextureUsageFlags",0,
 "\000\302\001\014number",10},
+{"HTMLOrSVGImageElement",0,
+"\003\330\001\000\302\001 HTMLImageElement\000\302\001\036SVGImageElement",42},
 {"HeadersInit",0,
 "\003\330\001\003\330\001\001\310\001\020\340\001\200\302\001\014string\000\302\001\014string\020\302\001\014Record\200\302\001\014st"
 "ring\000\302\001\014string\000\302\001\016Headers",73},
 {"IDBValidKey",2,
 " \014\003\330\001\003\330\001\003\330\001\003\330\001\000\302\001\014number\000\302\001\014string\000\302\001\010Date\000\302\001\030Bu"
 "fferSource\001\310\001\000\302\001\026IDBValidKey",76},
+{"ImageBitmapSource",0,
+"\003\330\001\003\330\001\000\302\001\042CanvasImageSource\000\302\001\010Blob\000\302\001\022ImageData",48},
 {"ImageDataArray",0,
 "\020\302\001\042Uint8ClampedArray\000\302\001\026ArrayBuffer",36},
 {"MutationRecordType",0,

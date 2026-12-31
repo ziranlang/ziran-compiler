@@ -1544,6 +1544,41 @@ Type *frontend_backed_view(Frontend *f, int kind, Type *buffer) {
   return t;
 }
 
+/* A typed array constructor read as a value (including a destructured global)
+ * has no direct builtin call site. Retain its element and backing buffer types. */
+static Type *typed_array_constructor(Frontend *f, int kind) {
+  Type *view = frontend_view_type(f, kind);
+  Type *number = frontend_primitive(f, ZX_NUMBER);
+  Type *like = frontend_primitive(f, ZX_OBJECT);
+  like->number_index = view->element;
+  like->readonly_array = 1;
+  property(f, like, "length", number, 0);
+  Type *iterable = frontend_primitive(f, ZX_OBJECT);
+  iterable->name = "Iterable";
+  iterable->result = view->element;
+  property(
+      f, iterable, "[Symbol.iterator]",
+      library_function(f, frontend_iterator(f, view->element), 0, NULL, NULL, NULL), 0);
+  Type *source = frontend_union(f, like, iterable);
+  Type *ctor = library_function(f, view, 0, number, NULL, NULL);
+  ctor->next = library_function(f, view, 1, source, NULL, NULL);
+  Type *tail = ctor->next;
+  const int buffers[] = {ZX_TA_BUFFER, ZX_TA_SHARED_BUFFER};
+  for (size_t i = 0; i < sizeof buffers / sizeof *buffers; ++i) {
+    Type *buffer = frontend_view_type(f, buffers[i]);
+    tail->next = library_function(f, frontend_backed_view(f, kind, buffer), 1, buffer,
+                                  number, number);
+    tail = tail->next;
+  }
+  for (Type *fn = ctor; fn; fn = fn->next) {
+    fn->construct_signature = fn->constructor = 1;
+    fn->implicit_receiver = 0;
+  }
+  property(f, ctor, "prototype", view, 0);
+  property(f, ctor, "BYTES_PER_ELEMENT", number, 0);
+  return ctor;
+}
+
 /* Byte codecs use the upstream Uint8Array declarations, including the
  * literal option unions and the decoder's read/written result. */
 Type *frontend_byte_codec(Frontend *f, Node *use, const char *name) {
@@ -8668,6 +8703,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     } else if (s->builtin == -2 && !strcmp(s->name, "Symbol") &&
                frontend_find(scope, "SymbolConstructor", 1)) {
       t = frontend_symbol_type(f, frontend_find(scope, "SymbolConstructor", 1));
+    } else if (s->builtin == -2 && view_kind(s->name) &&
+               !zx_buffer_or_data_view(view_kind(s->name))) {
+      t = s->type ? s->type
+                  : (s->type = typed_array_constructor(f, view_kind(s->name)));
     } else if (s->builtin == -2 && !strcmp(s->name, "JSON")) {
       t = s->type ? s->type : (s->type = json_namespace_type(f));
     } else if (s->builtin == -2 &&
