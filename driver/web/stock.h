@@ -151,13 +151,11 @@ static int web_stock_mounted(const ZxProgram *p) {
   return 0;
 }
 
-/* Only unextended engines use the SDK packs. Never discard a selected LLVM
- * unit, custom library, asset, provider or an explicit toolchain request. */
-static const char *web_stock_directory(Driver *d, const char *services,
-                                       const WebStock *stock) {
+/* Preserve explicit toolchain choices and require matching extensions. */
+static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
   if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
-      strcmp(services, "{}") ||
+      (stock->services && driver_environment(d, "ZIRAN_WEB_PREVIEW")) ||
       (driver_environment(d, "ZIRAN_WEB_ASSETS") && stock->prepare) ||
       driver_environment(d, "ZIRAN_WEB_WAITS") ||
       driver_environment(d, "ZIRAN_WEB_AOT") ||
@@ -312,12 +310,13 @@ static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
 
 static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
                      ZxRuntime *image, WebParts *parts, const unsigned char *units,
-                     int editing) {
+                     int editing, const unsigned char *services) {
   const ZxProgram *p = &image->program;
   const char *directory = stock->directory;
   int view = p->view >= 0;
-  if (parts->graph || parts->operations[ZX_OP_SERVICE] ||
-      parts->operations[ZX_OP_VALUE_SERVICE] || (view && web_stock_mounted(p))) {
+  if (parts->graph || (view && web_stock_mounted(p)) ||
+      (!stock->services &&
+       (parts->operations[ZX_OP_SERVICE] || parts->operations[ZX_OP_VALUE_SERVICE]))) {
     return 0;
   }
   /* Like buildWeb, a suspending stock engine interprets selected functions.
@@ -352,6 +351,20 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     ZxSha256 hash = zx_sha256_begin();
     const char *prefix = suffix(d, suffix(d, "\"", d->root), "/");
     const char *start = stock->natives, *at;
+    if (stock->services) {
+      name = suffix(d, name, "-services");
+      start = suffix(d, suffix(d, start, "\n"), stock->services);
+      /* Registration order follows the service operands in string table order. */
+      for (uint32_t i = 0; i < p->string_count; i++) {
+        if (services[i]) {
+          const ZxHeap *s = p->strings[i].heap;
+          zx_sha256_update(&hash, s->text, s->length * sizeof *s->text);
+          zx_sha256_update(&hash, "", 1);
+        }
+      }
+      unsigned char locale = !!parts->builtins[ZX_BUILTIN_LOCALE];
+      zx_sha256_update(&hash, &locale, 1);
+    }
     while ((at = strstr(start, prefix))) {
       zx_sha256_update(&hash, start, (size_t)(at - start));
       zx_sha256_update(&hash, "", 1);
@@ -395,8 +408,13 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     }
   }
   WasmReader engine = web_stock_pack(d, directory, name, scratch);
-  WasmReader page = web_stock_pack(d, directory, shell, NULL);
   WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
+  WasmReader page =
+      stock->services ? wasm_chunk(&engine) : web_stock_pack(d, directory, shell, NULL);
+  unsigned hosted = stock->services ? wasm_byte(&page) : 0;
+  if (hosted > 1 || (hosted && (view || compiled || typed))) {
+    zx_error("incompatible hosted web SDK service for %s", name);
+  }
   WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
              after = wasm_chunk(&page);
   if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
@@ -438,7 +456,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       }
     }
   }
-  parts->stock_mode = flags;
+  parts->stock_mode = flags | (hosted ? 2 : 0);
   parts->stock_wasm = wasm.at;
   parts->stock_length = wasm_left(wasm);
   DriverOutput files[] = {

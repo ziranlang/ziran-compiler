@@ -82,12 +82,12 @@ static void web_indices(FILE *out, const char *key, const unsigned char *set,
 }
 
 typedef struct {
-  const char *directory, *natives, *prepare;
+  const char *directory, *natives, *prepare, *services;
 } WebStock;
 
 static int web_ascii_at(const ZxHeap *, size_t, const char *);
 static int web_stock(Driver *, const WebStock *, const char *, ZxRuntime *, WebParts *,
-                     const unsigned char *, int);
+                     const unsigned char *, int, const unsigned char *);
 
 static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
                              WebParts *selected, const WebStock *stock,
@@ -147,7 +147,8 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
     }
   }
   *selected = parts;
-  if ((stock && web_stock(d, stock, scratch, image, selected, units, editing)) ||
+  if ((stock &&
+       web_stock(d, stock, scratch, image, selected, units, editing, services)) ||
       (editing && !(stock && stock->prepare))) {
     free(names);
     return;

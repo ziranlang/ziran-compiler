@@ -443,11 +443,13 @@ int driver_web(Driver *d, const char *output) {
     }
     source_free(&arena);
   } else {
-    WebStock stock = {.natives = extended ? natives : NULL,
+    int linked = strcmp(services, "{}") != 0;
+    WebStock stock = {.natives = extended || linked ? natives : NULL,
+                      .services = linked ? services : NULL,
                       .prepare = driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER")};
-    stock.directory = web_stock_directory(d, services, &stock);
+    stock.directory = web_stock_directory(d, &stock);
     if (stock.prepare &&
-        (!stock.directory || !extended || (mode && strcmp(mode, "1")))) {
+        (!stock.directory || !stock.natives || (mode && strcmp(mode, "1")))) {
       zx_error("cannot prepare a provider pack for this web build");
     }
     inputs =
