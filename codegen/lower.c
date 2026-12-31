@@ -1070,7 +1070,7 @@ static int regexp_type(Type *type) {
 
 /* A method that makes a RegExp from its operand unless that already is one. */
 static void note_pattern(Function *f, const char *name, Node *operand) {
-  if (f->module->javascript_regexp && !python_module(f->module) &&
+  if (f->module->javascript_regexp && language_reflects_patterns(f->module) &&
       (!name || !strcmp(name, "match") || !strcmp(name, "matchAll") ||
        !strcmp(name, "search")) &&
       !(operand && regexp_type(frontend_infer(f->frontend, operand->scope, operand)))) {
@@ -1209,8 +1209,7 @@ static void note_member(Function *f, Node *member) {
   if (key && (key->kind == TYPE_SYMBOL || frontend_kind(key) == ZX_NUMBER)) {
     return;
   }
-  /* Python indexes its own values, never a RegExp object. */
-  if (!python_module(f->module) &&
+  if (language_reflects_patterns(f->module) &&
       (frontend_kind(owner) >= TYPE_ANY || regexp_type(owner))) {
     f->frontend->regexp_parts |= REGEXP_ALL & ~REGEXP_OBJECTS;
   }
@@ -1264,6 +1263,11 @@ static int may_hold_object(Type *type) {
                                frontend_kind(type->element) == ZX_ARRAY));
 }
 
+static int converts_values(const Function *f) {
+  return ecmascript_operators(f->module) &&
+         !(f->module->language && f->module->language->plain_operands);
+}
+
 /* An operand that ToPrimitive may convert with its methods. */
 static void note_conversion(Function *f, Node *operand) {
   if (operand) {
@@ -1286,9 +1290,8 @@ static void note_conversion(Function *f, Node *operand) {
     demand_prototype(f, PROTOTYPE_OBJECT);
   }
   if (may_be_function(type)) {
-    if (ecmascript_operators(f->module) && !python_module(f->module)) {
-      /* The conversion can be the only reference to Function.prototype. Python's
-       * runtime makes the texts of its functions itself. */
+    if (converts_values(f)) {
+      /* The conversion can be the only reference to Function.prototype. */
       frontend_ask_prototype(f->frontend, f->index, PROTOTYPE_FUNCTION);
     } else {
       demand_prototype(f, PROTOTYPE_FUNCTION);
@@ -1329,9 +1332,7 @@ static void note_prototype_member(Function *f, Node *receiver, const char *name)
     if (may_be_function(type)) {
       demand_prototype(f, PROTOTYPE_FUNCTION);
     }
-    /* Python reads attributes by computed name and must not find these
-     * methods: its own runtime calls them only by literal name. */
-    if (may_be_wrapped(type) && !python_module(f->module)) {
+    if (may_be_wrapped(type) && language_reflects_prototypes(f->module)) {
       demand_prototype(f, PROTOTYPE_WRAPPER);
     }
     return;
@@ -1561,9 +1562,8 @@ static void ask_prototype(Function *f, int which, const char *name) {
   int escapes = (which == PROTOTYPE_WRAPPER && module->escapes_wrappers) ||
                 (which == PROTOTYPE_SYMBOL && module->escapes_symbol) ||
                 (which == PROTOTYPE_BIG && module->escapes_big);
-  /* Python's own runtime reflects on Python values, which never expose
-   * these methods; it reaches them only by literal name. */
-  int always = escapes || (module->reflects_prototypes && !python_module(module));
+  int always =
+      escapes || (module->reflects_prototypes && language_reflects_prototypes(module));
   if (always) {
     frontend_ask_prototype(f->frontend, UINT32_MAX, which);
   }
@@ -4421,12 +4421,6 @@ static uint32_t value_constructor(Function *f, int id) {
   uint32_t parent =
       TEMP(f, CALL, get, string(f, id == ZX_BUILTIN_SYMBOL ? "Symbol" : "BigInt"));
   return TEMP(f, GET, parent, string(f, "constructor"));
-}
-
-/* Whether code of this module converts what it gives those functions. The runtime of
- * Python gives them plain values only. */
-static int converts_values(const Function *f) {
-  return ecmascript_operators(f->module) && !python_module(f->module);
 }
 
 /* Whether the operands of this call need no conversion, so that the runner's own

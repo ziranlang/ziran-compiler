@@ -1,5 +1,6 @@
 /* Source-side adapter for link.c. Resolve packages, language-owned symbols and
  * roots here. Only the prepared graph and its liveness metadata reach link_graph. */
+#include "../core/language.h"
 #include "../driver/packages/packages.h"
 #include "../frontends/c99/c99.h"
 
@@ -220,14 +221,14 @@ static void find_adapters(Frontend *f, Link *link) {
                                !strncmp(name, "package://ziran/", 16) &&
                                !strcmp(name + end - 2, ".c");
     for (size_t at = 0; at < sizeof own / sizeof *own; at++) {
-      link->modules[i].python |= !strcmp(name, own[at]);
+      link->modules[i].tracks_maps |= !strcmp(name, own[at]);
     }
     free(name);
   }
   for (SourceModule *m = f->modules; m; m = m->next) {
     size_t end = strlen(m->path);
     if (m->index >= 0) {
-      link->modules[m->index].python |= python_module(m);
+      link->modules[m->index].tracks_maps |= m->language && m->language->tracks_maps;
       link->modules[m->index].image = end > 3 && !strcmp(m->path + end - 3, ".zx");
     }
   }
@@ -256,15 +257,15 @@ static void regexp_demands(Frontend *f, Link *link, int library) {
   link->text_method = frontend_name(f, "toString");
   link->regexp_strings =
       source_alloc(&f->arena, p->string_count * sizeof *link->regexp_strings);
-  /* Python uses its own compile method and never asks a pattern for its class. */
-  int python = 1;
+  int reflect_patterns = 0;
   for (SourceModule *source = f->modules; source; source = source->next) {
-    python &= !source->javascript_regexp || python_module(source);
+    reflect_patterns |= source->javascript_regexp && language_reflects_patterns(source);
   }
   for (size_t i = 0; i < REGEXP_NAMES; i++) {
     unsigned parts = regexp_names[i].parts;
     link->regexp_strings[names[i]] =
-        (uint16_t)(python && (parts & (REGEXP_CONSTRUCTOR | REGEXP_TRANSLATOR))
+        (uint16_t)(!reflect_patterns &&
+                           (parts & (REGEXP_CONSTRUCTOR | REGEXP_TRANSLATOR))
                        ? 0
                        : parts);
   }
@@ -286,9 +287,10 @@ static void regexp_demands(Frontend *f, Link *link, int library) {
     }
   }
   for (SourceModule *source = f->modules; source; source = source->next) {
-    link->regexp_parts |= source->reflects_prototypes && !python_module(source)
-                              ? REGEXP_ALL & ~REGEXP_OBJECTS
-                              : 0;
+    link->regexp_parts |=
+        source->reflects_prototypes && language_reflects_patterns(source)
+            ? REGEXP_ALL & ~REGEXP_OBJECTS
+            : 0;
   }
 }
 

@@ -47,6 +47,14 @@ const d = new Derived();
 d[key] = 42;
 console.log(d[key]);
 ''', b'42\n')
+    build('patterns.js', '''const pattern = /[0-9]+/;
+const key = "exec";
+console.log(pattern[key]("x42")[0]);
+''', b'42\n')
+    build('patterns.py', '''import re
+values = {"n": "x42"}
+print(re.search("[0-9]+", values["n"]).group(0))
+''', b'42\n')
     build('receiver.py', '''class Counter:
     def add(self, x):
         return x + 1

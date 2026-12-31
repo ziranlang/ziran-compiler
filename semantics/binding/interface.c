@@ -123,11 +123,6 @@ int frontend_ignores_receiver(Symbol *symbol) {
   return symbol->receiver == 1;
 }
 
-int python_module(const SourceModule *module) {
-  const char *extension = strrchr(module->source.path, '.');
-  return extension && !strcmp(extension, ".py");
-}
-
 void frontend_ask_prototype(Frontend *f, uint32_t function, int prototype) {
   SourcePrototypeDemand *known = f->prototype_demands;
   if (known && known->function == function && known->prototype == prototype) {

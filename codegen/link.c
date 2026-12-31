@@ -29,8 +29,8 @@ typedef struct {
   int local, effect, live, dirty, c, early_init, list;
   int adapter; /* Of the SDK, so its strings ask for nothing. */
   int library; /* Of the SDK and in C: it calls the methods of lists by their number. */
-  int python;  /* Python's own code: its frontend knows which dictionaries it makes. */
-  int image;   /* From an image that the program imports, not from source. */
+  int tracks_maps; /* Dictionary creation is already accounted for. */
+  int image;       /* From an image that the program imports, not from source. */
   LiteralInit *literals;
   SourceInitializer *initializers;
   const char *package;
@@ -387,7 +387,7 @@ static const unsigned char trace_operands[] = {
 #undef FUNCTION_POSITION
 
 static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
-  if (link->check_maps && !link->modules[module].python && gives_maps(link, op)) {
+  if (link->check_maps && !link->modules[module].tracks_maps && gives_maps(link, op)) {
     link->needs_maps = 1;
   }
   uint32_t name = op.op == ZX_OP_STRING                                   ? op.args[1]

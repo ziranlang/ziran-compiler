@@ -48,11 +48,11 @@ struct Language {
   unsigned replace_binary_classes : 1;
   unsigned prototype_methods : 1;
   unsigned nonnull_primitives : 1;
-  unsigned nan_unit_power : 1; /* (+/-1) raised to a nonfinite exponent. */
+  unsigned nan_unit_power : 1;     /* (+/-1) raised to a nonfinite exponent. */
   unsigned private_prototypes : 1; /* Computed reads exclude wrapper methods. */
-  unsigned private_patterns : 1; /* Patterns hide the RegExp interface. */
-  unsigned plain_operands : 1; /* Runtime helpers receive converted values. */
-  unsigned tracks_maps : 1; /* The frontend tracks dictionary creation. */
+  unsigned private_patterns : 1;   /* Patterns hide the RegExp interface. */
+  unsigned plain_operands : 1;     /* Runtime helpers receive converted values. */
+  unsigned tracks_maps : 1;        /* The frontend tracks dictionary creation. */
 };
 typedef struct Language Language;
 
@@ -78,6 +78,14 @@ static inline void *language_state(Frontend *f, const Language *owner, size_t si
 
 static inline int language_direct(const SourceModule *m) {
   return !m->tree && m->language && m->language->lower;
+}
+
+static inline int language_reflects_prototypes(const SourceModule *m) {
+  return !m->language || !m->language->private_prototypes;
+}
+
+static inline int language_reflects_patterns(const SourceModule *m) {
+  return !m->language || !m->language->private_patterns;
 }
 
 /* The record for PATH, or NULL when TypeScript or C reads it. Stops with a message when

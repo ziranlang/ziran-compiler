@@ -1,3 +1,4 @@
+#include "../../core/language.h"
 #include "tree_builtins.h"
 #include "namespace.h"
 #include "../../../ui/html/document.h"
@@ -216,10 +217,8 @@ static void note_prototype_escape(SourceModule *m, Node *n, Node *parent, Node *
   int member = object && parent && parent->kind == N_GET && parent->a == n &&
                parent->text && strcmp(parent->text, "prototype");
   m->reads_object_statics |= member;
-  /* Python's own runtime keeps these functions only to call them. */
-  size_t length = strlen(m->path);
-  int python = length > 3 && !strcmp(m->path + length - 3, ".py");
-  if (member && !python && !(outer && outer->kind == N_CALL && outer->a == parent)) {
+  if (member && language_reflects_prototypes(m) &&
+      !(outer && outer->kind == N_CALL && outer->a == parent)) {
     /* A static method read other than to call it is a function value with its
      * name and length. */
     m->escapes_object_statics = 1;
