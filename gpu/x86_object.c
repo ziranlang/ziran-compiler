@@ -181,6 +181,19 @@ static void write_bytes(FILE *out, const void *data, size_t bytes) {
   }
 }
 
+/* Private dynamic bodies read all arguments before writing the sole result
+ * in item_answer. A descriptor of 2 also promises no parameter checks, so
+ * zx_ir_call may use the caller's output slot even when it aliases an input.
+ * Older runtimes treat both descriptors as ordinary frameless bodies. */
+static uint8_t private_entry(const ZxFunction *fn) {
+  for (uint32_t i = 0; i < fn->arity; i++) {
+    if (fn->parameters[i] != 255) {
+      return 1;
+    }
+  }
+  return 2;
+}
+
 void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
                 CompilerImage image, const char *digest, const char *app_root) {
   const ZxProgram *p = plan->program;
@@ -220,8 +233,11 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
           guarded[id] |= 128;
         }
       }
-      frameless[id] = !plan->dynamic[id] ||
-                      plan->items.words[(size_t)head * ITEM_WORDS + ITEM_Y] != 0;
+      if (!plan->dynamic[id]) {
+        frameless[id] = 1;
+      } else if (plan->items.words[(size_t)head * ITEM_WORDS + ITEM_Y]) {
+        frameless[id] = private_entry(&p->functions[id]);
+      }
     }
   }
   uint32_t locals = (uint32_t)(symbols.symbols.length / sizeof(Elf64_Sym));
