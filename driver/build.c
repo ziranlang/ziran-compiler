@@ -69,6 +69,8 @@ static int browser_builtin(uint32_t id) {
   }
 }
 
+static int web_document_pinch(const ZxProgram *p);
+
 /* For editor previews, only the application image changes on most builds.
    Match the host choices made in tools/web/build.ts before reusing its output.
    Service adapters and async validation still go through the full web builder. */
@@ -173,6 +175,9 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
   }
   if (engine) {
     zx_sha256_update(&hash, "engine", sizeof "engine");
+  }
+  if (!engine && web_document_pinch(p)) {
+    zx_sha256_update(&hash, "onPinch", sizeof "onPinch");
   }
   if (p->view >= 0) {
     /* Exporting a mounted service changes the browser entry point. */

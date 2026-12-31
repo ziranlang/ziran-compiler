@@ -494,6 +494,18 @@ static int web_stock_available(Driver *d, const char *directory, const char *nam
   return 0;
 }
 
+/* The document runner loads native gesture support when this name occurs
+   anywhere in the image, including pages with no declared service. */
+static int web_document_pinch(const ZxProgram *p) {
+  for (uint32_t i = 0; i < p->string_count; i++) {
+    const ZxHeap *name = p->strings[i].heap;
+    if (name->length == 7 && web_ascii_at(name, 0, "onPinch")) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* Fixed browser bundles contain code compiled from this exact image. The
    preview host reads replacement images, so check executor eligibility again
    on every edit before reusing its shell. */
@@ -510,18 +522,16 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
                               parts->operations[ZX_OP_VALUE_SERVICE]))) {
       return 0;
     }
-    for (uint32_t i = 0; i < p->string_count; i++) {
-      const ZxHeap *name = p->strings[i].heap;
-      if (name->length == 7 && web_ascii_at(name, 0, "onPinch")) {
-        return 0;
-      }
-    }
   }
+  int pinch = web_document_pinch(p);
   const char *name = "preview-document";
   if (!editing) {
     char digest[65];
     zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, digest);
     name = suffix(d, "document-", digest);
+  }
+  if (pinch) {
+    name = suffix(d, name, "-pinch");
   }
   if (stock->services) {
     char digest[65];
@@ -565,7 +575,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmReader page = web_stock_pack(d, stock->directory, name, scratch, stock->services);
   WasmReader html = wasm_chunk(&page), script = wasm_chunk(&page);
-  int module_present = wasm_left(page) && stock->services;
+  int module_present = wasm_left(page) && (stock->services || pinch);
   if (module_present) {
     WasmReader glue = wasm_chunk(&page), wasm = wasm_chunk(&page);
     if (!wasm_left(glue) || wasm_left(wasm) < 8 ||
@@ -580,7 +590,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     web_stock_notices(d, scratch, name, &page);
   }
   if (!wasm_left(html) || !wasm_left(script) || wasm_left(page) ||
-      (assets && !module_present)) {
+      ((assets || pinch) && !module_present)) {
     zx_error("invalid web SDK document payload for %s", name);
   }
   WasmBuffer entry = {0};
