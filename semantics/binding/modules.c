@@ -856,6 +856,23 @@ static char *regular_file(const char *name) {
   return resolved;
 }
 
+/* Generated declarations describe the neighboring C module. Even a project
+ * with noEmit can be run or packaged, so bind its actual exports. */
+static char *declaration_or_c_module(char *candidate, size_t stem) {
+  strcpy(candidate + stem, ".d.ts");
+  char *declaration = regular_file(candidate);
+  if (!declaration) {
+    return NULL;
+  }
+  strcpy(candidate + stem, ".c");
+  char *implementation = regular_file(candidate);
+  if (!implementation) {
+    return declaration;
+  }
+  free(declaration);
+  return implementation;
+}
+
 /* A static TypeScript import can name the emitted JavaScript file. Look up
  * its implementation first, preserving the original spelling for the cache.
  * A declaration file cannot provide an executable module. */
@@ -1006,16 +1023,15 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       resolved = host_realpath(candidate);
     }
     if (!resolved && (typed || substitute) && f->import_cache->no_emit) {
-      strcpy(candidate + length, ".d.ts");
-      resolved = regular_file(candidate);
+      resolved = declaration_or_c_module(candidate, length);
     }
     if (!resolved) {
       strcpy(candidate + length, "/index.ts");
       resolved = host_realpath(candidate);
     }
     if (!resolved && (typed || substitute) && f->import_cache->no_emit) {
-      strcpy(candidate + length, "/index.d.ts");
-      resolved = regular_file(candidate);
+      strcpy(candidate + length, "/index");
+      resolved = declaration_or_c_module(candidate, length + strlen("/index"));
     }
     if (!resolved && substitute && f->arena.check_js && f->import_cache->no_emit) {
       strcpy(candidate + length, script_files[FILE_JS].extension);
