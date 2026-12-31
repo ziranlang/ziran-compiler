@@ -261,6 +261,10 @@ void put_truth(uint r, uint target) {
 
 /* The flags of the comparison become a boolean, and stay as they are. */
 void finish_order() {
+  uint branch = branch_after(item_at);
+  if (branch != NO_ITEM && items[branch * ITEM_WORDS + ITEM_Y] != 0u) {
+    return;
+  }
   uint cc = condition_of(item_at);
   if (is_equality(item_at)) {
     bool same = DETAIL_OF(item_at) == 0u;
@@ -310,7 +314,11 @@ void item_order() {
 
 void item_unbox() {
   uint tag = DETAIL_OF(item_at), x = ITEM(ITEM_X);
-  bool checks = order_before(item_at) == NO_ITEM && check_operand(0u, tag);
+  uint order = order_before(item_at);
+  if (order != NO_ITEM && items[(item_at + 1u) * ITEM_WORDS + ITEM_Y] != 0u) {
+    return;
+  }
+  bool checks = order == NO_ITEM && check_operand(0u, tag);
   load_value(0u, x);
   store_result(tag);
   if (checks) {

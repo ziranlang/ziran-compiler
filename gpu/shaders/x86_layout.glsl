@@ -117,7 +117,7 @@
 #define KIND_HELPER 58u
 #define KIND_GO 59u     /* Z the item it goes to. DETAIL is 1 for a jump back, from */
                         /* operation Y to operation X. */
-#define KIND_WHEN 60u   /* goes to Z when X is false. DETAIL is 1 for a jump back. */
+#define KIND_WHEN 60u   /* X false goes to Z. Y for flags alone, DETAIL for backedge. */
 #define KIND_ANSWER 61u /* X has the result */
 #define KIND_TAG 62u    /* the signed tag of X as a number */
 #define KIND_SAME 63u   /* storage equality of X and Y as a number */

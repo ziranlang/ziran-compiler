@@ -345,6 +345,33 @@ static void typed(Dynamic *d, const uint32_t *a) {
   }
 }
 
+/* A forward branch can consume the comparison flags alone if neither
+ * successor reads the boolean or its unboxed copy. The shader also checks
+ * labels before it uses flags across item boundaries. */
+static int flags_only(const Dynamic *d, uint32_t test, uint32_t target) {
+  if (target <= d->pc) {
+    return 0;
+  }
+  const X86Words *items = &d->plan->items;
+  const uint32_t *prev = items->words + items->count - ITEM_WORDS;
+  if (prev[ITEM_TO] != test) {
+    return 0;
+  }
+  uint32_t source = test;
+  if ((prev[ITEM_KIND] & 255) == KIND_UNBOX) {
+    source = prev[ITEM_X];
+    prev -= ITEM_WORDS;
+  }
+  uint32_t kind = prev[ITEM_KIND] & 255;
+  if ((kind != KIND_ORDER && kind != KIND_WORD_ORDER) || prev[ITEM_TO] != source) {
+    return 0;
+  }
+  return register_dead_after(d->f, d->pc + 1, test) &&
+         register_dead_after(d->f, target, test) &&
+         (source == test || (register_dead_after(d->f, d->pc + 1, source) &&
+                             register_dead_after(d->f, target, source)));
+}
+
 static void operation(Dynamic *d) {
   static const unsigned char arithmetic[] = {ZX01_ADD, ZX01_SUB, ZX01_MUL, ZX01_DIV};
   static const unsigned char predicates[] = {0, 1, 10, 11, 12, 13};
@@ -538,7 +565,9 @@ static void operation(Dynamic *d) {
     break;
   case ZX_OP_BRANCH: {
     uint32_t bit = known(d, a[0], TAG_BOOLEAN, KNOWN_X);
-    write(d, KIND_WHEN, a[1] <= d->pc, 0, NO_REGISTER, a[0], 0, a[1])[ITEM_KIND] |= bit;
+    int flags = flags_only(d, a[0], a[1]);
+    write(d, KIND_WHEN, a[1] <= d->pc, 0, NO_REGISTER, a[0], flags, a[1])[ITEM_KIND] |=
+        bit;
     break;
   }
   case ZX_OP_RETURN:
