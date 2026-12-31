@@ -3742,9 +3742,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       }
       int kind = view_kind(name);
       if (kind) {
-        if (n->items &&
-            (zx_buffer_kind(kind) || n->items->next ||
-             !zx_buffer_kind(frontend_type(f, scope, n->items)->numeric_view))) {
+        if (n->items && (zx_buffer_kind(kind) || n->items->next ||
+                         !view_buffer_type(frontend_type(f, scope, n->items)))) {
           source_error(n->source, n->start,
                        "TS2344: invalid backing buffer type for %s", name);
         }
