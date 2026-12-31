@@ -326,6 +326,13 @@ void item_unbox() {
   }
 }
 
+/* UCOMISD sets ZF for equal and unordered operands. Both signed zeros
+ * and NaN are false, exactly as in zx_truth(number). */
+void compare_zero(uint x) {
+  put_rr(PLAIN, 0u, 0x157u, 1u, 1u);
+  put_value(P66, 0u, 0x12eu, 1u, x);
+}
+
 void item_when() {
   uint j = order_before(item_at), x = ITEM(ITEM_X);
   if (j != NO_ITEM) {
@@ -339,6 +346,11 @@ void item_when() {
       put_jump(CC_E);
       put_label(0u);
     }
+    return;
+  }
+  if (is_known(1u)) {
+    compare_zero(x);
+    put_jump(CC_E);
     return;
   }
   bool checks = check_operand(0u, TAG_BOOLEAN);
@@ -358,10 +370,7 @@ void item_when() {
 void item_opposite() {
   uint tag = DETAIL_OF(item_at);
   if (tag == TAG_NUMBER) {
-    /* UCOMISD sets ZF for equal and unordered operands. Both signed zeros
-     * and NaN therefore give true, exactly as in !zx_truth(number). */
-    put_rr(PLAIN, 0u, 0x157u, 1u, 1u);
-    put_value(P66, 0u, 0x12eu, 1u, ITEM(ITEM_X));
+    compare_zero(ITEM(ITEM_X));
     put_rr(PLAIN, 0u, 0x190u | CC_E, 0u, RAX);
     put_rr(PLAIN, 0u, 0x1b6u, RAX, RAX);
     put_rr(PLAIN, 0u, 0x157u, 0u, 0u);

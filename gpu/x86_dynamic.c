@@ -564,7 +564,8 @@ static void operation(Dynamic *d) {
     write(d, KIND_GO, a[0] <= d->pc, 0, NO_REGISTER, a[0], d->pc, a[0]);
     break;
   case ZX_OP_BRANCH: {
-    uint32_t bit = known(d, a[0], TAG_BOOLEAN, KNOWN_X);
+    uint32_t bit =
+        known(d, a[0], TAG_BOOLEAN, KNOWN_X) | known(d, a[0], TAG_NUMBER, KNOWN_Y);
     int flags = flags_only(d, a[0], a[1]);
     write(d, KIND_WHEN, a[1] <= d->pc, 0, NO_REGISTER, a[0], flags, a[1])[ITEM_KIND] |=
         bit;
@@ -655,7 +656,7 @@ static int private_item(const uint32_t *words) {
   case KIND_GO:
     return !detail;
   case KIND_WHEN:
-    return !detail && (kind & KNOWN_X);
+    return !detail && (kind & (KNOWN_X | KNOWN_Y));
   case KIND_OPPOSITE:
     return detail == TAG_NUMBER || detail == TAG_BOOLEAN;
   case KIND_UNBOX:
