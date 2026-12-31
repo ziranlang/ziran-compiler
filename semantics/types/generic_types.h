@@ -2011,6 +2011,15 @@ static int overload_accepts(Frontend *f, Scope *scope, Node *call, Type *signatu
     case N_NUMBER:
       value = frontend_written_literal(f, arg, ZX_NUMBER);
       break;
+    case N_UNARY:
+      /* A minus sign is a separate syntax node. Preserve the signed literal
+       * when choosing between overloads, just as the argument check does. */
+      if (!strcmp(arg->text, "-") && arg->a->kind == N_NUMBER) {
+        Node negative = *arg->a;
+        negative.number = -negative.number;
+        value = frontend_written_literal(f, &negative, ZX_NUMBER);
+      }
+      break;
     case N_BOOL:
       value = frontend_written_literal(f, arg, ZX_BOOLEAN);
       break;
