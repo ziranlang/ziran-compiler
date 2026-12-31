@@ -456,6 +456,8 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   if (stock->services) {
     char digest[65];
     ZxSha256 hash = zx_sha256_begin();
+    unsigned char suspend = web_stock_suspends(d, p);
+    zx_sha256_update(&hash, &suspend, 1);
     web_stock_descriptor(d, &hash, stock->services);
     zx_sha256_finish(hash, digest);
     name = suffix(d, suffix(d, name, "-services-"), digest);
@@ -469,6 +471,18 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmReader page = web_stock_pack(d, stock->directory, name, scratch, stock->services);
   WasmReader html = wasm_chunk(&page), script = wasm_chunk(&page);
+  if (wasm_left(page) && stock->services) {
+    WasmReader glue = wasm_chunk(&page), wasm = wasm_chunk(&page);
+    if (!wasm_left(glue) || wasm_left(wasm) < 8 ||
+        memcmp(wasm.at, "\0asm\1\0\0\0", 8)) {
+      zx_error("invalid web SDK document service for %s", name);
+    }
+    DriverOutput module[] = {{driver_path(d, scratch, "native-module.mjs"),
+                              (const char *)glue.at, wasm_left(glue)},
+                             {driver_path(d, scratch, "native-module.wasm"),
+                              (const char *)wasm.at, wasm_left(wasm)}};
+    driver_publish(module, 2);
+  }
   if (!wasm_left(html) || !wasm_left(script) || wasm_left(page)) {
     zx_error("invalid web SDK document payload for %s", name);
   }
