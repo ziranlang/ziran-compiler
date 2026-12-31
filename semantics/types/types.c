@@ -3623,9 +3623,15 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     }
     /* The unqualified DOM interface and an explicit Ziran UI import share a
      * spelling. Keep JSX.Element and explicit imports on the UI type. */
-    if (!f->exclude_dom && !strcmp(name, "Element") &&
-        (scope == f->library || (binding && binding->scope == f->builtins))) {
-      return n->type = frontend_dom_element(f, name);
+    if (!f->exclude_dom && !strcmp(name, "Element")) {
+      /* Generic selector signatures introduce scopes inside the DOM library. */
+      Scope *owner = binding ? binding->scope : scope;
+      while (owner && !binding && owner != f->library) {
+        owner = owner->parent;
+      }
+      if (owner && (owner == f->library || owner == f->builtins)) {
+        return n->type = frontend_dom_element(f, name);
+      }
     }
     /* As for Element, an explicit import selects the Ziran UI type. */
     if (!f->exclude_dom && binding && binding->scope == f->builtins &&
@@ -3665,12 +3671,11 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
                                                    : web_node_list(f, node);
       }
       if (!f->exclude_dom &&
-          (!strcmp(name, "Node") || !strcmp(name, "Document") ||
-           !strcmp(name, "Text") || !strcmp(name, "Comment") ||
-           !strcmp(name, "DocumentFragment") || !strcmp(name, "WebSocket") ||
-           !strcmp(name, "DataTransfer") || !strcmp(name, "AbortSignal") ||
-           !strcmp(name, "PerformanceMark") || !strcmp(name, "File") ||
-           !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
+          (!strcmp(name, "Document") || !strcmp(name, "Text") ||
+           !strcmp(name, "Comment") || !strcmp(name, "DocumentFragment") ||
+           !strcmp(name, "WebSocket") || !strcmp(name, "DataTransfer") ||
+           !strcmp(name, "AbortSignal") || !strcmp(name, "PerformanceMark") ||
+           !strcmp(name, "File") || !strcmp(name, "Blob") || !strcmp(name, "Storage") ||
            !strcmp(name, "FileReader") || !strcmp(name, "XMLHttpRequest") ||
            !strcmp(name, "PeriodicWave") || !strcmp(name, "Animation") ||
            !strcmp(name, "DocumentTimeline") || !strcmp(name, "ViewTimeline") ||
