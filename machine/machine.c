@@ -89,6 +89,10 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
     }
     machine_jumps(memory, f);
     machine_fold(memory, u, f);
+    if (options->level > 1 && machine_expand(memory, f)) {
+      machine_jumps(memory, f);
+      machine_fold(memory, u, f);
+    }
     if (options->level > 1 && machine_jam(memory, u, f)) {
       machine_fold(memory, u, f);
     }
@@ -97,6 +101,7 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
       changed = 1;
     }
     if (changed) {
+      machine_jumps(memory, f);
       machine_fold(memory, u, f);
     }
     if (options->level > 1 && machine_pairs(memory, u, f)) {
