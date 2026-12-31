@@ -475,7 +475,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     return 0;
   }
   if (editing) {
-    if (parts->document_engine || web_stock_mounted(p) ||
+    if (parts->document_engine ||
         (!stock->services && (parts->operations[ZX_OP_SERVICE] ||
                               parts->operations[ZX_OP_VALUE_SERVICE]))) {
       return 0;
@@ -567,7 +567,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (stock->prepare && !stock->natives) {
     return 0;
   }
-  if ((view && web_stock_mounted(p)) ||
+  int mounted = view && web_stock_mounted(p);
+  if ((mounted && !stock->services) ||
       (!stock->services &&
        (parts->operations[ZX_OP_SERVICE] || parts->operations[ZX_OP_VALUE_SERVICE]))) {
     return 0;
@@ -607,7 +608,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     ZxSha256 hash = zx_sha256_begin();
     const char *start = stock->natives;
     if (stock->services) {
-      name = suffix(d, name, "-services");
+      name = suffix(d, name, mounted ? "-services-mounted" : "-services");
       start = suffix(d, suffix(d, start, "\n"), stock->services);
       /* Registration order follows the service operands in string table order. */
       for (uint32_t i = 0; i < p->string_count; i++) {
@@ -694,15 +695,15 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     web_stock_notices(d, scratch, name, &engine);
   }
   if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
-      !wasm_left(html) || !wasm_left(before) ||
-      !!wasm_left(after) != (view && !editing)) {
+      !wasm_left(html) || !wasm_left(before) || (mounted && !hosted) ||
+      !!wasm_left(after) != (view && !editing && !mounted)) {
     zx_error("invalid web SDK payload for %s", name);
   }
   WasmBuffer script = {0};
   if (assets) {
     web_assets(d, scratch, assets, &script);
   }
-  int fixed_hosted_view = hosted && view && !editing;
+  int fixed_hosted_view = hosted && view && !editing && !mounted;
   if (compiled || fixed_hosted_view) {
     char image_digest[65];
     zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, image_digest);
@@ -724,7 +725,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     parts->values[ZX_PART_LIVE] = 1;
   }
   wasm_copy(&script, before.at, wasm_left(before));
-  if (view && !editing) {
+  if (view && !editing && !mounted) {
     char index[16];
     snprintf(index, sizeof index, "%d", p->view);
     wasm_copy(&script, index, strlen(index));

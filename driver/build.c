@@ -444,7 +444,10 @@ int driver_web(Driver *d, const char *output) {
     }
     source_free(&arena);
   } else {
-    int linked = strcmp(services, "{}") != 0;
+    /* A view exporting a service also binds the SDK's built-in apps adapter.
+       It has no project service directory. */
+    int linked = strcmp(services, "{}") != 0 ||
+                 (program->view >= 0 && web_stock_mounted(program));
     WebStock stock = {.extended = extended,
                       .natives = extended || linked ? natives : NULL,
                       .services = linked ? services : NULL,
