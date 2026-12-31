@@ -298,7 +298,10 @@ static void property(Dynamic *d, uint32_t key, int read) {
   if (name->length == 9 && !memcmp(name->text, proto, sizeof proto)) {
     general(d);
   } else if (read && name->length == 6 && !memcmp(name->text, length, sizeof length)) {
-    helper(d, HELPER_GET_LENGTH, to);
+    uint32_t *words =
+        write(d, KIND_LENGTH, 0, TAG_UNKNOWN, to, d->f->code[d->pc].args[1], 0, 0);
+    words[ITEM_DATA] = operands(d, 0, 0);
+    words[ITEM_LINE] |= HELPER_GET_LENGTH << HELPER_SHIFT;
   } else {
     uint32_t offset = operands(d, 1, d->plan->place_count++);
     uint32_t *words = write(d, KIND_HELPER, 0, TAG_UNKNOWN, to, 0, 0, 0);
@@ -549,7 +552,8 @@ static int value_query(Dynamic *d, const uint32_t *places) {
     return 0;
   }
   int same = op->args[1] == ZX_BUILTIN_SAME_VALUE;
-  if (!same && op->args[1] != ZX_BUILTIN_VALUE_TYPE) {
+  int length = op->args[1] == ZX_BUILTIN_LENGTH_OF;
+  if (!same && !length && op->args[1] != ZX_BUILTIN_VALUE_TYPE) {
     return 0;
   }
   uint32_t callee = op->args[0];
@@ -559,8 +563,22 @@ static int value_query(Dynamic *d, const uint32_t *places) {
       a[2] == callee || (same && a[3] == callee)) {
     return 0;
   }
-  if (a[0] != callee && !register_dead_after(d->f, d->pc + 2, callee)) {
+  int live = a[0] != callee && !register_dead_after(d->f, d->pc + 2, callee);
+  if (live) {
     general(d);
+  }
+  if (length) {
+    /* A miss needs both original operations unless the builtin is already live. */
+    uint32_t load = live ? 0 : operands(d, 0, 0);
+    d->pc++;
+    uint32_t line = x86_line_of(d->f, d->pc);
+    if (line) {
+      d->plan->line = line & LINE_MASK;
+    }
+    uint32_t *words = write(d, KIND_LENGTH, 0, TAG_NUMBER, a[0], a[2], load,
+                            live ? 0 : ZX_OP_BUILTIN);
+    aside(d, words);
+    return 1;
   }
   write(d, same ? KIND_SAME : KIND_TAG, 0, TAG_NUMBER, a[0], a[2], same ? a[3] : 0, 0);
   return 1;

@@ -133,6 +133,11 @@ void put_general() {
   put_label(1u);
   side = 1u;
   put_label(0u);
+  if (KIND_OF(item_at) == KIND_LENGTH && ITEM(ITEM_Z) != 0u) {
+    put_listed(0x8du | (1u << 11) | (RSI << 12), FORM_PLACE,
+               data_base + ITEM(ITEM_Y), 0u);
+    call_helper(ITEM(ITEM_Z));
+  }
   put_helper(item_at);
   if (ITEM(ITEM_TO) != NO_REGISTER) {
     put_value(PF2, 0u, 0x110u, 0u, ITEM(ITEM_TO));
@@ -554,6 +559,31 @@ void item_empty() {
   }
 }
 
+/* Dense arrays and strings store their length in the same place. Keep
+ * sparse arrays, views and other receivers on the original operation. */
+void item_length() {
+  uint x = ITEM(ITEM_X);
+  put_value(PLAIN, 1u, 0x8bu, RAX, x);
+  put_rm(PLAIN, 0u, 0x83u, 7u, RBP, NO_INDEX, tag_place(x));
+  with_number(1u, TAG_STRING);
+  put_goto(FORM_SKIP, CC_E, 2u);
+  check_tag(x, TAG_ARRAY);
+  put_rm(P66, 0u, 0x83u, 7u, RAX, NO_INDEX, HEAP_BUILTIN);
+  with_number(1u, 0u);
+  put_goto(FORM_LABEL, CC_NE, 0u);
+  put_rm(PLAIN, 1u, 0x83u, 7u, RAX, NO_INDEX, HEAP_DATA);
+  with_number(1u, 0u);
+  put_goto(FORM_LABEL, CC_NE, 0u);
+  put_label(2u);
+  put_rm(PLAIN, 1u, 0x8bu, RCX, RAX, NO_INDEX, HEAP_LENGTH);
+  put_rr(PLAIN, 1u, 0x85u, RCX, RCX);
+  put_goto(FORM_LABEL, CC_S, 0u);
+  put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+  put_rr(PF2, 1u, 0x12au, 0u, RCX);
+  store_result(TAG_NUMBER);
+  put_general();
+}
+
 /* Mirror zx_plain_slot. The original GET helper handles all other keys,
  * sparse slots, descriptors, prototypes and views. Nothing writes the
  * destination until both inputs and the slot have been checked. */
@@ -761,6 +791,9 @@ bool list_dynamic(uint i) {
   case KIND_CALL_VALUE:
   case KIND_CALL_ID:
     item_call_dynamic();
+    break;
+  case KIND_LENGTH:
+    item_length();
     break;
   case KIND_INDEX:
     item_index();
