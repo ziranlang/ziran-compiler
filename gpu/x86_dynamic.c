@@ -204,12 +204,14 @@ static void math(Dynamic *d, uint32_t detail, uint32_t to, uint32_t x, uint32_t 
                         : known(d, x, TAG_NUMBER, KNOWN_X) |
                               (one ? KNOWN_Y : known(d, y, TAG_NUMBER, KNOWN_Y));
   int certain = bits == (KNOWN_X | KNOWN_Y);
-  uint32_t left = number_operand(d, x), right = one ? 0 : number_operand(d, y);
+  uint32_t inputs[] = {number_operand(d, x), one ? 0 : number_operand(d, y)};
   if (certain) {
+    /* A runtime retry would still read the original registers. */
     omit_constant(d, to, x, one ? NO_REGISTER : y);
+    forward_inputs(d, to, NO_REGISTER, inputs, one ? 1 : 2);
   }
   uint32_t *words = write(d, KIND_MATH, detail, certain ? TAG_NUMBER : TAG_UNKNOWN, to,
-                          left, right, 0);
+                          inputs[0], inputs[1], 0);
   words[ITEM_KIND] |= bits;
   if (!certain) {
     aside(d, words);
@@ -223,12 +225,13 @@ static void order(Dynamic *d, uint32_t predicate, uint32_t to, uint32_t x, uint3
       typed ? KNOWN_X | KNOWN_Y
             : known(d, x, TAG_NUMBER, KNOWN_X) | known(d, y, TAG_NUMBER, KNOWN_Y);
   int certain = bits == (KNOWN_X | KNOWN_Y);
-  uint32_t left = number_operand(d, x), right = number_operand(d, y);
+  uint32_t inputs[] = {number_operand(d, x), number_operand(d, y)};
   if (certain) {
     omit_constant(d, to, x, y);
+    forward_inputs(d, to, NO_REGISTER, inputs, 2);
   }
   uint32_t *words = write(d, KIND_ORDER, predicate, certain ? TAG_BOOLEAN : TAG_UNKNOWN,
-                          to, left, right, 0);
+                          to, inputs[0], inputs[1], 0);
   words[ITEM_KIND] |= bits;
   if (!certain) {
     aside(d, words);

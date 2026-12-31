@@ -37,6 +37,17 @@ static int read_loop(zx_value array, int change) {
   return sum;
 }
 
+/* Use both the copied length and the original after a conditional update.
+ * A repeated operand must be forwarded on both sides of the product. */
+static double measured(zx_value array, double limit) {
+  double length = zxv_length(array);
+  double value = length;
+  if (value < limit) {
+    value = value * value;
+  }
+  return length - value;
+}
+
 int main(void) {
   zx_value a = zxv_array();
   zx_value zero = zxv_number(0), one = zxv_number(1), answer = zxv_number(42);
@@ -48,6 +59,9 @@ int main(void) {
     }
   }
   zxv_append(a, one);
+  if (measured(a, 3) != -2 || measured(a, 2) != 0) {
+    return 1;
+  }
   if (read_loop(a, 2) != 254 || read_loop(a, 4) != 336 || read_loop(a, 0) != 172) {
     return 1;
   }
