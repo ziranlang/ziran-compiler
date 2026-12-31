@@ -3720,7 +3720,9 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
            !strcmp(name, "TextTrackList") || !strcmp(name, "TextTrackCueList") ||
            !strcmp(name, "CaretPosition") || !strcmp(name, "FragmentDirective") ||
            !strcmp(name, "TimeRanges") || !strcmp(name, "ViewTransition") ||
-           !strcmp(name, "FontFaceSet") || !strcmp(name, "FontFace"))) {
+           !strcmp(name, "CSSRule") || !strcmp(name, "CSSFontFaceRule") ||
+           !strcmp(name, "CSSFontPaletteValuesRule") || !strcmp(name, "FontFaceSet") ||
+           !strcmp(name, "FontFace"))) {
         return n->type = frontend_library_type(f, scope, n);
       }
       for (size_t i = 0; i < sizeof web_interfaces / sizeof *web_interfaces; i++) {
