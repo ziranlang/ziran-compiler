@@ -679,6 +679,15 @@ void driver_ui_core_sources(Driver *d, ZxValue sources) {
   }
 }
 
+static void driver_data_sources(Driver *d, int data) {
+  driver_argument(d, driver_path(d, d->root, "src/platform/posix/zx_data.c"));
+  if (data) {
+    driver_argument(d, driver_path(d, d->root, "src/platform/posix/data.c"));
+  } else {
+    driver_argument(d, "-DZIRAN_NO_SCALAR_DATA");
+  }
+}
+
 void driver_ui_sources(Driver *d, int data) {
   driver_ui_core_sources(d, zx_void());
   /* The script-free HTML reader. Published React versions use it without saying so. */
@@ -692,12 +701,7 @@ void driver_ui_sources(Driver *d, int data) {
   for (size_t i = 0; html[i]; i++) {
     driver_argument(d, driver_path(d, d->root, html[i]));
   }
-  driver_argument(d, driver_path(d, d->root, "src/platform/posix/zx_data.c"));
-  if (data) {
-    driver_argument(d, driver_path(d, d->root, "src/platform/posix/data.c"));
-  } else {
-    driver_argument(d, "-DZIRAN_NO_SCALAR_DATA");
-  }
+  driver_data_sources(d, data);
 }
 
 void driver_ui_libraries(Driver *d, Driver *link) {
@@ -954,7 +958,8 @@ void driver_native(Driver *d, const char *target, const char *output,
   int ui_service = driver_services(d, target, services, 1);
   /* Services and native modules can use the data store without the program
      reading or writing data itself. */
-  int data = !d->windows || d->count != before_services || driver_scalar_data(p);
+  int scalar_data = driver_scalar_data(p);
+  int data = !d->windows || d->count != before_services || scalar_data;
   /* A selected JSON native provider may already supply the shared host codec.
      Otherwise the executable host links the SDK module, outside libzx.a. */
   int json_host = 0;
@@ -974,6 +979,11 @@ void driver_native(Driver *d, const char *target, const char *output,
   if (ui_host) {
     driver_argument(d, "-DZIRAN_UI_HOST");
     driver_ui_sources(d, data);
+  } else if (scalar_data) {
+    driver_data_sources(d, 1);
+  }
+  if (scalar_data) {
+    driver_argument(d, "-DZIRAN_APP_DATA");
   }
   if (p->view >= 0 || ui_service) {
     unsigned features = compiler_ui_features(p);
@@ -1070,12 +1080,12 @@ void driver_native(Driver *d, const char *target, const char *output,
       driver_argument(d, "-lpthread");
     }
   }
-  if (ui_host && !d->windows) {
+  if ((ui_host || scalar_data) && !d->windows) {
     driver_ui_libraries(d, d);
   }
   driver_search_paths(d, d, d);
   if (d->windows) {
-    if (ui_host && data && p->view < 0 && !ui_service) {
+    if ((ui_host || scalar_data) && data && p->view < 0 && !ui_service) {
       driver_windows_store(d);
     }
     driver_argument(d, "-lbcrypt");
