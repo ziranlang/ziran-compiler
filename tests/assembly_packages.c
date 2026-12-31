@@ -15,8 +15,16 @@ static const struct {
 #include "cases.inc"
 };
 
+static const struct {
+  double a, b;
+  const char *color;
+} swatches[] = {
+
+#include "swatches.inc"
+};
+
 static int check(ZxValue *args) {
-  const unsigned ids[] = {PAINT, ENCODE, DECODE, VALID, PACKAGE_IDS};
+  const unsigned ids[] = {SWATCH, PAINT, ENCODE, DECODE, VALID, PACKAGE_IDS};
   for (unsigned i = 0; i < sizeof ids / sizeof *ids; i++) {
     const ZxFunction *fn = &runtime.program.functions[ids[i]];
     if (!fn->native || fn->native == zx_interpret) {
@@ -26,6 +34,17 @@ static int check(ZxValue *args) {
   }
   zx_memory_stack_start(&runtime.memory);
   uint32_t stack = runtime.memory.stack;
+  for (unsigned i = 0; i < sizeof swatches / sizeof *swatches; ++i) {
+    args[0] = zx_number(swatches[i].a);
+    args[1] = zx_number(swatches[i].b);
+    args[0] = zx_call_direct(&runtime, SWATCH, args, 2);
+    if (args[0].type != ZX_STRING ||
+        zx_string_order(args[0], zx_utf8(&runtime, swatches[i].color)) ||
+        runtime.frame || runtime.depth || runtime.memory.stack != stack) {
+      fprintf(stderr, "swatch %u expected %s\n", i, swatches[i].color);
+      return 9;
+    }
+  }
   ZxValue color[] = {zx_number(-1), zx_number(171.875), zx_number(256)};
   args[0] = zx_call_direct(&runtime, PAINT, color, 3);
   if (args[0].type != ZX_STRING ||
