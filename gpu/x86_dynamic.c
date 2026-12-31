@@ -597,7 +597,7 @@ static int value_query(Dynamic *d, const uint32_t *places) {
     return 0;
   }
   uint32_t callee = op->args[0];
-  /* Keep an intervening argument copy in order. Neither end may alias
+  /* Neither end of an intervening argument copy may alias
    * the builtin, since a length miss can reload it after the copy. */
   uint32_t offset = 1;
   if (op[1].op == ZX_OP_MOVE && op[1].args[0] != callee && op[1].args[1] != callee &&
@@ -614,23 +614,43 @@ static int value_query(Dynamic *d, const uint32_t *places) {
   if (live) {
     general(d);
   }
+  /* Read the original argument when the query consumes the last use of
+   * the copy. Both operands may name it, even when the result replaces it. */
+  uint32_t x = a[2], y = same ? a[3] : 0;
+  int forward = 0;
+  if (offset == 2) {
+    const uint32_t *move = op[1].args;
+    forward =
+        (x == move[0] || (same && y == move[0])) &&
+        (a[0] == move[0] || register_dead_after(d->f, d->pc + offset + 1, move[0]));
+    if (forward) {
+      if (x == move[0]) {
+        x = move[1];
+      }
+      if (same && y == move[0]) {
+        y = move[1];
+      }
+    }
+  }
   uint32_t load = length && !live ? operands(d, 0, 0) : 0;
   for (uint32_t i = 1; i <= offset; i++) {
     uint32_t line = x86_line_of(d->f, ++d->pc);
     if (line) {
       d->plan->line = line & LINE_MASK;
     }
-    if (i < offset) {
+    if (i < offset && !forward) {
       operation(d);
     }
   }
   if (length) {
-    uint32_t *words = write(d, KIND_LENGTH, 0, TAG_NUMBER, a[0], a[2], load,
-                            live ? 0 : ZX_OP_BUILTIN);
+    uint32_t *words =
+        write(d, KIND_LENGTH, 0, TAG_NUMBER, a[0], x, load, live ? 0 : ZX_OP_BUILTIN);
     aside(d, words);
+    /* The generic CALL on a length miss must read the same argument. */
+    d->plan->data.words[words[ITEM_DATA] / sizeof(uint32_t) + 2] = x;
     return 1;
   }
-  write(d, same ? KIND_SAME : KIND_TAG, 0, TAG_NUMBER, a[0], a[2], same ? a[3] : 0, 0);
+  write(d, same ? KIND_SAME : KIND_TAG, 0, TAG_NUMBER, a[0], x, y, 0);
   /* The signed tag and the equality bit are both exact i32 values. */
   d->facts[a[0]].signed_word = 1;
   return 1;

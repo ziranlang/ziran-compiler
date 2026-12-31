@@ -22,6 +22,8 @@ int main(void) {
   check_copy(__zxv_literal_string("text"), zxv_new_bytes(zxv_number(8)));
   zxv_set(a, zxv_number(100000), zxv_number(1));
   show_length(a);
+  check_copy(a, a);
+  check_copy(zxv_new_bytes(zxv_number(11)), zxv_new_bytes(zxv_number(19)));
   show_length(__zxv_literal_string("length"));
   show_length(zxv_new_bytes(zxv_number(17)));
   return 0;
