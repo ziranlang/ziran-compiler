@@ -378,11 +378,26 @@ static void call(Dynamic *d, const uint32_t *a, uint32_t count, int direct) {
     general(d);
     return;
   }
-  for (uint32_t k = 0; k < count; k++) {
-    copy(d, KIND_GIVE, NO_REGISTER, a[k + 2], k, 0);
+  /* The caller's frame stays rooted during the call. The helper reads
+   * arguments before writing the result, even if it aliases one of them. */
+  uint32_t first = count ? a[2] : NO_REGISTER;
+  for (uint32_t k = 1; k < count; k++) {
+    if (a[k + 2] != first + k) {
+      first = NO_REGISTER;
+      break;
+    }
   }
-  write(d, direct ? KIND_CALL_ID : KIND_CALL_VALUE, 0, TAG_UNKNOWN, a[0],
-        direct ? 0 : a[1], count, direct ? a[1] : 0);
+  if (first == NO_REGISTER) {
+    for (uint32_t k = 0; k < count; k++) {
+      copy(d, KIND_GIVE, NO_REGISTER, a[k + 2], k, 0);
+    }
+  }
+  uint32_t *words = write(d, direct ? KIND_CALL_ID : KIND_CALL_VALUE, 0, TAG_UNKNOWN,
+                          a[0], direct ? 0 : a[1], count, direct ? a[1] : 0);
+  words[ITEM_DATA] = first;
+  if (first != NO_REGISTER) {
+    return;
+  }
   uint32_t *function =
       d->plan->functions.words + d->plan->functions.count - FUNCTION_WORDS;
   if (function[FUNCTION_OUT] < count) {

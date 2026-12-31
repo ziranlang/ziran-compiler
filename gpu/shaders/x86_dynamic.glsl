@@ -790,7 +790,11 @@ void item_call_dynamic() {
   } else {
     put_rm(PLAIN, 1u, 0x8du, RDX, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
   }
-  put_copy(1u, RCX, RSP);
+  if (ITEM(ITEM_DATA) == NO_REGISTER) {
+    put_copy(1u, RCX, RSP);
+  } else {
+    put_rm(PLAIN, 1u, 0x8du, RCX, RBP, NO_INDEX, tag_place(ITEM(ITEM_DATA)));
+  }
   put_number(R8, ITEM(ITEM_Y), 0u);
   call_helper(KIND_OF(item_at) == KIND_CALL_ID ? HELPER_CALL_ID : HELPER_CALL);
 }

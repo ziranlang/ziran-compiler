@@ -112,6 +112,7 @@
 #define KIND_WRITE 53u
 #define KIND_EMPTY 54u      /* clears Y registers from X on */
 #define KIND_GIVE 55u       /* X is argument Y of the next call */
+/* Both calls use DATA for the first argument register, NO_REGISTER for stack. */
 #define KIND_CALL_VALUE 56u /* X the function, Y how many arguments */
 #define KIND_CALL_ID 57u    /* Z the number of the function */
 #define KIND_HELPER 58u
