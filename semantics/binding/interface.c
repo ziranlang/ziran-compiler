@@ -61,8 +61,8 @@ int frontend_kind(Type *t) {
 
 int frontend_javascript_source(const Source *source) {
   const char *extension = strrchr(source->path, '.');
-  return extension && (!strcmp(extension, ".js") || !strcmp(extension, ".mjs") ||
-                       !strcmp(extension, ".jsx") || !strcmp(extension, ".py"));
+  return (extension && !strcmp(extension, ".py")) ||
+         (frontend_script_kind(source->path) & SCRIPT_JAVASCRIPT);
 }
 
 int frontend_javascript(SourceModule *module) {

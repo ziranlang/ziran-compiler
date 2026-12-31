@@ -368,8 +368,8 @@ static int javascript_comment(const Source *s, size_t at, int fresh_line) {
       !(fresh_line && left >= 3 && text[0] == '-' && !memcmp(text, "-->", 3))) {
     return 0;
   }
-  const char *ext = strrchr(s->path, '.');
-  return ext && (!strcmp(ext, ".js") || (hashbang && !strcmp(ext, ".mjs")));
+  unsigned kind = frontend_script_kind(s->path);
+  return kind == SCRIPT_JS || (hashbang && kind == SCRIPT_MJS);
 }
 
 /* TypeScript takes the last recognized leading line pragma. Block comments,

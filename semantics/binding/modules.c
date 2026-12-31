@@ -455,13 +455,19 @@ static const char *assembly_include(void *context, const char *from, const char 
 
 /* A JavaScript or TypeScript source, as opposed to the languages that the
  * compiler lowers through the same tree. */
-static int ecmascript_source(const SourceModule *m) {
-  static const char *const extensions[] = {".ts", ".tsx", ".mts", ".cts",
-                                           ".js", ".jsx", ".mjs", ".cjs"};
-  const char *extension = strrchr(m->source.path, '.');
-  for (size_t i = 0; extension && i < sizeof extensions / sizeof *extensions; i++) {
-    if (!strcmp(extension, extensions[i])) {
-      return 1;
+unsigned frontend_script_kind(const char *path) {
+  static const struct {
+    const char *extension;
+    unsigned kind;
+  } scripts[] = {{".ts", SCRIPT_TYPED},  {".tsx", SCRIPT_TYPED},
+                 {".mts", SCRIPT_TYPED}, {".cts", SCRIPT_TYPED},
+                 {".js", SCRIPT_JS},     {".jsx", SCRIPT_JSX},
+                 {".mjs", SCRIPT_MJS},   {".cjs", SCRIPT_COMMONJS}};
+
+  const char *extension = strrchr(path, '.');
+  for (size_t i = 0; extension && i < sizeof scripts / sizeof *scripts; i++) {
+    if (!strcmp(extension, scripts[i].extension)) {
+      return scripts[i].kind;
     }
   }
   return 0;
@@ -469,7 +475,7 @@ static int ecmascript_source(const SourceModule *m) {
 
 int frontend_relative_script(const char *name) {
   return (!strncmp(name, "./", 2) || !strncmp(name, "../", 3)) &&
-         (ends(name, ".js") || ends(name, ".mjs") || ends(name, ".jsx"));
+         (frontend_script_kind(name) & SCRIPT_JAVASCRIPT);
 }
 
 #define PACKAGE_ID "package://"
@@ -800,11 +806,10 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
    * for them or for resources. */
   int dynamic =
       (node->flags & F_ASYNC) && (!node->items || (node->flags & F_IMPORT_DEFER));
-  int typed = ends(from->path, ".ts") || ends(from->path, ".tsx") ||
-              ends(from->path, ".mts") || ends(from->path, ".cts");
+  int typed = frontend_script_kind(from->path) == SCRIPT_TYPED;
   int substitute = source && !(node->flags & F_ASYNC) &&
                    (typed || (f->arena.check_js && frontend_javascript(from) &&
-                              ecmascript_source(from)));
+                              frontend_script_kind(from->source.path)));
   ImportDomain domain = substitute ? TYPED_FILE_IMPORT : FILE_IMPORT;
   ResolvedImport **slot = NULL;
   if (source && !dynamic) {
@@ -3205,7 +3210,7 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   } else {
     m->source.text = frontend_read_source(f, path, &m->source.length);
   }
-  m->script = f->website && (ends(path, ".js") || ends(path, ".mjs"));
+  m->script = f->website && (frontend_script_kind(path) & (SCRIPT_JS | SCRIPT_MJS));
   m->inline_script = inline_source != NULL;
   if (ends(path, ".json")) {
     compiler_json_read(f->runtime,
@@ -3637,8 +3642,8 @@ imports:
       require_javascript_library(f, m, builtins, &m->await_library,
                                  m->language->await_library);
     }
-    int prototypes =
-        ecmascript_source(m) || (m->language && m->language->prototype_methods);
+    int prototypes = frontend_script_kind(m->source.path) ||
+                     (m->language && m->language->prototype_methods);
     if (m->required_libraries[LIBRARY_PRIMITIVE] &&
         !(m->language && m->language->nonnull_primitives)) {
       m->prototypes |=

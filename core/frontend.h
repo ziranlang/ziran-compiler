@@ -53,6 +53,18 @@ void frontend_declare_javascript(Frontend *, SourceModule *);
 void frontend_declare_default(Frontend *, SourceModule *, Scope *, Node *);
 void frontend_bind(Frontend *, SourceModule *);
 void frontend_bind_queries(Frontend *, SourceModule *);
+
+/* File semantics are independent of the parser used for translated sources. */
+enum {
+  SCRIPT_TYPED = 1,
+  SCRIPT_JS = 2,
+  SCRIPT_MJS = 4,
+  SCRIPT_JSX = 8,
+  SCRIPT_COMMONJS = 16,
+  SCRIPT_JAVASCRIPT = SCRIPT_JS | SCRIPT_MJS | SCRIPT_JSX
+};
+
+unsigned frontend_script_kind(const char *path);
 int frontend_javascript_source(const Source *);
 int frontend_relative_script(const char *);
 int frontend_javascript(SourceModule *);

@@ -1,14 +1,11 @@
 #ifndef ZIRAN_ECMASCRIPT_NAMESPACE_H
 #define ZIRAN_ECMASCRIPT_NAMESPACE_H
 
-#include <string.h>
+#include "../../core/frontend.h"
 
 /* A computed import can reach an eager module without a literal import edge. */
 static inline int javascript_namespace_source(const char *path) {
-  const char *ext = strrchr(path, '.');
-  return ext && (!strcmp(ext, ".js") || !strcmp(ext, ".mjs") || !strcmp(ext, ".jsx") ||
-                 !strcmp(ext, ".ts") || !strcmp(ext, ".tsx") || !strcmp(ext, ".mts") ||
-                 !strcmp(ext, ".cts"));
+  return (frontend_script_kind(path) & (SCRIPT_TYPED | SCRIPT_JAVASCRIPT)) != 0;
 }
 
 /* Module namespace keys compare by UTF-16 code unit, including unpaired
