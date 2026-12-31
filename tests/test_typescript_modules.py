@@ -93,6 +93,22 @@ def main():
           namespace, 'TS2353:')
     check('import * as ns from "./a"; function f(ns: {A: string}) { '
           'let x: typeof ns.A = "local"; return x; }', namespace)
+    defaults = {'a.ts': 'export default class Model { id!: number }'}
+    check('import type Model from "./a"; const x: Model = {id: 1};', defaults)
+    check('import type Model from "./a"; const x: Model = {};', defaults, 'TS2741:')
+    check('import type Model from "./a"; new Model();', defaults, 'TS1361:')
+    check('import type Model from "./a"; let ctor: typeof Model;', defaults)
+    check('import type obj from "./a"; let v: typeof obj;', {'a.ts': 'export default {x: 1};'})
+    check('import Model from "./a"; const x: Model = {id: 1};', defaults)
+    check('import type Model from "./a"; const x: Model = {};',
+          {'a.ts': 'export default class { id!: number }'}, 'TS2741:')
+    check('import type obj from "./a"; const v: typeof obj = {};',
+          {'a.ts': 'export default {x: 1};'}, 'TS2741:')
+    reserved = {'a.ts': 'const x = 1; export {x as await}; export default x;'}
+    check('import {await as allowed} from "./a";', reserved)
+    check('import {await} from "./a";', reserved, 'TS1262:')
+    check('import {await as await} from "./a";', reserved, 'TS1262:')
+    check('import await from "./a";', reserved, 'TS1262:')
     print('TypeScript source-project module checks passed')
 
 

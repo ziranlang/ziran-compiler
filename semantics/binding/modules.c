@@ -2739,6 +2739,34 @@ static void bind_type_exports(Frontend *f, SourceModule *m, Scope *builtins,
     if (n->kind != N_EXPORT) {
       continue;
     }
+    /* Default expressions have no local variable. A declaration-only visit
+     * still publishes their value for typeof, and classes also contribute
+     * the instance shape under the default import name. */
+    if ((n->flags & F_DEFAULT) && frontend_script_kind(m->path) == SCRIPT_TYPED) {
+      if ((n->flags & F_CLASS) && !type_export(m, "default")) {
+        Node *factory = parse_class_factory(n->a);
+        /* A named TypeScript class expression scopes its constructor and
+         * static initializers in an immediately invoked function. */
+        if (!factory && n->a->kind == N_CALL && n->a->a->kind == N_FUNCTION) {
+          for (Node *stmt = n->a->a->a->items; stmt; stmt = stmt->next) {
+            if (stmt->kind == N_VARIABLES && stmt->items && stmt->items->b &&
+                (stmt->items->b->flags & F_CLASS)) {
+              factory = stmt->items->b;
+              break;
+            }
+          }
+        }
+        if (factory) {
+          Node *instance = class_node(n, N_TYPE, "default");
+          instance->flags = F_TEMPLATE | F_EXPORT;
+          instance->annotation = factory->annotation;
+          instance->type_parameters = factory->type_parameters;
+          instance->scope = m->scope;
+          instance->symbol = frontend_declare(f, m->scope, "default", instance, 1);
+        }
+      }
+      continue;
+    }
     /* A local export list can expose a type-only import or a declaration
      * from the query scope. Forward both sides under the exported name. */
     if (!(n->flags & (F_TYPE_ONLY | F_DEFAULT)) && !n->text && m->scope->queries &&
@@ -3449,6 +3477,17 @@ parsed:
       n->scope = m->scope;
       n->symbol = frontend_declare(f, m->scope, n->text, n, 1);
     }
+    /* The imported name may be await, but its local binding cannot. */
+    if (n->kind == N_IMPORT && frontend_script_kind(m->path) == SCRIPT_TYPED) {
+      for (Node *b = n->items; b; b = b->next) {
+        if (b->a && b->a->text && !strcmp(b->a->text, "await") &&
+            strcmp(b->text, "*")) {
+          source_diagnostic(
+              b->source, b->a->start,
+              "TS1262: 'await' is reserved at the top level of a module.");
+        }
+      }
+    }
   }
   expand_star_exports(f, m, builtins);
 imports:
@@ -3793,7 +3832,24 @@ imports:
       }
     }
   } else {
+    /* Bind default expressions like exported constants for type queries.
+     * Keep the original export intact for a later runtime visit. */
+    Node **tail = &m->tree->items;
+    Node *value = NULL;
+    for (; *tail; tail = &(*tail)->next) {
+      if ((*tail)->kind == N_EXPORT && ((*tail)->flags & F_DEFAULT)) {
+        value = *tail;
+      }
+    }
+    if (value && frontend_script_kind(m->path) == SCRIPT_TYPED) {
+      Node *vars = *tail = class_node(value, N_VARIABLES, NULL);
+      vars->flags = F_EXPORT | F_CONST;
+      vars->items = class_node(value, N_BIND, NULL);
+      vars->items->a = class_node(value, N_NAME, "default");
+      vars->items->b = value->a;
+    }
     frontend_bind_queries(f, m);
+    *tail = NULL;
   }
   bind_type_exports(f, m, builtins, runtime);
   if (runtime) {
