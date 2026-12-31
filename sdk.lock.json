@@ -1,42 +1,44 @@
 {
   "repository": "https://git.waozi.xyz/ziran/ziran.git",
-  "revision": "453c6c9846dddf389607be2f8c41129f77341a66",
+  "revision": "06ce0e45c3f66835b7ff60d59117729cf9632a23",
   "modules": {
-    "asm": "c3edf3c575eef130149e17ce108881841c23b7ee",
-    "bytes": "e595aefbad501c9e89b75a71a11a1c70a6c44ef6",
-    "crypto": "a5d652406b4d6e829d4b04a9f6bab1c1027b9add",
-    "elf": "3fe937a7876c2f73a56176a5ee5a16e4c6e0403a",
-    "host": "a38bf8ff754fc3422840e048f25f3de3b569ecc0",
-    "javascript": "4d0b11c6a8f7f4657f50f5ba15c8e3378efb3327",
-    "json": "5ecbc7dc85cf8103499cfb85d057f824db80e771",
-    "lua": "4928667907917a1f66619c35b9919498deabd0f1",
-    "math": "9ab36370161d511d4400cc8d3ff391f614d20730",
-    "pcre2": "fe490f903c3715d2fc58373d8ea4b295faf6cba4",
-    "process": "f960319da23335ff174d44ae323c07131520cdd1",
-    "python": "cb91112af4351c3b63b6bf5dad09a72cb170129f",
-    "python-codecs": "a8a9ab6909ef6968365258bd9dcbf6236fa6816a",
-    "python-pathlib": "62806d124fd1589119aee1e5c4fb1d3f9210ef90",
-    "python-string": "bba3b6fde42cd345b60f25e523610934b432e5d0",
-    "python-struct": "5d654949a8971e0c39661d420e3cf04df03d2afe",
-    "records": "10fc282961926dbcdfe41922e6259b347cab1035",
-    "tasks": "2c5c471a6d6f5e6c854a3c7a160358b73e9d17bd",
-    "text": "e5c77a173a5a6c02bd9ef217f4b972cad3242f13",
-    "time": "57ba36ac7bebe68ef497690bfbae6999339b3954"
+    "asm": "4b0ecb7c5ca546a3320a28954f56f3c092323620",
+    "bytes": "53b19cf7122cda334845e3905585fac5a3cb2de4",
+    "crypto": "8b48ea4c36992e940f7ca9a1680242990fa87008",
+    "elf": "aaba36af8734d91238a71d384edd72424ab4f5db",
+    "host": "b2a9015880bf8a8feb1171693602bf6eb90baaa5",
+    "javascript": "ba4d29205aad0c0f020ce570f19ba3d0b150a5f0",
+    "json": "35c64018132ec450a2301f9f6e45c5d8b4f98bc1",
+    "lua": "6f6f8acc8a02c4460df7a7cb60fd6752e60d3798",
+    "math": "fba162ecd0707995c06c8222fba235f1b01bcfc9",
+    "pcre2": "a509e648d9aee8e7403d56b2b090d4c129fb7642",
+    "process": "f78e218902ac5201cd9f7d0dfe7f0b226073ea33",
+    "python": "74e913e77e3d3af08629e1fdf8624311b6a7aef6",
+    "python-codecs": "6aba7f379852bae1c5c90666a1c879c6ea845242",
+    "python-itertools": "109f1b396592b93e211b763d4eee6e355f0b1bd3",
+    "python-pathlib": "8448a7e196654a10ce24c31270e3124d975a1f46",
+    "python-re": "b7d18634c2d82f1c2d48b8c44ca216dc37f639c6",
+    "python-string": "248f1f9eedd212d984e002ef9380bd872810632e",
+    "python-struct": "0709b792bf9294757ed14b4294da138c1a45c2a1",
+    "records": "839e56cdab09b8004961338baee0644d11e2d66d",
+    "tasks": "745f7c7cb6795289fa8a39b3ba8aaf36cb401d08",
+    "text": "b4b18e681b5e3b39352627aade4daae32b15e997",
+    "time": "877bc07a7693659942214881b757e405d991dcf8"
   },
   "frontend_modules": {
-    "python": ["python", "python-codecs", "python-pathlib", "python-string", "python-struct"],
+    "python": ["python", "python-codecs", "python-itertools", "python-pathlib", "python-re", "python-string", "python-struct"],
     "lua": ["lua"]
   },
   "spec": {
     "repository": "https://git.waozi.xyz/ziran/zx-spec.git",
-    "revision": "451cb446a7662cbf971c53debb3f85d318f987e6"
+    "revision": "c13445b22b0d01f67e3fd987f0f93c51780218f1"
   },
   "runtime": {
     "repository": "https://git.waozi.xyz/ziran/zx-runtime.git",
-    "revision": "7b81c9670be1839518415dcb3f46e2e1d68949cd"
+    "revision": "bc2f610ed78834ab2d37bfb3951428da810f1c44"
   },
   "runner": {
     "repository": "https://git.waozi.xyz/ziran/zx-runner.git",
-    "revision": "23da2660a418be2d43dba349b62838754140b9d5"
+    "revision": "dc9722d40267853169e0e1267a1b509ee89c6699"
   }
 }
