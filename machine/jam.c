@@ -9,8 +9,9 @@
  *   c[j] = ((c[j] + a[k] * b[k][j]) + a[k + 1] * b[k + 1][j]) + ...
  *
  * What one of these steps gives the next one stays in a register instead of in memory,
- * and sums that each outer turn has for itself no longer wait for each other. Every
- * float comes from the same ones in the same order as before.
+ * and sums that each outer turn has for itself no longer wait for each other. Such a
+ * sum in memory, as in c[i][j] += a[i][k] * b[k][j], is only written when the inner
+ * loop is over. Every float comes from the same ones in the same order as before.
  *
  * The old loop does the turns that are left, and all of them if there are few, or if
  * arrays overlap. machine_vectors comes next and may use vectors for the inner loop. */
@@ -21,10 +22,12 @@ enum {
   MOST_TURNS = 4,       /* side by side */
   MOST_OPERATIONS = 96, /* of both loops */
   MOST_INNER = 64,      /* of the new inner loop, for machine_vectors */
+  MOST_SUMS = 192,      /* the same with sums, which it does not take */
   MOST_ACCESSES = 16,   /* to memory */
   MOST_TERMS = 6,       /* of an address */
   MOST_WRAPS = 8,       /* indexes that may not wrap */
   MOST_TESTS = 8,       /* of two ranges of addresses in each new turn */
+  NEAR = 64,            /* bytes between accesses to a row that share a test */
   LEAST_TESTED = 16,    /* turns of the inner loop that are worth such tests */
   MOST_FLOATS = 14,     /* registers that the inner loop needs all the time */
   MOST_BASES = 10,      /* the same for addresses */
@@ -78,6 +81,13 @@ typedef struct {
   Sum sum;
 } Wrap;
 
+/* The program finds out whether what two accesses touch overlaps, with others next to
+ * them: from LOW on and below HIGH, seen from their own places. */
+typedef struct {
+  uint32_t at[2]; /* accesses */
+  int64_t low[2], high[2];
+} Test;
+
 /* A register of the function. */
 typedef struct {
   uint32_t writes;       /* by the operations of the loops */
@@ -124,7 +134,10 @@ typedef struct {
   uint32_t needed; /* a bit for each Wrap that matters */
   Access accesses[MOST_ACCESSES];
   uint32_t access_count;
-  uint32_t tests[MOST_TESTS][2], test_count, range_count;
+  /* Each access: the inner loop keeps what is in its place in registers. */
+  unsigned char rests[MOST_ACCESSES];
+  Test tests[MOST_TESTS];
+  uint32_t test_count, range_count;
   uint32_t first_at;      /* the operation that gives the inner counter its start */
   int knows_first;        /* START is that number. */
   int64_t start, trips;   /* TRIPS: of the inner loop, or 0 if that is not known */
@@ -666,6 +679,13 @@ static int is_comparable(const Sum *a, const Sum *b) {
   return 1;
 }
 
+/* Whether that distance is the same in every turn of both loops. */
+static int is_same_row(const Sum *a, const Sum *b) {
+  Sum rest = *a;
+  return a->inner == b->inner && a->outer == b->outer && add(&rest, b, -1) &&
+         !rest.count;
+}
+
 static int is_same_place(const Sum *a, const Sum *b) {
   return is_comparable(a, b) && a->inner == b->inner && a->number == b->number;
 }
@@ -747,25 +767,40 @@ static uint32_t ranges_of(const Jam *j, const Access *a) {
   return a->place.varies ? j->turns_at_once : 1;
 }
 
-static int has_same_range(const Access *a, const Access *b) {
-  return a->part == b->part && a->size == b->size &&
-         is_same_place(&a->place, &b->place);
+/* Whether test T is also good for accesses A and B as its SIDE and the other one. */
+static int shares_test(const Jam *j, Test *t, int side, const Access *const pair[2]) {
+  int64_t distance[2];
+  for (int n = 0; n < 2; n++) {
+    const Access *x = j->accesses + t->at[n], *a = pair[n ^ side];
+    distance[n] = a->place.number - x->place.number;
+    if (x->part != a->part || !is_same_row(&x->place, &a->place) ||
+        distance[n] > NEAR || distance[n] < -NEAR) {
+      return 0;
+    }
+  }
+  for (int n = 0; n < 2; n++) {
+    int64_t end = distance[n] + pair[n ^ side]->size;
+    t->low[n] = distance[n] < t->low[n] ? distance[n] : t->low[n];
+    t->high[n] = end > t->high[n] ? end : t->high[n];
+  }
+  return 1;
 }
 
 /* Lets the program find out whether S and A overlap. Returns 0 if that is too much. */
 static int test_later(Jam *j, const Access *s, const Access *a) {
+  const Access *const pair[2] = {s, a};
   for (uint32_t n = 0; n < j->test_count; n++) {
-    const Access *x = j->accesses + j->tests[n][0], *y = j->accesses + j->tests[n][1];
-    if ((has_same_range(x, s) && has_same_range(y, a)) ||
-        (has_same_range(x, a) && has_same_range(y, s))) {
+    if (shares_test(j, j->tests + n, 0, pair) ||
+        shares_test(j, j->tests + n, 1, pair)) {
       return 1;
     }
   }
   if (j->test_count == MOST_TESTS) {
     return 0;
   }
-  j->tests[j->test_count][0] = (uint32_t)(s - j->accesses);
-  j->tests[j->test_count++][1] = (uint32_t)(a - j->accesses);
+  j->tests[j->test_count++] =
+      (Test){.at = {(uint32_t)(s - j->accesses), (uint32_t)(a - j->accesses)},
+             .high = {s->size, a->size}};
   j->range_count += ranges_of(j, s) * ranges_of(j, a);
   return j->range_count <= MOST_TESTS;
 }
@@ -827,6 +862,71 @@ static int check_accesses(Jam *j) {
     }
   }
   return 1;
+}
+
+/* The first access of the inner loop to the place of A. */
+static uint32_t place_number(const Jam *j, const Access *a) {
+  const Access *b = j->accesses;
+  while (b != a && (b->part != INSIDE || !b->place.known ||
+                    !is_same_place(&b->place, &a->place))) {
+    b++;
+  }
+  return (uint32_t)(b - j->accesses);
+}
+
+/* Whether accesses A and B of the inner loop may touch the same bytes in one turn. What
+ * they do in different ones has its order. */
+static int touch(const Jam *j, uint32_t a, uint32_t b) {
+  const Access *x = j->accesses + a, *y = j->accesses + b;
+  if (x->place.known && y->place.known && is_comparable(&x->place, &y->place) &&
+      !x->place.inner && !y->place.inner) {
+    return meets(y->place.number - x->place.number, 0, 0, 1, x->size, y->size);
+  }
+  return ((x->touched >> b | y->touched >> a) & 1) != 0;
+}
+
+/* Whether a register can stand for the place of access number P as long as the inner
+ * loop runs: it is the same in all turns of it, and nothing else in it touches it. */
+static int can_rest(const Jam *j, uint32_t p) {
+  const Access *a = j->accesses + p;
+  uint32_t from = j->sources[a->at][0], stores = 0;
+  if (a->part != INSIDE || !a->place.known || a->place.inner || a->size < 4 ||
+      (from && j->depends[from - 1] & ON_INNER)) {
+    return 0;
+  }
+  for (uint32_t k = 0; k < j->access_count; k++) {
+    const Access *b = j->accesses + k;
+    if (b->part != INSIDE) {
+      continue;
+    }
+    if (!b->place.known || !is_same_place(&a->place, &b->place)) {
+      if (touch(j, p, k)) {
+        return 0;
+      }
+    } else if (b->stays || b->size != a->size ||
+               op_at(j, b->at)->type != op_at(j, a->at)->type) {
+      return 0;
+    } else {
+      stores += b->is_store;
+    }
+  }
+  return stores != 0;
+}
+
+/* The accesses to one place rest together. */
+static void find_rests(Jam *j) {
+  unsigned char can[MOST_ACCESSES];
+  for (uint32_t k = 0; k < j->access_count; k++) {
+    can[k] = (unsigned char)can_rest(j, k);
+  }
+  for (uint32_t k = 0; k < j->access_count; k++) {
+    j->rests[k] = can[k];
+    for (uint32_t n = 0; can[k] && n < j->access_count; n++) {
+      const Access *a = j->accesses + k, *b = j->accesses + n;
+      j->rests[k] &= b->part != INSIDE || !b->place.known ||
+                     !is_same_place(&a->place, &b->place) || can[n];
+    }
+  }
 }
 
 /* ---------- what each outer turn needs for itself ---------- */
@@ -908,6 +1008,22 @@ static void count_floats(void *data, uint32_t *reg) {
   p->floats += r->differs ? p->j->turns_at_once : 1;
 }
 
+/* Whether the inner loop adds up floats in registers. */
+static int has_sums(const Jam *j) {
+  for (uint32_t k = 0; k < j->access_count; k++) {
+    if (j->rests[k] && op_at(j, j->accesses[k].at)->type >= MT_F32) {
+      return 1;
+    }
+  }
+  for (uint32_t k = j->inner; k < j->end; k++) {
+    uint32_t to = op_at(j, k)->to;
+    if (to != MACHINE_NONE && j->f->types[to] >= MT_F32 && j->registers[to].carried) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* Whether the registers of the processor are enough for the new inner loop. */
 static int has_room(Jam *j) {
   uint32_t seen[3 * MOST_OPERATIONS], size = 0, bases = 0;
@@ -919,23 +1035,29 @@ static int has_room(Jam *j) {
   }
   for (uint32_t k = 0; k < j->access_count; k++) {
     const Access *a = j->accesses + k;
-    int is_new = a->part == INSIDE && !j->lifted[a->at];
+    int is_new = a->part == INSIDE && !j->lifted[a->at] && !j->rests[k];
+    if (j->rests[k] && place_number(j, a) == k && op_at(j, a->at)->type >= MT_F32) {
+      pressure.floats += j->turns_at_once;
+    }
     for (uint32_t n = 0; is_new && n < k; n++) {
       const Access *b = j->accesses + n;
-      is_new = b->part != INSIDE || !is_comparable(&a->place, &b->place) ||
-               a->place.inner != b->place.inner;
+      is_new = b->part != INSIDE || !is_same_row(&a->place, &b->place);
     }
     if (is_new) {
       uint32_t r = op_at(j, a->at)->a;
       bases += j->registers[r].differs ? j->turns_at_once : 1;
     }
   }
-  return size <= MOST_INNER && pressure.floats <= MOST_FLOATS && bases <= MOST_BASES;
+  return size <= (has_sums(j) ? MOST_SUMS : MOST_INNER) &&
+         pressure.floats <= MOST_FLOATS && bases <= MOST_BASES;
 }
 
 /* Whether a store and a load of the inner loop become a register, or whether sums, of
  * floats or in memory, no longer wait for each other. */
 static int is_worth_it(const Jam *j) {
+  if (has_sums(j)) {
+    return 1;
+  }
   for (uint32_t s = 0; s < j->access_count; s++) {
     const Access *store = j->accesses + s;
     int is_sum = store->stays || (store->is_store && store->part == INSIDE &&
@@ -946,12 +1068,6 @@ static int is_worth_it(const Jam *j) {
           is_same_place(&store->place, &load->place)) {
         return 1;
       }
-    }
-  }
-  for (uint32_t k = j->inner; k < j->end; k++) {
-    uint32_t to = op_at(j, k)->to;
-    if (to != MACHINE_NONE && j->f->types[to] >= MT_F32 && j->registers[to].carried) {
-      return 1;
     }
   }
   return 0;
@@ -1074,6 +1190,7 @@ static int study_loops(Jam *j) {
     if (!check_accesses(j)) {
       continue;
     }
+    find_rests(j);
     find_differences(j);
     if (!is_worth_it(j)) {
       return 0;
@@ -1198,11 +1315,13 @@ typedef struct {
   uint32_t low, high; /* the first byte and the one behind the last */
 } Range;
 
-/* What access A touches in outer turn number TURN, or in all of them. */
-static Range range_of(Jam *j, const Access *a, uint32_t turn, uint32_t otherwise) {
+/* What SIDE of test T touches in outer turn number TURN, or in all of them. */
+static Range range_of(Jam *j, const Test *t, int side, uint32_t turn,
+                      uint32_t otherwise) {
   MachineFunction *f = j->f;
+  const Access *a = j->accesses + t->at[side];
   const MachineOp *op = op_at(j, a->at);
-  int64_t below = op->value, above = op->value + a->size;
+  int64_t below = op->value + t->low[side], above = op->value + t->high[side];
   int goes_down = a->place.inner < 0, is_open = 0, has_rows = 0;
   for (uint32_t n = 0; n < a->place.count; n++) {
     is_open |= a->place.terms[n].times == BY_INNER;
@@ -1232,11 +1351,11 @@ static Range range_of(Jam *j, const Access *a, uint32_t turn, uint32_t otherwise
 static void test_ranges(Jam *j, uint32_t otherwise) {
   MachineFunction *f = j->f;
   for (uint32_t n = 0; n < j->test_count; n++) {
-    const Access *s = j->accesses + j->tests[n][0], *a = j->accesses + j->tests[n][1];
-    for (uint32_t x = 0; x < ranges_of(j, s); x++) {
-      Range store = range_of(j, s, x, otherwise);
-      for (uint32_t y = 0; y < ranges_of(j, a); y++) {
-        Range other = range_of(j, a, y, otherwise);
+    const Test *t = j->tests + n;
+    for (uint32_t x = 0; x < ranges_of(j, j->accesses + t->at[0]); x++) {
+      Range store = range_of(j, t, 0, x, otherwise);
+      for (uint32_t y = 0; y < ranges_of(j, j->accesses + t->at[1]); y++) {
+        Range other = range_of(j, t, 1, y, otherwise);
         uint32_t flag = machine_register(f, MT_I32), over = machine_label(f);
         uint32_t next = machine_label(f);
         machine_op(f, MO_COMPARE, MT_I64, flag, other.low, store.high)->kind = MC_UGE;
@@ -1319,18 +1438,39 @@ static void lift_loads(Jam *j) {
   }
 }
 
-/* The first access of the inner loop to the place of A. */
-static uint32_t place_number(const Jam *j, const Access *a) {
-  const Access *b = j->accesses;
-  while (b != a && (b->part != INSIDE || !b->place.known ||
-                    !is_same_place(&b->place, &a->place))) {
-    b++;
+/* The accesses to the places that rest, in front of the new inner loop or behind it.
+ * RESTING has the register of each place, those of the outer turns in a row. */
+static void write_rests(Jam *j, uint32_t resting[][MOST_TURNS], int stores) {
+  MachineFunction *f = j->f;
+  for (uint32_t k = 0; k < j->access_count; k++) {
+    const Access *a = j->accesses + k;
+    uint32_t place = j->rests[k] ? place_number(j, a) : k;
+    if (!j->rests[k] || (stores && !a->is_store)) {
+      continue;
+    }
+    if (place == k && !stores) {
+      for (uint32_t turn = 0; turn < j->turns_at_once; turn++) {
+        resting[k][turn] = machine_register(f, op_at(j, a->at)->type);
+      }
+    }
+    /* One of several does. */
+    int is_done = a->is_store && !stores;
+    for (uint32_t n = 0; n < k; n++) {
+      is_done |= j->rests[n] && place_number(j, j->accesses + n) == place &&
+                 j->accesses[n].is_store == a->is_store;
+    }
+    for (uint32_t turn = 0; turn < j->turns_at_once && !is_done; turn++) {
+      MachineOp op = *op_at(j, a->at);
+      op.a = operand_in_front(j, 0, 0, a->at, 0);
+      op.value += turn * a->place.outer;
+      *(stores ? &op.b : &op.to) = resting[place][turn];
+      *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
+    }
   }
-  return (uint32_t)(b - j->accesses);
 }
 
 /* Writes one turn of the new inner loop, without its test. */
-static void write_inner(Jam *j) {
+static void write_inner(Jam *j, uint32_t resting[][MOST_TURNS]) {
   MachineFunction *f = j->f;
   const MachineCounter *c = &j->inner_counter;
   uint32_t held[MOST_ACCESSES] = {0}; /* each place: what is to be there plus one */
@@ -1345,6 +1485,17 @@ static void write_inner(Jam *j) {
         continue;
       }
       const Access *a = access_at(j, k);
+      if (j->rests[a - j->accesses]) {
+        uint32_t *rest = &resting[place_number(j, a)][turn];
+        if (op->op == MO_LOAD) {
+          machine_op(f, MO_COPY, op->type, name_of(j, op->to, turn), *rest,
+                     MACHINE_NONE);
+        } else {
+          machine_op(f, MO_COPY, op->type, *rest, name_of(j, op->b, turn),
+                     MACHINE_NONE);
+        }
+        continue;
+      }
       int knows = a->place.known && !a->place.varies && a->touched;
       uint32_t place = a->stays || knows ? place_number(j, a) : 0;
       if (op->op == MO_LOAD) {
@@ -1420,13 +1571,16 @@ static void write_loops(Jam *j, uint32_t old, uint32_t leave) {
   test_ranges(j, old);
   copy_ops(j, 0, j->inner, 1);
   lift_loads(j);
+  uint32_t resting[MOST_ACCESSES][MOST_TURNS];
+  write_rests(j, resting, 0);
   machine_place(f, inner);
-  write_inner(j);
+  write_inner(j, resting);
   copy_op(j, j->inner_counter.written, 0);
   copy_op(j, j->inner_counter.test, 0);
   uint32_t flag = name_of(j, op_at(j, j->end - 1)->a, 0);
   machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, flag, inner)->c = after;
   machine_place(f, after);
+  write_rests(j, resting, 1);
   for (uint32_t n = 0; n < turns; n++) {
     for (uint32_t k = j->end; k + 1 < j->count; k++) {
       if (k != c->written && k != c->test) {

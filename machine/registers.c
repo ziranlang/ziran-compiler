@@ -222,7 +222,86 @@ static int overlap(const Registers *r, const Value *a, const Value *b) {
   return 0;
 }
 
-/* Puts B into A. */
+/* A place that is taken for TO is taken for FROM as well. Their ranges may overlap. */
+static void add_ranges(Registers *r, Value *to, const Value *from) {
+  uint32_t x = to->first, y = from->first, last = V_NONE;
+  to->first = V_NONE;
+  while (x != V_NONE || y != V_NONE) {
+    int is_x = y == V_NONE || (x != V_NONE && r->ranges[x].start <= r->ranges[y].start);
+    uint32_t least = is_x ? x : y;
+    Range *range = r->ranges + least;
+    if (is_x) {
+      x = range->next;
+    } else {
+      y = range->next;
+    }
+    range->next = V_NONE;
+    if (last != V_NONE && range->start <= r->ranges[last].end) {
+      if (range->end > r->ranges[last].end) {
+        r->ranges[last].end = range->end;
+      }
+      continue;
+    }
+    if (last == V_NONE) {
+      to->first = least;
+    } else {
+      r->ranges[last].next = least;
+    }
+    last = least;
+  }
+}
+
+typedef struct {
+  const Registers *r;
+  uint32_t a, b;
+  int found;
+} Writes;
+
+static void find_write(void *data, uint32_t reg) {
+  Writes *w = data;
+  uint32_t v = value_for(w->r, reg);
+  w->found |= v == w->a || v == w->b;
+}
+
+/* How long A and B are alive together, if that is only in one piece from the copy at
+ * STEP on, within BLOCK, where nothing writes either of them: then both are the same.
+ * This is so for the t of `t = s + x; s = t` in a loop if t is needed behind it. */
+static uint32_t alive_as_copy(const Registers *r, uint32_t step, const Block *block,
+                              uint32_t a, uint32_t b) {
+  uint32_t x = r->values[a].first, y = r->values[b].first, end = 0;
+  while (x != V_NONE && y != V_NONE) {
+    const Range *p = r->ranges + x, *q = r->ranges + y;
+    uint32_t from = p->start > q->start ? p->start : q->start;
+    uint32_t to = p->end < q->end ? p->end : q->end;
+    if (from < to) {
+      if (end || from != 2 * step + 1 || to > 2 * block->end) {
+        return 0;
+      }
+      end = to;
+    }
+    if (p->end <= q->end) {
+      x = p->next;
+    } else {
+      y = q->next;
+    }
+  }
+  Writes writes = {r, a, b, 0};
+  for (uint32_t i = step + 1; 2 * i < end; i++) {
+    machine_step_writes(r->w, r->w->steps + i, find_write, &writes);
+  }
+  return writes.found ? 0 : end - (2 * step + 1);
+}
+
+/* B is in the place of A from now on, which saves a move. */
+static void note_join(Registers *r, uint32_t a, uint32_t b, uint32_t weight) {
+  Value *to = r->values + a, *from = r->values + b;
+  from->same = a;
+  to->length += from->length;
+  to->weight += from->weight;
+  to->weight -= to->weight < 2 * weight ? to->weight : 2 * weight;
+}
+
+/* Puts B into A. They are never alive together. */
 static void join(Registers *r, uint32_t a, uint32_t b, uint32_t weight) {
   Value *to = r->values + a, *from = r->values + b;
   uint32_t x = to->first, y = from->first, *link = &to->first;
@@ -235,14 +314,11 @@ static void join(Registers *r, uint32_t a, uint32_t b, uint32_t weight) {
     *least = *link;
   }
   *link = V_NONE;
-  from->same = a;
-  to->length += from->length;
-  to->weight += from->weight;
-  to->weight -= to->weight < 2 * weight ? to->weight : 2 * weight;
+  note_join(r, a, b, weight);
 }
 
 typedef struct {
-  uint32_t step, weight;
+  uint32_t step, weight, block;
 } Joint;
 
 static int by_weight(const void *a, const void *b) {
@@ -253,7 +329,8 @@ static int by_weight(const void *a, const void *b) {
   return (x->step > y->step) - (x->step < y->step);
 }
 
-/* A value and its copy that are never alive together need only one place. */
+/* A value and its copy that are never alive together need only one place, or that are
+ * only as long as they are the same. */
 static void join_values(Registers *r) {
   const MachineWork *w = r->w;
   Joint *joints = RAW(r->m, Joint, w->step_count + 1);
@@ -265,7 +342,7 @@ static void join_values(Registers *r) {
           IS_VALUE(p->to) && IS_VALUE(p->x) && !is_split(r, p->to) &&
           !is_split(r, p->x) && class_of(r, p->to) == class_of(r, p->x) &&
           (w->f->types[p->to] == MT_V128) == (w->f->types[p->x] == MT_V128)) {
-        joints[count++] = (Joint){i, r->blocks[k].weight};
+        joints[count++] = (Joint){i, r->blocks[k].weight, k};
       }
     }
   }
@@ -273,8 +350,19 @@ static void join_values(Registers *r) {
   for (size_t k = 0; k < count; k++) {
     const MachineStep *p = w->steps + joints[k].step;
     uint32_t a = value_for(r, p->to), b = value_for(r, p->x);
-    if (a != b && !overlap(r, r->values + a, r->values + b)) {
+    if (a == b) {
+      continue;
+    }
+    if (!overlap(r, r->values + a, r->values + b)) {
       join(r, a, b, joints[k].weight);
+    } else if (p->kind == K_MOVE && !w->twice) {
+      uint32_t together =
+          alive_as_copy(r, joints[k].step, r->blocks + joints[k].block, a, b);
+      if (together) {
+        add_ranges(r, r->values + a, r->values + b);
+        note_join(r, a, b, joints[k].weight);
+        r->values[a].length -= together;
+      }
     }
   }
 }
@@ -411,33 +499,8 @@ static void give_slot(Registers *r, uint32_t value) {
 /* PIECE lives in its home, which has its place taken for that time too. */
 static void share_home(Registers *r, uint32_t piece) {
   uint32_t home = r->w->pieces[piece].home;
-  Value *to = r->values + home, *from = r->values + piece;
-  uint32_t x = to->first, y = from->first, last = V_NONE;
-  to->first = V_NONE;
-  while (x != V_NONE || y != V_NONE) {
-    int is_x = y == V_NONE || (x != V_NONE && r->ranges[x].start <= r->ranges[y].start);
-    uint32_t least = is_x ? x : y;
-    Range *range = r->ranges + least;
-    if (is_x) {
-      x = range->next;
-    } else {
-      y = range->next;
-    }
-    range->next = V_NONE;
-    if (last != V_NONE && range->start <= r->ranges[last].end) {
-      if (range->end > r->ranges[last].end) {
-        r->ranges[last].end = range->end;
-      }
-      continue;
-    }
-    if (last == V_NONE) {
-      to->first = least;
-    } else {
-      r->ranges[last].next = least;
-    }
-    last = least;
-  }
-  from->same = home;
+  add_ranges(r, r->values + home, r->values + piece);
+  r->values[piece].same = home;
 }
 
 /* The first to choose are those that found a register before, the last are the homes.

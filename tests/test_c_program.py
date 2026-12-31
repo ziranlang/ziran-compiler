@@ -293,6 +293,31 @@ READ(back_double, double)
 READ(back_float, float)
 READ(back_int, int)
 READ(back_long, long)
+/* Two sums next to each other, which may be in the middle of a row that they read. */
+typedef union { struct { double re, im; }; unsigned part[4]; } Pair;
+#define PAIRS(S, T) \
+__attribute__((noinline)) void pairs##S(T *y, T *a, T *x, int n, int m) { \
+  for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) { \
+    y[i].re += a[i * m + k].re * x[k].re - a[i * m + k].im * x[k].im; \
+    y[i].im += a[i * m + k].re * x[k].im + a[i * m + k].im * x[k].re; } } \
+/* What changes one half of a sum. */ \
+__attribute__((noinline)) void halves##S(T *y, T *x, int n, int m) { \
+  for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) { \
+    y[i].im += x[k].re; y[i].part[3] ^= k; } }
+PAIRS(_new, Pair)
+PAIRS(_old, volatile Pair)
+static int pairs(void) {
+  static Pair x[400], y[400];
+  static const int places[][3] = {{0, 40, 160}, {0, 1, 160}, {40, 30, 160}, {60, 0, 61}, {0, 100, 2}, {101, 100, 160}};
+  int fine = 1;
+  for (int p = 0; p < 6; p++) for (int n = 0; n < 10; n++) for (int m = 0; m < 22; m += m < 3 ? 1 : 6) for (int k = 0; k < 2; k++) {
+    const int *at = places[p];
+    for (int i = 0; i < 800; i++) (&x->re)[i] = (&y->re)[i] = (i * 7919 % 201 - 100) / 7.0;
+    if (k) halves_new(x + at[0], x + at[2], n, m), halves_old(y + at[0], y + at[2], n, m);
+    else pairs_new(x + at[0], x + at[1], x + at[2], n, m), pairs_old(y + at[0], y + at[1], y + at[2], n, m);
+    if (memcmp(x, y, sizeof x)) { printf("pairs %d %d %d %d\n", p, n, m, k); fine = 0; } }
+  return fine;
+}
 /* An int that wraps goes 16 GiB back. */
 #define WRAPS(S, T) \
 __attribute__((noinline)) void inner##S(T *c, T *b, T *f, int n, int m, int from) { \
@@ -349,7 +374,7 @@ static int wraps(void) {
 int main(void) {
   static const int places[][3] = {{0, 1000, 2000}, {0, 0, 2000}, {0, 1000, 0}, {1, 0, 2000}, {1000, 2000, 999},
                                   {1000, 2000, 1000 - SIDE}, {1000, 2000, 1000 + SIDE}, {1000, 1017, 1300}, {500, 500, 500}};
-  int fine = wraps() & back_double() & back_float() & back_int() & back_long();
+  int fine = wraps() & pairs() & back_double() & back_float() & back_int() & back_long();
   for (int p = 0; p < 9; p++) for (int n = 0; n < SIDE; n++) for (int m = 0; m < SIDE; m++) {
     double *x[3], *y[3];
     for (int i = 0; i < 3; i++) { x[i] = first + places[p][i]; y[i] = second + places[p][i]; }
@@ -373,6 +398,37 @@ int main(void) {
             self.assertEqual((done.returncode, done.stderr), (0, ""))
             ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
             self.assertEqual((ran.returncode, ran.stdout[:500]), (0, ""), level)
+
+    def test_sums_in_memory(self):
+        """Four sums side by side stay in registers without copies, also those of an array that is in memory."""
+        (self.folder / "sums.c").write_text(r"""
+#include <stdio.h>
+enum { N = 30 };
+static double a[N][N], b[N][N], c[N][N], d[N][N];
+__attribute__((noinline)) void memory(void) {
+  for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) for (int k = 0; k < N; k++) c[i][j] += a[i][k] * b[k][j]; }
+__attribute__((noinline)) void local(void) {
+  for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
+    double s = d[i][j]; for (int k = 0; k < N; k++) s += a[i][k] * b[k][j]; d[i][j] = s; } }
+int main(void) {
+  for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) { a[i][j] = i % 7 - j / 3.0; b[i][j] = j % 5 + i / 7.0; c[i][j] = d[i][j] = i - j; }
+  memory(); local();
+  for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
+    volatile double s = i - j;
+    for (int k = 0; k < N; k++) s += a[i][k] * b[k][j];
+    if (c[i][j] != s || d[i][j] != s) return printf("%d %d %a %a %a\n", i, j, c[i][j], d[i][j], s), 1; }
+  return 0; }
+""")
+        done = self.cc("-O2", "sums.c")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
+        self.assertEqual((ran.returncode, ran.stdout), (0, ""))
+        for name in ("memory", "local"):
+            code = subprocess.check_output(["objdump", "-Mintel", "-d", f"--disassemble={name}", self.folder / "a.out"], text=True)
+            inner = re.search(r"mulsd.*?\bj[a-z]+ ", code, re.DOTALL).group()
+            self.assertEqual((inner.count("mulsd"), inner.count("addsd")), (4, 4), inner)
+            self.assertNotRegex(inner, r"movsd +QWORD PTR")
+            self.assertLessEqual(inner.count("movaps"), 3, inner)
 
     def test_many_factors(self):
         """The turns that vectors leave over calculate with the same factors, which need no place on the stack."""

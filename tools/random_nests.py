@@ -140,8 +140,30 @@ class RandomNests:
                             f"{pick.choice('abc')}[{i} * {pick.choice(['ROW', 'w'])} + j{more}]",
                             f"{pick.choice('abc')}[j{more}]"])
 
+    def own_place(self):
+        """An element that does not depend on j, one for each k."""
+        pick = self.random
+        i, more = "i" if self.around else pick.choice("01p"), pick.choice(["", "", "", " + 1", " + p"])
+        return pick.choice([f"{ARRAYS[self.type][1]}[{pick.randrange(3)}][{i}][k{more}]",
+                            f"{pick.choice('abc')}[{i} * {pick.choice(['ROW', 'w'])} + k{more}]",
+                            f"{pick.choice('abc')}[k{more}]", f"{pick.choice('abc')}[k * {pick.choice(['ROW', '2', 'w'])}{more}]"])
+
+    def own_sums(self, depth):
+        """What the inner loop adds up in memory."""
+        pick = self.random
+        places = [self.own_place() for _ in range(pick.choice([1, 1, 1, 2]))]
+        for place in places:
+            self.put(depth, f"{place} {pick.choice(['+=', '+=', '-='])} {self.product(True)};")
+        if self.one_in(4):
+            place = pick.choice(places)
+            self.put(depth, pick.choice([f"{place} *= {self.value(False, 0)};", f"{place} = {self.value(True)};",
+                                         f"{self.place(True)} += {place};"]))
+
     def usual_inner(self, depth):
         pick = self.random
+        if self.one_in(4):
+            self.own_sums(depth)
+            return
         if self.sums and self.one_in(2):
             self.put(depth, f"{pick.choice(self.sums)} {pick.choice(['+=', '+=', '-='])} {self.product(True)};")
             return
