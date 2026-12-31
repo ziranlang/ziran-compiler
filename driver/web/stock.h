@@ -260,7 +260,7 @@ static int web_typed_key(const ZxProgram *p, const uint32_t *ids, uint32_t count
     zx_error("cannot allocate compiled ZX dependencies");
   }
   ZxSha256 hash = zx_sha256_begin();
-  static const char version[] = "zx.typed.v1/writer-1";
+  static const char version[] = "zx.typed.v1/writer-2";
   zx_sha256_update(&hash, version, sizeof version);
   zx_sha256_update(&hash, &count, sizeof count);
   zx_sha256_update(&hash, ids, (size_t)count * sizeof *ids);
@@ -291,6 +291,15 @@ static int web_typed_key(const ZxProgram *p, const uint32_t *ids, uint32_t count
       uint32_t header[] = {op->op, op->count};
       zx_sha256_update(&hash, header, sizeof header);
       zx_sha256_update(&hash, op->args, (size_t)op->count * sizeof *op->args);
+      if (op->op == ZX_OP_GLOBAL_GET || op->op == ZX_OP_GLOBAL_SET) {
+        const uint32_t *at = op->args + (op->op == ZX_OP_GLOBAL_GET);
+        const ZxModule *module = p->modules + at[0];
+        if (!module->types || module->types[at[1]] == ZX01_DYN) {
+          good = 0;
+          break;
+        }
+        zx_sha256_update(&hash, module->types + at[1], 1);
+      }
       if (op->op == ZX_OP_DIRECT && !seen[op->args[1]]) {
         queue[count++] = op->args[1];
         seen[op->args[1]] = 1;
