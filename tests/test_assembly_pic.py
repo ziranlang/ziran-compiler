@@ -34,6 +34,18 @@ int main(void) { return (int)mixed(3, 2); }
 '''
 
 
+def dynamic_link(arch, flags):
+    triple, runner, _ = TARGETS[arch]
+    libs = ['-lm', '-pthread']
+    if arch != 'x86_64':
+        sysroot, = [f.split('=', 1)[1] for f in map(str, flags) if f.startswith('--sysroot=')]
+        root = Path(os.environ.get('ZIRAN_CROSS_LIB_ROOT', sysroot)) / 'usr' / triple.replace('armv7-', 'arm-')
+        libs = ['-nodefaultlibs', root / 'lib/libm.so.6', root / 'lib/libc.so.6',
+                '-lc_nonshared', '-lgcc', '-lgcc_eh']
+        runner = [*runner, '-L', root]
+    return runner, libs
+
+
 def check(work):
     src = work / 'main.c'
     image = work / 'app.zx'
@@ -57,14 +69,7 @@ def check(work):
         if arch not in runtimes:
             runtimes[arch] = runtime_objects(arch, work)
         flags, objects = runtimes[arch]
-        triple, runner, _ = TARGETS[arch]
-        libs = ['-lm', '-pthread']
-        if arch != 'x86_64':
-            sysroot, = [f.split('=', 1)[1] for f in map(str, flags) if f.startswith('--sysroot=')]
-            root = Path(os.environ.get('ZIRAN_CROSS_LIB_ROOT', sysroot)) / 'usr' / triple.replace('armv7-', 'arm-')
-            libs = ['-nodefaultlibs', root / 'lib/libm.so.6', root / 'lib/libc.so.6',
-                    '-lc_nonshared', '-lgcc', '-lgcc_eh']
-            runner = [*runner, '-L', root]
+        runner, libs = dynamic_link(arch, flags)
         text = listing.read_text()
         defines = [f'-DMIXED={bodies["mixed"]}', f'-DTHUMB={int(target == "thumb2")}']
         for name in ('rise', 'fall'):
