@@ -7065,8 +7065,9 @@ Type *frontend_webidl_member(Frontend *f, Type *receiver, const char *key) {
       return frontend_library_type(f, f->library, &factory);
     }
     if (!strcmp(key, "URL") || !strcmp(key, "webkitURL") ||
-        !strcmp(key, "FileReader") || !strcmp(key, "XMLHttpRequest") ||
-        !strcmp(key, "FontFace") || !strcmp(key, "FontFaceSetLoadEvent")) {
+        !strcmp(key, "DOMException") || !strcmp(key, "FileReader") ||
+        !strcmp(key, "XMLHttpRequest") || !strcmp(key, "FontFace") ||
+        !strcmp(key, "FontFaceSetLoadEvent")) {
       Symbol *s = frontend_find(f->builtins, key, 0);
       if (s && s->builtin == FRONTEND_WINDOW_CONSTRUCTOR) {
         Node value = {
