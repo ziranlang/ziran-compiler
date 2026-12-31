@@ -218,26 +218,6 @@ static void math(Dynamic *d, uint32_t detail, uint32_t to, uint32_t x, uint32_t 
   }
 }
 
-/* A comparison of doubles by a predicate of the wire format. */
-static void order(Dynamic *d, uint32_t predicate, uint32_t to, uint32_t x, uint32_t y,
-                  int typed) {
-  uint32_t bits =
-      typed ? KNOWN_X | KNOWN_Y
-            : known(d, x, TAG_NUMBER, KNOWN_X) | known(d, y, TAG_NUMBER, KNOWN_Y);
-  int certain = bits == (KNOWN_X | KNOWN_Y);
-  uint32_t inputs[] = {number_operand(d, x), number_operand(d, y)};
-  if (certain) {
-    omit_constant(d, to, x, y);
-    forward_inputs(d, to, NO_REGISTER, inputs, 2);
-  }
-  uint32_t *words = write(d, KIND_ORDER, predicate, certain ? TAG_BOOLEAN : TAG_UNKNOWN,
-                          to, inputs[0], inputs[1], 0);
-  words[ITEM_KIND] |= bits;
-  if (!certain) {
-    aside(d, words);
-  }
-}
-
 /* Whether register R has a constant i32, which goes to VALUE. */
 static int word_constant(const Dynamic *d, uint32_t r, uint32_t *value) {
   Fact f = fact(d, r);
@@ -251,15 +231,16 @@ static int word_constant(const Dynamic *d, uint32_t r, uint32_t *value) {
   return 1;
 }
 
-/* A converted tag has the original i32 bits. If the converted value stays
- * live, read the original tag only if the query did not overwrite it. */
-static int tag_comparison(Dynamic *d, uint32_t to, uint32_t *x) {
+/* Both the signed numeric tag and its i32 conversion have the original bits.
+ * A live query must not have overwritten the receiver. */
+static int tag_comparison(Dynamic *d, uint32_t to, uint32_t *x, int converted) {
   X86Words *items = &d->plan->items;
   if (x86_next(d->plan) <= d->block_start) {
     return 0;
   }
   const uint32_t *tag = items->words + items->count - ITEM_WORDS;
-  if ((tag[ITEM_KIND] & 255) != KIND_TAG || !tag[ITEM_Z] || tag[ITEM_TO] != *x) {
+  if ((tag[ITEM_KIND] & 255) != KIND_TAG || !!tag[ITEM_Z] != converted ||
+      tag[ITEM_TO] != *x) {
     return 0;
   }
   if (*x == to || register_dead_after(d->f, d->pc + 1, *x)) {
@@ -269,6 +250,41 @@ static int tag_comparison(Dynamic *d, uint32_t to, uint32_t *x) {
   }
   *x = tag[ITEM_X];
   return 1;
+}
+
+/* A comparison of doubles by a predicate of the wire format. */
+static void order(Dynamic *d, uint32_t predicate, uint32_t to, uint32_t x, uint32_t y,
+                  int typed) {
+  uint32_t bits =
+      typed ? KNOWN_X | KNOWN_Y
+            : known(d, x, TAG_NUMBER, KNOWN_X) | known(d, y, TAG_NUMBER, KNOWN_Y);
+  int certain = bits == (KNOWN_X | KNOWN_Y);
+  uint32_t inputs[] = {number_operand(d, x), number_operand(d, y)};
+  if (certain) {
+    omit_constant(d, to, x, y);
+    forward_inputs(d, to, NO_REGISTER, inputs, 2);
+    /* Equality with an exact nonnegative signed integer needs neither a
+     * floating conversion nor an unordered branch. Either side can be the
+     * constant. Keep fractional and out-of-range comparisons as doubles. */
+    uint32_t immediate;
+    if (predicate <= 1 &&
+        (word_constant(d, y, &immediate) || word_constant(d, x, &immediate)) &&
+        immediate <= INT32_MAX) {
+      uint32_t receiver = inputs[(inputs[0] & POOLED) != 0];
+      if (tag_comparison(d, to, &receiver, 0)) {
+        uint32_t *item = write(d, KIND_WORD_ORDER, predicate, TAG_BOOLEAN, to, receiver,
+                               immediate, 1);
+        item[ITEM_KIND] |= KNOWN_Y | ZX01_I32 << ITEM_TYPE_SHIFT;
+        return;
+      }
+    }
+  }
+  uint32_t *words = write(d, KIND_ORDER, predicate, certain ? TAG_BOOLEAN : TAG_UNKNOWN,
+                          to, inputs[0], inputs[1], 0);
+  words[ITEM_KIND] |= bits;
+  if (!certain) {
+    aside(d, words);
+  }
 }
 
 /* An operation on integers. Y is NO_REGISTER if there is just one operand. */
@@ -286,7 +302,7 @@ static uint32_t *word(Dynamic *d, uint32_t kind, uint32_t detail, uint32_t type,
     }
   }
   int compare_tag =
-      kind == KIND_WORD_ORDER && bits == KNOWN_Y && tag_comparison(d, to, &x);
+      kind == KIND_WORD_ORDER && bits == KNOWN_Y && tag_comparison(d, to, &x, 1);
   uint32_t *words = write(d, kind, detail, tag, to, x, y, compare_tag);
   words[ITEM_KIND] |= bits | type << ITEM_TYPE_SHIFT;
   return words;

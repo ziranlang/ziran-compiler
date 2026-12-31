@@ -25,6 +25,17 @@ static int guarded(zx_value value, zx_value other) {
   return zxv_same(value, other) ? 41 : 42;
 }
 
+static int numeric_tag(zx_value value) {
+  double tag = zxv_value_type(value);
+  if (tag == 1.0) {
+    return zxv_as_number(value) > 0 ? 1 : -1;
+  }
+  if (2.0 == tag) {
+    return 2;
+  }
+  return tag != 0.5 && tag != 4294967296.0 && tag != -0.0 ? 3 : 0;
+}
+
 static int joined(zx_value value, zx_value other) {
   if ((int)zxv_value_type(value) == 1) {
     if (zxv_as_number(value) < 0) {
@@ -121,6 +132,10 @@ static void numbers(double x, double y) {
 
 int main(void) {
   zx_value one = zxv_number(1), yes = zxv_boolean(1), negative = zxv_number(-1);
+  if (numeric_tag(one) != 1 || numeric_tag(negative) != -1 || numeric_tag(yes) != 2 ||
+      numeric_tag(zxv_null()) != 3 || numeric_tag(zxv_undefined()) != 0) {
+    return 1;
+  }
   if (guarded(one, yes) != 11 || guarded(negative, yes) != 12 ||
       guarded(yes, one) != 21 || guarded(zxv_boolean(0), one) != 22 ||
       guarded(__zxv_literal_string("A"), one) != 65 ||
