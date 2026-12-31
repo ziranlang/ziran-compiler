@@ -682,6 +682,14 @@ static void operation(Dynamic *d) {
       }
     } else if (a[1] == 1) {
       math(d, ZX01_NEG, a[0], a[2], a[2], 0);
+    } else if (a[1] == 2) {
+      /* Unary plus is an identity on numbers. A conversion supplied by the
+         image can return any tag when the input is not a number. */
+      uint32_t bit = known(d, a[2], TAG_NUMBER, KNOWN_X);
+      uint32_t tag = bit || op->count == 3 ? TAG_NUMBER : TAG_UNKNOWN;
+      uint32_t *words = write(d, KIND_UNBOX, TAG_NUMBER, tag, a[0], a[2], 0, 0);
+      words[ITEM_KIND] |= bit;
+      aside(d, words);
     } else {
       general(d);
     }
@@ -907,6 +915,62 @@ static int private_item(const uint32_t *words) {
   }
 }
 
+/* A null context can follow a bounded path to an answer using only the
+   argument array and private registers. Every helper and call checks for
+   that context before touching the frame. Never admit an unrecognized item,
+   even in a block that appears unreachable. */
+static int guarded_path(const X86Plan *plan, uint32_t first, uint32_t end) {
+  enum { LIMIT = 320 };
+
+  unsigned char answer[LIMIT + 1] = {0};
+  if (end - first > LIMIT) {
+    return 0;
+  }
+  int reads = 0;
+  for (uint32_t i = end; i-- > first;) {
+    const uint32_t *w = plan->items.words + (size_t)i * ITEM_WORDS;
+    uint32_t kind = w[ITEM_KIND] & 255;
+    int next = answer[i + 1 - first];
+    switch (kind) {
+    case KIND_ANSWER:
+      next = 1;
+      break;
+    case KIND_GO:
+    case KIND_WHEN:
+      if (w[ITEM_Z] <= i || w[ITEM_Z] >= end || w[ITEM_KIND] >> ITEM_DETAIL_SHIFT) {
+        return 0;
+      }
+      next = (kind == KIND_WHEN && next) || answer[w[ITEM_Z] - first];
+      break;
+    case KIND_HELPER:
+    case KIND_CALL_ID:
+    case KIND_CALL_VALUE:
+      next = 0;
+      break;
+    case KIND_INDEX:
+    case KIND_LENGTH:
+      reads |= next;
+      break;
+    case KIND_GIVE:
+    case KIND_SAME:
+    case KIND_MATH:
+    case KIND_ORDER:
+    case KIND_UNBOX:
+    case KIND_OPPOSITE:
+    case KIND_CHOOSE:
+    case KIND_CHANGE:
+    case KIND_WORD:
+      break;
+    default:
+      if (!private_item(w)) {
+        return 0;
+      }
+    }
+    answer[i - first] = (unsigned char)next;
+  }
+  return reads && answer[0];
+}
+
 void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   const ZxFunction *f = plan->program->functions + id;
   uint32_t *function = x86_add(&plan->functions, FUNCTION_WORDS);
@@ -975,6 +1039,13 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   uint32_t *head = plan->items.words + (size_t)function[FUNCTION_HEAD] * ITEM_WORDS;
   head[ITEM_X] = saved;
   head[ITEM_Y] = leaf ? f->registers : 0;
+  uint32_t end = places[f->length];
+  if (!leaf && f->registers && f->registers <= 32 && f->length &&
+      f->code[f->length - 1].op == ZX_OP_RETURN && f->result != ZX_RESULT_ASYNC &&
+      guarded_path(plan, first, end)) {
+    head[ITEM_Z] = end;
+    plan->items.words[(size_t)end * ITEM_WORDS + ITEM_KIND] = KIND_RETRY;
+  }
   free(places);
   free(d.facts);
   free(d.boxed);

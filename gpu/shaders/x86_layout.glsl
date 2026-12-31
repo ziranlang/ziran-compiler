@@ -85,11 +85,12 @@
 /* Kinds of items in functions with dynamic values. The bit for operand K, among those
  * that say which operands are registers, here says that the plan is sure of its tag, or
  * that it is an integer constant. */
-#define KIND_START 32u /* X saved registers from r12, Y private value slots or zero */
+#define KIND_START 32u /* X saved registers, Y private slots, Z retry item or zero */
 #define SAVE_LOCALS 1u
 #define SAVE_ARGUMENTS 2u
 #define SAVE_STRINGS 4u
 #define SAVE_MEMORY 8u
+#define KIND_RETRY 33u /* return to the caller before a managed operation */
 #define KIND_VALUE 34u  /* X and Y are the low and high word, DETAIL the tag */
 #define KIND_STRING 35u /* X its number */
 #define KIND_COPY 36u   /* DETAIL is the tag, or TAG_UNKNOWN */

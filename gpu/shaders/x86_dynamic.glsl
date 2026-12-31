@@ -129,11 +129,26 @@ void put_helper(uint j) {
   call_helper(items[j * ITEM_WORDS + ITEM_LINE] >> HELPER_SHIFT);
 }
 
+void goto_item(uint cc, uint target) {
+  put_listed(jump_opcode(cc, FORM_GOTO), FORM_GOTO, code_base + sizes[target], 0u);
+}
+
+/* A null context means this invocation owns only private registers. Stop
+ * before a helper can observe a frame, poll or change program state. */
+void require_frame() {
+  uint retry = items[FUNCTION_FIELD(item_of, FUNCTION_HEAD) * ITEM_WORDS + ITEM_Z];
+  if (retry != 0u) {
+    put_rr(PLAIN, 1u, 0x85u, RBX, RBX);
+    goto_item(CC_E, retry);
+  }
+}
+
 /* The way aside of an operation with a result, from label 0 back to label 1. */
 void put_general() {
   put_label(1u);
   side = 1u;
   put_label(0u);
+  require_frame();
   if (KIND_OF(item_at) == KIND_LENGTH && ITEM(ITEM_Z) != 0u) {
     put_listed(0x8du | (1u << 11) | (RSI << 12), FORM_PLACE,
                data_base + ITEM(ITEM_Y), 0u);
@@ -247,10 +262,6 @@ bool compares_floats(uint j) { return KIND_OF(j) == KIND_ORDER; }
 /* Equality of floats is in the zero flag, and in the parity flag that there is an order. */
 bool is_equality(uint j) { return compares_floats(j) && DETAIL_OF(j) < 2u; }
 
-void goto_item(uint cc, uint target) {
-  put_listed(jump_opcode(cc, FORM_GOTO), FORM_GOTO, code_base + sizes[target], 0u);
-}
-
 /* Goes to item TARGET unless register R is true, whatever it is. */
 void put_truth(uint r, uint target) {
   put_number(RSI, r, 0u);
@@ -305,6 +316,7 @@ void item_order() {
     /* No flags tell the result then, so all up to the branch happens aside. */
     side = 1u;
     put_label(0u);
+    require_frame();
     put_helper(item_at);
     if (branch != item_at + 1u) {
       put_helper(item_at + 1u);
@@ -382,6 +394,7 @@ void item_when() {
     put_label(1u);
     side = 1u;
     put_label(0u);
+    require_frame();
     put_truth(x, ITEM(ITEM_Z));
     put_back(1u);
   }
@@ -776,7 +789,9 @@ void item_start() {
 
 /* The number of the register with the result is the value returned. */
 void item_answer() {
-  if (private_slots() != 0u) {
+  if (KIND_OF(item_at) == KIND_RETRY) {
+    put_number(RAX, NO_REGISTER, 0u);
+  } else if (private_slots() != 0u) {
     /* Read tag and payload separately to match the preceding stores. */
     copy_to(RBX, 0u);
     put_number(RAX, 0u, 0u);
@@ -799,6 +814,7 @@ void item_answer() {
 
 /* Calls the value of register X, or function Z. The Y arguments are on the stack. */
 void item_call_dynamic() {
+  require_frame();
   put_line(item_at);
   put_rm(PLAIN, 1u, 0x8du, RSI, RBP, NO_INDEX, tag_place(ITEM(ITEM_TO)));
   if (KIND_OF(item_at) == KIND_CALL_ID) {
@@ -934,6 +950,7 @@ bool list_dynamic(uint i) {
     store_result(TAG_NUMBER);
     break;
   case KIND_HELPER:
+    require_frame();
     put_helper(i);
     break;
   case KIND_GO:
@@ -945,6 +962,7 @@ bool list_dynamic(uint i) {
     }
     item_when();
     break;
+  case KIND_RETRY:
   case KIND_ANSWER:
     item_answer();
     break;

@@ -47,3 +47,31 @@ throughCopies(a, 1);
 throughCopies(new Uint8Array([7, 8]), 1);
 throughCopies({ 2: "two" }, 2);
 throughCopies("abc", 1);
+
+// A failed dense read may invoke a getter. Neither it nor a following call
+// may run twice when execution needs a managed frame.
+function readOrCall(values: any, index: any, otherwise: any) {
+  const result = values[index];
+  if (result === undefined) {
+    return otherwise();
+  }
+  return result;
+}
+
+let reads = 0;
+let calls = 0;
+const watched = [11, 12];
+
+function missing() {
+  calls++;
+  return 41;
+}
+
+console.log(readOrCall(watched, 0, missing));
+Object.defineProperty(watched, "1", {
+  get() {
+    reads++;
+    return undefined;
+  }
+});
+console.log(readOrCall(watched, 1, missing), reads, calls);

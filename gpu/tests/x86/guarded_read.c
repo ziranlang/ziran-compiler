@@ -1,0 +1,37 @@
+/* Inlining record can put a global write in lookup. A function with that
+ * write must stay managed even when its other branch just reads a dense slot. */
+#include <stdio.h>
+#include <ziran_value.h>
+
+static int calls;
+
+static zx_value record(zx_value value) {
+  calls++;
+  return value;
+}
+
+static zx_value lookup(zx_value array, zx_value key, zx_value other) {
+  zx_value value = zxv_get(array, key);
+  if (zxv_same(value, zxv_undefined())) {
+    return record(other);
+  }
+  return value;
+}
+
+static zx_value number_at(zx_value array, zx_value key) {
+  return zxv_number(zxv_as_number(zxv_get(array, key)));
+}
+
+int main(void) {
+  zx_value a = zxv_array();
+  zx_value zero = zxv_number(0), one = zxv_number(1), answer = zxv_number(42);
+  zxv_append(a, answer);
+  for (int i = 0; i < 100; i++) {
+    if (!zxv_same(lookup(a, zero, one), answer) || !zxv_same(lookup(a, one, a), a) ||
+        !zxv_same(number_at(a, zero), answer)) {
+      return 1;
+    }
+  }
+  printf("%d\n", calls);
+  return calls != 100;
+}

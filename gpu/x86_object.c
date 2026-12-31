@@ -188,7 +188,8 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
   /* Local symbols come first. */
   append(&table, NULL, p->function_count * sizeof(uint64_t));
   uint8_t *frameless = calloc(p->function_count + (size_t)1, 1);
-  if (!frameless) {
+  uint8_t *guarded = calloc(p->function_count + (size_t)1, 1);
+  if (!frameless || !guarded) {
     zx_error("out of memory");
   }
   for (uint32_t id = 0; id < p->function_count; id++) {
@@ -205,6 +206,9 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
       append(&table_relocations, &entry, sizeof entry);
       uint32_t head =
           plan->functions.words[(size_t)index * FUNCTION_WORDS + FUNCTION_HEAD];
+      if (plan->dynamic[id] && plan->items.words[(size_t)head * ITEM_WORDS + ITEM_Z]) {
+        guarded[id] = (uint8_t)p->functions[id].registers;
+      }
       frameless[id] = !plan->dynamic[id] ||
                       plan->items.words[(size_t)head * ITEM_WORDS + ITEM_Y] != 0;
     }
@@ -237,6 +241,8 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
     constant(&constants, &symbols, "zx_image_size", &image_size, sizeof image_size, 8);
     constant(&constants, &symbols, "zx_image", image.data, image.length, 16);
   }
+  constant(&constants, &symbols, "zx_guarded_slots", guarded, count, 1);
+  free(guarded);
   free(frameless);
 
   static const struct {
