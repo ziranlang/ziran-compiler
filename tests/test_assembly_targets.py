@@ -39,18 +39,21 @@ void zx_op_ARITH(void *ctx, const unsigned *ops, unsigned count) {
   __builtin_trap();
 }
 typedef union { unsigned long long bits; double value; } Binary64;
-static const Binary64 cases[][3] = {
+static const Binary64 cases[][5] = {
 #include "cases.inc"
 };
 static int dynamic_remainders(void) {
-  if (!zx_bodies[6]) return 1;
+  if (!zx_bodies[6] || !zx_bodies[7] || !zx_bodies[8]) return 1;
   for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
     Value args[] = {{1, cases[i][0].value}, {1, cases[i][1].value}};
-    unsigned slot = zx_bodies[6](0, regs, args, 0, 2);
-    if (slot >= 16 || regs[slot].tag != 1) return 1;
-    Binary64 result = {.value = regs[slot].number};
-    if (__builtin_isnan(cases[i][2].value) ? !__builtin_isnan(result.value)
-                                          : result.bits != cases[i][2].bits) return 1;
+    for (unsigned k = 0; k < 3; k++) {
+      unsigned slot = zx_bodies[6 + k](0, regs, args, 0, 2);
+      if (slot >= 16 || regs[slot].tag != 1) return 1;
+      Binary64 result = {.value = regs[slot].number};
+      Binary64 expected = cases[i][2 + k];
+      if (__builtin_isnan(expected.value) ? !__builtin_isnan(result.value)
+                                         : result.bits != expected.bits) return 1;
+    }
   }
   return 0;
 }
@@ -59,7 +62,7 @@ static int dynamic_remainders(void) {
 __attribute__((force_align_arg_pointer))
 #endif
 void _start(void) {
-  int failed = zx_image_size != IMAGE_SIZE || zx_body_count != 7 || zx_bodies[0] ||
+  int failed = zx_image_size != IMAGE_SIZE || zx_body_count != 9 || zx_bodies[0] ||
                check(1, 42.0) || check(2, 1.0) || check(3, -1.5) ||
                check(4, -0.0) || check(5, 3.0) || dynamic_remainders();
 #if defined(__arm__)
@@ -87,13 +90,19 @@ def remainder_cases():
              (-9.5, 4), (5, -2.25), (big, big), (big, big / 2), (big, tiny * 3),
              (tiny * 7, tiny * 3), (-tiny, tiny), (1, math.inf), (math.inf, 2),
              (math.nan, 1), (1, math.nan), (1, 0.1), (2, math.nextafter(1, 2))]
+    for exponent in (31, 32, 33, 51, 52, 53, 62, 63, 64, 82, 83, 84):
+        x = 2.0 ** exponent
+        pairs.extend([(math.nextafter(x, 0), big), (-math.nextafter(x, big), big)])
     rng = random.Random(1013)
     for _ in range(96):
         pairs.append((rng.randrange(2**32), rng.randrange(1, 2**30)))
         pairs.append(struct.unpack('<dd', rng.randbytes(16)))
     for x, y in pairs:
         expected = math.fmod(x, y) if math.isfinite(x) and y else math.nan
-        bits = struct.unpack('<QQQ', struct.pack('<ddd', x, y, expected))
+        word = int(expected) & 0xffffffff if math.isfinite(expected) else 0
+        left = int(x) & 0xffffffff if math.isfinite(x) else 0
+        shift = int(y) & 31 if math.isfinite(y) else 0
+        bits = struct.unpack('<5Q', struct.pack('<5d', x, y, expected, word, left >> shift))
         yield '{' + ', '.join('{%#xULL}' % b for b in bits) + '},\n'
 
 
@@ -112,7 +121,10 @@ function fractional() { return -9.5 % 4; }
 function signedZero() { return -8 % 4; }
 function nested() { return (4294967299 % 16) % 7; }
 function remainder(x, y) { return x % y; }
+function remainderWord(x, y) { return (x % y) >>> 0; }
+function shiftWord(x, y) { return x >>> y; }
 answer(); whole(); fractional(); signedZero(); nested(); remainder(12, 5);
+remainderWord(12, 5); shiftWord(12, 5);
 ''')
         (work / 'entry.c').write_text(ENTRY)
         run(ZIRAN, 'build', 'answer.js', '--target', 'zx', '-o', 'answer.zx')

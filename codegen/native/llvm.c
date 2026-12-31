@@ -1066,19 +1066,15 @@ static void word_range_guard(FILE *out, uint32_t pc, int check_x, int check_y) {
 
 static void word_binary(FILE *out, uint32_t k, uint32_t pc, int a_const, uint32_t xw,
                         int a_ssa, uint32_t a_id, int b_const, uint32_t yw, int b_ssa,
-                        uint32_t b_id, int check_x, int check_y) {
+                        uint32_t b_id) {
   static const char *const words[] = {"and", "or", "xor", "shl", "ashr", "lshr"};
-  word_range_guard(out, pc, check_x, check_y);
   char left_ref[32], right_ref[32];
   if (a_const) {
     snprintf(left_ref, sizeof left_ref, "%" PRId64, zx_i32_signed(xw));
   } else if (a_ssa) {
     snprintf(left_ref, sizeof left_ref, "%%res%u", a_id);
   } else {
-    fprintf(out,
-            "  %%xi%u = fptosi double %%x%u to i64\n"
-            "  %%xw%u = trunc i64 %%xi%u to i32\n",
-            pc, pc, pc, pc);
+    fprintf(out, "  %%xw%u = call i32 @zx_ir_word(double %%x%u)\n", pc, pc);
     snprintf(left_ref, sizeof left_ref, "%%xw%u", pc);
   }
   if (b_const) {
@@ -1092,10 +1088,7 @@ static void word_binary(FILE *out, uint32_t k, uint32_t pc, int a_const, uint32_
       snprintf(right_ref, sizeof right_ref, "%%res%u", b_id);
     }
   } else {
-    fprintf(out,
-            "  %%yi%u = fptosi double %%y%u to i64\n"
-            "  %%yw%u = trunc i64 %%yi%u to i32\n",
-            pc, pc, pc, pc);
+    fprintf(out, "  %%yw%u = call i32 @zx_ir_word(double %%y%u)\n", pc, pc);
     if (k >= 15) {
       fprintf(out, "  %%shift%u = and i32 %%yw%u, 31\n", pc, pc);
       snprintf(right_ref, sizeof right_ref, "%%shift%u", pc);
@@ -1189,10 +1182,7 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   int b_num = fb.known && fb.tag == ZX_NUMBER;
   int a_ssa = word && !a_const_word && fa.has_i32;
   int b_ssa = word && !b_const_word && fb.has_i32;
-  int check_x = word && !a_const_word && !a_ssa && !fa.word && !fa.fits_i64;
-  int check_y = word && !b_const_word && !b_ssa && !fb.word && !fb.fits_i64;
   int need_tag = !a_num || !b_num;
-  int need_dyn = need_tag || check_x || check_y;
   if (!a_const_word && !a_ssa) {
     address(e, pc, "a", left);
   }
@@ -1234,7 +1224,7 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
   if (word) {
     word_binary(out, k, pc, a_const_word, xw, a_ssa, fa.i32_id, b_const_word, yw, b_ssa,
-                fb.i32_id, check_x, check_y);
+                fb.i32_id);
   } else if (k == 4) {
     e->uses_dense_slot = 1;
     fprintf(out, "  %%v%u = call double @zx_remainder(double %%x%u, double %%y%u)\n",
@@ -1264,7 +1254,7 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
           pc, pc, comparison ? ZX_BOOLEAN : ZX_NUMBER, pc, comparison ? "bool" : "v",
           pc, pc);
   uint32_t append = 0;
-  if (need_dyn) {
+  if (need_tag) {
     fprintf(out, "  br label %%join%u\ndyn%u:\n", pc, pc);
     append = append_try(e, pc);
     if (texts) {
@@ -1282,13 +1272,13 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
     append_made(e, append, pc);
     fprintf(out, "  br label %%join%u\njoin%u:\n", pc, pc);
   }
-  int called = need_dyn && op->count > 4; /* the function may return anything */
+  int called = need_tag && op->count > 4; /* the function may return anything */
   if (comparison && (!called || k == 6 || k == 7)) {
     e->facts[dst] = (RegFact){.known = 1, .tag = ZX_BOOLEAN};
   } else if (called) {
     clear_fact(e, dst);
   } else if (word) {
-    if (!need_dyn || a_num || b_num) {
+    if (!need_tag || a_num || b_num) {
       unsigned char w = k == 17 ? (b_const_word && (yw & 31u) ? WORD_BOTH : WORD_U32)
                         : k == 12 && ((a_const_word && xw <= INT32_MAX) ||
                                       (b_const_word && yw <= INT32_MAX))
@@ -1297,12 +1287,12 @@ static void binary(Emitter *e, const ZxInstruction *op, uint32_t pc) {
       e->facts[dst] = (RegFact){.known = 1,
                                 .tag = ZX_NUMBER,
                                 .word = w,
-                                .has_i32 = (unsigned char)!need_dyn,
+                                .has_i32 = (unsigned char)!need_tag,
                                 .i32_id = pc};
     } else {
       clear_fact(e, dst);
     }
-  } else if (!need_dyn) {
+  } else if (!need_tag) {
     e->facts[dst] = (RegFact){
         .known = 1, .tag = ZX_NUMBER, .fits_i64 = word_sum(k, fa.word, fb.word)};
   } else {
@@ -6630,20 +6620,41 @@ static void declarations(FILE *out, const NativeCalls *calls) {
         "declare i1 @llvm.is.constant.i32(i32)\ndeclare void "
         "@llvm.memmove.p0.p0.i64(ptr,ptr,i64,i1)\n"
         "declare hidden i32 @zx_ir_memory(ptr,i32,i32,i32,i32)\n"
-        /* zx_to_uint32: every double strictly inside +-2^63 keeps its low word
-           through i64. Larger ones are integers already, so their remainder is
-           exact. The saturating cast turns NaN and infinities into zero. */
+        /* zx_to_uint32 needs only the low word. Below 2^32 a direct unsigned
+           conversion suffices. For exponents 32..83 the implicit bit is above
+           the word: shift the fraction left by exponent-32, then extract bits
+           20..51 (52-32 = 20). Larger finite values are multiples of 2^32.
+           NaNs and infinities also yield zero. */
         "declare i64 @llvm.fptosi.sat.i64.f64(double)\n"
         "define internal i32 @zx_ir_word(double %x) alwaysinline nounwind {\n"
-        "  %above = fcmp ogt double %x, 0xC3E0000000000000\n"
-        "  %below = fcmp olt double %x, 0x43E0000000000000\n"
-        "  %near = and i1 %above, %below\n"
-        "  br i1 %near, label %fits, label %far, !prof !8\n"
-        "fits:\n  %whole = fptosi double %x to i64\n"
-        "  %word = trunc i64 %whole to i32\n  ret i32 %word\n"
-        "far:\n  %rest = frem double %x, 0x41F0000000000000\n"
-        "  %exact = call i64 @llvm.fptosi.sat.i64.f64(double %rest)\n"
-        "  %low = trunc i64 %exact to i32\n  ret i32 %low\n}\n"
+        "entry:\n"
+        "  %bits = bitcast double %x to i64\n"
+        "  %abs = and i64 %bits, 9223372036854775807\n"
+        "  %exp = lshr i64 %abs, 52\n"
+        "  %small = icmp ult i64 %exp, 1055\n"
+        "  br i1 %small, label %near, label %wide, !prof !8\n"
+        "near:\n"
+        "  %magnitude = bitcast i64 %abs to double\n"
+        "  %integer = fptoui double %magnitude to i32\n"
+        "  br label %sign\n"
+        "wide:\n"
+        "  %outside = icmp uge i64 %exp, 1107\n"
+        "  br i1 %outside, label %zero, label %align\n"
+        "zero:\n"
+        "  ret i32 0\n"
+        "align:\n"
+        "  %shift = sub i64 %exp, 1055\n"
+        "  %scaled = shl i64 %abs, %shift\n"
+        "  %whole = lshr i64 %scaled, 20\n"
+        "  %low = trunc i64 %whole to i32\n"
+        "  br label %sign\n"
+        "sign:\n"
+        "  %word = phi i32 [%integer, %near], [%low, %align]\n"
+        "  %negative = icmp slt i64 %bits, 0\n"
+        "  %negated = sub i32 0, %word\n"
+        "  %result = select i1 %negative, i32 %negated, i32 %word\n"
+        "  ret i32 %result\n"
+        "}\n"
         "!0 = !{!\"zx linear memory\"}\n!1 = !{!\"zx memory base\", !0, i64 0}\n"
         "!2 = !{!1, !1, i64 0}\n!3 = !{!\"zx memory data\", !0, i64 0}\n"
         "!4 = !{!3, !3, i64 0}\n!5 = !{!\"zx module slot\", !0, i64 0}\n"
