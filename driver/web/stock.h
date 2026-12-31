@@ -210,11 +210,11 @@ static int web_stock_mounted(const ZxProgram *p) {
 /* Preserve explicit toolchain choices and require matching extensions. */
 static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
+  const char *aot = driver_environment(d, "ZIRAN_WEB_AOT");
   if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
       (driver_environment(d, "ZIRAN_WEB_ASSETS") && stock->prepare) ||
       (stock->services && driver_environment(d, "ZIRAN_WASM_CC")) ||
-      driver_environment(d, "ZIRAN_WEB_WAITS") ||
-      driver_environment(d, "ZIRAN_WEB_AOT") ||
+      driver_environment(d, "ZIRAN_WEB_WAITS") || (aot && strcmp(aot, "1")) ||
       driver_environment(d, "ZIRAN_WEB_RUNNER") || driver_environment(d, "CPATH") ||
       driver_environment(d, "C_INCLUDE_PATH") || driver_environment(d, "EMCC_CFLAGS")) {
     return NULL;
@@ -576,6 +576,13 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   const ZxProgram *p = &image->program;
   const char *directory = stock->directory;
   int view = p->view >= 0;
+  int ahead = driver_environment(d, "ZIRAN_WEB_AOT") != NULL;
+  if (ahead && (editing || parts->graph || stock->opens ||
+                driver_environment(d, "ZIRAN_WEB_TYPED") ||
+                driver_environment(d, "ZIRAN_NATIVE_PROFILE") ||
+                (view && web_stock_mounted(p)))) {
+    zx_error("ZIRAN_WEB_AOT requires a fixed C engine without a native profile");
+  }
   if (parts->graph) {
     return web_stock_page(d, stock, scratch, p, parts, editing, services);
   }
@@ -594,7 +601,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     const ZxHeap *feature = d->web_features.heap->items[i].heap;
     suspend |= feature->length == 15 && web_ascii_at(feature, 0, "host-suspension");
   }
-  int compiled = units && (!waits || suspend) && !typed;
+  if (ahead && waits && !suspend) {
+    zx_error("ZIRAN_WEB_AOT cannot compile resumable calls");
+  }
+  int compiled = ahead || (units && (!waits || suspend) && !typed);
   if (stock->prepare && !stock->natives && !compiled) {
     return 0;
   }
@@ -649,8 +659,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     /* Selective LLVM bodies embed slots, constants and the image digest.
        Reuse them only for asset edits with an identical image and selection. */
     if (compiled) {
-      name = suffix(d, name, "-compiled");
-      zx_sha256_update(&hash, units, p->function_count);
+      name = suffix(d, name, ahead ? "-aot" : "-compiled");
+      if (!ahead) {
+        zx_sha256_update(&hash, units, p->function_count);
+      }
       zx_sha256_update(&hash, d->web_image.data, d->web_image.length);
     }
     zx_sha256_finish(hash, digest);
@@ -661,7 +673,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     }
     /* Prefer a prepared image-specific engine. After an edit a numeric list
        can also bind to the same provider without embedded LLVM units. */
-    if (compiled && !suspend &&
+    if (compiled && !ahead && !suspend &&
         !package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
       if (stock->natives) {
         zx_sha256_finish(reusable, digest);
@@ -761,7 +773,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     wasm_copy(&script, after.at, wasm_left(after));
   }
   /* Unknown guest images can use every part, including the scheduler. */
-  int whole = editing || suspend || stock->opens;
+  int whole = ahead || editing || suspend || stock->opens;
   unsigned char flags = whole ? 1 : compiled ? 0 : 4;
   for (uint32_t i = 0; !whole && i < p->string_count && !(flags & 8); i++) {
     const ZxHeap *text = p->strings[i].heap;
