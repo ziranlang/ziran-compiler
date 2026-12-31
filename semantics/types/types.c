@@ -4927,7 +4927,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       t->syntax = n;
       frontend_declare_type_parameters(f, scope, n);
     }
-    t->constructor = !!(n->flags & F_CONSTRUCT);
+    t->construct_signature = t->constructor = !!(n->flags & F_CONSTRUCT);
     t->method_signature = !!(n->flags & F_METHOD_NAME);
     t->abstract_constructor = !!(n->flags & F_ABSTRACT);
     n->type = t;
@@ -8745,6 +8745,28 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         fn->constructor = fn->arity = fn->rest = 1;
         fn->parameters = source_alloc(&f->arena, sizeof *fn->parameters);
         fn->parameters[0] = fn->result = t;
+        if (!strcmp(s->name, "Response") && !f->exclude_dom) {
+          Node usage = {.text = "Response", .source = n->source, .start = n->start};
+          Type *response = frontend_library_type(f, scope, &usage);
+          usage.text = "ResponseInit";
+          Type *init = frontend_library_type(f, scope, &usage);
+          usage.text = "URL";
+          Type *url = frontend_union(f, frontend_primitive(f, ZX_STRING),
+                                     frontend_library_type(f, scope, &usage));
+          fn->result = response;
+          fn->library_name = "WebIDL";
+          property(f, fn, "prototype", response, 0);
+          property(f, fn, "error", library_function(f, response, 0, NULL, NULL, NULL),
+                   0);
+          property(f, fn, "redirect",
+                   library_function(f, response, 1, url,
+                                    frontend_primitive(f, ZX_NUMBER), NULL),
+                   0);
+          property(f, fn, "json",
+                   library_function(f, response, 1, frontend_primitive(f, TYPE_ANY),
+                                    init, NULL),
+                   0);
+        }
         if (!strcmp(s->name, "FileReader") || !strcmp(s->name, "XMLHttpRequest")) {
           t->library_name = s->name;
           fn->library_name = "WebIDL";

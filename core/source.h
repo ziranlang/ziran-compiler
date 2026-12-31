@@ -498,6 +498,7 @@ struct Type {
   int kind, numeric_view;
   /* Keep each mutable type independent. Group its boolean state so even a
    * primitive need not reserve a separate word for every signature flag. */
+  unsigned construct_signature : 1;
   unsigned optional : 1, readonly_array : 1, constructor : 1, callable_constructor : 1,
       abstract_constructor : 1, takes_arguments : 1, implicit_receiver : 1, rest : 1,
       assertion : 1, nonnull_generic : 1, distributive : 1;

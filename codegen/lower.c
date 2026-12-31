@@ -5779,7 +5779,9 @@ static uint32_t expression_value(Function *f, Node *n) {
                      ? frontend_infer(f->frontend, n->scope, n->a)
                      : NULL;
     if ((n->flags & F_CONSTRUCT) &&
-        (construct_builtin || (ctor && ctor->constructor && library_class(ctor)) ||
+        (construct_builtin ||
+         (ctor && ctor->constructor &&
+          (ctor->construct_signature || library_class(ctor))) ||
          id == FRONTEND_REGEXP || id == FRONTEND_PROXY ||
          (id >= ZX_BUILTIN_ENCODE_URI && id <= ZX_BUILTIN_DECODE_COMPONENT) ||
          (id >= ZX_BUILTIN_MAP && id <= ZX_BUILTIN_FINALIZATION_REGISTRY) ||
@@ -5998,8 +6000,8 @@ static uint32_t expression_value(Function *f, Node *n) {
       int view_op;
       if (frontend_javascript(f->module) || untyped || id == FRONTEND_PROMISE ||
           library || id == ZX_BUILTIN_SYMBOL || id == ZX_BUILTIN_BIGINT ||
-          frontend_has_instance_method(n->b->type) || library_class(target) ||
-          (owner && frontend_view_call(n->b, &view_op))) {
+          frontend_has_instance_method(n->b->type) || target->construct_signature ||
+          library_class(target) || (owner && frontend_view_call(n->b, &view_op))) {
         /* InstanceofOperator invokes the actual symbol method with the
          * right operand as this, then coerces its result to boolean. */
         uint32_t key = well_known(f, "hasInstance");
