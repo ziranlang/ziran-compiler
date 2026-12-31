@@ -14,6 +14,12 @@ def main():
     check(namespace.replace('var ex', 'const ex'), classes_js, entry='use.js', **js)
     check('function require() { return {}; }\n' + namespace, classes_js,
           ['TS2503:'], entry='use.js', **js)
+    js_import = '/** @import { Item } from "./ex" */\n/** @type {Item} */ let x;'
+    check(js_import, {'ex.ts': 'export interface Item {}'}, entry='use.js', **js)
+    check(js_import, error=[':1:27: TS2307:'], entry='use.js', **js)
+    check(js_import, {'ex.ts': 'export interface Different {}'},
+          [':1:15: TS2305:'], entry='use.js', **js)
+    check(js_import, {'ex.ts': 'export default 1;'}, [':1:15: TS2614:'], entry='use.js', **js)
     print('Checked require namespace tests passed')
 
 

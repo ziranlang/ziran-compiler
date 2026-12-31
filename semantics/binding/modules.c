@@ -1023,10 +1023,13 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       resolved = host_realpath(candidate);
     }
   }
-  if (!resolved && allow_missing) {
+  int doc_import = f->import_cache->no_emit && f->arena.check_js &&
+                   frontend_script_kind(from->path) == SCRIPT_JS &&
+                   node->kind == N_IMPORT && (node->flags & F_TYPE_ONLY);
+  if (!resolved && allow_missing && !doc_import) {
     return NULL;
   }
-  if (!resolved && source && typed) {
+  if (!resolved && source && (typed || doc_import)) {
     source_error(
         node->source, node->start,
         "TS2307: Cannot find module '%s' or its corresponding type declarations.",
@@ -4093,6 +4096,23 @@ imports:
           }
           if (!runtime && !is_type && !original) {
             continue;
+          }
+          if (!original && is_type && f->arena.check_js && f->import_cache->no_emit &&
+              frontend_script_kind(m->path) == SCRIPT_JS && !(n->flags & F_ASYNC)) {
+            if (!strcmp(b->text, "default")) {
+              source_error(b->source, b->start,
+                           "TS1192: Module '%s' has no default export.", name);
+            }
+            if (query_export(dependency, "default") ||
+                type_export(dependency, "default")) {
+              source_error(b->source, b->start,
+                           "TS2614: Module '%s' has no exported member '%s'. Did you "
+                           "mean to use 'import %s from \"%s\"' instead?",
+                           name, b->text, b->text, name);
+            }
+            source_error(b->source, b->start,
+                         "TS2305: Module '%s' has no exported member '%s'.", name,
+                         b->text);
           }
           if (!original && f->arena.diagnostic_root && !strcmp(b->text, "default") &&
               frontend_script_kind(m->path) == SCRIPT_TYPED &&

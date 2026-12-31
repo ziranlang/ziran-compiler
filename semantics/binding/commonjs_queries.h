@@ -99,6 +99,7 @@ static SourceModule *commonjs_dependency(Frontend *f, SourceModule *m, Node *at,
 }
 
 #include "require_types.h"
+#include "commonjs_exports.h"
 
 static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
   Node *base = access->a;
@@ -106,10 +107,48 @@ static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
       base->symbol->declaration->kind == N_BIND) {
     base = base->symbol->declaration->b;
   }
+  static const char *const inherited[] = {"constructor",
+                                          "toString",
+                                          "valueOf",
+                                          "toLocaleString",
+                                          "hasOwnProperty",
+                                          "isPrototypeOf",
+                                          "propertyIsEnumerable",
+                                          NULL};
+  for (int i = 0; inherited[i]; i++) {
+    if (!strcmp(access->text, inherited[i])) {
+      return;
+    }
+  }
+  if (exports_object(base)) {
+    if (missing_export_property(m, access->text)) {
+      source_diagnostic(access->source, access->name_start,
+                        "TS2339: Property '%s' does not exist on module exports.",
+                        access->text);
+    }
+    return;
+  }
+  if (base && base->kind == N_GET && literal_require(base->a)) {
+    Node *call = base->a;
+    SourceModule *module = commonjs_dependency(f, m, call, call->items->text);
+    Node *object = module ? export_object_literal(module, base->text) : NULL;
+    if (!object) {
+      return;
+    }
+    for (Node *p = object->items; p; p = p->next) {
+      if (!p->text || p->kind != N_PROPERTY || p->b || (p->flags & F_SPREAD) ||
+          !strcmp(p->text, access->text)) {
+        return;
+      }
+    }
+    source_diagnostic(
+        access->source, access->name_start,
+        "TS2339: Property '%s' does not exist on the exported object '%s'.",
+        access->text, base->text);
+    return;
+  }
   SourceModule *dep = m;
-  if (base && base->kind == N_CALL && base->a->kind == N_NAME &&
-      !strcmp(base->a->text, "require") && !base->a->symbol && base->items &&
-      base->items->kind == N_STRING) {
+  if (literal_require(base)) {
     dep = commonjs_dependency(f, m, base, base->items->text);
   } else if (!commonjs_receiver(base) &&
              !(base && base->kind == N_BINARY && !strcmp(base->text, "=") &&
@@ -124,19 +163,6 @@ static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
   Node *shape = factory ? factory->annotation : NULL;
   if (!shape || shape->c || (shape->flags & F_CONSTRUCT)) {
     return;
-  }
-  static const char *const inherited[] = {"constructor",
-                                          "toString",
-                                          "valueOf",
-                                          "toLocaleString",
-                                          "hasOwnProperty",
-                                          "isPrototypeOf",
-                                          "propertyIsEnumerable",
-                                          NULL};
-  for (int i = 0; inherited[i]; i++) {
-    if (!strcmp(access->text, inherited[i])) {
-      return;
-    }
   }
   for (Node *p = shape->items; p; p = p->next) {
     if (!p->text || !strcmp(p->text, access->text)) {
