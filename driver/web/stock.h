@@ -211,12 +211,16 @@ static int web_stock_mounted(const ZxProgram *p) {
 static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
   const char *aot = driver_environment(d, "ZIRAN_WEB_AOT");
+  const char *waits = driver_environment(d, "ZIRAN_WEB_WAITS");
+  if (waits && strcmp(waits, "0") && strcmp(waits, "1")) {
+    zx_error("ZIRAN_WEB_WAITS must be 0 or 1 when set");
+  }
   if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
       (driver_environment(d, "ZIRAN_WEB_ASSETS") && stock->prepare) ||
       (stock->services && driver_environment(d, "ZIRAN_WASM_CC")) ||
-      driver_environment(d, "ZIRAN_WEB_WAITS") || (aot && strcmp(aot, "1")) ||
-      driver_environment(d, "ZIRAN_WEB_RUNNER") || driver_environment(d, "CPATH") ||
-      driver_environment(d, "C_INCLUDE_PATH") || driver_environment(d, "EMCC_CFLAGS")) {
+      (aot && strcmp(aot, "1")) || driver_environment(d, "ZIRAN_WEB_RUNNER") ||
+      driver_environment(d, "CPATH") || driver_environment(d, "C_INCLUDE_PATH") ||
+      driver_environment(d, "EMCC_CFLAGS")) {
     return NULL;
   }
   if (stock->natives && driver_environment(d, "TZDIR")) {
@@ -594,18 +598,27 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   }
   /* Like buildWeb, a suspending stock engine interprets selected functions.
    * A plain synchronous engine can compile the entire numeric list directly. */
-  int waits = stock->opens || web_stock_async(parts, p);
+  const char *setting = driver_environment(d, "ZIRAN_WEB_WAITS");
+  int no_waits = setting && !strcmp(setting, "0");
+  int async = stock->opens || web_stock_async(parts, p);
+  int waits = async && !no_waits;
   const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
   int suspend = stock->services && web_stock_suspends(d, p);
   for (size_t i = 0; i < d->web_features.heap->length; i++) {
     const ZxHeap *feature = d->web_features.heap->items[i].heap;
     suspend |= feature->length == 15 && web_ascii_at(feature, 0, "host-suspension");
   }
+  /* A no-waits engine keeps async opcodes but traps instead of suspending.
+     It needs a separate provider pack even for a plain console. */
+  if (no_waits) {
+    suspend = 0;
+  }
+  int provider = stock->natives || no_waits;
   if (ahead && waits && !suspend) {
     zx_error("ZIRAN_WEB_AOT cannot compile resumable calls");
   }
   int compiled = ahead || (units && (!waits || suspend) && !typed);
-  if (stock->prepare && !stock->natives && !compiled) {
+  if (stock->prepare && !provider && !compiled) {
     return 0;
   }
   int automatic = 0;
@@ -614,7 +627,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     return 0;
   }
   const char *kind = view ? "view" : "console";
-  const char *name = waits ? suffix(d, kind, "-async") : kind;
+  const char *name = async ? suffix(d, kind, "-async") : kind;
   if (editing || driver_patterns(d)) {
     name = suffix(d, name, "-patterns");
   }
@@ -626,7 +639,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (assets || (stock->prepare && preload && !strcmp(preload, "1"))) {
     name = suffix(d, "assets-", name);
   }
-  if (stock->natives || compiled) {
+  if (provider || compiled) {
     /* Preserve registration and link order. The descriptor includes sources,
        include paths, features, files and ports. Zone data is pruned by use. */
     char digest[65];
@@ -652,6 +665,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     if (suspend) {
       name = suffix(d, name, "-suspend");
     }
+    if (no_waits) {
+      zx_sha256_update(&hash, "no-waits", sizeof "no-waits");
+    }
     web_stock_descriptor(d, &hash, start);
     ZxSha256 reusable = hash;
     const char *base = name;
@@ -675,7 +691,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
        can also bind to the same provider without embedded LLVM units. */
     if (compiled && !ahead && !suspend &&
         !package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
-      if (stock->natives) {
+      if (provider) {
         zx_sha256_finish(reusable, digest);
         name = suffix(d, suffix(d, base, variant), digest);
       } else {
