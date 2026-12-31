@@ -139,6 +139,22 @@ ALONE long down(int at, int turns) {
   }
   return sum;
 }
+/* This index never wraps, so the 1 belongs into the address. */
+ALONE long scaled(const int *a) {
+  long sum = 0;
+  for (int i = 0; i < 100; i++) sum += a[i * 3 + 1] ^ i;
+  return sum;
+}
+/* These may wrap, and what is added then has to stay an int. */
+ALONE long wrapping(int at, int turns) {
+  long sum = 0;
+  for (int i = 0; i < turns; i++) {
+    sum += (long)(int)((unsigned)(at & 65535) * 32768u + 7u);
+    sum ^= (long)(int)((unsigned)(i & 1023) * 2097152u + 2147483000u);
+    sum += (long)(((unsigned)(at & 255) << 24) + 3u);
+  }
+  return sum;
+}
 /* Another value comes in between. */
 ALONE long replaced(int at, int turns, const int *next) {
   unsigned long sum = 0;
@@ -161,6 +177,10 @@ int main(void) {
     length = digits(n);
     printf("%d %s ", length, spelled);
   }
+  static int many[300];
+  for (int k = 0; k < 300; k++) many[k] = k * 77 - 5000;
+  printf("%ld ", scaled(many));
+  for (int at = -70000; at < 70000; at += 997) printf("%ld ", wrapping(at, at & 2047));
   for (int at = 0; at < 11; at++) for (int n = 0; n < 40; n++) printf("%ld ", down(at, n));
   for (int at = 0; at < 11; at++) for (int n = 0; n < 9; n++) printf("%ld ", replaced(at, n, next));
   for (int at = 0; at < 7; at++) for (int n = 0; n < 30; n++) printf("%ld ", flexible(at, n));
@@ -194,6 +214,10 @@ def main():
                                                 '--disassemble=' + name, 'got'], cwd=root, text=True)
                 if f'<{name}>:' not in code or bool(re.search(r'movsxd +\w+,\w+$', code, re.M)) != extends:
                     raise AssertionError(code)
+            code = subprocess.check_output(['objdump', '-d', '-Mintel', '--no-show-raw-insn',
+                                            '--disassemble=scaled', 'got'], cwd=root, text=True)
+            if not re.search(r'\[\w+\+\w+\*4\+0x4\]', code):
+                raise AssertionError(code)
     print('PASS counters that start again, scaled, shifted, changed and guarded indexes')
 
 
