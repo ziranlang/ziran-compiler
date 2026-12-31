@@ -86,6 +86,13 @@ def main():
           {'a.ts': 'const x = 1; export type {x};'})
     check('import type {B} from "./b"; let x: B;',
           {**classes, 'b.ts': 'export {A as B} from "./a";'})
+    namespace = {'a.ts': 'class A {} export type {A}; export class B {}'}
+    check('import * as ns from "./a"; let ctor: typeof ns.A; let val: typeof ns.B;', namespace)
+    check('import * as ns from "./a"; ns.A;', namespace, 'TS2339:')
+    check('import * as ns from "./a"; let x: typeof ns = {A: 1, B: ns.B};',
+          namespace, 'TS2353:')
+    check('import * as ns from "./a"; function f(ns: {A: string}) { '
+          'let x: typeof ns.A = "local"; return x; }', namespace)
     print('TypeScript source-project module checks passed')
 
 

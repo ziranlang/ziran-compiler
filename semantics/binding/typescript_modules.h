@@ -260,3 +260,39 @@ static void check_erased_imports(SourceModule *m, Node *list) {
     check_erased_imports(m, n->items);
   }
 }
+
+/* A qualified typeof can name a type-only export, but typeof on the
+ * namespace itself must describe just its runtime properties. Resolve the
+ * qualified name against the query scope after lexical shadowing is known. */
+static void bind_namespace_queries(SourceModule *m, Scope *outer, Node *list) {
+  for (Node *n = list; n; n = n->next) {
+    if (n->kind == N_IMPORT) {
+      continue;
+    }
+    Scope *scope = n->scope ? n->scope : outer;
+    if (n->kind == N_TYPE_QUERY && n->a && n->a->kind == N_TYPE_QUERY && !n->a->a &&
+        n->a->text && n->text) {
+      Symbol *base = frontend_find(scope, n->a->text, 0);
+      if (!base || (base->scope == m->scope && base->declaration)) {
+        size_t size = strlen(n->a->text) + strlen(n->text) + 2;
+        char *name = source_alloc(m->source.arena, size);
+        snprintf(name, size, "%s.%s", n->a->text, n->text);
+        Symbol *query = frontend_find(m->scope->queries, name, 0);
+        Node *binding =
+            query && query->scope == m->scope->queries ? query->declaration : NULL;
+        if (binding && binding->kind == N_BIND && binding->text &&
+            !strcmp(binding->text, "*") &&
+            (!base || base->declaration->b == binding->b)) {
+          n->text = query->name;
+          n->a = NULL;
+        }
+      }
+    }
+    bind_namespace_queries(m, scope, n->annotation);
+    bind_namespace_queries(m, scope, n->items);
+    bind_namespace_queries(m, scope, n->a);
+    bind_namespace_queries(m, scope, n->b);
+    bind_namespace_queries(m, scope, n->c);
+    bind_namespace_queries(m, scope, n->d);
+  }
+}

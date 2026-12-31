@@ -1899,6 +1899,23 @@ static void import_module_types(Frontend *f, SourceModule *m, Node *binding,
   if (!space || space->scope != m->scope) {
     frontend_declare(f, m->scope, prefix, binding, SYMBOL_NAMESPACE);
   }
+  if (dependency->type_exports && frontend_script_kind(m->path) == SCRIPT_TYPED) {
+    for (Symbol *s = dependency->type_exports->symbols; s; s = s->next) {
+      if (s->is_type || module_export(dependency, s->name, 0)) {
+        continue;
+      }
+      if (!m->scope->queries) {
+        m->scope->queries = frontend_scope(f, m->scope, NULL);
+      }
+      size_t size = strlen(prefix) + strlen(s->name) + 2;
+      char *name = source_alloc(&f->arena, size);
+      snprintf(name, size, "%s.%s", prefix, s->name);
+      Symbol *alias = frontend_find(m->scope->queries, name, 0);
+      if (!alias || alias->scope != m->scope->queries) {
+        frontend_declare(f, m->scope->queries, name, binding, 0)->alias = s;
+      }
+    }
+  }
   for (size_t i = 0; i < 3; i++) {
     for (Symbol *s = scopes[i] ? scopes[i]->symbols : NULL; s; s = s->next) {
       if (s->is_type != 1 || type_export(dependency, s->name) != s) {
@@ -3768,6 +3785,12 @@ imports:
     if (f->import_cache->no_emit && m->scope->queries &&
         frontend_script_kind(m->path) == SCRIPT_TYPED) {
       check_erased_imports(m, m->tree->items);
+      for (Symbol *s = m->scope->queries->symbols; s; s = s->next) {
+        if (!s->is_type && strchr(s->name, '.')) {
+          bind_namespace_queries(m, m->scope, m->tree->items);
+          break;
+        }
+      }
     }
   } else {
     frontend_bind_queries(f, m);
@@ -4125,6 +4148,12 @@ static void typescript_options(Frontend *f, const char *entry) {
         } else {
           parameter = value;
         }
+      }
+    } else if (options && depth == 2 && l.token.kind == TOK_STRING &&
+               !strcmp(l.token.text, "jsx")) {
+      lex_next(&l);
+      if (token_take(&l, ":") && l.token.kind == TOK_STRING) {
+        f->jsx_preserve = !strcmp(l.token.text, "preserve");
       }
     } else if (options && depth == 2 && l.token.kind == TOK_STRING &&
                !strcmp(l.token.text, "lib")) {
