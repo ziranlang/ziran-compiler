@@ -3167,6 +3167,7 @@ static void bind_known_sources(Frontend *f, SourceModule *m) {
 }
 
 /* The names of the language that the global object has. */
+#define ZX_ERROR_NAME(id, name) #name,
 static const char *const language_names[] = {"Array",
                                              "ArrayBuffer",
                                              "Atomics",
@@ -3213,7 +3214,10 @@ static const char *const language_names[] = {"Array",
                                              "isNaN",
                                              "parseFloat",
                                              "parseInt",
-                                             "unescape"};
+                                             "unescape",
+                                             "Function",
+                                             ZX_ERROR_CLASSES(ZX_ERROR_NAME)};
+#undef ZX_ERROR_NAME
 
 enum { LANGUAGE_NAMES = sizeof language_names / sizeof *language_names };
 
