@@ -692,8 +692,8 @@ static void put_end(Items *g, uint32_t i, int reached) {
 
 /* Marks the labels of small loops without another one in them, which jump back to there
  * from below. What makes room for these jumps goes in front of the loop. Marks the
- * cases of switches in loops too. */
-static void find_pads(Items *g) {
+ * cases of switches in loops too, and returns whether there are any. */
+static int find_pads(Items *g) {
   const MachineWork *w = g->w;
   uint32_t *last = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
   for (uint32_t i = 0; i < w->step_count; i++) {
@@ -722,6 +722,7 @@ static void find_pads(Items *g) {
       g->pad[w->steps[k].target] = 0;
     }
   }
+  int found = 0;
   uint32_t until = 0; /* the end of the loops so far */
   for (uint32_t i = 0; i < w->step_count; i++) {
     const MachineStep *p = w->steps + i;
@@ -732,8 +733,10 @@ static void find_pads(Items *g) {
       for (uint32_t k = 0; k < table.count; k++) {
         g->pad[end_of(g, w->table_labels[table.first + k])] = PAD_CASE;
       }
+      found = 1;
     }
   }
+  return found;
 }
 
 /* Whether the jump or branch at step I leaves out a jump to what comes next. */
@@ -744,7 +747,7 @@ static int runs_on(const Items *g, uint32_t i) {
          (p->kind == K_BRANCH && is_next(g, end_of(g, p->other), i));
 }
 
-void machine_items(const MachineWork *w, MachineItems *out) {
+uint32_t machine_items(const MachineWork *w, MachineItems *out) {
   Items g = {.w = w, .out = out, .first = out->count};
   g.label_step = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
   g.label_item = NEW(w->memory, uint32_t, 2 * w->label_count + (size_t)1);
@@ -778,7 +781,10 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   }
   if (w->level > 1) {
     find_ends(&g);
-    find_pads(&g);
+    if (find_pads(&g)) {
+      item(&g, K_PAD, 0, 0, PAD_START);
+      g.first = out->count;
+    }
   }
   uint32_t *made = item(&g, K_HEAD, 0, 0, 0);
   made[MI_X] = w->saved;
@@ -815,6 +821,7 @@ void machine_items(const MachineWork *w, MachineItems *out) {
       out->relocations[words[MI_OFFSET]].addend = words[MI_TO];
     }
   }
+  return (uint32_t)g.first;
 }
 
 void machine_finish_items(MachineItems *out) {

@@ -304,8 +304,13 @@ typedef struct {
 enum {
   PAD_JUMP, /* in front of a jump, which must not touch the end of a line */
   PAD_LOOP, /* in front of a small loop up to item MI_TO, for the jumps in it */
-  PAD_CASE  /* in front of a case of a switch in a loop */
+  PAD_CASE, /* in front of a case of a switch in a loop */
+  PAD_START /* in front of a function with such a switch */
 };
+
+/* The first instruction of a function with a switch in a loop is at a multiple of this,
+ * and so is the code of each object file. */
+enum { START_BYTES = 64 };
 
 /* The items of a unit, MI_WORDS words each. */
 typedef struct {
@@ -316,7 +321,8 @@ typedef struct {
   uint32_t *function_item; /* the first item of each function */
 } MachineItems;
 
-void machine_items(const MachineWork *, MachineItems *);
+/* Returns the first item of the function. */
+uint32_t machine_items(const MachineWork *, MachineItems *);
 /* What machine_items cannot know before all functions are there. */
 void machine_finish_items(MachineItems *);
 

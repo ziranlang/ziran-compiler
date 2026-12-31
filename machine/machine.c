@@ -117,8 +117,7 @@ static void plan_function(MachineMemory *memory, MachineUnit *u, uint32_t which,
   }
   machine_select(&w);
   machine_registers(&w);
-  items->function_item[which] = (uint32_t)items->count;
-  machine_items(&w, items);
+  items->function_item[which] = machine_items(&w, items);
 }
 
 static MachineItems plan_unit(MachineUnit *u, const MachineOptions *options) {

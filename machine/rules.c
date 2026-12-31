@@ -45,6 +45,12 @@ static uint32_t pad_of_case(uint32_t at) {
   return (CASE_BYTES - at % CASE_BYTES) % CASE_BYTES;
 }
 
+/* Where such cases lie in a 64-byte line changes how well the processor foresees them.
+ * A fixed start keeps that the same whatever other code is in the file. */
+static uint32_t pad_of_start(uint32_t at) {
+  return (START_BYTES - at % START_BYTES) % START_BYTES;
+}
+
 /* How many pads the items from I to END need if the first one is at AT. */
 static uint32_t pads_in(const uint32_t *words, const uint32_t *sizes, size_t i,
                         size_t end, uint32_t at) {
@@ -90,6 +96,8 @@ uint32_t machine_places(const uint32_t *words, const uint32_t *from, uint32_t *t
       uint32_t next = i + 1 < count ? from[i + 1] : 0;
       if (pad_detail(words, i) == PAD_CASE) {
         size = pad_of_case(at - start);
+      } else if (pad_detail(words, i) == PAD_START) {
+        size = pad_of_start(at - start);
       } else if (pad_detail(words, i) == PAD_LOOP) {
         size = pad_of_loop(words, from, i, words[MI_WORDS * i + MI_TO], at - start);
       } else if (i + 1 < count && kind_of(words, i + 1) == K_WORD) {

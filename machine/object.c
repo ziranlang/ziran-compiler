@@ -115,7 +115,7 @@ void machine_object_file(const MachineUnit *u, const MachineItems *items,
   o.offset = room(u->symbol_count, sizeof *o.offset);
   o.symbol = room(u->symbol_count, sizeof *o.symbol);
   o.size[TEXT] = code->size;
-  o.align[TEXT] = LINE;
+  o.align[TEXT] = START_BYTES;
   for (size_t k = 0; k < u->symbol_count; k++) {
     const MachineSymbol *s = u->symbols + k;
     if (s->place == MD_UNDEFINED) {

@@ -188,8 +188,10 @@ def main():
             cases = []
             for k, (_, op) in enumerate(steps):
                 if re.match(r'(notrack )?jmp +(QWORD|r\w+$)', op):
-                    cases += [at for at, op in steps[k + 1:] if not op.startswith('nop')][:1]
+                    cases += [at for at, op in steps[k + 1:] if not re.match(r'nop|xchg +ax,ax', op)][:1]
             # The table may follow the code and look like jumps.
+            if steps[0][0] % 64:
+                raise AssertionError(hex(steps[0][0]))
             if len(cases) < 6 or any(at % 16 for at in cases[:6]):
                 raise AssertionError([hex(at) for at in cases[:6]])
             if any(op.startswith('ret') for op in loop_of(code_of(root, 'leave'))):
