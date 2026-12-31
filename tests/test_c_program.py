@@ -159,6 +159,110 @@ int main(void) {
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         subprocess.run([self.folder / "a.out"], check=True)
 
+    def test_nested_loops(self):
+        """Turns of an outer loop side by side give the bytes that they give one after another."""
+        (self.folder / "nests.c").write_text(r"""
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+enum { SIDE = 23, SIZE = 3000 };
+/* Volatile memory keeps every access in its place, so these are the wanted results. */
+#define NESTS(S, T) \
+__attribute__((noinline)) void rows##S(T *c, T *a, T *b, int n, int m, int w) { \
+  for (int i = 0; i < 2; i++) for (int k = 0; k < n; k++) for (int j = 0; j < m; j++) c[i * w + j] += a[i * w + k] * b[k * w + j]; } \
+__attribute__((noinline)) void sums##S(T *c, T *a, T *b, int n, int m, int w) { \
+  for (int i = 0; i < n; i++) { double s = 0; for (int k = 0; k < m; k++) s += a[i * w + k] * b[k * w + i]; c[i] = s; } } \
+__attribute__((noinline)) double after##S(T *c, T *a, T *b, int n, int m, int w) { \
+  double s = 1, f = 0; int k = 0, j = 0; \
+  for (k = 0; k < n; k++) { s = 0; f = a[k]; for (j = 0; j < m; j++) s += f * b[k * w + j]; c[k] = s; } \
+  return s + f * k + j; } \
+__attribute__((noinline)) void memory##S(T (*c)[SIDE], T (*a)[SIDE], T (*b)[SIDE], int n) { \
+  for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { c[i][j] = 0; for (int k = 0; k < n; k++) c[i][j] += a[i][k] * b[k][j]; } } \
+/* The head of a turn reads what that of the one before wrote. */ \
+__attribute__((noinline)) void chain##S(T *c, T *b, int n, int m) { \
+  static T last[SIDE + 1]; \
+  for (int k = 0; k <= SIDE; k++) last[k] = 1; \
+  for (int k = 0; k < n; k++) { last[k + 1] = b[k]; double f = last[k]; for (int j = 0; j < m; j++) c[j] += f * b[j]; } } \
+/* The inner loop of a turn reads what that of the one before wrote, further on. */ \
+__attribute__((noinline)) void grid##S(T (*c)[SIDE], int n, int m) { \
+  for (int i = 1; i < n; i++) for (int j = 1; j < m; j++) c[i][0] += c[i - 1][j - 1] * 0.5 + c[i][j]; } \
+/* It reads one element further, which the turn before has not written yet. */ \
+__attribute__((noinline)) void line##S(T *c, T *a, int n, int m) { \
+  for (int k = 0; k < n; k++) for (int j = 0; j < m; j++) c[j] = c[j] * 0.5 + c[j + 1] * a[k]; }
+NESTS(_new, double)
+NESTS(_old, volatile double)
+/* An int that wraps goes 16 GiB back. */
+#define WRAPS(S, T) \
+__attribute__((noinline)) void inner##S(T *c, T *b, T *f, int n, int m, int from) { \
+  for (int k = 0; k < n; k++) for (int j = 0; j < m; j++) c[j] += f[k] * b[from + j]; } \
+__attribute__((noinline)) void outer##S(T *c, T *b, T *f, int n, int m, int from, int w) { \
+  for (int k = 0; k < n; k++) for (int j = 0; j < m; j++) c[j] += f[k] * b[from + k * w + j]; }
+WRAPS(_new, int)
+WRAPS(_old, volatile int)
+static double first[SIZE], second[SIZE];
+static double value(int i) {
+  static const double sizes[] = {1, 1e-3, 4096, 1e7, 1e-9, 0.1, 3, 1e12};
+  return (i * 7919 % 201 - 100) * sizes[i * 31 % 8] / 64;
+}
+static void fill(void) { for (int i = 0; i < SIZE; i++) first[i] = second[i] = value(i); }
+static int same(const char *name, int n, int m, int place) {
+  if (!memcmp(first, second, sizeof first)) return 1;
+  printf("%s %d %d %d\n", name, n, m, place);
+  return 0;
+}
+static void fill_ints(int *p, int *end) { for (; p < end; p++) *p = (int)((unsigned)(p - end) * 2654435761u >> 20); }
+static unsigned hash(const int *p, const int *end) { unsigned h = 0; for (; p < end; p++) h = h * 31 + (unsigned)*p; return h; }
+static int wraps(void) {
+  size_t half = (size_t)4 << 31, more = 1 << 16;
+  char *all = mmap(NULL, 2 * half + 2 * more, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  int fine = 1;
+  if (all == MAP_FAILED) return 1; /* This computer does not have the addresses. */
+  int *low = (int *)(all + more), *b = (int *)(all + more + half), *high = (int *)(all + more + 2 * half);
+  for (int k = 0; k < 2; k++) for (int shift = -3; shift < 60; shift++) {
+    unsigned got[2];
+    for (int old = 0; old < 2; old++) {
+      int *c = low - shift, f[8] = {3, -1, 7, 2, 5, -9, 4, 1};
+      fill_ints(low - 100, low + 200);
+      fill_ints(high - 200, high);
+      if (k && old) outer_old(c, b, f, 7, 40, 2147483647 - 70, 24);
+      else if (k) outer_new(c, b, f, 7, 40, 2147483647 - 70, 24);
+      else if (old) inner_old(c, b, f, 7, 40, 2147483647 - 10);
+      else inner_new(c, b, f, 7, 40, 2147483647 - 10);
+      got[old] = hash(low - 100, low + 200);
+    }
+    if (got[0] != got[1]) { printf("wrap %d %d\n", k, shift); fine = 0; }
+  }
+  munmap(all, 2 * half + 2 * more);
+  return fine;
+}
+int main(void) {
+  static const int places[][3] = {{0, 1000, 2000}, {0, 0, 2000}, {0, 1000, 0}, {1, 0, 2000}, {1000, 2000, 999},
+                                  {1000, 2000, 1000 - SIDE}, {1000, 2000, 1000 + SIDE}, {1000, 1017, 1300}, {500, 500, 500}};
+  int fine = wraps();
+  for (int p = 0; p < 9; p++) for (int n = 0; n < SIDE; n++) for (int m = 0; m < SIDE; m++) {
+    double *x[3], *y[3];
+    for (int i = 0; i < 3; i++) { x[i] = first + places[p][i]; y[i] = second + places[p][i]; }
+#define TRY(name, ...) fill(); __VA_ARGS__; fine &= same(name, n, m, p)
+    TRY("rows", rows_new(x[0], x[1], x[2], n, m, SIDE), rows_old(y[0], y[1], y[2], n, m, SIDE));
+    TRY("sums", sums_new(x[0], x[1], x[2], n, m, SIDE), sums_old(y[0], y[1], y[2], n, m, SIDE));
+    double r[2];
+    TRY("after", r[0] = after_new(x[0], x[1], x[2], n, m, SIDE), r[1] = after_old(y[0], y[1], y[2], n, m, SIDE));
+    fine &= !memcmp(r, r + 1, sizeof *r);
+    TRY("chain", chain_new(x[0], x[1], n, m), chain_old(y[0], y[1], n, m));
+    TRY("grid", grid_new((void *)x[0], n, m), grid_old((void *)y[0], n, m));
+    TRY("line", line_new(x[0], x[1], n, m), line_old(y[0], y[1], n, m));
+    if (m) continue;
+    TRY("memory", memory_new((void *)x[0], (void *)x[1], (void *)x[2], n), memory_old((void *)y[0], (void *)y[1], (void *)y[2], n));
+  }
+  return !fine;
+}
+""")
+        for level in ("-O0", "-O2"):
+            done = self.cc(level, "-fwrapv", "nests.c")
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
+            self.assertEqual((ran.returncode, ran.stdout[:500]), (0, ""), level)
+
     def test_float_limits(self):
         """Limits, signs and copied structs give the bits that an unoptimized build gives."""
         (self.folder / "limits.c").write_text(r"""

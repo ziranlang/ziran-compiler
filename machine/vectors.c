@@ -6,7 +6,7 @@
  * In front of it goes a copy that works on vectors, as long as enough turns are left.
  * The old loop does the last ones, and all of them if they are few, or if two arrays
  * are so close to each other that a turn reads what one just before it wrote. */
-#include "plan.h"
+#include "turns.h"
 
 enum {
   VECTOR = 16,          /* bytes */
@@ -14,8 +14,7 @@ enum {
   MOST_OPERATIONS = 64, /* of a loop */
   MOST_ACCESSES = 12,   /* to memory in it */
   MOST_TESTS = 4,       /* of two addresses in front of it */
-  MOST_TERMS = 4,       /* of an address */
-  MOST_DEPTH = 6
+  MOST_TERMS = 4        /* of an address */
 };
 
 /* What an operation of the loop gives. */
@@ -51,6 +50,7 @@ typedef struct {
   MachineFlow flow;
   uint32_t *writes; /* how many operations write each register, */
   uint32_t *last;   /* and the last of them */
+  MachineTurns turns;
   /* One loop: */
   uint32_t head,
       body; /* its blocks: that with the test, and the other one or the same */
@@ -210,32 +210,6 @@ static unsigned vector_kind(const MachineOp *op) {
   }
 }
 
-/* The symbol or stack object that R is an address in, plus one, or 0. */
-static uint32_t object_of(const Vectors *v, uint32_t r, int depth,
-                          unsigned char *is_symbol) {
-  if (v->writes[r] != 1 || r < v->f->parameter_count || depth == MOST_DEPTH) {
-    return 0;
-  }
-  const MachineOp *op = v->code + v->last[r];
-  if (op->op == MO_SYMBOL || op->op == MO_STACK) {
-    *is_symbol = op->op == MO_SYMBOL;
-    return op->a + 1;
-  }
-  if (op->op == MO_COPY) {
-    return object_of(v, op->a, depth + 1, is_symbol);
-  }
-  if (op->op != MO_ADD || op->type != MT_I64) {
-    return 0;
-  }
-  uint32_t a = object_of(v, op->a, depth + 1, is_symbol);
-  unsigned char other = 0;
-  uint32_t b = object_of(v, op->b, depth + 1, &other);
-  if (!a) {
-    *is_symbol = other;
-  }
-  return a && b ? 0 : a | b;
-}
-
 /* Notes what OP does to memory. All elements have one size and follow each other. */
 static int follow_access(Vectors *v, const MachineOp *op, uint32_t k) {
   unsigned type = op->op == MO_STORE ? op->type : v->f->types[op->to];
@@ -255,7 +229,7 @@ static int follow_access(Vectors *v, const MachineOp *op, uint32_t k) {
   access->address.number += op->value;
   for (uint32_t n = 0; n < access->address.count; n++) {
     unsigned char is_symbol = 0;
-    uint32_t object = object_of(v, access->address.terms[n].reg, 0, &is_symbol);
+    uint32_t object = machine_base(&v->turns, access->address.terms[n].reg, &is_symbol);
     if (object && (access->object || access->address.terms[n].factor != 1)) {
       access->object = 0;
       break;
@@ -330,82 +304,17 @@ static int goes_to(const Vectors *v, uint32_t label) {
   return v->flow.label_block[label] == v->body;
 }
 
-typedef struct {
-  uint32_t reg;
-  int found;
-} Search;
-
-static void look(void *data, uint32_t *reg) {
-  Search *search = data;
-  search->found |= *reg == search->reg;
-}
-
-static int reads(const Vectors *v, uint32_t k, uint32_t reg) {
-  MachineOp op = *op_at(v, k);
-  Search search = {reg, 0};
-  machine_reads(v->f, &op, look, &search);
-  return search.found;
-}
-
 /* Finds the register that counts the turns by one, and its bound. */
 static int find_turn(Vectors *v) {
-  uint32_t count = v->count;
-  const MachineOp *end = op_at(v, count - 1);
-  if (!v->inside[end->a]) {
+  MachineCounter counter;
+  v->turns.count = v->count;
+  if (!goes_to(v, op_at(v, v->count - 1)->b) || !machine_counter(&v->turns, &counter)) {
     return 0;
   }
-  uint32_t test = v->inside[end->a] - 1;
-  const MachineOp *compare = op_at(v, test);
-  if (compare->op != MO_COMPARE || compare->type > MT_I64) {
-    return 0;
-  }
-  uint32_t next = compare->a;
-  unsigned kind = compare->kind;
-  v->bound = compare->b;
-  if (kind == MC_GT || kind == MC_UGT) { /* the bound on the left */
-    next = compare->b;
-    v->bound = compare->a;
-    kind = kind == MC_GT ? MC_LT : MC_ULT;
-  }
-  if ((kind != MC_LT && kind != MC_ULT) || !goes_to(v, end->b) || !v->inside[next]) {
-    return 0;
-  }
-  v->compare = kind;
-  /* turn = turn + 1, or next = turn + 1 and turn = next */
-  uint32_t advance = v->inside[next] - 1, one;
-  if (advance > test) {
-    return 0;
-  }
-  const MachineOp *step = op_at(v, advance);
-  if (step->op == MO_COPY && v->inside[step->a] && v->inside[step->a] - 1 < advance) {
-    next = step->a;
-    advance = v->inside[next] - 1;
-    step = op_at(v, advance);
-  }
-  if (step->op != MO_ADD || step->type != compare->type) {
-    return 0;
-  }
-  one = v->inside[step->b];
-  const MachineOp *by = one ? op_at(v, one - 1) : v->code + v->last[step->b];
-  if (by->op != MO_CONST || by->value != 1 || v->writes[step->b] != 1) {
-    return 0;
-  }
-  v->turn = step->a;
-  if (!v->inside[v->turn]) {
-    return 0;
-  }
-  uint32_t written = v->inside[v->turn] - 1;
-  if (written != advance &&
-      (op_at(v, written)->op != MO_COPY || op_at(v, written)->a != next)) {
-    return 0;
-  }
-  /* The turn has its old number wherever it is read. */
-  for (uint32_t k = written + 1; k < count; k++) {
-    if (reads(v, k, v->turn) && k != test) {
-      return 0;
-    }
-  }
-  return v->bound != v->turn;
+  v->turn = counter.turn;
+  v->bound = counter.bound;
+  v->compare = counter.compare;
+  return 1;
 }
 
 static int is_defined(const Vectors *v, const Access *a) {
@@ -537,37 +446,6 @@ static int study(Vectors *v, uint32_t head) {
 }
 
 /* ---------- the new loop ---------- */
-
-static uint32_t number(MachineFunction *f, unsigned type, int64_t value) {
-  uint32_t to = machine_register(f, type);
-  machine_op(f, MO_CONST, type, to, MACHINE_NONE, MACHINE_NONE)->value = value;
-  return to;
-}
-
-static uint32_t calculated(MachineFunction *f, unsigned op, unsigned type, uint32_t a,
-                           uint32_t b) {
-  uint32_t to = machine_register(f, type);
-  machine_op(f, op, type, to, a, b);
-  return to;
-}
-
-static uint32_t converted(MachineFunction *f, unsigned kind, unsigned type,
-                          uint32_t a) {
-  uint32_t to = machine_register(f, type);
-  MachineOp *op = machine_op(f, MO_CONVERT, f->types[a], to, a, MACHINE_NONE);
-  op->kind = (unsigned char)kind;
-  op->result = (unsigned char)type;
-  return to;
-}
-
-/* Goes on behind the branch if A KIND B, else to label ELSE. */
-static void need(MachineFunction *f, unsigned kind, unsigned type, uint32_t a,
-                 uint32_t b, uint32_t otherwise) {
-  uint32_t flag = machine_register(f, MT_I32), on = machine_label(f);
-  machine_op(f, MO_COMPARE, type, flag, a, b)->kind = (unsigned char)kind;
-  machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, flag, on)->c = otherwise;
-  machine_place(f, on);
-}
 
 static uint32_t copy_of(const Vectors *v, uint32_t r) {
   return r != MACHINE_NONE && v->copy[r] ? v->copy[r] - 1 : r;
@@ -858,6 +736,12 @@ int machine_vectors(MachineMemory *m, const MachineUnit *u, MachineFunction *f) 
   v->before = NEW(m, uint32_t, v->flow.count + (size_t)1);
   v->written_at = NEW(m, uint32_t, v->flow.count + (size_t)1);
   v->is_body = NEW(m, unsigned char, v->flow.count + (size_t)1);
+  v->turns = (MachineTurns){.f = f,
+                            .code = v->code,
+                            .ops = v->ops,
+                            .inside = v->inside,
+                            .writes = v->writes,
+                            .last = v->last};
   for (uint32_t i = 0; i < f->count; i++) {
     const MachineOp *op = f->code + i;
     if ((op->op == MO_CALL || op->op == MO_CALL_VALUE) && f->calls[op->b].twice) {

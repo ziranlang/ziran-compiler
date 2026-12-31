@@ -89,6 +89,8 @@ machine/unit.c
 machine/inline.c
 machine/objects.c
 machine/loops.c
+machine/turns.c
+machine/jam.c
 machine/vectors.c
 machine/ranges.c
 machine/memory.c
