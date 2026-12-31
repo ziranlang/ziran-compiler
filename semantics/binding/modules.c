@@ -2691,6 +2691,10 @@ static int accept_module(Frontend *f, SourceModule *m,
   return 1;
 }
 
+#ifndef ZIRAN_WITHOUT_TREE
+#include "json_module.h"
+#endif
+
 static void parse_module(Frontend *f, SourceModule *m) {
   (void)f;
   m->tree = source_parse(&m->source, m->script);
@@ -3126,7 +3130,13 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   if (ends(path, ".json")) {
     compiler_json_read(f->runtime,
                        zx_utf8_bytes(f->runtime, m->source.text, m->source.length),
-                       "compiler semantics/binding/modules.c");
+                       m->path);
+#ifndef ZIRAN_WITHOUT_TREE
+    m->tree = json_module(f->runtime, &m->source);
+    goto parsed;
+#else
+    source_error(&m->source, 0, "JSON modules require the tree pipeline");
+#endif
   }
   CompilerProfile parsing;
   compiler_profile_enter(&parsing, "frontend.parse", m->path);
