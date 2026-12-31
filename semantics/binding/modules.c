@@ -2891,8 +2891,8 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     return m;
   }
   if (ends(path, ".css")) {
-    /* A stylesheet required directly by Lua or C is an initializer-only
-     * module. Use the normal resource import so each stylesheet runs once. */
+    /* Each external stylesheet owns its initializer. Its synthetic import
+     * reads the resource directly rather than importing the module again. */
     m->source.text = "";
     m->tree = source_node(&m->source, N_BLOCK, 0);
     m->tree->scope = m->scope;
@@ -3323,6 +3323,17 @@ imports:
         }
         if (stylesheet && n->items) {
           source_error(n->source, n->start, "stylesheets use side-effect imports");
+        }
+        /* A shared component must have the same initializer in every image,
+         * including when another dependency already loaded its CSS from C.
+         * Give the stylesheet one module identity across all frontends. */
+        if (stylesheet && !ends(m->path, ".css")) {
+          SourceModule *style = load_module(f, target, builtins, 1, NULL);
+          *tail = source_alloc(&f->arena, sizeof **tail);
+          (*tail)->target = style;
+          tail = &(*tail)->next;
+          n->a = NULL;
+          continue;
         }
         if (!stylesheet &&
             (!n->items || n->items->next || strcmp(n->items->text, "default"))) {
