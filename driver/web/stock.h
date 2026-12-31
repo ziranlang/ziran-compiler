@@ -449,6 +449,22 @@ static void web_stock_notices(Driver *d, const char *scratch, const char *name,
   }
 }
 
+/* Optional variants in a checkout may be absent. An explicit pack directory
+   is an offline request: diagnose the selected file before invoking any tools. */
+static int web_stock_available(Driver *d, const char *directory, const char *name) {
+  const char *file = driver_path(d, directory, suffix(d, name, ".pack"));
+  if (package_exists(file)) {
+    return 1;
+  }
+  const char *requested = driver_environment(d, "ZIRAN_WEB_STOCK");
+  if (requested && *requested) {
+    zx_error(
+        "missing web SDK pack: %s; prepare this variant or set ZIRAN_WEB_ENGINE=build",
+        file);
+  }
+  return 0;
+}
+
 /* Fixed browser bundles contain code compiled from this exact image. The
    preview host reads replacement images, so check executor eligibility again
    on every edit before reusing its shell. */
@@ -495,7 +511,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     parts->provider = name;
     return 0;
   }
-  if (!package_exists(driver_path(d, stock->directory, suffix(d, name, ".pack")))) {
+  if (!web_stock_available(d, stock->directory, name)) {
     return 0;
   }
   WasmReader page = web_stock_pack(d, stock->directory, name, scratch, stock->services);
@@ -617,7 +633,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       name = suffix(d, suffix(d, base, variant), digest);
       automatic = 1;
     }
-    if (!package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
+    if (!web_stock_available(d, directory, name)) {
       return 0;
     }
   }
@@ -628,8 +644,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       shell = suffix(d, "assets-", shell);
     }
     /* Preview packs are optional and always include locale and pattern support. */
-    if (!stock->services &&
-        !package_exists(driver_path(d, directory, suffix(d, shell, ".pack")))) {
+    if (!stock->services && !web_stock_available(d, directory, shell)) {
       return 0;
     }
   } else if (parts->builtins[ZX_BUILTIN_LOCALE]) {
@@ -637,7 +652,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   }
   if (assets && !editing) {
     shell = suffix(d, "assets-", shell);
-    if (!package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
+    if (!web_stock_available(d, directory, name)) {
       return 0;
     }
   }
