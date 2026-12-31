@@ -772,8 +772,12 @@ static void native_llvm_compile(Driver *d, const char *scratch, const char *obje
                      zx_utf8(d->runtime, "-Wno-override-module"),
                      zx_utf8(d->runtime, "-mllvm"),
                      zx_utf8(d->runtime, LLVM_INLINE_LIMIT)};
-  ZxValue fields[] = {zx_array(d->runtime, flags, sizeof flags / sizeof *flags),
-                      zx_utf8(d->runtime, scratch), zx_utf8(d->runtime, object)};
+  ZxValue arguments = zx_array(d->runtime, flags, sizeof flags / sizeof *flags);
+  if (assembly && d->assembly_target) {
+    zx_array_push(d->runtime, arguments, zx_utf8(d->runtime, d->assembly_target));
+  }
+  ZxValue fields[] = {arguments, zx_utf8(d->runtime, scratch),
+                      zx_utf8(d->runtime, object)};
   size_t length;
   char *json =
       zx_to_utf8_bytes(d->runtime,

@@ -33,6 +33,7 @@ typedef struct {
   ZxValue include_paths, library_paths, link_flags;
   /* Open when the build was asked to use a GPU, NULL otherwise. */
   struct GpuDevice *gpu;
+  const char *assembly_target; /* Explicit Clang target flag for assembly export. */
   int windows;
   /* A Windows provider opens its own window: link for the GUI subsystem. */
   int windowed;
