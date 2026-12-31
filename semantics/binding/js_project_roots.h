@@ -142,6 +142,25 @@ static void jsdoc_imported_types(Frontend *f, SourceModule *m, Node *tree) {
   }
 }
 
+/* A script root can supply the target of an assignment in a second script.
+ * Index names independently of executable scopes: the sibling is not emitted. */
+static void jsdoc_script_values(Frontend *f, Scope *values, Node *tree) {
+  for (Node *n = tree->items; n; n = n->next) {
+    if (n->kind == N_FUNCTION && n->text && !frontend_find(values, n->text, 0)) {
+      frontend_declare(f, values, n->text, n, 0);
+    }
+    if (n->kind != N_VARIABLES) {
+      continue;
+    }
+    for (Node *binding = n->items; binding; binding = binding->next) {
+      Node *name = binding->a;
+      if (name && name->kind == N_NAME && !frontend_find(values, name->text, 0)) {
+        frontend_declare(f, values, name->text, binding, 0);
+      }
+    }
+  }
+}
+
 #endif
 
 static void import_js_project_roots(Frontend *f, SourceModule *m) {
@@ -153,6 +172,7 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
     return;
   }
   Scope *globals = NULL;
+  Scope *values = js ? frontend_scope(f, NULL, NULL) : NULL;
   size_t len = strlen(f->entry_dir);
   /* Script type declarations are visible to checked JS. Keep the ambient
    * module index intact and never create runtime slots for ambient classes. */
@@ -176,6 +196,7 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
     if (!tree || js_project_module(tree)) {
       continue;
     }
+    jsdoc_script_values(f, values, tree);
     for (Node *n = tree->items; n; n = n->next) {
       if ((n->kind == N_TYPE || n->kind == N_INTERFACE) && n->text) {
         if (!globals) {
@@ -203,14 +224,17 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
     source->text = frontend_read_source(f, source->path, &source->length);
     Node *tree = parse_script_source(source, 0, js ? 2 : 1);
     if (js) {
-      if (tree && source->jsdoc_types) {
+      if (tree) {
         if (js_project_module(tree)) {
-          jsdoc_imported_types(f, m, tree);
+          if (source->jsdoc_types) {
+            jsdoc_imported_types(f, m, tree);
+          }
         } else {
           if (!globals) {
             globals = frontend_scope(f, m->scope->parent, NULL);
             m->scope->parent = globals;
           }
+          jsdoc_script_values(f, values, tree);
           jsdoc_root_types(f, globals, tree, NULL);
         }
       }
@@ -234,6 +258,13 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
           frontend_declare(f, globals, sym->name, sym->declaration, sym->is_type)
               ->alias = sym;
         }
+      }
+    }
+  }
+  if (values) {
+    for (Node *ref = m->tree->source->jsdoc_references; ref; ref = ref->next) {
+      if (ref->kind == N_NAME) {
+        ref->symbol = frontend_find(values, ref->text, 0);
       }
     }
   }

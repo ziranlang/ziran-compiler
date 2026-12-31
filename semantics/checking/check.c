@@ -1104,7 +1104,7 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
       continue;
     }
     if (ref->kind == N_NAME) {
-      if (!ref->a->symbol && !frontend_find(m->scope, name, 0)) {
+      if (!ref->symbol && !ref->a->symbol && !frontend_find(m->scope, name, 0)) {
         Symbol *type = frontend_find(m->scope, name, 1);
         Node *decl = type && type->scope != f->library && type->scope != f->builtins
                          ? type->declaration
