@@ -5444,8 +5444,7 @@ static uint32_t expression_value(Function *f, Node *n) {
         ((s->builtin == -2 &&
           (frontend_view_call(n, &view_op) || !strcmp(s->name, "Promise"))) ||
          (s->builtin == FRONTEND_WINDOW_CONSTRUCTOR && !strcmp(s->name, "Function") &&
-          javascript_namespace_source(f->module->source.path) &&
-          !f->module->script))) {
+          javascript_namespace_source(f->module->source.path) && !f->module->script))) {
       uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
       uint32_t proto = TEMP(f, CALL, get, string(f, s->name));
       uint32_t value = TEMP(f, GET, proto, string(f, "constructor"));
