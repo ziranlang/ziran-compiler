@@ -104,11 +104,17 @@ static const char *const helpers[HELPER_COUNT] = {
 #include "../../zx/instructions.def"
 #undef ZX_INSTRUCTION
 #undef ZX_COMPILED_OPS
-    [HELPER_TRUTH] = "zx_ir_truth",         [HELPER_BACKEDGE] = "zx_ir_backedge",
-    [HELPER_POLL] = "zx_ir_poll",           [HELPER_CALL] = "zx_ir_call",
-    [HELPER_CALL_ID] = "zx_ir_call_id",     [HELPER_GET_ITEM] = "zx_ir_get_item",
-    [HELPER_SET_ITEM] = "zx_ir_set_item",   [HELPER_GET_LENGTH] = "zx_ir_get_length",
-    [HELPER_GET_FIELD] = "zx_ir_get_field", [HELPER_SET_FIELD] = "zx_ir_set_field"};
+    [HELPER_TRUTH] = "zx_ir_truth",
+    [HELPER_BACKEDGE] = "zx_ir_backedge",
+    [HELPER_POLL] = "zx_ir_poll",
+    [HELPER_CALL] = "zx_ir_call",
+    [HELPER_RESULT_TYPE] = "zx_ir_result_type",
+    [HELPER_CALL_ID] = "zx_ir_call_id",
+    [HELPER_GET_ITEM] = "zx_ir_get_item",
+    [HELPER_SET_ITEM] = "zx_ir_set_item",
+    [HELPER_GET_LENGTH] = "zx_ir_get_length",
+    [HELPER_GET_FIELD] = "zx_ir_get_field",
+    [HELPER_SET_FIELD] = "zx_ir_set_field"};
 
 static void relocation(Bytes *relocations, uint64_t offset, uint32_t to,
                        uint32_t kind) {

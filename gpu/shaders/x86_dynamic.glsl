@@ -149,10 +149,11 @@ void put_general() {
   side = 1u;
   put_label(0u);
   require_frame();
-  if (KIND_OF(item_at) == KIND_LENGTH && ITEM(ITEM_Z) != 0u) {
+  if ((KIND_OF(item_at) == KIND_UNIT || KIND_OF(item_at) == KIND_LENGTH) &&
+      ITEM(ITEM_Z) != 0u) {
     put_listed(0x8du | (1u << 11) | (RSI << 12), FORM_PLACE,
-               data_base + ITEM(ITEM_Y), 0u);
-    call_helper(ITEM(ITEM_Z));
+               data_base + ITEM(ITEM_Z), 0u);
+    call_helper(DETAIL_OF(item_at));
   }
   put_helper(item_at);
   if (ITEM(ITEM_TO) != NO_REGISTER) {
@@ -637,6 +638,42 @@ void item_empty() {
   }
 }
 
+/* Only a matching value tag makes the payload a heap pointer. */
+void item_heap_test() {
+  uint x = ITEM(ITEM_X);
+  put_rr(PLAIN, 0u, 0x33u, RAX, RAX);
+  put_rm(PLAIN, 0u, 0x83u, 7u, RBP, NO_INDEX, tag_place(x));
+  with_number(1u, DETAIL_OF(item_at));
+  put_goto(FORM_SKIP, CC_NE, 0u);
+  put_value(PLAIN, 1u, 0x8bu, RCX, x);
+  put_rm(P66, 0u, 0x83u, 7u, RCX, NO_INDEX, HEAP_BUILTIN);
+  with_number(1u, ITEM(ITEM_Y));
+  put_rr(PLAIN, 0u, 0x190u | CC_E, 0u, RAX);
+  put_label(0u);
+  put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+  put_rr(PF2, 0u, 0x12au, 0u, RAX);
+  store_result(TAG_NUMBER);
+}
+
+/* UNIT_AT truncates toward zero. An unsigned bounds check rejects negative
+ * integers and the conversion sentinel for NaN, infinity and overflow. */
+void item_unit() {
+  check_operand(0u, TAG_STRING);
+  check_operand(1u, TAG_NUMBER);
+  put_value(PLAIN, 1u, 0x8bu, RAX, ITEM(ITEM_X));
+  load_value(0u, ITEM(ITEM_Y));
+  put_rr(PF2, 1u, 0x12cu, RCX, 0u);
+  put_rm(PLAIN, 1u, 0x3bu, RCX, RAX, NO_INDEX, HEAP_LENGTH);
+  put_goto(FORM_LABEL, CC_AE, 0u);
+  put_rm(PLAIN, 1u, 0x8bu, RAX, RAX, NO_INDEX, HEAP_DATA);
+  put_rr(PLAIN, 1u, 0x03u, RCX, RCX);
+  put_rm(PLAIN, 0u, 0x1b7u, RAX, RAX, RCX, 0u);
+  put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+  put_rr(PF2, 0u, 0x12au, 0u, RAX);
+  store_result(TAG_NUMBER);
+  put_general();
+}
+
 /* Dense arrays and strings store their length in the same place. Keep
  * sparse arrays, views and other receivers on the original operation. */
 void item_length() {
@@ -922,6 +959,19 @@ bool list_dynamic(uint i) {
   case KIND_CALL_VALUE:
   case KIND_CALL_ID:
     item_call_dynamic();
+    break;
+  case KIND_RESULT_TYPE:
+    put_rm(PLAIN, 1u, 0x8du, RSI, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
+    call_helper(HELPER_RESULT_TYPE);
+    put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+    put_rr(PF2, 0u, 0x12au, 0u, RAX);
+    store_result(TAG_NUMBER);
+    break;
+  case KIND_HEAP_TEST:
+    item_heap_test();
+    break;
+  case KIND_UNIT:
+    item_unit();
     break;
   case KIND_LENGTH:
     item_length();

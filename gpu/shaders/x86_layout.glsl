@@ -125,7 +125,12 @@
 #define KIND_TAG 62u    /* the signed tag of X as a number */
 #define KIND_SAME 63u   /* storage equality of X and Y as a number */
 #define KIND_INDEX 64u  /* X array, Y key. DETAIL 1 constant Z, 2 integral Y */
-#define KIND_LENGTH 65u /* X receiver, Y and Z optional builtin operands and helper */
+/* LENGTH and UNIT restore the builtin on a miss when Z names its operands.
+ * DETAIL then names its helper. */
+#define KIND_LENGTH 65u    /* X receiver */
+#define KIND_HEAP_TEST 66u /* X has tag DETAIL and heap kind Y */
+#define KIND_UNIT 67u      /* X text, Y index */
+#define KIND_RESULT_TYPE 68u /* declared result of closure X or -1 */
 
 /* ITEM_DATA of these is where the operands for the runtime are, behind their number, and
  * the upper byte of ITEM_LINE says which function takes them: that of an operation, or
@@ -171,6 +176,7 @@
 #define TAG_BOOLEAN 2u
 #define TAG_STRING 3u
 #define TAG_ARRAY 4u
+#define TAG_FUNCTION 6u
 #define TAG_CELL 8u
 #define TAG_WORD 0xffffffecu /* -20 */
 #define TAG_UNKNOWN 255u
@@ -226,12 +232,13 @@
 #define HELPER_POLL 130u
 #define HELPER_CALL 131u
 #define HELPER_CALL_ID 132u
-#define HELPER_GET_ITEM 133u /* These get their operands, */
-#define HELPER_SET_ITEM 134u
-#define HELPER_GET_LENGTH 135u
-#define HELPER_GET_FIELD 136u /* and these remember a place, too. */
-#define HELPER_SET_FIELD 137u
-#define HELPER_COUNT 138u
+#define HELPER_RESULT_TYPE 133u
+#define HELPER_GET_ITEM 134u /* These get their operands, */
+#define HELPER_SET_ITEM 135u
+#define HELPER_GET_LENGTH 136u
+#define HELPER_GET_FIELD 137u /* and these remember a place, too. */
+#define HELPER_SET_FIELD 138u
+#define HELPER_COUNT 139u
 
 /* What one run over the items does. */
 #define MODE_SIZE 0u /* only counts the bytes of each item */

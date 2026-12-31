@@ -27,6 +27,8 @@ _Static_assert(TAG_ARRAY == ZX_ARRAY && TAG_VOID == ZX_VOID &&
                    HEAP_BUILTIN == offsetof(ZxHeap, builtin) &&
                    HEAP_LENGTH == offsetof(ZxHeap, length) &&
                    HEAP_DATA == offsetof(ZxHeap, data) &&
+                   HEAP_DATA == offsetof(ZxHeap, text) && TAG_FUNCTION == ZX_FUNCTION &&
+                   ZX_HEAP_CLOSURE == -1 && ZX_HEAP_BYTES == 1 &&
                    HEAP_PROTOTYPE == offsetof(ZxHeap, array_prototype) &&
                    sizeof(((ZxHeap *)0)->builtin) == 2 && sizeof(ZxValue) == 16,
                "the shaders expect another array layout");
@@ -809,12 +811,18 @@ static int value_query(Dynamic *d, const uint32_t *places) {
   }
   int same = op->args[1] == ZX_BUILTIN_SAME_VALUE;
   int length = op->args[1] == ZX_BUILTIN_LENGTH_OF;
-  if (!same && !length && op->args[1] != ZX_BUILTIN_VALUE_TYPE) {
+  int bytes = op->args[1] == ZX_BUILTIN_IS_BYTES;
+  int closure = op->args[1] == ZX_BUILTIN_IS_CLOSURE;
+  int unit = op->args[1] == ZX_BUILTIN_UNIT_AT;
+  int result = op->args[1] == ZX_BUILTIN_RESULT_TYPE;
+  int pair = same || unit;
+  if (!pair && !length && !bytes && !closure && !result &&
+      op->args[1] != ZX_BUILTIN_VALUE_TYPE) {
     return 0;
   }
   uint32_t callee = op->args[0];
   /* Neither end of an intervening argument copy may alias
-   * the builtin, since a length miss can reload it after the copy. */
+   * the builtin, since a query miss can reload it after the copy. */
   uint32_t offset = 1;
   if (op[1].op == ZX_OP_MOVE && op[1].args[0] != callee && op[1].args[1] != callee &&
       d->f->length - d->pc >= 3 && !places[d->pc + 2]) {
@@ -822,8 +830,8 @@ static int value_query(Dynamic *d, const uint32_t *places) {
   }
   const ZxInstruction *call = op + offset;
   const uint32_t *a = call->args;
-  if (call->op != ZX_OP_CALL || call->count != (same ? 4u : 3u) || a[1] != callee ||
-      a[2] == callee || (same && a[3] == callee)) {
+  if (call->op != ZX_OP_CALL || call->count != (pair ? 4u : 3u) || a[1] != callee ||
+      a[2] == callee || (pair && a[3] == callee)) {
     return 0;
   }
   int live = a[0] != callee && !register_dead_after(d->f, d->pc + offset + 1, callee);
@@ -832,23 +840,23 @@ static int value_query(Dynamic *d, const uint32_t *places) {
   }
   /* Read the original argument when the query consumes the last use of
    * the copy. Both operands may name it, even when the result replaces it. */
-  uint32_t x = a[2], y = same ? a[3] : 0;
+  uint32_t x = a[2], y = pair ? a[3] : 0;
   int forward = 0;
   if (offset == 2) {
     const uint32_t *move = op[1].args;
     forward =
-        (x == move[0] || (same && y == move[0])) &&
+        (x == move[0] || (pair && y == move[0])) &&
         (a[0] == move[0] || register_dead_after(d->f, d->pc + offset + 1, move[0]));
     if (forward) {
       if (x == move[0]) {
         x = move[1];
       }
-      if (same && y == move[0]) {
+      if (pair && y == move[0]) {
         y = move[1];
       }
     }
   }
-  uint32_t load = length && !live ? operands(d, 0, 0) : 0;
+  uint32_t load = (length || unit) && !live ? operands(d, 0, 0) : 0;
   for (uint32_t i = 1; i <= offset; i++) {
     uint32_t line = x86_line_of(d->f, ++d->pc);
     if (line) {
@@ -858,14 +866,31 @@ static int value_query(Dynamic *d, const uint32_t *places) {
       operation(d);
     }
   }
-  if (length) {
-    uint32_t array = known(d, x, TAG_ARRAY, KNOWN_X);
-    uint32_t *words =
-        write(d, KIND_LENGTH, 0, TAG_NUMBER, a[0], x, load, live ? 0 : ZX_OP_BUILTIN);
-    words[ITEM_KIND] |= array;
+  if (result) {
+    write(d, KIND_RESULT_TYPE, 0, TAG_NUMBER, a[0], x, 0, 0);
+    d->facts[a[0]].signed_word = 1;
+    return 1;
+  }
+  if (bytes || closure) {
+    write(d, KIND_HEAP_TEST, bytes ? TAG_STRING : TAG_FUNCTION, TAG_NUMBER, a[0], x,
+          bytes ? ZX_HEAP_BYTES : (uint32_t)ZX_HEAP_CLOSURE, 0);
+    d->facts[a[0]].signed_word = 1;
+    return 1;
+  }
+  if (length || unit) {
+    uint32_t bits =
+        unit ? known(d, x, TAG_STRING, KNOWN_X) | known(d, y, TAG_NUMBER, KNOWN_Y)
+             : known(d, x, TAG_ARRAY, KNOWN_X);
+    uint32_t *words = write(d, unit ? KIND_UNIT : KIND_LENGTH, live ? 0 : ZX_OP_BUILTIN,
+                            TAG_NUMBER, a[0], x, y, load);
+    words[ITEM_KIND] |= bits;
     aside(d, words);
-    /* The generic CALL on a length miss must read the same argument. */
-    d->plan->data.words[words[ITEM_DATA] / sizeof(uint32_t) + 2] = x;
+    /* The generic CALL on a miss must read the same arguments. */
+    uint32_t *args = d->plan->data.words + words[ITEM_DATA] / sizeof(uint32_t);
+    args[2] = x;
+    if (unit) {
+      args[3] = y;
+    }
     return 1;
   }
   write(d, same ? KIND_SAME : KIND_TAG, 0, TAG_NUMBER, a[0], x, y, 0);
@@ -929,6 +954,7 @@ static int private_item(const uint32_t *words) {
   case KIND_COPY:
   case KIND_GIVEN:
   case KIND_TAG:
+  case KIND_HEAP_TEST:
   case KIND_WORD_ORDER:
   case KIND_EMPTY:
   case KIND_ANSWER:
@@ -987,6 +1013,7 @@ static int guarded_path(const X86Plan *plan, uint32_t first, uint32_t end) {
       next = 0;
       break;
     case KIND_INDEX:
+    case KIND_UNIT:
     case KIND_LENGTH:
       reads |= next;
       break;
