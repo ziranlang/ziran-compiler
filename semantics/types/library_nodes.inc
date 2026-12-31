@@ -4789,6 +4789,14 @@
 "\020\302\001\026ReadonlySet\000\302\001\014string",25},
 {"EventListener",0,
 "\021\320\001\000\302\001\010void!\274\001\000V\006evt\000\302\001\012Event",29},
+{"ErrorCallback",0,
+"\021\320\001\000\302\001\010void!\274\001\000V\006err\000\302\001\030DOMException",36},
+{"FileCallback",0,
+"\021\320\001\000\302\001\010void!\274\001\000V\010file\000\302\001\010File",29},
+{"FileSystemEntriesCallback",0,
+"\021\320\001\000\302\001\010void!\274\001\000V\016entries\001\310\001\000\302\001\036FileSystemEntry",46},
+{"FileSystemEntryCallback",0,
+"\021\320\001\000\302\001\010void!\274\001\000V\012entry\000\302\001\036FileSystemEntry",41},
 {"OnErrorEventHandlerNonNull",0,
 "\021\320\001\000\302\001\006any\241\274\001\000V\012event\003\330\001\000\302\001\014string\000\302\001\012Event\241\275\001\010\000"
 "V\014source\003\330\001\000\302\001\014string\000\302\001\022undefined\241\275\001\010\000V\014lineno\003"
@@ -5280,6 +5288,43 @@
 {"ImportMeta",2,
 " \014\020\314\001\240\177\020\006url\000\302\001\014string \177\220\200\020\016resolve\021\321\001\200\200\020\000\302\001\014str"
 "ing!\274\001\000V\022specifier\000\302\001\014string",76},
+{"FileSystem",2,
+" \014\020\314\001\240\177\220 \010name\000\302\001\014string \177\220 \010root\000\302\0010FileSystemD"
+"irectoryEntry",61},
+{"FileSystemEntry",2,
+" \014\020\314\001\240\177\220 \024filesystem\000\302\001\024FileSystem\240\177\220 \020fullPath\000"
+"\302\001\014string\240\177\220 \026isDirectory\000\302\001\016boolean\240\177\220 \014isFile\000"
+"\302\001\016boolean\240\177\220 \010name\000\302\001\014string \177\220\200\020\022getParent\021\321\001\200"
+"\200\020\000\302\001\010void\241\275\001\010\000V\036successCallback\000\302\001.FileSystemEn"
+"tryCallback!\275\001\010\000V\032errorCallback\000\302\001\032ErrorCallback",240},
+{"FileSystemDirectoryEntry",2,
+" \014\020\314\001\240\177\220 \024filesystem\000\302\001\024FileSystem\240\177\220 \020fullPath\000"
+"\302\001\014string\240\177\220 \026isDirectory\000\302\001\016boolean\240\177\220 \014isFile\000"
+"\302\001\016boolean\240\177\220 \010name\000\302\001\014string\240\177\220\200\020\022getParent\021\321\001\200"
+"\200\020\000\302\001\010void\241\275\001\010\000V\036successCallback\000\302\001.FileSystemEn"
+"tryCallback!\275\001\010\000V\032errorCallback\000\302\001\032ErrorCallback"
+"\240\177\220\200\020\030createReader\001\321\001\200\200\020\000\302\0012FileSystemDirectoryR"
+"eader\240\177\220\200\020\030getDirectory\021\321\001\200\200\020\000\302\001\010void\241\275\001\010\000V\010path"
+"\003\330\001\000\302\001\014string\000\302\001\010null\241\275\001\010\000V\016options\000\302\001\036FileSyste"
+"mFlags\241\275\001\010\000V\036successCallback\000\302\001.FileSystemEntryC"
+"allback!\275\001\010\000V\032errorCallback\000\302\001\032ErrorCallback \177\220\200"
+"\020\016getFile\021\321\001\200\200\020\000\302\001\010void\241\275\001\010\000V\010path\003\330\001\000\302\001\014string\000"
+"\302\001\010null\241\275\001\010\000V\016options\000\302\001\036FileSystemFlags\241\275\001\010\000V\036s"
+"uccessCallback\000\302\001.FileSystemEntryCallback!\275\001\010\000V\032"
+"errorCallback\000\302\001\032ErrorCallback",654},
+{"FileSystemFileEntry",2,
+" \014\020\314\001\240\177\220 \024filesystem\000\302\001\024FileSystem\240\177\220 \020fullPath\000"
+"\302\001\014string\240\177\220 \026isDirectory\000\302\001\016boolean\240\177\220 \014isFile\000"
+"\302\001\016boolean\240\177\220 \010name\000\302\001\014string\240\177\220\200\020\022getParent\021\321\001\200"
+"\200\020\000\302\001\010void\241\275\001\010\000V\036successCallback\000\302\001.FileSystemEn"
+"tryCallback!\275\001\010\000V\032errorCallback\000\302\001\032ErrorCallback"
+" \177\220\200\020\010file\021\321\001\200\200\020\000\302\001\010void\241\274\001\000V\036successCallback\000\302\001"
+"\030FileCallback!\275\001\010\000V\032errorCallback\000\302\001\032ErrorCallba"
+"ck",338},
+{"FileSystemDirectoryReader",2,
+" \014\020\314\001 \177\220\200\020\026readEntries\021\321\001\200\200\020\000\302\001\010void\241\274\001\000V\036succes"
+"sCallback\000\302\0012FileSystemEntriesCallback!\275\001\010\000V\032err"
+"orCallback\000\302\001\032ErrorCallback",123},
 {"Headers",2,
 " \014\020\314\001\240\177\220\200\020\014append\021\321\001\200\200\020\000\302\001\010void\241\274\001\000V\010name\000\302\001\014str"
 "ing!\274\001\000V\012value\000\302\001\014string\240\177\220\200\020\014delete\021\321\001\200\200\020\000\302\001\010vo"
@@ -8384,14 +8429,41 @@
 {"AudioTimestamp",0,
 "\020\314\001\240\177\030\026contextTime\000\302\001\014number \177\030\036performanceTime\000"
 "\302\001\014number",57},
-{"AuthenticationExtensionsLargeBlobInputsJSON",0,
-"\020\314\001\240\177\030\010read\000\302\001\016boolean\240\177\030\016support\000\302\001\014string \177\030\012w"
-"rite\000\302\001\014string",62},
+{"AuthenticationExtensionsClientInputs",2,
+" \014\020\314\001\240\177\030\012appid\000\302\001\014string\240\177\030\022credProps\000\302\001\016boolean"
+"\240\177\0304credentialProtectionPolicy\000\302\001\014string\240\177\030Benfo"
+"rceCredentialProtectionPolicy\000\302\001\016boolean\240\177\030 hmac"
+"CreateSecret\000\302\001\016boolean\240\177\030\022largeBlob\000\302\001NAuthenti"
+"cationExtensionsLargeBlobInputs\240\177\030\030minPinLength\000"
+"\302\001\016boolean \177\030\006prf\000\302\001BAuthenticationExtensionsPRF"
+"Inputs",294},
+{"AuthenticationExtensionsClientInputsJSON",2,
+" \014\020\314\001\240\177\030\012appid\000\302\001\014string\240\177\030\022credProps\000\302\001\016boolean"
+"\240\177\030\022largeBlob\000\302\001VAuthenticationExtensionsLargeBl"
+"obInputsJSON \177\030\006prf\000\302\001JAuthenticationExtensionsP"
+"RFInputsJSON",156},
+{"AuthenticationExtensionsLargeBlobInputs",2,
+" \014\020\314\001\240\177\030\010read\000\302\001\016boolean\240\177\030\016support\000\302\001\014string \177\030"
+"\012write\000\302\001\030BufferSource",70},
+{"AuthenticationExtensionsLargeBlobInputsJSON",2,
+" \014\020\314\001\240\177\030\010read\000\302\001\016boolean\240\177\030\016support\000\302\001\014string \177\030"
+"\012write\000\302\001\014string",64},
 {"AuthenticationExtensionsLargeBlobOutputsJSON",0,
 "\020\314\001\240\177\030\010blob\000\302\001\014string\240\177\030\022supported\000\302\001\016boolean \177\030"
 "\016written\000\302\001\016boolean",67},
-{"AuthenticationExtensionsPRFValuesJSON",0,
-"\020\314\001\240\177\020\012first\000\302\001\014string \177\030\014second\000\302\001\014string",42},
+{"AuthenticationExtensionsPRFInputs",2,
+" \014\020\314\001\240\177\030\010eval\000\302\001BAuthenticationExtensionsPRFValu"
+"es \177\030 evalByCredential\020\302\001\014Record\200\302\001\014string\000\302\001BAu"
+"thenticationExtensionsPRFValues",127},
+{"AuthenticationExtensionsPRFInputsJSON",2,
+" \014\020\314\001\240\177\030\010eval\000\302\001JAuthenticationExtensionsPRFValu"
+"esJSON \177\030 evalByCredential\020\302\001\014Record\200\302\001\014string\000\302"
+"\001JAuthenticationExtensionsPRFValuesJSON",135},
+{"AuthenticationExtensionsPRFValues",2,
+" \014\020\314\001\240\177\020\012first\000\302\001\030BufferSource \177\030\014second\000\302\001\030Buff"
+"erSource",56},
+{"AuthenticationExtensionsPRFValuesJSON",2,
+" \014\020\314\001\240\177\020\012first\000\302\001\014string \177\030\014second\000\302\001\014string",44},
 {"AuthenticatorAssertionResponseJSON",0,
 "\020\314\001\240\177\020\042authenticatorData\000\302\001\014string\240\177\020\034clientData"
 "JSON\000\302\001\014string\240\177\020\022signature\000\302\001\014string \177\030\024userHan"
@@ -8680,8 +8752,9 @@
 "\014native\000\337\001\203\002\026transparent \177\030\010type\000\302\001\014string",90},
 {"FileSystemCreateWritableOptions",0,
 "\020\314\001 \177\030 keepExistingData\000\302\001\016boolean",34},
-{"FileSystemFlags",0,
-"\020\314\001\240\177\030\014create\000\302\001\016boolean \177\030\022exclusive\000\302\001\016boolean",48},
+{"FileSystemFlags",2,
+" \014\020\314\001\240\177\030\014create\000\302\001\016boolean \177\030\022exclusive\000\302\001\016boole"
+"an",50},
 {"FileSystemGetDirectoryOptions",0,
 "\020\314\001 \177\030\014create\000\302\001\016boolean",24},
 {"FileSystemGetFileOptions",0,
@@ -10067,18 +10140,59 @@
 "\302\001\014number\000\302\001\010null!\177\020\004[]\000\302\001\014string\003\330\001\003\330\001\003\330\001\003\330\001\003\330\001"
 "\000\302\001\014string\001\310\001\000\302\001\014string\000\302\001\014number\000\302\001\010null\001\310\001\003\330\001\000"
 "\302\001\014number\000\302\001\010null\000\302\001\022undefined",270},
-{"PublicKeyCredentialDescriptorJSON",0,
-"\020\314\001\240\177\020\004id\000\302\001\014string\240\177\030\024transports\001\310\001\000\302\001\014string \177"
-"\020\010type\000\302\001\014string",64},
+{"PublicKeyCredentialCreationOptions",2,
+" \014\020\314\001\240\177\030\026attestation\003\330\001\003\330\001\003\330\001\000\337\001\203\002\010none\000\337\001\203\002\014dir"
+"ect\000\337\001\203\002\024enterprise\000\337\001\203\002\020indirect\240\177\030,authenticat"
+"orSelection\000\302\001<AuthenticatorSelectionCriteria\240\177\020"
+"\022challenge\000\302\001\030BufferSource\240\177\030$excludeCredentials"
+"\001\310\001\000\302\001:PublicKeyCredentialDescriptor\240\177\030\024extensio"
+"ns\000\302\001HAuthenticationExtensionsClientInputs\240\177\020 pu"
+"bKeyCredParams\001\310\001\000\302\001:PublicKeyCredentialParamete"
+"rs\240\177\020\004rp\000\302\0016PublicKeyCredentialRpEntity\240\177\030\016timeo"
+"ut\000\302\001\014number \177\020\010user\000\302\001:PublicKeyCredentialUserE"
+"ntity",437},
+{"PublicKeyCredentialCreationOptionsJSON",2,
+" \014\020\314\001\240\177\030\026attestation\000\302\001\014string\240\177\030,authenticatorS"
+"election\000\302\001<AuthenticatorSelectionCriteria\240\177\020\022ch"
+"allenge\000\302\001\014string\240\177\030$excludeCredentials\001\310\001\000\302\001BPu"
+"blicKeyCredentialDescriptorJSON\240\177\030\024extensions\000\302\001"
+"PAuthenticationExtensionsClientInputsJSON\240\177\030\012hin"
+"ts\001\310\001\000\302\001\014string\240\177\020 pubKeyCredParams\001\310\001\000\302\001:Public"
+"KeyCredentialParameters\240\177\020\004rp\000\302\0016PublicKeyCreden"
+"tialRpEntity\240\177\030\016timeout\000\302\001\014number \177\020\010user\000\302\001BPub"
+"licKeyCredentialUserEntityJSON",414},
+{"PublicKeyCredentialDescriptor",2,
+" \014\020\314\001\240\177\020\004id\000\302\001\030BufferSource\240\177\030\024transports\001\310\001\003\330\001\003"
+"\330\001\003\330\001\003\330\001\000\337\001\203\002\020internal\000\337\001\203\002\006ble\000\337\001\203\002\014hybrid\000\337\001\203\002"
+"\006nfc\000\337\001\203\002\006usb \177\020\010type\000\337\001\203\002\024public-key",133},
+{"PublicKeyCredentialDescriptorJSON",2,
+" \014\020\314\001\240\177\020\004id\000\302\001\014string\240\177\030\024transports\001\310\001\000\302\001\014string"
+" \177\020\010type\000\302\001\014string",66},
 {"PublicKeyCredentialEntity",0,
 "\020\314\001 \177\020\010name\000\302\001\014string",21},
 {"PublicKeyCredentialParameters",0,
 "\020\314\001\240\177\020\006alg\000\302\001\014number \177\020\010type\000\337\001\203\002\024public-key",44},
+{"PublicKeyCredentialRequestOptions",2,
+" \014\020\314\001\240\177\030 allowCredentials\001\310\001\000\302\001:PublicKeyCredent"
+"ialDescriptor\240\177\020\022challenge\000\302\001\030BufferSource\240\177\030\024ex"
+"tensions\000\302\001HAuthenticationExtensionsClientInputs"
+"\240\177\030\010rpId\000\302\001\014string\240\177\030\016timeout\000\302\001\014number \177\030 userV"
+"erification\003\330\001\003\330\001\000\337\001\203\002\026discouraged\000\337\001\203\002\022preferre"
+"d\000\337\001\203\002\020required",255},
+{"PublicKeyCredentialRequestOptionsJSON",2,
+" \014\020\314\001\240\177\030 allowCredentials\001\310\001\000\302\001BPublicKeyCredent"
+"ialDescriptorJSON\240\177\020\022challenge\000\302\001\014string\240\177\030\024exte"
+"nsions\000\302\001PAuthenticationExtensionsClientInputsJS"
+"ON\240\177\030\012hints\001\310\001\000\302\001\014string\240\177\030\010rpId\000\302\001\014string\240\177\030\016ti"
+"meout\000\302\001\014number \177\030 userVerification\000\302\001\014string",237},
 {"PublicKeyCredentialRpEntity",0,
 "\020\314\001\240\177\030\004id\000\302\001\014string \177\020\010name\000\302\001\014string",37},
-{"PublicKeyCredentialUserEntityJSON",0,
-"\020\314\001\240\177\020\026displayName\000\302\001\014string\240\177\020\004id\000\302\001\014string \177\020\010"
-"name\000\302\001\014string",62},
+{"PublicKeyCredentialUserEntity",2,
+" \014\020\314\001\240\177\020\026displayName\000\302\001\014string\240\177\020\004id\000\302\001\030BufferSo"
+"urce \177\020\010name\000\302\001\014string",70},
+{"PublicKeyCredentialUserEntityJSON",2,
+" \014\020\314\001\240\177\020\026displayName\000\302\001\014string\240\177\020\004id\000\302\001\014string \177"
+"\020\010name\000\302\001\014string",64},
 {"QueuingStrategyInit",0,
 "\020\314\001 \177\020\032highWaterMark\000\302\001\014number",30},
 {"RTCCertificateExpiration",0,
