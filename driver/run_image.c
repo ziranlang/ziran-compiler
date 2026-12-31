@@ -638,10 +638,8 @@ static void plan_library(Driver *d, const HostProviders *providers,
     driver_argument(&sources, string(d, provider->sources.heap->items[i]));
   }
 #ifdef _WIN32
-  const char *clipboard = driver_windows_clipboard_source(provider->entry);
-  if (clipboard) {
-    driver_argument(&sources, driver_path(d, d->root, clipboard));
-  }
+  /* The runner exports the Windows host API through libziran-run.a,
+   * including clipboard operations shared by providers and the window. */
   driver_argument(&link, "-Wl,--export-all-symbols");
   driver_argument(&link, "-static");
 #else
@@ -763,12 +761,7 @@ static CachedLibrary cache_provider(Driver *d, const HostProviders *providers,
       key_file(d, key, file, leaf ? leaf + 1 : file);
     }
   }
-#ifdef _WIN32
-  const char *clipboard = driver_windows_clipboard_source(provider->entry);
-  if (clipboard) {
-    key_file(d, key, driver_path(d, d->root, clipboard), clipboard);
-  }
-#else
+#ifndef _WIN32
   if (provider->ui) {
     key_text(d, key, "custom-ui");
     Driver ui = {.runtime = d->runtime, .root = d->root};

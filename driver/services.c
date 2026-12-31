@@ -691,15 +691,6 @@ char *driver_web_natives(Driver *d, int *extended) {
                                      "compiler driver/services.c"));
 }
 
-/* DLL and executable builds must link the same host implementation. */
-const char *driver_windows_clipboard_source(const char *initializer) {
-  if (!strcmp(initializer, "zx_timed_clipboard_prepare") ||
-      !strcmp(initializer, "zx_love_register")) {
-    return "src/platform/windows/clipboard.c";
-  }
-  return NULL;
-}
-
 /* Carry an intentionally unbound service into the launch descriptor. The
  * runner still checks every import before running the application. */
 static void record_unbound_service(ZxRuntime *r, HostProviders *providers,
@@ -1117,13 +1108,9 @@ static int services(Driver *d, const char *target, const char *output,
   fputs("static inline void zx_prepare_services(ZxRuntime *r,void "
         "*platform){(void)r;(void)platform;\n",
         header);
-  const char *clipboard = NULL;
   for (size_t i = 0; i < initializers.heap->length; i++) {
     const char *initializer = text(d, initializers.heap->items[i]);
     fprintf(header, "%s(r,platform);\n", initializer);
-    if (d->windows && !clipboard) {
-      clipboard = driver_windows_clipboard_source(initializer);
-    }
   }
   fputs("}\n#define ZIRAN_PREPARE_SERVICES zx_prepare_services\n#endif\n", header);
   if (fclose(header)) {
@@ -1147,8 +1134,15 @@ static int services(Driver *d, const char *target, const char *output,
     }
   }
   if (append_sources) {
-    if (clipboard) {
-      driver_argument(d, driver_path(d, d->root, clipboard));
+    /* Console providers can use the User32 host API without a view. DLLs
+     * import it from the runner. An executable links the shared source once. */
+    ZxValue libraries = d->windows_libraries;
+    for (size_t i = 0;
+         d->windows && libraries.type == ZX_ARRAY && i < libraries.heap->length; i++) {
+      if (!strcmp(text(d, libraries.heap->items[i]), "user32")) {
+        driver_argument(d, driver_path(d, d->root, "src/platform/windows/clipboard.c"));
+        break;
+      }
     }
     driver_argument(d, "-I");
     driver_argument(d, driver_path(d, d->root, "modules/host"));
