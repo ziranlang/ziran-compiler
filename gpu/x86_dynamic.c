@@ -228,7 +228,8 @@ static int converts_plainly(uint32_t mode, uint32_t from, uint32_t to) {
 
 static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
                     uint32_t to, uint32_t x) {
-  if (!converts_plainly(mode, from, type)) {
+  int checked = (mode == 5 || mode == 6) && type == ZX01_I32;
+  if (!checked && !converts_plainly(mode, from, type)) {
     general(d);
     if (type == ZX01_I32 || type == ZX01_F32 || type == ZX01_F64) {
       d->facts[to].tag = TAG_NUMBER;
@@ -238,6 +239,9 @@ static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
   uint32_t *words = write(d, KIND_CHANGE, mode,
                           type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to, x, 0, 0);
   words[ITEM_KIND] |= from << ITEM_TYPE_SHIFT | type << ITEM_RESULT_SHIFT;
+  if (checked) {
+    aside(d, words);
+  }
 }
 
 /* Copies register X to a place that Y and Z name. */

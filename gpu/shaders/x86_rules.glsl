@@ -616,14 +616,19 @@ void convert_integer(uint x, uint from, uint to_type, bool is_signed) {
   finish_from(1u);
 }
 
+/* Compare the truncated i64 in rax with its extended low word. The hardware
+ * sentinel for NaN and overflow also fails both range checks. */
+void check_low_word(bool is_signed) {
+  put_rr(PLAIN, is_signed ? 1u : 0u, is_signed ? 0x63u : 0x8bu, RCX, RAX);
+  put_rr(PLAIN, 1u, 0x3bu, RCX, RAX);
+}
+
 /* The double in xmm register X as a whole number, or a trap when it does not fit. */
 void convert_checked(uint x, uint to_type, bool is_signed) {
   uint trap_code = ITEM(ITEM_Z);
   put_rr(PF2, 1u, 0x12cu, RAX, x);
   if (to_type == TYPE_I32) {
-    /* The number that the lower half gives must be the same. */
-    put_rr(PLAIN, is_signed ? 1u : 0u, is_signed ? 0x63u : 0x8bu, RCX, RAX);
-    put_rr(PLAIN, 1u, 0x3bu, RCX, RAX);
+    check_low_word(is_signed);
     trap_when(CC_NE, trap_code, 0u);
     put_rr(PLAIN, 0u, 0x8bu, RAX, RAX);
     return;

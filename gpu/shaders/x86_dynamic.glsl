@@ -447,10 +447,20 @@ void item_word_order() {
   finish_order();
 }
 
-/* Conversions that cannot fail. */
+/* Checked conversions report errors through the original instruction. */
 void item_change() {
   uint convert_mode = DETAIL_OF(item_at), from = TYPE_OF(item_at);
   uint to = RESULT_OF(item_at), x = ITEM(ITEM_X);
+  if (convert_mode == 5u || convert_mode == 6u) {
+    load_value(0u, x);
+    put_rr(PF2, 1u, 0x12cu, RAX, 0u);
+    check_low_word(convert_mode == 5u);
+    put_goto(FORM_LABEL, CC_NE, 0u);
+    put_rr(PLAIN, 0u, 0x8bu, RAX, RAX);
+    store_word(TYPE_I32);
+    put_general();
+    return;
+  }
   if (to == TYPE_F64 && (from == TYPE_F32 || (from == TYPE_I32 && convert_mode == 4u))) {
     load_value(0u, x); /* The value holds the same double. */
   } else if (to == TYPE_F32) {
