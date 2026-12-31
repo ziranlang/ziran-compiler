@@ -1,5 +1,6 @@
 #include "check.h"
 #include "../../core/tree.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include "held_types.h"
@@ -959,12 +960,129 @@ int check_statement(Check *c, Node *n) {
   return terminal;
 }
 
+/* Resolve documentation against the bound module, including forward
+ * declarations. JSDoc names never add runtime bindings. */
+static int jsdoc_declared(Node *list, const char *name) {
+  for (Node *d = list; d; d = d->next) {
+    if (d->text && !strcmp(d->text, name)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int jsdoc_module_value(Node *expr) {
+  while (expr && expr->kind == N_GET) {
+    expr = expr->a;
+  }
+  return expr && expr->kind == N_CALL && expr->a && expr->a->kind == N_NAME &&
+         !strcmp(expr->a->text, "require");
+}
+
+static int jsdoc_has_exports(SourceModule *m) {
+  for (Node *n = m->tree->items; n; n = n->next) {
+    Node *expr = n->kind == N_EXPR ? n->a : NULL;
+    if (!expr || expr->kind != N_BINARY || strcmp(expr->text, "=")) {
+      continue;
+    }
+    for (Node *lhs = expr->a; lhs && lhs->kind == N_GET; lhs = lhs->a) {
+      if (lhs->a->kind == N_NAME && !lhs->a->symbol &&
+          (!strcmp(lhs->a->text, "exports") ||
+           (!strcmp(lhs->a->text, "module") && !strcmp(lhs->text, "exports")))) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static void check_jsdoc_names(Frontend *f, SourceModule *m) {
+  Source *s = m->tree->source;
+  for (Node *ref = s->jsdoc_references; ref; ref = ref->next) {
+    const char *name = ref->text;
+    if (jsdoc_declared(ref->type_parameters, name) || jsdoc_declared(ref->a, name) ||
+        jsdoc_declared(s->jsdoc_types, name) || !strcmp(name, "this") ||
+        !strcmp(name, "function") || !strcmp(name, "Function") ||
+        !strcmp(name, "Undefined") || !strcmp(name, "Null") || !strcmp(name, "Void")) {
+      continue;
+    }
+    Symbol *type = frontend_find(m->scope, name, 1);
+    if (type && type->scope != f->builtins && type->scope != f->library) {
+      continue;
+    }
+    Symbol *value = frontend_find(m->scope, name, 0);
+    Node *decl = value ? value->declaration : NULL;
+    if (decl && ((decl->flags & F_CLASS) || decl->kind == N_IMPORT ||
+                 (decl->kind == N_BIND && decl->b &&
+                  (jsdoc_module_value(decl->b) || parse_class_factory(decl->b))))) {
+      continue;
+    }
+    if (ref->items) {
+      continue;
+    }
+
+    /* Intrinsic generic types have no lexical declaration for spelling
+     * suggestions or for checking omitted arguments. */
+    static const struct {
+      const char *name;
+      int arity;
+    } generics[] = {{"Map", 2},         {"ReadonlyMap", 2}, {"WeakMap", 2},
+                    {"Record", 2},      {"Array", 1},       {"ReadonlyArray", 1},
+                    {"Promise", 1},     {"PromiseLike", 1}, {"Set", 1},
+                    {"ReadonlySet", 1}, {"WeakSet", 1}};
+
+    int arity = 0;
+    const char *suggestion = NULL;
+    for (size_t i = 0; i < sizeof generics / sizeof *generics; i++) {
+      const char *canonical = generics[i].name;
+      if (!strcmp(name, canonical)) {
+        arity = generics[i].arity;
+      } else if (!type && !value && toupper((unsigned char)*name) == *canonical &&
+                 !strcmp(name + 1, canonical + 1)) {
+        suggestion = canonical;
+      }
+    }
+    if (suggestion) {
+      source_diagnostic(s, ref->start,
+                        "TS2552: Cannot find name '%s'. Did you mean '%s'?", name,
+                        suggestion);
+      continue;
+    }
+    if (arity) {
+      source_diagnostic(s, ref->start,
+                        "TS2314: Generic type '%s' requires %d type argument(s).", name,
+                        arity);
+      continue;
+    }
+    if (!strcmp(name, "exports") && !value && jsdoc_has_exports(m)) {
+      source_diagnostic(
+          s, ref->start,
+          "TS2749: '%s' refers to a value, but is being used as a type here.", name);
+      continue;
+    }
+    Node *use = source_node(s, N_TYPE_NAME, ref->start);
+    use->text = name;
+    frontend_type(f, m->scope, use);
+    if (decl && ref->b == decl && !type) {
+      source_diagnostic(s, ref->start,
+                        "TS8030: The type of a function declaration must match the "
+                        "function's signature.");
+    }
+  }
+}
+
 void frontend_check(Frontend *f, SourceModule *module) {
   /* JavaScript strict signature checks run during parsing and binding.
    * A JavaScript module uses dynamic values. Binding still resolves lexical
    * names and lowering infers the representations needed for ZX dispatch.
    * Host web scripts have their own synthetic bindings and checking rules. */
   if (frontend_javascript(module)) {
+    if (f->arena.check_js && module->tree->source->jsdoc_references) {
+      int checking = f->checking;
+      f->checking = 1;
+      check_jsdoc_names(f, module);
+      f->checking = checking;
+    }
     return;
   }
   Check check = {.frontend = f, .scope = module->scope};
