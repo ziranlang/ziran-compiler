@@ -30,6 +30,26 @@ type Value<T> = Checker<T>[typeof key];
     }, {'ok.ts': None, 'wrong.ts': 'TS2322', 'other.ts': 'TS2538'})
 
 
+def test_forwarded_props():
+    base = """declare namespace JSX { interface ElementAttributesProperty { props: {} } }
+declare class Base<P> {
+  constructor(props: Readonly<P>);
+  readonly props: Readonly<P>;
+}
+class Card<T> extends Base<{ enabled?: boolean } & T> {}
+"""
+    check_project({
+        'ok.tsx': base + 'const x = new Card({ label: "hi" }); '
+                         'const s: string = x.props.label; <Card label="hi" />;',
+        'invalid.tsx': base + '<Card enabled="bad" label="hi" />;',
+        'result.ts': base + 'const n: number = new Card({ label: "hi" }).props.label;',
+        'readonly.ts': base + 'const x = new Card({ label: "hi" }); x.props.label = "no";',
+        'fixed.ts': base + 'new Card<{ label: string }>({ label: 1 });',
+    }, {'ok.tsx': None, 'invalid.tsx': 'TS2322', 'result.ts': 'TS2322',
+        'readonly.ts': 'TS2540', 'fixed.ts': 'TS2322'})
+
+
 if __name__ == '__main__':
     test_filtered_keys()
     test_symbol_index()
+    test_forwarded_props()

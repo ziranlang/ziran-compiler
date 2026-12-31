@@ -988,6 +988,47 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
   if (!pattern || !value) {
     return NULL;
   }
+  if (pattern->kind == N_TYPE_INHERITED_PARAMETER && pattern->a->annotation) {
+    /* An implicit constructor inherits a parameter written in the base's
+     * type variables. Infer those first, then match each candidate against
+     * its corresponding type argument in the derived extends clause. */
+    Type *base = frontend_infer(f, scope, pattern->a);
+    for (size_t i = pattern->b ? (size_t)pattern->b->number : 0; i && base; i--) {
+      base = base->next;
+    }
+    Node *decl = base && base->constructor ? base->syntax : NULL;
+    if (!decl || !decl->type_parameters) {
+      return NULL;
+    }
+    for (const InferencePath *p = path; p; p = p->previous) {
+      if (p->declaration == decl && p->value == value) {
+        return NULL;
+      }
+    }
+    InferencePath current = {decl, value, path};
+    Node *input = decl->items;
+    for (size_t i = (size_t)pattern->number; i && input; i--) {
+      input = input->next;
+    }
+    Node *arg = pattern->a->annotation;
+    for (Node *formal = decl->type_parameters; input && formal && arg;
+         formal = formal->next, arg = arg->next) {
+      Type *part = infer_argument_path(f, decl->scope, input->annotation,
+                                       formal->text, value, &current);
+      Type *candidate = infer_argument_path(f, scope, arg, param, part, &current);
+      if (candidate) {
+        return candidate;
+      }
+    }
+    return NULL;
+  }
+  if (pattern->kind == N_TYPE_NAME && pattern->items &&
+      !strcmp(pattern->text, "Readonly")) {
+    Symbol *alias = frontend_find(scope, pattern->text, 1);
+    if (!alias || alias->scope == f->library || alias->scope == f->builtins) {
+      return infer_argument_path(f, scope, pattern->items, param, value, path);
+    }
+  }
   if (pattern->kind == N_TYPE_TEMPLATE && value->kind == TYPE_LITERAL &&
       value->element->kind == ZX_STRING) {
     const char *capture = NULL;
