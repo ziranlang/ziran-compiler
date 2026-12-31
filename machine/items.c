@@ -6,12 +6,12 @@
 typedef struct {
   const MachineWork *w;
   MachineItems *out;
-  size_t first;           /* item of this function */
-  unsigned char *used;    /* the labels that something goes to */
-  unsigned char *is_head; /* and those that begin a small loop */
-  uint32_t *label_step;   /* where each label stands */
-  uint32_t *label_item;   /* and the item there */
-  uint32_t *table_item;   /* the first word of each table */
+  size_t first;         /* item of this function */
+  unsigned char *used;  /* the labels that something goes to */
+  unsigned char *pad;   /* and what they need in front of them: a PAD_, or 0 */
+  uint32_t *label_step; /* where each label stands */
+  uint32_t *label_item; /* and the item there */
+  uint32_t *table_item; /* the first word of each table */
   uint32_t *early;     /* for a label at the end of a loop: the one of its copy, or 0 */
   uint32_t *end_first; /* for the start of a loop: the first step of its end, or 0 */
   uint32_t *end_last;  /* and the last one, which jumps back */
@@ -476,8 +476,8 @@ static void put_step(Items *g, const MachineStep *p, uint32_t i) {
   uint32_t *made;
   switch (p->kind) {
   case S_LABEL:
-    if (g->is_head[p->target]) {
-      item(g, K_PAD, 0, 0, 1);
+    if (g->pad[p->target]) {
+      item(g, K_PAD, 0, 0, g->pad[p->target]);
     }
     g->label_item[p->target] = (uint32_t)g->out->count;
     return;
@@ -691,8 +691,9 @@ static void put_end(Items *g, uint32_t i, int reached) {
 }
 
 /* Marks the labels of small loops without another one in them, which jump back to there
- * from below. What makes room for these jumps goes in front of the loop. */
-static void find_heads(Items *g) {
+ * from below. What makes room for these jumps goes in front of the loop. Marks the
+ * cases of switches in loops too. */
+static void find_pads(Items *g) {
   const MachineWork *w = g->w;
   uint32_t *last = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
   for (uint32_t i = 0; i < w->step_count; i++) {
@@ -709,16 +710,28 @@ static void find_heads(Items *g) {
     const MachineStep *p = w->steps + i;
     if (p->kind == S_LABEL && last[p->target]) {
       if (around != V_NONE && last[around] > i) {
-        g->is_head[around] = 0;
+        g->pad[around] = 0;
       }
       around = p->target;
-      g->is_head[around] = 1;
+      g->pad[around] = PAD_LOOP;
     }
   }
   for (uint32_t i = 0; i < w->step_count; i++) {
     /* These have their end in front, so the start is in the middle. */
     for (uint32_t k = i; g->end_first[i] && w->steps[k].kind == S_LABEL; k++) {
-      g->is_head[w->steps[k].target] = 0;
+      g->pad[w->steps[k].target] = 0;
+    }
+  }
+  uint32_t until = 0; /* the end of the loops so far */
+  for (uint32_t i = 0; i < w->step_count; i++) {
+    const MachineStep *p = w->steps + i;
+    if (p->kind == S_LABEL && last[p->target] > until) {
+      until = last[p->target];
+    } else if (p->kind == K_TABLE && i < until) {
+      MachineMoves table = w->tables[p->other];
+      for (uint32_t k = 0; k < table.count; k++) {
+        g->pad[end_of(g, w->table_labels[table.first + k])] = PAD_CASE;
+      }
     }
   }
 }
@@ -735,7 +748,7 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   Items g = {.w = w, .out = out, .first = out->count};
   g.label_step = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
   g.label_item = NEW(w->memory, uint32_t, 2 * w->label_count + (size_t)1);
-  g.is_head = NEW(w->memory, unsigned char, w->label_count + (size_t)1);
+  g.pad = NEW(w->memory, unsigned char, w->label_count + (size_t)1);
   g.early = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
   g.end_first = NEW(w->memory, uint32_t, w->step_count + (size_t)1);
   g.end_last = NEW(w->memory, uint32_t, w->step_count + (size_t)1);
@@ -765,7 +778,7 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   }
   if (w->level > 1) {
     find_ends(&g);
-    find_heads(&g);
+    find_pads(&g);
   }
   uint32_t *made = item(&g, K_HEAD, 0, 0, 0);
   made[MI_X] = w->saved;

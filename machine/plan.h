@@ -287,6 +287,13 @@ typedef struct {
   int64_t addend;
 } MachineRelocation;
 
+/* What a K_PAD has as MI_DETAIL. */
+enum {
+  PAD_JUMP, /* in front of a jump, which must not touch the end of a line */
+  PAD_LOOP, /* in front of a small loop up to item MI_TO, for the jumps in it */
+  PAD_CASE  /* in front of a case of a switch in a loop */
+};
+
 /* The items of a unit, MI_WORDS words each. */
 typedef struct {
   uint32_t *words;

@@ -14,7 +14,7 @@ STATE uint mode;
 #include "../gpu/shaders/machine_layout.glsl"
 #include "../gpu/shaders/machine_rules.glsl"
 
-enum { MOST_LOOP_ITEMS = 64 };
+enum { MOST_LOOP_ITEMS = 64, CASE_BYTES = 16 };
 
 static void *numbers(size_t count) {
   void *made = calloc(count + 1, sizeof(uint));
@@ -34,13 +34,30 @@ static uint32_t pad_of(uint32_t at, uint32_t size) {
   return size >= left && size <= MOST_PAD ? left : 0;
 }
 
+static unsigned pad_detail(const uint32_t *words, size_t i) {
+  return words[MI_WORDS * i] >> MI_DETAIL_SHIFT & 63;
+}
+
+/* The processor finds its decoded instructions by blocks of 32 bytes. A case that
+ * begins at the end of one needs two of them right behind the jump, which it cannot
+ * foresee as well as others. */
+static uint32_t pad_of_case(uint32_t at) {
+  return (CASE_BYTES - at % CASE_BYTES) % CASE_BYTES;
+}
+
 /* How many pads the items from I to END need if the first one is at AT. */
 static uint32_t pads_in(const uint32_t *words, const uint32_t *sizes, size_t i,
                         size_t end, uint32_t at) {
   uint32_t pads = 0;
   for (; i <= end; i++) {
-    uint32_t size = kind_of(words, i) == K_PAD ? pad_of(at, sizes[i + 1]) : sizes[i];
-    pads += kind_of(words, i) == K_PAD && size;
+    uint32_t size = sizes[i];
+    if (kind_of(words, i) == K_PAD) {
+      unsigned detail = pad_detail(words, i);
+      size = detail == PAD_JUMP   ? pad_of(at, sizes[i + 1])
+             : detail == PAD_CASE ? pad_of_case(at)
+                                  : 0;
+      pads += detail == PAD_JUMP && size;
+    }
     at += size;
   }
   return pads;
@@ -71,7 +88,9 @@ uint32_t machine_places(const uint32_t *words, const uint32_t *from, uint32_t *t
     uint32_t size = from[i];
     if (last && kind_of(words, i) == K_PAD) {
       uint32_t next = i + 1 < count ? from[i + 1] : 0;
-      if (words[MI_WORDS * i] >> MI_DETAIL_SHIFT & 63) {
+      if (pad_detail(words, i) == PAD_CASE) {
+        size = pad_of_case(at - start);
+      } else if (pad_detail(words, i) == PAD_LOOP) {
         size = pad_of_loop(words, from, i, words[MI_WORDS * i + MI_TO], at - start);
       } else if (i + 1 < count && kind_of(words, i + 1) == K_WORD) {
         /* Table entries are four-byte offsets or eight-byte addresses. */

@@ -26,6 +26,7 @@ typedef struct {
   uint32_t calls;      /* places that call it by name */
   uint32_t other_uses; /* and those that take its address */
   uint32_t size;
+  uint32_t work; /* the same without numbers and addresses, mostly parts of others */
   uint64_t frame;
   unsigned char
       state;          /* 0: untouched, 1: its callees are being finished, 2: finished */
@@ -65,7 +66,7 @@ static int is_root(const MachineUnit *u, const MachineOp *op) {
 }
 
 static void measure(const MachineUnit *u, const MachineFunction *f, Facts *facts) {
-  facts->size = 0;
+  facts->size = facts->work = 0;
   facts->frame = 0;
   facts->fits = !f->variadic;
   facts->reads_only = facts->calculates = 1;
@@ -75,6 +76,8 @@ static void measure(const MachineUnit *u, const MachineFunction *f, Facts *facts
   for (size_t i = 0; i < f->count; i++) {
     const MachineOp *op = f->code + i;
     facts->size += op->op != MO_NOTHING;
+    facts->work += op->op != MO_NOTHING && op->op != MO_CONST && op->op != MO_SYMBOL &&
+                   op->op != MO_STACK;
     switch (op->op) {
     case MO_VA_START:
     case MO_FRAME_ADDRESS:
@@ -166,7 +169,7 @@ static int wanted(const Inliner *in, const MachineFunction *caller, size_t calle
     return facts->size <= ONCE;
   }
   if (s->binding == MB_LOCAL && !facts->other_uses && !f->call_count &&
-      facts->size <= 2 * SMALL && facts->calls * facts->size <= FEW) {
+      facts->work <= 2 * SMALL && facts->calls * facts->work <= FEW) {
     return 1;
   }
   /* A constant size can eliminate tail loops from a short local helper. */

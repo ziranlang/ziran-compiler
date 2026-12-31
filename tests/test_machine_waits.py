@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check calculations that wait for the last use of an operand, short strings that are
-compared in place in loops, and room for jumps in front of loops, against the host compiler."""
+compared in place in loops, room for jumps in front of loops, the places of the cases of
+switches in loops, and small functions with many numbers, against the host compiler."""
 
 import argparse
 from pathlib import Path
@@ -64,6 +65,27 @@ ALONE int order(const char *const *list, int n, const char *text) {
   }
   return sum;
 }
+ALONE uint64_t steps(const unsigned char *code, uint64_t a) {
+  uint64_t b = 5;
+  for (;;) switch (*code++) {
+    case 0: return a ^ b;
+    case 1: a += b; break;
+    case 2: b ^= a >> 3; break;
+    case 3: a = a * 31 + 7; break;
+    case 4: b += a & 255; break;
+    case 5: a -= b << 2; break;
+    case 6: if (a & 1) b++; break;
+    default: a++; break;
+  }
+}
+/* Mostly numbers and addresses, so it goes into both callers. */
+static uint32_t seed = 88172645;
+static uint32_t next(void) {
+  seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+  return seed;
+}
+ALONE uint32_t draw(int n) { uint32_t sum = 0; while (n-- > 0) sum += next() % 1000; return sum; }
+ALONE uint32_t toss(int n) { uint32_t sum = 0; while (n-- > 0) sum ^= next() >> 7; return sum; }
 ALONE int once(const char *a, const char *b) { return strcmp(a, b) == 0; }
 
 int main(void) {
@@ -78,6 +100,14 @@ int main(void) {
     printf("%u %llu %u %u\n", mix(a, b), (unsigned long long)shifts(c, a), kept(a, b, i % 9), twice(a, b));
   }
   for (uint32_t n = 0; n < 40; n++) printf("%g ", bits(n));
+  for (int n = 0; n < 40; n++) {
+    unsigned char code[41];
+    for (int k = 0; k < n; k++) code[k] = 1 + (k * k + n) % 9;
+    code[n] = 0;
+    printf("%llu ", (unsigned long long)steps(code, n));
+    printf("%u ", draw(n));
+    printf("%u\n", toss(n));
+  }
   for (int i = 0; i < N; i++) {
     char text[32];
     strcpy(text, list[i]);
@@ -144,11 +174,22 @@ def main():
             # Two turns of 18 operations, the counter and its test, without a copy of A.
             if any(op.startswith('nop') for op in loop) or sum(op.startswith('mov ') for op in loop) > 10:
                 raise AssertionError('\n'.join(loop))
+            steps = code_of(root, 'steps')
+            cases = []
+            for k, (_, op) in enumerate(steps):
+                if re.match(r'(notrack )?jmp +(QWORD|r\w+$)', op):
+                    cases += [at for at, op in steps[k + 1:] if not op.startswith('nop')][:1]
+            # The table may follow the code and look like jumps.
+            if len(cases) < 6 or any(at % 16 for at in cases[:6]):
+                raise AssertionError([hex(at) for at in cases[:6]])
+            for name in ('draw', 'toss'):
+                if any(op.startswith('call') for _, op in code_of(root, name)):
+                    raise AssertionError(f'{name} calls a small function')
             for name, limit in (('find', 1), ('once', 0)):
                 compared = [op for _, op in code_of(root, name) if re.match(r'cmp .*0x8$', op)]
                 if len(compared) != limit:
                     raise AssertionError((name, compared))
-    print('PASS waiting calculations, strings of 0 to 26 bytes in and outside loops, and jumps of loops')
+    print('PASS waiting calculations, strings of 0 to 26 bytes in and outside loops, jumps of loops, cases of switches and small functions')
 
 
 if __name__ == '__main__':
