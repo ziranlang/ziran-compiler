@@ -34,7 +34,20 @@ __attribute__((noinline)) int both(char *a, int i, int n) {
   for (int k = 0; k < n; k++) { int old = i++; a[old] = k; total += old; }
   return total;
 }
+__attribute__((noinline)) void paint(char *pixels, unsigned width) {
+  for (unsigned step = 2; step < width; step++) {
+    for (unsigned long k = step + 1; k < width; k += step) pixels[k] += 1;
+  }
+}
+__attribute__((noinline)) unsigned long twice(unsigned long base, unsigned x) {
+  unsigned y = x + 7;
+  return base + y + (unsigned long)y * y;
+}
 int main(void) {
+  char pixels[128] = {0};
+  paint(pixels, 128);
+  for (unsigned i = 0; i < 128; i++)
+    printf("%d %lu\n", pixels[i], twice(i, 0xffffffffu - i));
   char a[96] = {0};
   for (int i = -32; i < 32; i++) {
     printf("%d ", append(a + 32, i, 32));
@@ -70,6 +83,11 @@ def main():
                                        cwd=root, text=True)
         # Widen the incoming signed index directly before incrementing it.
         if not re.search(r'\bmovsxd\s+\w+,esi\b', code):
+            raise AssertionError(code)
+        code = subprocess.check_output(['objdump', '-d', '-Mintel', '--disassemble=paint', 'ziran'],
+                                       cwd=root, text=True)
+        # Use the same stride register to form the first index and advance it.
+        if not re.search(r'\blea\s+\w+,\[(\w+)\+0x1\].*\badd\s+\w+,\1\b', code, re.S):
             raise AssertionError(code)
     print('PASS post-incremented and scaled indices, signed offsets and reused conversions')
 

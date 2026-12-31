@@ -748,23 +748,31 @@ static void lay_out_frame(Registers *r) {
   w->frame = (uint32_t)bytes;
 }
 
-/* A three-operand imul can scale a clean index straight into a different
- * register. Wait for allocation: an i32 in the frame has only four bytes.
- * The conversion must die at this multiply, with no intervening step. */
-static void scale_indices(Registers *r) {
+/* Use a clean index directly in a scale or an address increment. Wait for
+ * allocation: an i32 in the frame has only four bytes. The conversion must
+ * die at the arithmetic instruction, with no intervening step. */
+static void use_clean_indices(Registers *r) {
   MachineWork *w = r->w;
   for (uint32_t i = 1; i < w->step_count; i++) {
-    MachineStep *mul = w->steps + i, *extend = mul - 1;
-    if (mul->kind != K_ALU || mul->detail != A_MUL || mul->type != MT_I64 ||
-        mul->y != V_NUMBER || extend->kind != K_CONVERT ||
-        !(extend->flags & STEP_CLEAN) || extend->to != mul->x || !IS_VALUE(extend->x) ||
+    MachineStep *op = w->steps + i, *extend = op - 1;
+    if (op->kind != K_ALU || op->type != MT_I64 || extend->kind != K_CONVERT ||
+        !(extend->flags & STEP_CLEAN) || !IS_VALUE(extend->x) ||
         !IS_VALUE(extend->to) || w->places[extend->x] >= LARGEST) {
+      continue;
+    }
+    uint32_t *index;
+    if (op->detail == A_MUL && op->y == V_NUMBER && op->x == extend->to) {
+      index = &op->x;
+    } else if (op->detail == A_ADD && op->y == extend->to && IS_VALUE(op->x) &&
+               op->x != extend->to) {
+      index = &op->y;
+    } else {
       continue;
     }
     uint32_t first = r->values[value_for(r, extend->to)].first;
     if (first != V_NONE && r->ranges[first].start == 2 * i - 1 &&
         r->ranges[first].end == 2 * i + 1) {
-      mul->x = extend->x;
+      *index = extend->x;
       extend->kind = K_NOTHING;
     }
   }
@@ -861,7 +869,7 @@ static int give_places(MachineWork *w, int first, int last) {
     w->places[v] = w->places[value_for(&r, v)];
   }
   if (!quick && !w->twice) {
-    scale_indices(&r);
+    use_clean_indices(&r);
   }
   return 0;
 }
