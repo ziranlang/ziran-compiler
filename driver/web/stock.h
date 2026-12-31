@@ -424,12 +424,38 @@ static void web_stock_descriptor(Driver *d, ZxSha256 *hash, const char *start) {
   zx_sha256_update(hash, start, strlen(start));
 }
 
+/* Only the known license files can follow a provider. Never interpret a
+   name from the pack as a destination path. */
+static void web_stock_notices(Driver *d, const char *scratch, const char *name,
+                              WasmReader *engine) {
+  static const char *const notices[] = {"native-avif-licenses.txt",
+                                        "native-cairo-licenses.txt",
+                                        "native-theora-licenses.txt"};
+  unsigned seen = 0;
+  while (wasm_left(*engine)) {
+    WasmReader entry = wasm_chunk(engine), data = wasm_chunk(engine);
+    size_t i = 0;
+    while (i < sizeof notices / sizeof *notices && !wasm_is(entry, notices[i])) {
+      i++;
+    }
+    if (i == sizeof notices / sizeof *notices || !wasm_left(data) ||
+        (seen & (1u << i))) {
+      zx_error("invalid web SDK provider license for %s", name);
+    }
+    seen |= 1u << i;
+    driver_publish(&(DriverOutput){driver_path(d, scratch, notices[i]),
+                                   (const char *)data.at, wasm_left(data)},
+                   1);
+  }
+}
+
 /* Fixed browser bundles contain code compiled from this exact image. The
    preview host reads replacement images, so check executor eligibility again
    on every edit before reusing its shell. */
 static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
                           const ZxProgram *p, WebParts *parts, int editing) {
-  if (stock->extended || p->view >= 0 || driver_environment(d, "ZIRAN_WEB_TYPED") ||
+  if ((stock->extended && !stock->services) || p->view >= 0 ||
+      driver_environment(d, "ZIRAN_WEB_TYPED") ||
       driver_environment(d, "ZIRAN_WEB_ASSETS") ||
       driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS")) {
     return 0;
@@ -458,6 +484,9 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     ZxSha256 hash = zx_sha256_begin();
     unsigned char suspend = web_stock_suspends(d, p);
     zx_sha256_update(&hash, &suspend, 1);
+    if (stock->extended) {
+      web_stock_descriptor(d, &hash, stock->natives);
+    }
     web_stock_descriptor(d, &hash, stock->services);
     zx_sha256_finish(hash, digest);
     name = suffix(d, suffix(d, name, "-services-"), digest);
@@ -482,6 +511,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
                              {driver_path(d, scratch, "native-module.wasm"),
                               (const char *)wasm.at, wasm_left(wasm)}};
     driver_publish(module, 2);
+    web_stock_notices(d, scratch, name, &page);
   }
   if (!wasm_left(html) || !wasm_left(script) || wasm_left(page)) {
     zx_error("invalid web SDK document payload for %s", name);
@@ -630,28 +660,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
              after = wasm_chunk(&page);
-  /* Only the known license files can follow a provider. Never interpret a
-     name from the pack as a destination path. */
   if (stock->natives) {
-    static const char *const notices[] = {"native-avif-licenses.txt",
-                                          "native-cairo-licenses.txt",
-                                          "native-theora-licenses.txt"};
-    unsigned seen = 0;
-    while (wasm_left(engine)) {
-      WasmReader entry = wasm_chunk(&engine), data = wasm_chunk(&engine);
-      size_t i = 0;
-      while (i < sizeof notices / sizeof *notices && !wasm_is(entry, notices[i])) {
-        i++;
-      }
-      if (i == sizeof notices / sizeof *notices || !wasm_left(data) ||
-          (seen & (1u << i))) {
-        zx_error("invalid web SDK provider license for %s", name);
-      }
-      seen |= 1u << i;
-      driver_publish(&(DriverOutput){driver_path(d, scratch, notices[i]),
-                                     (const char *)data.at, wasm_left(data)},
-                     1);
-    }
+    web_stock_notices(d, scratch, name, &engine);
   }
   if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
       !wasm_left(html) || !wasm_left(before) ||
