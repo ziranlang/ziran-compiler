@@ -15,6 +15,7 @@ _Noreturn void zx_error(const char *format, ...);
 enum {
   SMALL = 14,           /* in any place */
   MARKED = 40,          /* with `inline` */
+  STRUCT_INLINE = 512,  /* marked, with a small struct argument and few calls */
   ONCE = 300,           /* with one call in the whole unit */
   LARGE_CALLER = 12000, /* gets nothing more, except what is small */
   LARGE_FRAME = 256     /* bytes of stack objects that a caller does not want */
@@ -141,7 +142,22 @@ static int wanted(const Inliner *in, const MachineFunction *caller, size_t calle
   if (s->binding == MB_LOCAL && facts->calls == 1 && !facts->other_uses) {
     return facts->size <= ONCE;
   }
-  return f->is_inline && facts->size <= MARKED;
+  if (!f->is_inline) {
+    return 0;
+  }
+  /* Leaf expressions often shrink after their arguments become known. */
+  if (facts->size <= MARKED || (facts->reads_only && facts->size <= 2 * MARKED)) {
+    return 1;
+  }
+  /* Passing a small struct by value can force a spill and reload of every field. */
+  if (facts->calls <= 8 && facts->size <= STRUCT_INLINE) {
+    for (uint32_t k = 0; k < call->count; k++) {
+      if (!f->parameters[k].type && f->parameters[k].size <= 16) {
+        return 1;
+      }
+    }
+  }
+  return 0;
 }
 
 /* ---------- the copy ---------- */
