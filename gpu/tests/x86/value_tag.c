@@ -34,6 +34,32 @@ static int joined(zx_value value, zx_value other) {
   return zxv_same(value, zxv_number(1));
 }
 
+/* Repeated comparisons can read the original tag across forward edges.
+ * Replacing either the receiver or the saved tag breaks that equivalence. */
+static zx_value classify(zx_value value) {
+  int tag = (int)zxv_value_type(value);
+  if (tag == 2) {
+    return value;
+  }
+  return zxv_boolean(tag != 0 && tag != 7);
+}
+
+static zx_value change_receiver(zx_value value, zx_value other) {
+  int tag = (int)zxv_value_type(value);
+  if (tag == 2) {
+    value = other;
+  }
+  return tag == 0 ? zxv_number(3) : value;
+}
+
+static zx_value change_tag(zx_value value, zx_value other) {
+  int tag = (int)zxv_value_type(value);
+  if (tag == 2) {
+    tag = (int)zxv_value_type(other);
+  }
+  return tag == 0 ? zxv_number(3) : value;
+}
+
 static void show(zx_value value) {
   int result = (int)zxv_result_type(value);
   printf("%d %d %u\n", choose(value), result, (unsigned)result);
@@ -92,6 +118,15 @@ int main(void) {
       guarded(zxv_null(), zxv_null()) != 41 || guarded(zxv_array(), yes) != 42 ||
       joined(negative, yes) || !joined(negative, one) || joined(yes, one) ||
       !joined(one, yes)) {
+    return 1;
+  }
+  zx_value test = zxv_callback(classify), no = zxv_boolean(0), none = zxv_undefined();
+  if (!zxv_same(zxv_call1(test, yes), yes) || !zxv_same(zxv_call1(test, no), no) ||
+      !zxv_same(zxv_call1(test, none), no) ||
+      !zxv_same(zxv_call1(test, zxv_null()), no) ||
+      !zxv_same(zxv_call1(test, zxv_number(0)), yes) ||
+      !zxv_same(zxv_call2(zxv_callback(change_receiver), yes, none), none) ||
+      !zxv_same(zxv_call2(zxv_callback(change_tag), yes, none), zxv_number(3))) {
     return 1;
   }
   numbers(0.0, -0.0);

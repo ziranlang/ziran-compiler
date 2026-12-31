@@ -1031,6 +1031,35 @@ static int private_item(const uint32_t *words) {
   }
 }
 
+/* A private leaf has only forward edges and explicit register writes. A
+ * converted tag computed before the first branch therefore dominates later
+ * comparisons until either register is written, even on just one path. */
+static void reuse_leaf_tag(X86Plan *plan, uint32_t first, uint32_t end) {
+  uint32_t source = NO_REGISTER, tag = NO_REGISTER;
+  for (uint32_t i = first; i < end; i++) {
+    uint32_t *w = plan->items.words + (size_t)i * ITEM_WORDS;
+    uint32_t kind = w[ITEM_KIND] & 255;
+    if (tag == NO_REGISTER) {
+      if (kind == KIND_GO || kind == KIND_WHEN) {
+        return;
+      }
+      if (kind == KIND_TAG && w[ITEM_Z] && w[ITEM_X] != w[ITEM_TO]) {
+        source = w[ITEM_X];
+        tag = w[ITEM_TO];
+      }
+      continue;
+    }
+    if (kind == KIND_WORD_ORDER && !w[ITEM_Z] && w[ITEM_X] == tag &&
+        (w[ITEM_KIND] & (KNOWN_X | KNOWN_Y)) == KNOWN_Y) {
+      w[ITEM_X] = source;
+      w[ITEM_Z] = 1;
+    }
+    if (kind == KIND_EMPTY || w[ITEM_TO] == source || w[ITEM_TO] == tag) {
+      return;
+    }
+  }
+}
+
 /* A null context can follow a bounded path to an answer using only the
    argument array and private registers. Every helper and call checks for
    that context before touching the frame. Never admit an unrecognized item,
@@ -1200,6 +1229,9 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   head[ITEM_X] = saved;
   head[ITEM_Y] = leaf ? f->registers : 0;
   uint32_t end = places[f->length];
+  if (leaf) {
+    reuse_leaf_tag(plan, first, end);
+  }
   if (!leaf && f->registers && f->registers <= 32 && f->length &&
       f->code[f->length - 1].op == ZX_OP_RETURN && f->result != ZX_RESULT_ASYNC &&
       guarded_path(plan, first, end)) {
