@@ -26,6 +26,11 @@ def check(source, files=None, error=None, *, entry="main.ts", project=True, **op
                                 capture_output=True, text=True, timeout=10)
         if error is None:
             assert result.returncode == 0, (source, result.stderr)
+        elif isinstance(error, list):
+            diagnostics = result.stderr.splitlines()
+            assert result.returncode == 1 and len(diagnostics) == len(error), (source, diagnostics)
+            for line, expected in zip(diagnostics, error):
+                assert line.startswith(str(work / entry) + ':') and expected in line, line
         else:
             first = result.stderr.splitlines()[0] if result.stderr else ''
             assert result.returncode == 1 and error in first, (source, result.returncode, first)
@@ -139,17 +144,32 @@ def main():
     check('import type ns from "./barrel"; let ctor: typeof ns.Missing;', live, 'TS2339:')
     check('import ns from "./barrel"; new ns.Model();', live)
     js = dict(checkJs=True, allowJs=True)
-    export = {'lib.js': 'class Item { id = 1 } function run() { return 3 } '
+    check('import {nope} from "absent";', error=['TS2307:'], entry='main.js', **js)
+    check('/** @typedef {module:locale} hi */\nimport {nope} from "absent";',
+          error=['TS1003:', 'TS1005:', 'TS2307:'], entry='main.js', **js)
+    export = {'lib.js': 'class Item { id = 1 } function run() { return 3 }\n'
+                        '/** @typedef {{ id: number }} Info */\n'
                         'module.exports = {Record: Item, run, alias: run, text: ""};'}
-    check('let i: import("./lib").Record; let f: typeof import("./lib").run;', export, **js)
+    check('let i: import("./lib").Info; let f: typeof import("./lib").run;', export, **js)
     check('let f: import("./lib").alias;', export, 'TS2694:', **js)
-    check('let i: import("./lib").Record = {};', export, 'TS2741:', **js)
-    check('/** @param {import("./lib").Record} i */ function f(i) { return i.id; }',
+    check('let i: import("./lib").Info = {};', export, 'TS2741:', **js)
+    check('let i: import("./lib").Record;', export, 'TS2694:', **js)
+    check('let i: typeof import("./lib").Record;', export, **js)
+    check('/** @param {import("./lib").Info} i */ function f(i) { return i.id; }',
           export, entry='main.js', **js)
     check('/** @param {typeof import("./lib").alias} f */ function call(f) { return f(); }',
           export, entry='main.js', **js)
     check('/** @param {import("./lib").run} v */ function f(v) {}',
           export, 'TS2694:', entry='main.js', **js)
+    check('function f(x: import("./lib").Record, y: import("./lib").run, '
+          'z: typeof import("./lib").Info) { return x.id + y(); }', export,
+          ["no exported member 'Record'", "no exported member 'run'", "no exported member 'Info'"], **js)
+    check('/** @param {import("./lib").Record} a\n * @param {typeof import("./lib").Info} b */ '
+          'function f(a, b) {}', export, ["no exported member 'Record'", "no exported member 'Info'"],
+          entry='main.js', **js)
+    check('class Model { log() {} } const x = module.exports = new Model(); '
+          'x.log(); x.missing = 1; module.exports.other = 2;',
+          error=['TS2309:', "Property 'missing'", "Property 'other'"], entry='main.js', **js)
     instance = {'lib.js': 'class Logger { log() {} } const o = module.exports = new Logger();'}
     check('const obj = require("./lib"); obj.log;', instance, entry='main.js', **js)
     bad = 'const obj = require("./lib"); obj.unknown;'

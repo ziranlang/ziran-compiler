@@ -853,9 +853,10 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
                  : package_resolve(f, name, kind);
     }
 #ifndef ZIRAN_WITHOUT_TYPESCRIPT
+    int checked_js = f->arena.check_js && ends(from->path, ".js") && !from->script;
     if (!sdk && f->import_cache->no_emit &&
-        frontend_script_kind(from->path) == SCRIPT_TYPED && !(node->flags & F_ASYNC) &&
-        !package_has_mapping(f, name)) {
+        (frontend_script_kind(from->path) == SCRIPT_TYPED || checked_js) &&
+        !(node->flags & F_ASYNC) && !package_has_mapping(f, name)) {
       char *project = project_module(f, name);
       if (project) {
         check_import_extension(f, node, name);
@@ -863,7 +864,7 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       }
       if (!strchr(name, '/') || name[0] == '@' ||
           frontend_script_kind(name) == SCRIPT_TYPED) {
-        if (allow_missing) {
+        if (allow_missing && !(checked_js && node->kind == N_IMPORT)) {
           return NULL;
         }
         source_error(
@@ -1951,6 +1952,10 @@ static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
   Scope *exports = ends(dependency->path, ".js") && dependency->type_exports
                        ? dependency->type_exports
                        : scope;
+  if (exports == dependency->type_exports &&
+      !strncmp(space->name, "[[TypeImport", 12)) {
+    space->namespace_module = dependency;
+  }
   for (Symbol *s = exports->symbols; s; s = s->next) {
     if (s->is_type || !s->declaration || !(s->declaration->flags & F_EXPORT)) {
       continue;
@@ -3805,13 +3810,13 @@ imports:
                                      : module_export(dependency, b->text, 0);
           if (!original && is_type && f->arena.check_js && ends(target, ".js") &&
               !strncmp(b->a->text, "[[TypeImport", 12) && dependency->type_exports) {
-            source_diagnostic(b->source, b->start,
-                              "TS2694: Namespace '%s' has no exported member '%s'.",
-                              name, b->text);
+            missing_commonjs_member(b->source, b->start, dependency, b->text);
             /* Bind the erroneous reference to prevent a second diagnostic
              * naming the parser's private synthetic identifier. */
-            b->a->symbol = frontend_declare(f, m->scope, b->a->text, b, 1);
-            b->a->symbol->type = frontend_primitive(f, TYPE_ANY);
+            Node *error = class_node(b, N_TYPE, b->a->text);
+            error->scope = m->scope;
+            error->annotation = class_node(b, N_TYPE_NAME, "any");
+            b->a->symbol = frontend_declare(f, m->scope, b->a->text, error, 1);
             continue;
           }
           if (!original && !is_type) {
@@ -3987,7 +3992,7 @@ imports:
         frontend_script_kind(m->path) == SCRIPT_TYPED) {
       check_erased_imports(m, m->tree->items);
       for (Symbol *s = m->scope->queries->symbols; s; s = s->next) {
-        if (!s->is_type && strchr(s->name, '.')) {
+        if (!s->is_type && (s->namespace_module || strchr(s->name, '.'))) {
           bind_namespace_queries(m, m->scope, m->tree->items);
           break;
         }

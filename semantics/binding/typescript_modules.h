@@ -264,6 +264,18 @@ static void check_erased_imports(SourceModule *m, Node *list) {
   }
 }
 
+static void missing_commonjs_member(Source *source, size_t start,
+                                    SourceModule *dependency, const char *name) {
+  const char *path = dependency->path;
+  size_t length = strlen(path);
+  if (ends(path, ".js")) {
+    length -= 3;
+  }
+  source_diagnostic(source, start,
+                    "TS2694: Namespace '\"%.*s\".export=' has no exported member '%s'.",
+                    (int)length, path, name);
+}
+
 /* A qualified typeof can name a type-only export, but typeof on the
  * namespace itself must describe just its runtime properties. Resolve the
  * qualified name against the query scope after lexical shadowing is known. */
@@ -275,6 +287,17 @@ static void bind_namespace_queries(SourceModule *m, Scope *outer, Node *list) {
     Scope *scope = n->scope ? n->scope : outer;
     if (n->kind == N_TYPE_QUERY && n->a && n->a->kind == N_TYPE_QUERY && !n->a->a &&
         n->a->text && n->text) {
+      /* typeof import() selects a value export, even when an identically
+       * named JSDoc type exists. Diagnose at the queried member. */
+      Symbol *space = frontend_find(m->scope->queries, n->a->text, 0);
+      if (space && space->scope == m->scope->queries && space->namespace_module &&
+          space->namespace_module->type_exports &&
+          !strncmp(space->name, "[[TypeImport", 12) &&
+          !frontend_find(space->namespace_module->type_exports, n->text, 0)) {
+        missing_commonjs_member(n->source, n->start, space->namespace_module, n->text);
+        n->kind = N_TYPE_INTRINSIC;
+        continue;
+      }
       Symbol *base = frontend_find(scope, n->a->text, 0);
       if (!base || (base->scope == m->scope && base->declaration)) {
         size_t size = strlen(n->a->text) + strlen(n->text) + 2;
