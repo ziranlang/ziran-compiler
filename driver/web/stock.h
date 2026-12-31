@@ -151,16 +151,14 @@ static const char *web_stock_directory(Driver *d, const char *services,
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
   if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
       strcmp(services, "{}") ||
-      (driver_environment(d, "ZIRAN_WEB_ASSETS") &&
-       (stock->prepare || driver_environment(d, "ZIRAN_WEB_PREVIEW"))) ||
+      (driver_environment(d, "ZIRAN_WEB_ASSETS") && stock->prepare) ||
       driver_environment(d, "ZIRAN_WEB_WAITS") ||
       driver_environment(d, "ZIRAN_WEB_AOT") ||
       driver_environment(d, "ZIRAN_WEB_RUNNER") || driver_environment(d, "CPATH") ||
       driver_environment(d, "C_INCLUDE_PATH") || driver_environment(d, "EMCC_CFLAGS")) {
     return NULL;
   }
-  if (stock->natives &&
-      (driver_environment(d, "TZDIR") || driver_environment(d, "ZIRAN_WEB_PREVIEW"))) {
+  if (stock->natives && driver_environment(d, "TZDIR")) {
     return NULL;
   }
   const char *dir =
@@ -330,6 +328,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (editing || driver_patterns(d)) {
     name = suffix(d, name, "-patterns");
   }
+  if (editing) {
+    name = suffix(d, "preview-", name);
+  }
   const char *assets = driver_environment(d, "ZIRAN_WEB_ASSETS");
   const char *preload = driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS");
   if (assets || (stock->prepare && preload && !strcmp(preload, "1"))) {
@@ -369,8 +370,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   }
   const char *shell = suffix(d, "shell-", kind);
   if (editing) {
-    name = suffix(d, "preview-", name);
     shell = suffix(d, "preview-", shell);
+    if (assets) {
+      shell = suffix(d, "assets-", shell);
+    }
     /* Preview packs are optional and always include locale and pattern support. */
     if (!package_exists(driver_path(d, directory, suffix(d, shell, ".pack")))) {
       return 0;
@@ -378,7 +381,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   } else if (parts->builtins[ZX_BUILTIN_LOCALE]) {
     shell = suffix(d, shell, "-locale");
   }
-  if (assets) {
+  if (assets && !editing) {
     shell = suffix(d, "assets-", shell);
     if (!package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
       return 0;

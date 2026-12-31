@@ -78,6 +78,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
   if (!preview || (strcmp(preview, "1") && strcmp(preview, "prepare")) ||
       !host_absolute(output) || driver_environment(d, "ZIRAN_WEB_ASSETS") ||
+      driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER") ||
       driver_environment(d, "ZIRAN_WEB_RUNNER")) {
     return NULL;
   }
@@ -374,7 +375,7 @@ static int write_compiled_functions(Driver *d, const char *scratch, WebParts *pa
   }
   compiler_dispose(&image);
   zx_raise_runtime(d->runtime);
-  return !editing || parts->stock_wasm;
+  return !editing || parts->stock_wasm || (stock && stock->prepare);
 }
 
 int driver_web(Driver *d, const char *output) {
@@ -445,7 +446,8 @@ int driver_web(Driver *d, const char *output) {
     WebStock stock = {.natives = extended ? natives : NULL,
                       .prepare = driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER")};
     stock.directory = web_stock_directory(d, services, &stock);
-    if (stock.prepare && (!stock.directory || !extended || mode)) {
+    if (stock.prepare &&
+        (!stock.directory || !extended || (mode && strcmp(mode, "1")))) {
       zx_error("cannot prepare a provider pack for this web build");
     }
     inputs =
