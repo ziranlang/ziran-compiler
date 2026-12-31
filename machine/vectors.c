@@ -14,7 +14,8 @@ enum {
   MOST_OPERATIONS = 64, /* of a loop */
   MOST_ACCESSES = 12,   /* to memory in it */
   MOST_TESTS = 4,       /* of two addresses in front of it */
-  MOST_TERMS = 4        /* of an address */
+  MOST_TERMS = 4,       /* of an address */
+  MOST_INDEXES = 8      /* i32 that must not wrap */
 };
 
 /* What an operation of the loop gives. */
@@ -60,7 +61,11 @@ typedef struct {
   unsigned compare;                     /* MC_LT or MC_ULT */
   unsigned lane;                        /* bytes of an element */
   int64_t least, most;                  /* what is added to an i32 that counts */
-  const MachineOp *code;                /* the operations of the function before */
+  /* Conversions of other i32 that go up by one, which end below their limit. They are
+   * what they were in the first turn and the turns since then. */
+  uint32_t indexes[MOST_INDEXES], index_count;
+  uint32_t index_base[MOST_INDEXES]; /* the first one minus the number of its turn */
+  const MachineOp *code;             /* the operations of the function before */
   uint32_t
       *inside; /* each register: the operation of the loop that writes it plus one */
   Value values[MOST_OPERATIONS];
@@ -145,12 +150,19 @@ static int follow_integer(Vectors *v, const MachineOp *op, uint32_t k, Value *ma
       *made = outside(op->to, MT_I64);
       return 1;
     }
-    if (op->kind != (v->compare == MC_LT ? MV_SIGN : MV_ZERO)) {
+    if (a.step != 1 || (op->kind != MV_SIGN && op->kind != MV_ZERO)) {
       return 0;
     }
     /* The numbers of the turns are below the bound, but not what else is added. */
-    if (a.step != 1 || a.count || a.number > LARGE || a.number < -LARGE) {
-      return 0;
+    if (op->kind != (v->compare == MC_LT ? MV_SIGN : MV_ZERO) || a.count ||
+        a.number > LARGE || a.number < -LARGE || v->f->types[v->turn] != MT_I32) {
+      if (v->index_count == MOST_INDEXES) {
+        return 0;
+      }
+      v->indexes[v->index_count++] = k;
+      *made = outside(op->to, MT_I64);
+      made->step = 1;
+      return 1;
     }
     v->least = a.number < v->least ? a.number : v->least;
     v->most = a.number > v->most ? a.number : v->most;
@@ -423,7 +435,7 @@ static int study(Vectors *v, uint32_t head) {
       v->inside[op->to] = k + 1;
     }
   }
-  v->lane = v->access_count = v->test_count = 0;
+  v->lane = v->access_count = v->test_count = v->index_count = 0;
   v->least = v->most = 0;
   fine = fine && find_turn(v);
   for (uint32_t k = 0; fine && k + 1 < count; k++) {
@@ -457,7 +469,12 @@ static void copy_scalar(Vectors *v, uint32_t k, uint32_t wide) {
   MachineOp op = *op_at(v, k);
   if (v->values[k].kind == LINEAR && v->values[k].step) {
     if (op.op == MO_CONVERT) {
-      uint32_t more = number(v->f, MT_I64, v->values[k].number);
+      uint32_t n = 0;
+      while (n < v->index_count && v->indexes[n] != k) {
+        n++;
+      }
+      uint32_t more = n < v->index_count ? v->index_base[n]
+                                         : number(v->f, MT_I64, v->values[k].number);
       v->copy[op.to] = calculated(v->f, MO_ADD, MT_I64, wide, more) + 1;
       return;
     }
@@ -564,6 +581,33 @@ static void write_vectors(Vectors *v, uint32_t turn, unsigned part) {
   }
 }
 
+/* What the i32 in R is in the first turn. */
+static uint32_t first_value(const Vectors *v, uint32_t r) {
+  uint32_t inside = r == v->turn ? 0 : v->inside[r];
+  if (!inside || !has_step(v, inside - 1)) {
+    return copy_of(v, r);
+  }
+  MachineOp op = *op_at(v, inside - 1);
+  uint32_t a = first_value(v, op.a);
+  return op.op == MO_COPY ? a
+                          : calculated(v->f, op.op, MT_I32, a, first_value(v, op.b));
+}
+
+/* The loop is only for indexes that do not wrap: FIRST is its first turn and BOUND
+ * comes after its last one. */
+static void write_indexes(Vectors *v, uint32_t first, uint32_t bound, uint32_t label) {
+  MachineFunction *f = v->f;
+  uint32_t turns = v->index_count ? calculated(f, MO_SUB, MT_I64, bound, first) : 0;
+  for (uint32_t n = 0; n < v->index_count; n++) {
+    const MachineOp *op = op_at(v, v->indexes[n]);
+    uint32_t index = converted(f, op->kind, MT_I64, first_value(v, op->a));
+    int64_t limit = (op->kind == MV_SIGN ? INT32_MAX : UINT32_MAX) + INT64_C(1);
+    need(f, MC_ULE, MT_I64, turns,
+         calculated(f, MO_SUB, MT_I64, number(f, MT_I64, limit), index), label);
+    v->index_base[n] = calculated(f, MO_SUB, MT_I64, index, first);
+  }
+}
+
 /* Writes the tests and the loop on vectors. LABEL is that of the old loop. */
 static void write_loop(Vectors *v, uint32_t label) {
   MachineFunction *f = v->f;
@@ -590,7 +634,9 @@ static void write_loop(Vectors *v, uint32_t label) {
     unsigned extends = v->compare == MC_LT ? MV_SIGN : MV_ZERO;
     limit = converted(f, extends, MT_I64, limit);
     turn = converted(f, extends, MT_I64, turn);
+    bound = v->index_count ? converted(f, extends, MT_I64, bound) : bound;
   }
+  write_indexes(v, turn, bound, label);
   copy_all(v, 1, turn); /* the addresses of the first turn */
   for (uint32_t k = 0; k < v->test_count; k++) {
     const MachineOp *a = op_at(v, v->accesses[v->tests[k][0]].at);

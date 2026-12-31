@@ -189,6 +189,22 @@ int main(void) {
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         subprocess.run([self.folder / "a.out"], check=True)
 
+    def test_rows_of_any_length(self):
+        """Arrays whose rows have a length that only the running program knows, as in double a[n][m]."""
+        source = Path(__file__).resolve().parents[1] / "frontends/c99/tests/linux/lengths.c"
+        subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-O1", source, "-o", "wanted"],
+                       cwd=self.folder, check=True)
+        wanted = subprocess.run([self.folder / "wanted"], capture_output=True, text=True, check=True).stdout
+        for level in ("-O0", "-O2"):
+            done = self.cc(level, str(source))
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
+            self.assertEqual((ran.returncode, ran.stdout), (0, wanted), level)
+        (self.folder / "member.c").write_text("int f(int n) { struct { int a[n]; } x; return sizeof x; }\n")
+        self.refuse("array of variable length", "-c", "member.c")
+        (self.folder / "file.c").write_text("int n; int a[n];\n")
+        self.refuse("not a constant expression", "-c", "file.c")
+
     def test_nested_loops(self):
         """Turns of an outer loop side by side give the bytes that they give one after another."""
         (self.folder / "nests.c").write_text(r"""
@@ -249,7 +265,14 @@ READ(back_long, long)
 __attribute__((noinline)) void inner##S(T *c, T *b, T *f, int n, int m, int from) { \
   for (int k = 0; k < n; k++) for (int j = 0; j < m; j++) c[j] += f[k] * b[from + j]; } \
 __attribute__((noinline)) void outer##S(T *c, T *b, T *f, int n, int m, int from, int w) { \
-  for (int k = 0; k < n; k++) for (int j = 0; j < m; j++) c[j] += f[k] * b[from + k * w + j]; }
+  for (int k = 0; k < n; k++) for (int j = 0; j < m; j++) c[j] += f[k] * b[from + k * w + j]; } \
+/* These go into vectors. */ \
+__attribute__((noinline)) void flat##S(T *c, T *b, T *f, int n, int m, int from, int w) { \
+  int more = f[0]; for (int j = 0; j < m; j++) c[j] += b[from + n * w + j] ^ more; } \
+__attribute__((noinline)) void late##S(T *c, T *b, T *f, int n, int m, int from, int w) { \
+  int more = f[1]; for (long j = n; j < m; j++) c[j] = b[(unsigned)from + (unsigned)j - w] - more; } \
+__attribute__((noinline)) void both##S(T *c, T *b, T *f, int n, int m, int from, int w) { \
+  int more = f[2]; for (unsigned j = n; j < (unsigned)m; j++) c[(int)(j + w) - w] += b[(int)(from + j)] - more; }
 WRAPS(_new, int)
 WRAPS(_old, volatile int)
 static double first[SIZE], second[SIZE];
@@ -271,14 +294,16 @@ static int wraps(void) {
   int fine = 1;
   if (all == MAP_FAILED) return 1; /* This computer does not have the addresses. */
   int *low = (int *)(all + more), *b = (int *)(all + more + half), *high = (int *)(all + more + 2 * half);
-  for (int k = 0; k < 2; k++) for (int shift = -3; shift < 60; shift++) {
+  static void (*const nests[][2])(int *, int *, int *, int, int, int, int) = {
+    {(void *)outer_new, (void *)outer_old}, {(void *)flat_new, (void *)flat_old},
+    {(void *)late_new, (void *)late_old}, {(void *)both_new, (void *)both_old}};
+  for (int k = 0; k < 5; k++) for (int shift = -3; shift < 60; shift++) {
     unsigned got[2];
     for (int old = 0; old < 2; old++) {
       int *c = low - shift, f[8] = {3, -1, 7, 2, 5, -9, 4, 1};
       fill_ints(low - 100, low + 200);
       fill_ints(high - 200, high);
-      if (k && old) outer_old(c, b, f, 7, 40, 2147483647 - 70, 24);
-      else if (k) outer_new(c, b, f, 7, 40, 2147483647 - 70, 24);
+      if (k < 4) nests[k][old](c, b, f, 7, 40, 2147483647 - (k == 1 ? 168 : 0) - (k ? shift : 70), 24);
       else if (old) inner_old(c, b, f, 7, 40, 2147483647 - 10);
       else inner_new(c, b, f, 7, 40, 2147483647 - 10);
       got[old] = hash(low - 100, low + 200);
