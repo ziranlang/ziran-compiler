@@ -118,7 +118,7 @@ int machine_vectors(MachineMemory *, const MachineUnit *, MachineFunction *);
 
 /* Turns an i32 that is never negative into an i64 without a step. Returns whether it
  * changed F, so that machine_fold has to look at it again. */
-int machine_ranges(MachineMemory *, MachineFunction *);
+int machine_ranges(MachineMemory *, const MachineUnit *, MachineFunction *);
 
 /* Calculates two neighbouring floats at once. Returns whether it changed F, so that
  * machine_fold has to look at it again. */

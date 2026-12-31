@@ -1,7 +1,8 @@
 /* Finds between which numbers the 32-bit integers of a function stay, above all the
  * counters of its loops. One that is never negative needs no step to become an i64, and
- * the number in p[i + 1] becomes a part of the address. */
-#include "plan.h"
+ * the number in p[i + 1] becomes a part of the address. A load or store of table[i]
+ * says something about I as well, if the table has a known size. */
+#include "facts.h"
 
 typedef struct {
   int64_t least, most; /* no number at all if LEAST is above MOST */
@@ -19,6 +20,7 @@ typedef struct {
 } Test;
 
 typedef struct {
+  const MachineUnit *unit;
   MachineFunction *f;
   const MachineOp *code; /* the operations, also after F gets new ones */
   MachineFlow flow;
@@ -208,8 +210,77 @@ static void writes(Ranges *s, uint32_t r, uint32_t at, Range range, char exact) 
   }
 }
 
+/* The only operation that writes R, if it is in block K in front of AT, or NULL. */
+static const MachineOp *made_here(const Ranges *s, uint32_t r, uint32_t at,
+                                  uint32_t k) {
+  int is_here = s->writes[r] == 1 && r >= s->f->parameter_count &&
+                s->block_of[r] == k && s->last[r] < at;
+  return is_here ? s->code + s->last[r] : NULL;
+}
+
+/* The bytes of the object whose address operation OP gives, or 0. */
+static int64_t bytes_of(const Ranges *s, const MachineOp *op) {
+  uint64_t size = 0;
+  if (op->op == MO_STACK) {
+    size = s->f->objects[op->a].size;
+  } else if (op->op == MO_SYMBOL) {
+    /* Another file may give a weak symbol another size. */
+    const MachineSymbol *symbol = s->unit->symbols + op->a;
+    int is_known = (symbol->place == MD_CONST || symbol->place == MD_DATA ||
+                    symbol->place == MD_ZERO) &&
+                   symbol->binding != MB_WEAK;
+    size = is_known ? symbol->size : 0;
+  }
+  return size <= INT32_MAX ? (int64_t)size : 0;
+}
+
+/* The load or store AT in block K touches only bytes of its object. After it, a counter
+ * that is the index lies within that. */
+static void learn_index(Ranges *s, uint32_t at, uint32_t k) {
+  enum { MOST_SCALE = 1 << 16 };
+
+  const MachineOp *op = s->code + at;
+  const MachineOp *sum = made_here(s, op->a, at, k);
+  if (!sum || sum->op != MO_ADD || sum->type != MT_I64) {
+    return;
+  }
+  for (int n = 0; n < 2; n++) {
+    uint32_t base = n ? sum->b : sum->a, index = n ? sum->a : sum->b;
+    if (s->writes[base] != 1 || base < s->f->parameter_count) {
+      continue;
+    }
+    const MachineOp *object = s->code + s->last[base];
+    int64_t size = bytes_of(s, object), scale = 1;
+    const MachineOp *wide = made_here(s, index, at, k);
+    if (!size || !wide) {
+      continue;
+    }
+    if ((wide->op == MO_MUL || wide->op == MO_SHL) && s->writes[wide->b] == 1 &&
+        wide->b >= s->f->parameter_count && s->code[s->last[wide->b]].op == MO_CONST) {
+      int64_t by = machine_number(s->code + s->last[wide->b]);
+      scale = wide->op == MO_MUL ? by : by >= 0 && by <= 16 ? INT64_C(1) << by : 0;
+      wide = made_here(s, wide->a, at, k);
+    }
+    if (!wide || wide->op != MO_CONVERT || wide->kind != MV_SIGN || scale < 1 ||
+        scale > MOST_SCALE || !s->slot[wide->a]) {
+      continue;
+    }
+    uint32_t from = (uint32_t)(wide - s->code), written = s->last[wide->a];
+    int64_t before = object->value + op->value; /* the bytes in front of index 0 */
+    int64_t behind = size - before - machine_bytes(op);
+    if ((written > from && written < at) || before < 0 || before > size || behind < 0) {
+      continue; /* The index is not the present value, or never 0. */
+    }
+    Range *now = s->now + s->slot[wide->a] - 1;
+    *now = common(*now, (Range){-(before / scale), behind / scale});
+  }
+}
+
 static void operation(Ranges *s, uint32_t at, uint32_t k) {
   const MachineOp *op = s->code + at;
+  if (op->op == MO_LOAD || op->op == MO_STORE) {
+    learn_index(s, at, k);
+  }
   if (op->to != MACHINE_NONE) {
     char exact = 0;
     int is_int = s->f->types[op->to] == MT_I32;
@@ -575,12 +646,12 @@ static int look(Ranges *s) {
 }
 
 /* Returns whether it changed F. */
-int machine_ranges(MachineMemory *m, MachineFunction *f) {
+int machine_ranges(MachineMemory *m, const MachineUnit *u, MachineFunction *f) {
   enum { TURNS = 12, NARROWS = 2, ROOM = 1 << 20 };
 
   MachineMemory mark = *m;
   size_t registers = f->register_count + (size_t)1;
-  Ranges s = {.f = f, .code = f->code};
+  Ranges s = {.unit = u, .f = f, .code = f->code};
   machine_flow(m, f, &s.flow);
   s.writes = NEW(m, uint32_t, registers);
   s.reads = NEW(m, uint32_t, registers);
