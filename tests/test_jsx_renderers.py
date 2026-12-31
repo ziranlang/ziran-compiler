@@ -34,13 +34,17 @@ def test_augmentation():
     header = 'import { h } from "./factory";\n'
     check_project({
         'factory.d.ts': 'declare global { ' + namespace + ' } ' + factory,
+        'standalone.tsx': '<box n={1} />',
+        'wrong.tsx': '<box n={false} />',
         'valid.tsx': header + '<box n={1} />',
         'invalid.tsx': header + '<box n="bad" />',
         'unknown.tsx': header + '<other />',
     }, {'factory.d.ts': None, 'valid.tsx': None, 'invalid.tsx': 'TS2322',
-        'unknown.tsx': 'TS2339'})
+        'unknown.tsx': 'TS2339', 'standalone.tsx': None, 'wrong.tsx': 'TS2322'})
     check_project({'factory.d.ts': 'declare ' + namespace + factory,
-                   'view.tsx': header + '<box n={1} />'}, {'view.tsx': 'TS7026'})
+                   'view.tsx': header + '<box n={1} />',
+                   'standalone.tsx': '<box n={1} />'},
+                  {'view.tsx': 'TS7026', 'standalone.tsx': 'TS7026'})
 
 
 def test_imported_base():

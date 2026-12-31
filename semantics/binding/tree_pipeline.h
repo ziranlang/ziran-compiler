@@ -305,7 +305,14 @@ static int reads_before_declaration(const Symbol *s) {
   return s->read_early && s->read_early <= (end > decl->start ? end : decl->start);
 }
 
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+#include "jsx_declarations.h"
+#endif
+
 static void link_javascript(Frontend *f) {
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+  jsx_project_declarations(f);
+#endif
   mark_waiting(f);
   Node *missing = f->entry->missing_request;
   if (missing && f->entry->link_error) {
