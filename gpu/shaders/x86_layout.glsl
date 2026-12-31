@@ -116,6 +116,7 @@
 #define KIND_WHEN 60u   /* goes to Z when X is false. DETAIL is 1 for a jump back. */
 #define KIND_ANSWER 61u /* X has the result */
 #define KIND_TAG 62u    /* the signed tag of X as a number */
+#define KIND_SAME 63u   /* storage equality of X and Y as a number */
 
 /* ITEM_DATA of these is where the operands for the runtime are, behind their number, and
  * the upper byte of ITEM_LINE says which function takes them: that of an operation, or
@@ -200,7 +201,8 @@
 #define CALL_FLOORF 14u
 #define CALL_CEILF 15u
 #define CALL_TRUNCF 16u
-#define CALL_COUNT 17u
+#define CALL_SAME 17u
+#define CALL_COUNT 18u
 
 /* Then the functions for dynamic values. The first are those of the operations. */
 #define CODE_HELPERS 208u

@@ -91,7 +91,8 @@ static const char *const runtime_functions[] = {"zx_ir_typed_calls",
                                                 "trunc",
                                                 "floorf",
                                                 "ceilf",
-                                                "truncf"};
+                                                "truncf",
+                                                "zx_same_value"};
 _Static_assert(sizeof runtime_functions / sizeof *runtime_functions == CALL_COUNT &&
                    CODE_HELPERS >= CODE_STUBS + STUB_BYTES * CALL_COUNT,
                "a runtime function has no name or no place");
@@ -197,7 +198,8 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
       uint32_t index = plan->heads[id] - 1;
       uint32_t place = code->entries[index];
       uint32_t size = code->entries[index + 1] - place;
-      uint32_t function = symbol(&symbols, name, STB_LOCAL, STT_FUNC, TEXT, place, size);
+      uint32_t function =
+          symbol(&symbols, name, STB_LOCAL, STT_FUNC, TEXT, place, size);
       Elf64_Rela entry = {.r_offset = id * sizeof(uint64_t),
                           .r_info = ELF64_R_INFO((uint64_t)function, R_X86_64_64)};
       append(&table_relocations, &entry, sizeof entry);

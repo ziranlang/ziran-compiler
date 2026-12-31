@@ -715,6 +715,18 @@ bool list_dynamic(uint i) {
   case KIND_CALL_ID:
     item_call_dynamic();
     break;
+  case KIND_SAME:
+    /* SysV passes each ZxValue in two integer registers. Read both arguments
+     * before storing the result, which can share either argument slot. */
+    put_rm(PLAIN, 0u, 0x8bu, RDI, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
+    put_value(PLAIN, 1u, 0x8bu, RSI, ITEM(ITEM_X));
+    put_rm(PLAIN, 0u, 0x8bu, RDX, RBP, NO_INDEX, tag_place(ITEM(ITEM_Y)));
+    put_value(PLAIN, 1u, 0x8bu, RCX, ITEM(ITEM_Y));
+    call_runtime(CALL_SAME);
+    put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+    put_rr(PF2, 0u, 0x12au, 0u, RAX);
+    store_result(TAG_NUMBER);
+    break;
   case KIND_TAG:
     put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
     put_rm(PF2, 0u, 0x12au, 0u, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
