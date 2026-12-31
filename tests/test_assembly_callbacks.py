@@ -71,6 +71,14 @@ def complement(value):
     return ((~word + 2**31) & 0xffffffff) - 2**31
 
 
+def callback_rows():
+    rows = []
+    for x, _ in remainder_pairs():
+        bits, = struct.unpack('<Q', struct.pack('<d', x))
+        rows.append('{{%#xULL}, {%d, %d}},\n' % (bits, complement(x + 3.25), complement(x - 7.5)))
+    return rows
+
+
 def check(work):
     def run(*args):
         subprocess.run(args, cwd=work, check=True, timeout=30)
@@ -79,10 +87,7 @@ def check(work):
     src.write_text(SOURCE)
     run(ZIRAN, 'build', src.name, '-o', 'app.zx')
     src.unlink()
-    rows = []
-    for x, _ in remainder_pairs():
-        bits, = struct.unpack('<Q', struct.pack('<d', x))
-        rows.append('{{%#xULL}, {%d, %d}},\n' % (bits, complement(x + 3.25), complement(x - 7.5)))
+    rows = callback_rows()
     (work / 'cases.inc').write_text(''.join(rows))
     (work / 'entry.c').write_text(ENTRY + START)
     for triple, emulator, names in TARGETS:

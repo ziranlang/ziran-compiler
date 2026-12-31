@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Link exported ZX against the production runtime. Requires the SDK's
+asm-roundtrip tools, Clang/LLD 19, Linux cross sysroots and QEMU user mode.
+"""
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+from test_assembly_callbacks import SOURCE, callback_rows
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / 'tests/asm-roundtrip'))
+from verify import CLANG, EXPORTS, TARGETS, ZIRAN, assemble, run, runtime_objects
+
+
+def check(work):
+    src = work / 'callback.ts'
+    image = work / 'callback.zx'
+    src.write_text(SOURCE)
+    run(ZIRAN, 'build', src, '-o', image)
+    src.unlink()
+    info = json.loads(run(ZIRAN, 'inspect', image, '--details').stdout)
+    ids = {f['name']: i for i, f in enumerate(info['functionTable']) if f['module'] == 0}
+    defines = [f'-D{name.upper()}={ids[name]}' for name in ('apply', 'add', 'sub')]
+    rows = callback_rows()
+    (work / 'cases.inc').write_text(''.join(rows))
+    runtimes = {}
+    for target, arch in EXPORTS.items():
+        if arch not in runtimes:
+            runtimes[arch] = runtime_objects(arch, work)
+        flags, objects = runtimes[arch]
+        listing = work / (target + '.s')
+        run(ZIRAN, 'build', image, '--target', 'asm', '--arch', target, '-o', listing)
+        obj = listing.with_suffix('.o')
+        assemble(arch, listing, obj)
+        exe = work / target
+        run(CLANG, *flags, '-fuse-ld=lld-19', '-static', '-Wl,--gc-sections',
+            '-Wl,--wrap=zx_ir_call', *defines, '-I', work, HERE / 'assembly_runtime.c',
+            obj, *objects, '-lm', '-pthread', '-o', exe)
+        run(*TARGETS[arch][1], exe, expected=0)
+        print(target, len(rows) * 2, 'managed calls passed', flush=True)
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as folder:
+        check(Path(folder))
