@@ -551,6 +551,35 @@ static const char *service_registry(Driver *d) {
               : driver_path(d, d->root, "modules/host/services.c");
 }
 
+/* A document uses web. A C executor can instead select webExecutor, whose
+   features and operations need not match the document adapter. */
+static void collect_web_waits(Driver *d, WebWaits *out, ZxValue provider,
+                              const char *path) {
+  if (provider.type != ZX_OBJECT || out->always) {
+    return;
+  }
+  ZxValue features = get(d, provider, "features");
+  if (features.type == ZX_ARRAY) {
+    for (size_t i = 0; i < features.heap->length; i++) {
+      if (!strcmp(text(d, features.heap->items[i]), "host-suspension")) {
+        out->always = 1;
+        return;
+      }
+    }
+  }
+  ZxValue waits = get(d, provider, "waits");
+  if (waits.type == ZX_ARRAY) {
+    for (size_t i = 0; i < waits.heap->length; i++) {
+      ZxValue op = waits.heap->items[i];
+      if (op.type == ZX_STRING && op.heap->length) {
+        zx_array_push(d->runtime, out->operations, op);
+        zx_array_push(d->runtime, out->operations,
+                      compiler_json_write(d->runtime, op, path));
+      }
+    }
+  }
+}
+
 static void collect_web_service_modules(Driver *d, const char *directory,
                                         const char *service) {
   char *path = driver_path(d, directory, "service.json");
@@ -561,18 +590,14 @@ static void collect_web_service_modules(Driver *d, const char *directory,
   ZxValue web = get(d, descriptor, "web");
   if (web.type == ZX_OBJECT) {
     driver_web_files(d, directory, service, web);
-    ZxValue waits = get(d, web, "waits");
-    if (waits.type == ZX_ARRAY) {
-      for (size_t i = 0; i < waits.heap->length; i++) {
-        ZxValue op = waits.heap->items[i];
-        if (op.type == ZX_STRING && op.heap->length) {
-          zx_array_push(d->runtime, d->web_waits, op);
-          zx_array_push(d->runtime, d->web_waits,
-                        compiler_json_write(d->runtime, op, path));
-        }
-      }
-    }
   }
+  collect_web_waits(d, &d->document_waits, web, path);
+  ZxValue executor = get(d, descriptor, "webExecutor");
+  if (executor.type == ZX_VOID ||
+      (d->runtime->program.view < 0 && zx_truth(get(d, descriptor, "ui")))) {
+    executor = web;
+  }
+  collect_web_waits(d, &d->executor_waits, executor, path);
   ZxValue modules = get(d, descriptor, "webNatives");
   if (modules.type == ZX_VOID) {
     return;
@@ -593,7 +618,8 @@ static void collect_web_service_modules(Driver *d, const char *directory,
 
 char *driver_web_services(Driver *d) {
   d->web_service_modules = zx_array(d->runtime, NULL, 0);
-  d->web_waits = zx_array(d->runtime, NULL, 0);
+  d->document_waits = (WebWaits){.operations = zx_array(d->runtime, NULL, 0)};
+  d->executor_waits = (WebWaits){.operations = zx_array(d->runtime, NULL, 0)};
   d->web_files = zx_array(d->runtime, NULL, 0);
   ZxValue names = service_names(d), directories = zx_object(d->runtime, NULL, NULL, 0);
   if (names.heap->length) {

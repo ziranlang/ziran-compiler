@@ -111,8 +111,11 @@ static int web_ascii_at(const ZxHeap *text, size_t offset, const char *ascii) {
 
 /* Match readNativeService: an operation name alone or quoted in a JSON request.
  * Scan the final image because an edit can change only a request constant. */
-static int web_stock_suspends(Driver *d, const ZxProgram *p) {
-  const ZxHeap *waits = d->web_waits.heap;
+static int web_stock_suspends(const WebWaits *provider, const ZxProgram *p) {
+  if (provider->always) {
+    return 1;
+  }
+  const ZxHeap *waits = provider->operations.heap;
   for (size_t j = 0; j < waits->length; j += 2) {
     const ZxHeap *op = waits->items[j].heap, *quoted = waits->items[j + 1].heap;
     for (uint32_t i = 0; i < p->string_count; i++) {
@@ -515,7 +518,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
       }
       zx_sha256_update(&hash, &apps, 1);
     }
-    unsigned char suspend = web_stock_suspends(d, p);
+    unsigned char suspend = web_stock_suspends(&d->document_waits, p);
     zx_sha256_update(&hash, &suspend, 1);
     if (stock->extended || stock->opens) {
       web_stock_descriptor(d, &hash, stock->natives);
@@ -603,7 +606,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   int async = stock->opens || web_stock_async(parts, p);
   int waits = async && !no_waits;
   const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
-  int suspend = stock->services && web_stock_suspends(d, p);
+  int suspend = stock->services && web_stock_suspends(&d->executor_waits, p);
   for (size_t i = 0; i < d->web_features.heap->length; i++) {
     const ZxHeap *feature = d->web_features.heap->items[i].heap;
     suspend |= feature->length == 15 && web_ascii_at(feature, 0, "host-suspension");
