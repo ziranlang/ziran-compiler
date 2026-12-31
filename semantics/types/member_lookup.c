@@ -140,7 +140,8 @@ Type *check_property(Frontend *f, Type *t, const char *name) {
     }
     Symbol *s = frontend_find(t->scope, name, 0);
     if (!s) {
-      return frontend_window_handler(f, name);
+      Type *handler = frontend_window_handler(f, name);
+      return handler ? handler : frontend_object_member(f, t, name);
     }
     if (s->scope != f->builtins && s->declaration &&
         s->declaration->kind != N_FUNCTION &&

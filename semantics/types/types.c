@@ -3606,6 +3606,11 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       s = frontend_jsx_alias(f, name);
     }
     if (!s || s->scope == f->library) {
+      if (!f->exclude_dom && !strcmp(name, "webkitURL")) {
+        Node url = *n;
+        url.text = "URL";
+        return n->type = frontend_library_type(f, scope, &url);
+      }
       if (!f->exclude_dom &&
           (!strcmp(name, "NodeList") || !strcmp(name, "NodeListOf") ||
            !strcmp(name, "HTMLCollection") || !strcmp(name, "HTMLCollectionOf"))) {
@@ -6360,6 +6365,15 @@ void frontend_web_globals(Frontend *f, Scope *scope) {
     document->builtin = FRONTEND_WINDOW_CONSTRUCTOR;
   }
   static const char *const globals[] = {"window",
+                                        "alert",
+                                        "blur",
+                                        "confirm",
+                                        "external",
+                                        "moveBy",
+                                        "moveTo",
+                                        "prompt",
+                                        "resizeBy",
+                                        "resizeTo",
                                         "frameElement",
                                         "length",
                                         "closed",
@@ -6918,6 +6932,42 @@ static Type *event_handler_type(Frontend *f, Type *global, const char *name,
   return handler;
 }
 
+/* Window and its global bindings expose the same operations. Keep signatures
+ * explicit so property lookup does not need a string index on globalThis. */
+static Type *window_operation(Frontend *f, const char *name) {
+  if (!strcmp(name, "moveBy") || !strcmp(name, "moveTo") || !strcmp(name, "resizeBy") ||
+      !strcmp(name, "resizeTo")) {
+    Type *number = frontend_primitive(f, ZX_NUMBER);
+    return library_function(f, frontend_primitive(f, ZX_VOID), 2, number, number, NULL);
+  }
+  if (!strcmp(name, "blur") || !strcmp(name, "focus") || !strcmp(name, "close") ||
+      !strcmp(name, "print")) {
+    return library_function(f, frontend_primitive(f, ZX_VOID), 0, NULL, NULL, NULL);
+  }
+  if (!strcmp(name, "alert")) {
+    return library_function(f, frontend_primitive(f, ZX_VOID), 0,
+                            frontend_primitive(f, TYPE_ANY), NULL, NULL);
+  }
+  if (!strcmp(name, "confirm")) {
+    return library_function(f, frontend_primitive(f, ZX_BOOLEAN), 0,
+                            frontend_primitive(f, ZX_STRING), NULL, NULL);
+  }
+  if (!strcmp(name, "prompt")) {
+    Type *text = frontend_primitive(f, ZX_STRING);
+    return library_function(f, frontend_union(f, text, frontend_primitive(f, ZX_NULL)),
+                            0, text, text, NULL);
+  }
+  if (!strcmp(name, "external")) {
+    Type *external = frontend_primitive(f, ZX_OBJECT);
+    Type *search =
+        library_function(f, frontend_primitive(f, ZX_VOID), 0, NULL, NULL, NULL);
+    property(f, external, "AddSearchProvider", search, 0);
+    property(f, external, "IsSearchProviderInstalled", search, 0);
+    return external;
+  }
+  return NULL;
+}
+
 /* Preserve the receiver through constructor aliases and explicit annotations.
  * Look up event maps lazily: ProgressEvent.target refers back to its owner. */
 Type *frontend_webidl_member(Frontend *f, Type *receiver, const char *key) {
@@ -6929,11 +6979,16 @@ Type *frontend_webidl_member(Frontend *f, Type *receiver, const char *key) {
     if (!strcmp(key, "window") || !strcmp(key, "self")) {
       return receiver;
     }
+    Type *operation = window_operation(f, key);
+    if (operation) {
+      return operation;
+    }
     if (!strcmp(key, "indexedDB")) {
       Node factory = {.text = "IDBFactory"};
       return frontend_library_type(f, f->library, &factory);
     }
-    if (!strcmp(key, "FileReader") || !strcmp(key, "XMLHttpRequest") ||
+    if (!strcmp(key, "URL") || !strcmp(key, "webkitURL") ||
+        !strcmp(key, "FileReader") || !strcmp(key, "XMLHttpRequest") ||
         !strcmp(key, "FontFace") || !strcmp(key, "FontFaceSetLoadEvent")) {
       Symbol *s = frontend_find(f->builtins, key, 0);
       if (s && s->builtin == FRONTEND_WINDOW_CONSTRUCTOR) {
@@ -8774,6 +8829,9 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t = s->type;
     } else if (s->builtin == FRONTEND_WINDOW_MEMBER ||
                s->builtin == FRONTEND_WINDOW_CONSTRUCTOR) {
+      if (s->builtin == FRONTEND_WINDOW_MEMBER && (t = window_operation(f, s->name))) {
+        break;
+      }
       t = frontend_primitive(f, TYPE_ANY);
       t->name = "WebIDL";
       if (!strcmp(s->name, "window") || !strcmp(s->name, "self")) {
@@ -8914,16 +8972,32 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
           }
           break;
         }
-        if (!strcmp(s->name, "URL")) {
-          Type *parse = library_function(
-              f, frontend_union(f, t, frontend_primitive(f, ZX_NULL)), 2, t, t, NULL);
-          Type *can_parse =
-              library_function(f, frontend_primitive(f, ZX_BOOLEAN), 2, t, t, NULL);
-          parse->required = can_parse->required = 1;
-          property(f, fn, "parse", parse, 0);
-          property(f, fn, "canParse", can_parse, 0);
-          property(f, fn, "createObjectURL", t, 0);
-          property(f, fn, "revokeObjectURL", t, 0);
+        if (!strcmp(s->name, "URL") || !strcmp(s->name, "webkitURL")) {
+          Node usage = {.text = "URL", .source = n->source, .start = n->start};
+          Type *url = frontend_library_type(f, scope, &usage);
+          Type *text = frontend_primitive(f, ZX_STRING);
+          Type *input = frontend_union(f, text, url);
+          fn->library_name = "WebIDL";
+          fn->result = url;
+          fn->required = 1;
+          fn->arity = 2;
+          fn->rest = 0;
+          fn->parameters = source_alloc(&f->arena, 2 * sizeof *fn->parameters);
+          fn->parameters[0] = fn->parameters[1] = input;
+          property(f, fn, "prototype", url, 0);
+          Type *nullable = frontend_union(f, url, frontend_primitive(f, ZX_NULL));
+          property(f, fn, "parse", library_function(f, nullable, 1, input, input, NULL),
+                   0);
+          property(f, fn, "canParse",
+                   library_function(f, frontend_primitive(f, ZX_BOOLEAN), 1, input,
+                                    input, NULL),
+                   0);
+          property(f, fn, "createObjectURL",
+                   library_function(f, text, 1, t, NULL, NULL), 0);
+          property(
+              f, fn, "revokeObjectURL",
+              library_function(f, frontend_primitive(f, ZX_VOID), 1, text, NULL, NULL),
+              0);
         } else if (!strcmp(s->name, "Event") || !strcmp(s->name, "Range")) {
           static const char *const boundaries[] = {"START_TO_START", "START_TO_END",
                                                    "END_TO_END", "END_TO_START"};
