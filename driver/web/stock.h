@@ -471,9 +471,7 @@ static int web_stock_available(Driver *d, const char *directory, const char *nam
 static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
                           const ZxProgram *p, WebParts *parts, int editing) {
   if ((stock->extended && !stock->services) || p->view >= 0 ||
-      driver_environment(d, "ZIRAN_WEB_TYPED") ||
-      driver_environment(d, "ZIRAN_WEB_ASSETS") ||
-      driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS")) {
+      driver_environment(d, "ZIRAN_WEB_TYPED")) {
     return 0;
   }
   if (editing) {
@@ -507,6 +505,14 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     zx_sha256_finish(hash, digest);
     name = suffix(d, suffix(d, name, "-services-"), digest);
   }
+  const char *assets = driver_environment(d, "ZIRAN_WEB_ASSETS");
+  const char *preload = driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS");
+  if (assets || (stock->prepare && preload && !strcmp(preload, "1"))) {
+    if (!stock->services) {
+      return 0;
+    }
+    name = suffix(d, "assets-", name);
+  }
   if (stock->prepare) {
     parts->provider = name;
     return 0;
@@ -516,7 +522,8 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmReader page = web_stock_pack(d, stock->directory, name, scratch, stock->services);
   WasmReader html = wasm_chunk(&page), script = wasm_chunk(&page);
-  if (wasm_left(page) && stock->services) {
+  int module_present = wasm_left(page) && stock->services;
+  if (module_present) {
     WasmReader glue = wasm_chunk(&page), wasm = wasm_chunk(&page);
     if (!wasm_left(glue) || wasm_left(wasm) < 8 ||
         memcmp(wasm.at, "\0asm\1\0\0\0", 8)) {
@@ -529,13 +536,21 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     driver_publish(module, 2);
     web_stock_notices(d, scratch, name, &page);
   }
-  if (!wasm_left(html) || !wasm_left(script) || wasm_left(page)) {
+  if (!wasm_left(html) || !wasm_left(script) || wasm_left(page) ||
+      (assets && !module_present)) {
     zx_error("invalid web SDK document payload for %s", name);
+  }
+  WasmBuffer entry = {0};
+  if (assets) {
+    web_assets(d, scratch, assets, &entry);
+    wasm_copy(&entry, script.at, wasm_left(script));
+    script = (WasmReader){entry.bytes, entry.bytes + entry.n};
   }
   DriverOutput files[] = {
       {driver_path(d, scratch, "index.html"), (const char *)html.at, wasm_left(html)},
       {driver_path(d, scratch, "main.js"), (const char *)script.at, wasm_left(script)}};
   driver_publish(files, 2);
+  free(entry.bytes);
   parts->stock_page = 1;
   return 1;
 }
