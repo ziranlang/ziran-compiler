@@ -360,11 +360,12 @@ static void build_in(MachineFunction *f, const MachineFunction *from,
 }
 
 /* Goes through the operations of F again and builds in what it calls. */
-static void build_in_all(Inliner *in, MachineFunction *f) {
+static void build_in_all(Inliner *in, MachineFunction *f,
+                         const unsigned char *callbacks) {
   size_t count = f->count, label_count = f->label_count, inlined = 0;
   size_t size = in->facts[in->u->symbols[f->symbol].function].size;
   for (size_t i = 0; i < count && !inlined; i++) {
-    inlined = (size_t)wanted(in, f, size, f->code + i, i);
+    inlined = callbacks ? callbacks[i] : (size_t)wanted(in, f, size, f->code + i, i);
   }
   if (!inlined) {
     return;
@@ -376,7 +377,7 @@ static void build_in_all(Inliner *in, MachineFunction *f) {
   for (size_t i = 0; i < count; i++) {
     const MachineOp *op = old + i;
     new_place[i] = (uint32_t)f->count;
-    if (wanted(in, f, size, op, i)) {
+    if (callbacks ? callbacks[i] : wanted(in, f, size, op, i)) {
       uint32_t callee = in->u->symbols[op->a].function;
       build_in(f, in->u->functions[callee], in->facts + callee, op);
       size += in->facts[callee].size;
@@ -391,6 +392,80 @@ static void build_in_all(Inliner *in, MachineFunction *f) {
   }
   free(new_place);
   free(old);
+}
+
+/* After machine_objects, a callback stored in a local struct may be just
+ * copies of a function address. Only follow registers with a single writer.
+ * A parameter or the second result of an overflow check is a writer too. */
+static void callbacks_in(Inliner *in, MachineFunction *f) {
+  uint32_t *defs = zeroed(f->register_count, sizeof *defs);
+  unsigned char *take = zeroed(f->count, 1);
+  for (size_t i = 0; i < f->count; i++) {
+    const MachineOp *op = f->code + i;
+    if (op->to != MACHINE_NONE) {
+      defs[op->to] = defs[op->to] ? MACHINE_NONE : (uint32_t)i + 1;
+    }
+    if (op->op == MO_OVERFLOW) {
+      defs[op->c] = MACHINE_NONE;
+    }
+  }
+  for (size_t i = 0; i < f->count; i++) {
+    MachineOp *call = f->code + i;
+    if (call->op != MO_CALL_VALUE) {
+      continue;
+    }
+    uint32_t r = call->a;
+    for (int depth = 0;
+         depth < 16 && r >= f->parameter_count && defs[r] && defs[r] != MACHINE_NONE;
+         depth++) {
+      const MachineOp *op = f->code + defs[r] - 1;
+      if (op->op == MO_COPY) {
+        r = op->a;
+        continue;
+      }
+      if (op->op != MO_SYMBOL || op->value) {
+        break;
+      }
+      const MachineSymbol *symbol = in->u->symbols + op->a;
+      if (symbol->place != MD_CODE || symbol->binding != MB_LOCAL) {
+        break;
+      }
+      call->op = MO_CALL;
+      call->a = op->a;
+      const MachineFunction *target = in->u->functions[symbol->function];
+      if (target != f && target->count <= SMALL && !target->call_count &&
+          !target->object_count && !target->never_inline &&
+          same_types(target, f, f->calls + call->b)) {
+        Facts *facts = in->facts + symbol->function;
+        measure(target, facts);
+        take[i] = facts->fits;
+      }
+      break;
+    }
+  }
+  build_in_all(in, f, take);
+  free(take);
+  free(defs);
+}
+
+void machine_callbacks(MachineUnit *u) {
+  Inliner in = {.u = u};
+  for (size_t i = 0; i < u->function_count; i++) {
+    MachineFunction *f = u->functions[i];
+    if (!f->call_count) {
+      continue;
+    }
+    for (size_t k = 0; k < f->count; k++) {
+      if (f->code[k].op == MO_CALL_VALUE) {
+        if (!in.facts) {
+          in.facts = zeroed(u->function_count, sizeof *in.facts);
+        }
+        callbacks_in(&in, f);
+        break;
+      }
+    }
+  }
+  free(in.facts);
 }
 
 /* ---------- the order ---------- */
@@ -424,7 +499,7 @@ static void finish(Inliner *in, uint32_t root, Visit *stack) {
       stack[depth++] = (Visit){callee, 0};
       continue;
     }
-    build_in_all(in, f);
+    build_in_all(in, f, NULL);
     measure(f, in->facts + top->function);
     in->facts[top->function].state = 2;
     depth--;

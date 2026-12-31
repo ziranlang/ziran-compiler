@@ -10,4 +10,7 @@
  * Functions keep their order. Symbols and functions get new numbers, because those of
  * the removed ones go away. */
 void machine_inline(MachineUnit *unit, int level);
+
+/* Resolve local function addresses exposed by machine_objects. */
+void machine_callbacks(MachineUnit *unit);
 #endif

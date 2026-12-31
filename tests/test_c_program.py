@@ -64,6 +64,28 @@ class Programs(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn(reason, done.stderr)
 
+    def test_local_callbacks(self):
+        """A fixed reader can be inlined, but a reassigned one must still dispatch."""
+        (self.folder / "callbacks.c").write_text("""
+typedef int (*Reader)(const char *, int);
+typedef struct { const char *bytes; Reader read; } Source;
+static int byte(const char *p, int i) { return p[i]; }
+static int next(const char *p, int i) { return p[i + 1]; }
+int scan(Reader read, int change) {
+  Source fixed = {"abc", byte}, dynamic = {"xyz", read};
+  if (change) dynamic.read = next;
+  return fixed.read(fixed.bytes, 1) + dynamic.read(dynamic.bytes, 0);
+}
+int main(int argc, char **argv) {
+  return scan(byte, argc > 1) != 'b' + (argc > 1 ? 'y' : 'x') ||
+         scan(next, 0) != 'b' + 'y';
+}
+""")
+        done = self.cc("-O2", "callbacks.c")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        for args in ([], ["change"]):
+            subprocess.run([self.folder / "a.out", *args], check=True)
+
     def test_loop_byte_copies(self):
         """Unaligned repeated words, scalar tails and a changing byte in the next loop."""
         (self.folder / "fill.c").write_text("""

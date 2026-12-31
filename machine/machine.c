@@ -111,6 +111,9 @@ static MachineItems plan_unit(MachineUnit *u, const MachineOptions *options) {
   machine_inline(u, options->level);
   if (options->level) {
     machine_objects(u);
+    if (options->level > 1) {
+      machine_callbacks(u);
+    }
   }
   items.function_item = calloc(u->function_count + 1, sizeof *items.function_item);
   if (!items.function_item) {
