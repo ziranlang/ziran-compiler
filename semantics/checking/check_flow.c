@@ -1165,6 +1165,17 @@ static Type *prototype_members(Frontend *f, Type *before, Type *prototype, int t
     return check_union(f, prototype_members(f, before->element, prototype, truth),
                        prototype_members(f, before->result, prototype, truth));
   }
+  /* The byte controller structurally satisfies the default controller's
+   * untyped prototype, but is a distinct runtime class. Keep the original
+   * chunk parameter on the default branch of ReadableStreamController<R>. */
+  if (f->library && prototype->scope && prototype->scope->parent == f->library &&
+      prototype->scope->owner && prototype->scope->owner->text &&
+      !strcmp(prototype->scope->owner->text, "ReadableStreamDefaultController")) {
+    Node bytes = {.text = "ReadableByteStreamController"};
+    if (before == frontend_library_type(f, f->library, &bytes)) {
+      return truth ? NULL : before;
+    }
+  }
   int derived = before->kind != TYPE_ANY && check_assignable(before, prototype, 0);
   for (Symbol *p = prototype->properties; derived && p; p = p->next) {
     if (!p->optional && !check_declared_member(before, p->name)) {

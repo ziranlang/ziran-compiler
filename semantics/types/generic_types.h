@@ -1922,9 +1922,9 @@ static Type *instantiate_inferred_result(Frontend *f, Scope *local, Type *result
   return substitute_result(f, local, result, 0, &bindings);
 }
 
-/* A generic signature is bound after selection. Before that only the kind of
- * an argument and the parameter count of a function can rule it out. */
-static int overload_shape(Type *value, Type *parameter) {
+/* Before binding a generic signature, compare only constraints that are
+ * already known independently of its inferred type arguments. */
+static int overload_shape(Frontend *f, Type *value, Type *parameter) {
   if (parameter->syntax && parameter->syntax->kind == N_TYPE_TEMPLATE &&
       value->kind == TYPE_LITERAL && value->element->kind == ZX_STRING) {
     return check_template_shape(parameter->syntax, value->name, NULL, NULL, NULL);
@@ -1957,6 +1957,26 @@ static int overload_shape(Type *value, Type *parameter) {
       }
     }
     return 1;
+  }
+  /* Fixed discriminants can rule out a generic overload before its payload
+   * is inferred. This includes optional fields restricted to undefined. */
+  if (value->kind == ZX_OBJECT && parameter->kind == ZX_OBJECT) {
+    for (Symbol *field = parameter->properties; field; field = field->next) {
+      if (!field->type ||
+          (field->type->kind != ZX_VOID && field->type->kind != TYPE_LITERAL)) {
+        continue;
+      }
+      for (Symbol *own = value->properties; own; own = own->next) {
+        if (!strcmp(own->name, field->name) && own->type &&
+            !check_assignable(
+                own->type,
+                field->optional ? frontend_union(f, field->type, frontend_undefined(f))
+                                : field->type,
+                0)) {
+          return 0;
+        }
+      }
+    }
   }
   if (value->kind == ZX_FUNCTION && parameter->kind == ZX_FUNCTION) {
     return parameter->rest || value->required <= parameter->arity;
@@ -2093,7 +2113,7 @@ static int overload_accepts(Frontend *f, Scope *scope, Node *call, Type *signatu
       }
       infer = local != NULL;
     }
-    if (value && !(infer ? overload_shape(value, parameter)
+    if (value && !(infer ? overload_shape(f, value, parameter)
                          : check_assignable(value, parameter, 0))) {
       return 0;
     }

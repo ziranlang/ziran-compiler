@@ -18,6 +18,12 @@ const map = new window.TransformStream<number, string>({
 let bytes!: ReadableByteStreamController;
 const stream = new Read({type: "bytes", start(c) { bytes = c; }}, {highWaterMark: 4});
 const byob: ReadableStreamBYOBReader = stream.getReader({mode: "byob"});
+const mixed: UnderlyingSource<number> = {pull(c) {
+    if (!(c instanceof window.ReadableStreamDefaultController)) throw Error();
+    c.enqueue(21);
+}};
+const byteOptions: UnderlyingSource<Uint8Array> = {type: "bytes", autoAllocateChunkSize: 8};
+const allocated = new Read(byteOptions);
 const writer = sink.getWriter();
 const iter = source[Symbol.asyncIterator]({preventCancel: true});
 async function consume() {
@@ -29,6 +35,7 @@ with tempfile.TemporaryDirectory() as folder:
     source = Path(folder) / 'streams.ts'
     for extra, diagnostic in [
         ('', None),
+        ('const bad: UnderlyingSource<number> = {pull(c) { if (c instanceof ReadableStreamDefaultController) c.enqueue("bad"); }};', 'TS2345'),
         ('another.getWriter().write(1);', 'TS2345'),
         ('const fake = {"[Symbol.asyncIterator]": 1}; fake[Symbol.asyncIterator];', 'TS7053'),
         ('writer.write("bad");', 'TS2345'),
