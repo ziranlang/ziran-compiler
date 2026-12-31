@@ -4,7 +4,8 @@
 #define ZIRAN_DRIVER_WEB_STOCK_H
 #include "assets.h"
 
-static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name) {
+static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name,
+                                 const char *scratch) {
   const char *file = driver_path(d, dir, suffix(d, name, ".pack"));
   size_t length;
   const char *data = driver_read(d, file, &length);
@@ -47,10 +48,16 @@ static WasmReader web_stock_pack(Driver *d, const char *dir, const char *name) {
       zx_error("missing web SDK input: %s", path);
     }
     zx_sha256_hex(bytes, size, digest);
-    host_unmap(bytes, size);
     if (memcmp(expected.at, digest, 64)) {
+      host_unmap(bytes, size);
       zx_error("stale web SDK input: %s; rebuild %s", path, file);
     }
+    if (scratch && !strcmp(path, "tools/web/native-derive-worker.js")) {
+      driver_publish(&(DriverOutput){driver_path(d, scratch, "native-derive-worker.js"),
+                                     bytes, size},
+                     1);
+    }
+    host_unmap(bytes, size);
     count++;
   }
   if (!count) {
@@ -387,8 +394,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       return 0;
     }
   }
-  WasmReader engine = web_stock_pack(d, directory, name);
-  WasmReader page = web_stock_pack(d, directory, shell);
+  WasmReader engine = web_stock_pack(d, directory, name, scratch);
+  WasmReader page = web_stock_pack(d, directory, shell, NULL);
   WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
   WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
              after = wasm_chunk(&page);
