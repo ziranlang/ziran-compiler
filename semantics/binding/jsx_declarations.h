@@ -7,7 +7,8 @@ static void jsx_project_declarations(Frontend *f) {
   }
   for (ProjectFile *file = f->import_cache->roots; file; file = file->next) {
     Source *s = &file->source;
-    if (!(ends(s->path, ".d.ts") || ends(s->path, ".d.mts") || ends(s->path, ".d.cts")) ||
+    if (!(ends(s->path, ".ts") || ends(s->path, ".tsx") || ends(s->path, ".d.mts") ||
+          ends(s->path, ".d.cts")) ||
         !package_exists(s->path)) {
       continue;
     }
@@ -19,20 +20,28 @@ static void jsx_project_declarations(Frontend *f) {
       continue;
     }
     s->text = frontend_read_source(f, s->path, &s->length);
-    if (!strstr(s->text, "JSX") || !strstr(s->text, "global")) {
+    if (!strstr(s->text, "JSX") ||
+        (!strstr(s->text, "namespace") && !strstr(s->text, "module"))) {
       continue;
     }
     SourceModule *m = frontend_load_path(f, s->path, 0);
     if (!m || !m->tree) {
       continue;
     }
-    /* Type-only loads predeclare top-level types. Augmentations are nested
-     * blocks, so publish their JSX types in the consumer's global scope. */
+    /* A script contributes top-level declarations. External modules only
+     * contribute declarations from explicit global augmentations. */
+    int external = ends(s->path, ".mts") || ends(s->path, ".cts");
     for (Node *n = m->tree->items; n; n = n->next) {
-      if (n->kind != N_BLOCK || !(n->flags & F_AMBIENT) || n->text) {
+      if (n->kind == N_IMPORT || n->kind == N_EXPORT || (n->flags & F_EXPORT)) {
+        external = 1;
+      }
+    }
+    for (Node *n = m->tree->items; n; n = n->next) {
+      int global = n->kind == N_BLOCK && (n->flags & F_AMBIENT) && !n->text;
+      if (external && !global) {
         continue;
       }
-      for (Node *d = n->items; d; d = d->next) {
+      for (Node *d = global ? n->items : n; d; d = global ? d->next : NULL) {
         if ((d->kind != N_INTERFACE && d->kind != N_TYPE) ||
             strncmp(d->text, "JSX.", 4)) {
           continue;
@@ -40,8 +49,13 @@ static void jsx_project_declarations(Frontend *f) {
         if (entry->scope->parent == f->builtins) {
           entry->scope->parent = frontend_scope(f, f->builtins, entry->tree);
         }
-        d->scope = m->scope;
-        d->symbol = frontend_declare(f, entry->scope->parent, d->text, d, 1);
+        Symbol *type = frontend_declare(f, entry->scope->parent, d->text, d, 1);
+        if (d->symbol) {
+          type->alias = d->symbol;
+        } else {
+          d->scope = m->scope;
+          d->symbol = type;
+        }
       }
     }
   }

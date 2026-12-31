@@ -47,6 +47,15 @@ def test_augmentation():
                   {'view.tsx': 'TS7026', 'standalone.tsx': 'TS7026'})
 
 
+def test_script_namespace():
+    namespace = 'declare namespace JSX { interface IntrinsicElements { box: { n: number } } }'
+    check_project({'globals.tsx': namespace, 'view.tsx': '<box n={1} />',
+                   'wrong.tsx': '<box n="bad" />'},
+                  {'view.tsx': None, 'wrong.tsx': 'TS2322'})
+    check_project({'private.tsx': namespace + ' export const value = 1;',
+                   'view.tsx': '<box n={1} />'}, {'view.tsx': 'TS7026'})
+
+
 def test_imported_base():
     prefix = 'import * as UI from "ui"; export class View extends UI.Base<{}> { '
     body = 'tag: "span" = "span"; render() { return '
@@ -58,5 +67,6 @@ def test_imported_base():
 
 
 if __name__ == '__main__':
+    test_script_namespace()
     test_imported_base()
     test_augmentation()
