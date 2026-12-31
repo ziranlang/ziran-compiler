@@ -14,6 +14,12 @@ static zx_value pick(zx_value a, zx_value b, zx_value c) {
 
 static void arguments(zx_value a, zx_value b, zx_value c) {
   zx_value result = pick(a, b, c);
+  zx_value saved = a;
+  a = c;
+  c = b;
+  printf("%d %d\n", zxv_same(pick(a, c, saved), b), zxv_same(saved, a));
+  c = a;
+  a = saved;
   printf("%d %d %d\n", zxv_same(result, b), zxv_same(pick(c, b, a), b),
          zxv_same(pick(a, a, c), c));
 }

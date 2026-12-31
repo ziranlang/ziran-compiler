@@ -304,6 +304,33 @@ static void copy(Dynamic *d, uint32_t kind, uint32_t to, uint32_t x, uint32_t y,
   }
 }
 
+/* Walk backward through dead copies within this block. Substitute all
+ * occurrences together so repeated operands and copy chains stay ordered.
+ * A call through a value still needs the register holding the callee. */
+static void forward_inputs(Dynamic *d, uint32_t to, uint32_t keep, uint32_t *inputs,
+                           uint32_t count) {
+  X86Words *items = &d->plan->items;
+  while (x86_next(d->plan) > d->block_start) {
+    const uint32_t *prev = items->words + items->count - ITEM_WORDS;
+    uint32_t r = prev[ITEM_TO], source = prev[ITEM_X];
+    if ((prev[ITEM_KIND] & 255) != KIND_COPY || (source & POOLED) || r == keep ||
+        (r != to && !register_dead_after(d->f, d->pc + 1, r))) {
+      break;
+    }
+    int used = 0;
+    for (uint32_t k = 0; k < count; k++) {
+      if (inputs[k] == r) {
+        inputs[k] = source;
+        used = 1;
+      }
+    }
+    if (!used) {
+      break;
+    }
+    items->count -= ITEM_WORDS;
+  }
+}
+
 /* A small constant index fits a signed 32-bit displacement after scaling by sizeof
  * ZxValue. Other numeric keys are checked at runtime before addressing. */
 static void indexed_read(Dynamic *d, uint32_t to, uint32_t base, uint32_t key) {
@@ -312,29 +339,11 @@ static void indexed_read(Dynamic *d, uint32_t to, uint32_t base, uint32_t key) {
   uint32_t bits = known(d, key, TAG_NUMBER, KNOWN_Y);
   uint32_t mode = fixed ? 1 : fact(d, key).integral ? 2 : 0;
   uint32_t offset = operands(d, 0, 0);
-  /* Follow adjacent copies back to their original registers. Stop at a
-   * jump target, a pooled operand, or a copy with another use. Keep the
-   * runtime GET operands in sync for holes, views and property access. */
-  X86Words *items = &d->plan->items;
-  while (x86_next(d->plan) > d->block_start) {
-    const uint32_t *prev = items->words + items->count - ITEM_WORDS;
-    uint32_t r = prev[ITEM_TO], source = prev[ITEM_X];
-    if ((prev[ITEM_KIND] & 255) != KIND_COPY || (source & POOLED) ||
-        (r != base && r != key) ||
-        (r != to && !register_dead_after(d->f, d->pc + 1, r))) {
-      break;
-    }
-    if (base == r) {
-      base = source;
-    }
-    if (key == r) {
-      key = source;
-    }
-    items->count -= ITEM_WORDS;
-  }
+  /* The runtime GET for holes, views and property access uses these too. */
   uint32_t *args = d->plan->data.words + offset / sizeof(uint32_t);
-  args[1] = base;
-  args[2] = key;
+  forward_inputs(d, to, NO_REGISTER, args + 1, 2);
+  base = args[1];
+  key = args[2];
   uint32_t *words =
       write(d, KIND_INDEX, mode, TAG_UNKNOWN, to, base, key, fixed ? index : 0);
   words[ITEM_KIND] |= bits;
@@ -372,6 +381,15 @@ static void property(Dynamic *d, uint32_t key, int read) {
   }
 }
 
+static uint32_t argument_range(const uint32_t *args, uint32_t count) {
+  for (uint32_t k = 1; k < count; k++) {
+    if (args[k] != args[0] + k) {
+      return NO_REGISTER;
+    }
+  }
+  return count ? args[0] : NO_REGISTER;
+}
+
 /* A call of the value in A[1], or of function A[1]. */
 static void call(Dynamic *d, const uint32_t *a, uint32_t count, int direct) {
   if (count > MOST_ARGUMENTS) {
@@ -380,16 +398,20 @@ static void call(Dynamic *d, const uint32_t *a, uint32_t count, int direct) {
   }
   /* The caller's frame stays rooted during the call. The helper reads
    * arguments before writing the result, even if it aliases one of them. */
-  uint32_t first = count ? a[2] : NO_REGISTER;
-  for (uint32_t k = 1; k < count; k++) {
-    if (a[k + 2] != first + k) {
-      first = NO_REGISTER;
-      break;
-    }
-  }
-  if (first == NO_REGISTER) {
-    for (uint32_t k = 0; k < count; k++) {
-      copy(d, KIND_GIVE, NO_REGISTER, a[k + 2], k, 0);
+  uint32_t first = argument_range(a + 2, count);
+  uint32_t inputs[MOST_ARGUMENTS];
+  if (count && (first == NO_REGISTER || count == 1)) {
+    memcpy(inputs, a + 2, count * sizeof *inputs);
+    forward_inputs(d, a[0], direct ? NO_REGISTER : a[1], inputs, count);
+    first = argument_range(inputs, count);
+    if (first == NO_REGISTER) {
+      for (uint32_t k = 0; k < count; k++) {
+        /* The original argument carries the fact at the point of use. A
+         * forwarded register may have been overwritten by a later copy. */
+        Fact f = fact(d, a[k + 2]);
+        write(d, KIND_GIVE, f.tag, f.tag, NO_REGISTER,
+              f.pooled ? POOLED | f.pooled : inputs[k], k, 0);
+      }
     }
   }
   uint32_t *words = write(d, direct ? KIND_CALL_ID : KIND_CALL_VALUE, 0, TAG_UNKNOWN,
