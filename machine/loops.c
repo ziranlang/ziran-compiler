@@ -618,7 +618,11 @@ static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common
     return 0;
   }
   if (loop->calls) {
-    return 0; /* It would take one of the few registers that calls keep. */
+    /* A floating literal reused by a pixel loop costs a pair of integer
+       and vector moves on every iteration. A spill across a call still
+       lets consumers use the literal as a memory operand. */
+    return op->type >= MT_F32 && is_large_number(op) && loop->floats < 4 &&
+           l->loop_of[l->block_of[at]] == index;
   }
   if (is_large_number(op)) {
     return 1;

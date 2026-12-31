@@ -112,7 +112,7 @@ static int same_types(const MachineFunction *f, const MachineFunction *caller,
 }
 
 static int wanted(const Inliner *in, const MachineFunction *caller, size_t caller_size,
-                  const MachineOp *op) {
+                  const MachineOp *op, size_t index) {
   const MachineSymbol *s = called(in->u, op);
   if (!s || s->binding == MB_WEAK) {
     return 0;
@@ -141,6 +141,20 @@ static int wanted(const Inliner *in, const MachineFunction *caller, size_t calle
   }
   if (s->binding == MB_LOCAL && facts->calls == 1 && !facts->other_uses) {
     return facts->size <= ONCE;
+  }
+  /* A constant size can eliminate tail loops from a short local helper. */
+  if (s->binding == MB_LOCAL && facts->calls <= 8 && facts->size <= 128 &&
+      !facts->other_uses && facts->frame <= 16 && call->count <= 4) {
+    for (size_t i = 1; i <= index && i <= 6; i++) {
+      const MachineOp *arg = op - i;
+      if (arg->op == MO_CONST && arg->type == MT_I64) {
+        for (uint32_t k = 0; k < call->count; k++) {
+          if (caller->arguments[call->arguments + k].reg == arg->to) {
+            return 1;
+          }
+        }
+      }
+    }
   }
   if (!f->is_inline) {
     return 0;
@@ -350,7 +364,7 @@ static void build_in_all(Inliner *in, MachineFunction *f) {
   size_t count = f->count, label_count = f->label_count, inlined = 0;
   size_t size = in->facts[in->u->symbols[f->symbol].function].size;
   for (size_t i = 0; i < count && !inlined; i++) {
-    inlined = (size_t)wanted(in, f, size, f->code + i);
+    inlined = (size_t)wanted(in, f, size, f->code + i, i);
   }
   if (!inlined) {
     return;
@@ -362,7 +376,7 @@ static void build_in_all(Inliner *in, MachineFunction *f) {
   for (size_t i = 0; i < count; i++) {
     const MachineOp *op = old + i;
     new_place[i] = (uint32_t)f->count;
-    if (wanted(in, f, size, op)) {
+    if (wanted(in, f, size, op, i)) {
       uint32_t callee = in->u->symbols[op->a].function;
       build_in(f, in->u->functions[callee], in->facts + callee, op);
       size += in->facts[callee].size;
