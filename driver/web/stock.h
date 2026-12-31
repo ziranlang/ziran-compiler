@@ -316,9 +316,8 @@ static int web_typed_key(const ZxProgram *p, const uint32_t *ids, uint32_t count
 }
 
 /* Only numbers and digests enter the script. Never interpolate source names. */
-static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
-                      const char *name, const unsigned char *units,
-                      WasmBuffer *script) {
+static int web_typed(Driver *d, const char *scratch, ZxRuntime *image, const char *name,
+                     const unsigned char *units, WasmBuffer *script) {
   const ZxProgram *p = &image->program;
   int listed = !strcmp(name, "@selected");
   uint32_t count = 0;
@@ -341,7 +340,7 @@ static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
   size_t size;
   char key[65];
   if (!web_typed_key(p, ids, count, key)) {
-    zx_error("unsupported compiled ZX function: %s", name);
+    return 0;
   }
   const char *cache = web_cache_slot(d, "web-typed", key);
   const char *bytes = web_cached(d, cache, key, &size);
@@ -349,7 +348,7 @@ static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
   if (!bytes) {
     generated = zx_wasm_typed_group(image, ids, count, &size);
     if (!generated) {
-      zx_error("unsupported compiled ZX function: %s", name);
+      return 0;
     }
     bytes = (const char *)generated;
     web_save_cache(d, cache, key, bytes, size);
@@ -374,6 +373,7 @@ static void web_typed(Driver *d, const char *scratch, ZxRuntime *image,
       &(DriverOutput){driver_path(d, scratch, "typed.wasm"), (const char *)bytes, size},
       1);
   free(generated);
+  return 1;
 }
 
 /* Preserve UTF-16 names, including lone surrogates. Escape punctuation so
@@ -498,7 +498,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     return 0;
   }
   /* Like buildWeb, a suspending stock engine interprets selected functions.
-   * For synchronous lists only an explicit direct selection replaces LLVM. */
+   * A plain synchronous engine can compile the entire numeric list directly. */
   int waits = web_stock_async(parts, p);
   const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
   int suspend = stock->services && web_stock_suspends(d, p);
@@ -507,8 +507,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     suspend |= feature->length == 15 && web_ascii_at(feature, 0, "host-suspension");
   }
   int compiled = units && (!waits || suspend) && !typed;
-  if ((compiled &&
-       (!stock->natives || driver_environment(d, "ZIRAN_NATIVE_PROFILE"))) ||
+  int automatic = compiled && !stock->natives;
+  if ((compiled && driver_environment(d, "ZIRAN_NATIVE_PROFILE")) ||
       (units && (!waits || suspend) && typed && strcmp(typed, "@selected"))) {
     return 0;
   }
@@ -586,6 +586,15 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       return 0;
     }
   }
+  WasmBuffer direct = {0};
+  if (automatic) {
+    /* Decide eligibility before staging assets or opening the engine. A list
+       with any nonnumeric root still belongs to the source compiler. */
+    if (!web_typed(d, scratch, image, "@selected", units, &direct)) {
+      return 0;
+    }
+    compiled = 0;
+  }
   WasmReader engine = web_stock_pack(d, directory, name, scratch, stock->services);
   WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
   WasmReader page = stock->services ? wasm_chunk(&engine)
@@ -641,8 +650,12 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (fixed_hosted_view) {
     web_stock_exports(&script, p);
   }
-  if (typed) {
-    web_typed(d, scratch, image, typed, units, &script);
+  if (typed && !web_typed(d, scratch, image, typed, units, &direct)) {
+    zx_error("unsupported compiled ZX function: %s", typed);
+  }
+  if (direct.n) {
+    wasm_copy(&script, direct.bytes, direct.n);
+    free(direct.bytes);
     parts->values[ZX_PART_LIVE] = 1;
   }
   wasm_copy(&script, before.at, wasm_left(before));
