@@ -546,10 +546,9 @@ static uint32_t across_copies(Dynamic *d, uint32_t test, uint32_t target) {
   return 0;
 }
 
-/* A false test jumps away. On the fallthrough of a tag equality the
- * receiver is an array, even if a move copied it before the branch.
- * Follow just one copy chain. Jump targets forget all facts as usual. */
-static void array_fallthrough(Dynamic *d, uint32_t test, uint32_t distance) {
+/* The true edge of a tag equality proves the receiver's type. Follow a
+ * single chain of copies within this block. A jump target forgets the proof. */
+static void tag_fallthrough(Dynamic *d, uint32_t test, uint32_t distance) {
   uint32_t end = x86_next(d->plan);
   if (end - d->block_start < distance) {
     return;
@@ -557,8 +556,12 @@ static void array_fallthrough(Dynamic *d, uint32_t test, uint32_t distance) {
   const uint32_t *item = d->plan->items.words + (size_t)(end - distance) * ITEM_WORDS;
   uint32_t kind = item[ITEM_KIND], r = item[ITEM_X];
   if ((kind & 255) != KIND_WORD_ORDER || (kind >> ITEM_DETAIL_SHIFT) != 0 ||
-      !item[ITEM_Z] || item[ITEM_Y] != TAG_ARRAY || item[ITEM_TO] != test ||
-      r == test) {
+      !item[ITEM_Z] || item[ITEM_TO] != test || r == test) {
+    return;
+  }
+  uint32_t tag = item[ITEM_Y];
+  if (tag != TAG_NUMBER && tag != TAG_BOOLEAN && tag != TAG_STRING &&
+      tag != TAG_ARRAY) {
     return;
   }
   for (uint32_t i = 1; i < distance; i++) {
@@ -569,7 +572,7 @@ static void array_fallthrough(Dynamic *d, uint32_t test, uint32_t distance) {
       return;
     }
   }
-  d->facts[r] = (Fact){.tag = TAG_ARRAY};
+  d->facts[r].tag = tag;
 }
 
 /* A forward branch can consume the comparison flags alone if neither
@@ -811,9 +814,7 @@ static void operation(Dynamic *d) {
         known(d, a[0], TAG_BOOLEAN, KNOWN_X) | known(d, a[0], TAG_NUMBER, KNOWN_Y);
     int flags = flags_only(d, a[0], a[1]);
     uint32_t distance = !flags && a[1] > d->pc ? across_copies(d, a[0], a[1]) : 0;
-    if (flags || distance) {
-      array_fallthrough(d, a[0], distance ? distance : 1);
-    }
+    tag_fallthrough(d, a[0], distance ? distance : 1);
     uint32_t *branch =
         write(d, KIND_WHEN, a[1] <= d->pc, 0, NO_REGISTER, a[0], flags, a[1]);
     branch[ITEM_KIND] |= bit;

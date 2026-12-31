@@ -10,6 +10,30 @@ static int choose(zx_value value) {
   return tag;
 }
 
+/* Each equality proves the tag only on its true edge. A replacement on
+ * the other edge must still be checked after the paths join. */
+static int guarded(zx_value value, zx_value other) {
+  if ((int)zxv_value_type(value) == 1) {
+    return zxv_as_number(value) > 0 ? 11 : 12;
+  }
+  if ((int)zxv_value_type(value) == 2) {
+    return zxv_same(value, zxv_boolean(1)) ? 21 : 22;
+  }
+  if ((int)zxv_value_type(value) == 3) {
+    return (int)zxv_char_code(value, 0);
+  }
+  return zxv_same(value, other) ? 41 : 42;
+}
+
+static int joined(zx_value value, zx_value other) {
+  if ((int)zxv_value_type(value) == 1) {
+    if (zxv_as_number(value) < 0) {
+      value = other;
+    }
+  }
+  return zxv_same(value, zxv_number(1));
+}
+
 static void show(zx_value value) {
   int result = (int)zxv_result_type(value);
   printf("%d %d %u\n", choose(value), result, (unsigned)result);
@@ -49,6 +73,15 @@ static void numbers(double x, double y) {
 }
 
 int main(void) {
+  zx_value one = zxv_number(1), yes = zxv_boolean(1), negative = zxv_number(-1);
+  if (guarded(one, yes) != 11 || guarded(negative, yes) != 12 ||
+      guarded(yes, one) != 21 || guarded(zxv_boolean(0), one) != 22 ||
+      guarded(__zxv_literal_string("A"), one) != 65 ||
+      guarded(zxv_null(), zxv_null()) != 41 || guarded(zxv_array(), yes) != 42 ||
+      joined(negative, yes) || !joined(negative, one) || joined(yes, one) ||
+      !joined(one, yes)) {
+    return 1;
+  }
   numbers(0.0, -0.0);
   numbers(1.0, 2.0);
   numbers(INFINITY, INFINITY);
