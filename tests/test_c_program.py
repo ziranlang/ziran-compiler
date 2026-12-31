@@ -73,6 +73,26 @@ class Programs(unittest.TestCase):
             self.program("mixed", level, "main.c", "twice.o", "-lm", "-o", "mixed", PATH="")
             self.program("moves", level, "-pie", "main.c", "twice.c", "-lm", "-o", "moves", PATH="")
 
+    def test_parallel_link_order(self):
+        """The busiest unit is last and a system object separates the C inputs."""
+        (self.folder / "tiny.c").write_text("int small(void) { return 1; }\n")
+        (self.folder / "data.c").write_text("int data = 7;\n")
+        inputs = ("data.c", "twice.o", "tiny.c", "main.c", "-lm")
+        serial = self.program("a.out", "-j1", *inputs)
+        self.assertEqual(serial, self.program("a.out", "-j2", *inputs))
+        sources = ("data.c", "tiny.c", "main.c")
+        objects = [self.folder / Path(name).with_suffix(".o") for name in sources]
+        for jobs in ("-j1", "-j2"):
+            done = self.cc("-c", jobs, *sources)
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            contents = [path.read_bytes() for path in objects]
+            if jobs == "-j1":
+                expected = contents
+                for path in objects:
+                    path.unlink()
+            else:
+                self.assertEqual(expected, contents)
+
     def test_worker_slots(self):
         """Use a private pool so other builds cannot change which slots are free."""
         (self.folder / "workers.c").write_text("""

@@ -26,6 +26,7 @@ typedef struct {
 
 typedef struct {
   const char *path;
+  size_t operations;
   MachineUnit *unit; /* of a C file, NULL for an object */
   ziran_elf_object object;
 } Unit;
@@ -41,6 +42,8 @@ typedef struct {
   int uses_gpu;
   MachineGpu *gpu;
   Unit *units;
+  Unit **queue; /* C files in work order, leaving link order untouched */
+  size_t count;
   size_t next; /* the unit that a thread reads next */
   pthread_mutex_t lock;
   ziran_elf_library *files;
@@ -200,6 +203,14 @@ static int is_c(const Unit *unit) {
   return ends(unit->path, ".c");
 }
 
+/* Schedule code generation by the number of operations after preprocessing
+ * and parsing. A short file can include most of a library. */
+static int largest_first(const void *a, const void *b) {
+  const Unit *left = *(Unit *const *)a, *right = *(Unit *const *)b;
+  return (left->operations < right->operations) -
+         (left->operations > right->operations);
+}
+
 /* Reads C files until none is left. Several threads do this at once. */
 static void *read_files(void *build) {
   Build *b = build;
@@ -207,14 +218,12 @@ static void *read_files(void *build) {
     pthread_mutex_lock(&b->lock);
     size_t index = b->next++;
     pthread_mutex_unlock(&b->lock);
-    if (index >= b->inputs.count) {
+    if (index >= b->count) {
       return NULL;
     }
-    Unit *unit = &b->units[index];
-    if (is_c(unit)) {
-      unit->unit = c99_machine_unit(&(CMachineFile){
-          .path = unit->path, .root = b->root, .options = b->options.items});
-    }
+    Unit *unit = b->queue[index];
+    unit->unit = c99_machine_unit(&(CMachineFile){
+        .path = unit->path, .root = b->root, .options = b->options.items});
   }
 }
 
@@ -227,17 +236,19 @@ static void *open_gpu(void *data) {
 }
 
 static void compile(Build *b) {
-  size_t count = 0, threads = 0;
-  MachineUnit **units =
-      source_alloc(&b->d.arena, b->inputs.count * sizeof(MachineUnit *));
-  ziran_elf_object *objects =
-      source_alloc(&b->d.arena, b->inputs.count * sizeof *objects);
+  size_t threads = 0;
+  b->queue = source_alloc(&b->d.arena, b->inputs.count * sizeof *b->queue);
   for (size_t i = 0; i < b->inputs.count; i++) {
-    count += (size_t)is_c(&b->units[i]);
+    if (is_c(&b->units[i])) {
+      b->queue[b->count++] = &b->units[i];
+    }
   }
+  size_t count = b->count;
   if (!count) {
     return;
   }
+  MachineUnit **units = source_alloc(&b->d.arena, count * sizeof *units);
+  ziran_elf_object *objects = source_alloc(&b->d.arena, count * sizeof *objects);
   long processors = sysconf(_SC_NPROCESSORS_ONLN);
   size_t jobs = b->jobs          ? b->jobs
                 : processors > 4 ? 4
@@ -267,11 +278,18 @@ static void compile(Build *b) {
   } else if (b->uses_gpu) {
     open_gpu(b);
   }
-  count = 0;
-  for (size_t i = 0; i < b->inputs.count; i++) {
-    if (is_c(&b->units[i])) {
-      units[count++] = b->units[i].unit;
+  if (jobs > 1 && count > jobs) {
+    for (size_t i = 0; i < count; i++) {
+      Unit *unit = b->queue[i];
+      unit->operations = 0;
+      for (size_t k = 0; k < unit->unit->function_count; k++) {
+        unit->operations += unit->unit->functions[k]->count;
+      }
     }
+    qsort(b->queue, count, sizeof *b->queue, largest_first);
+  }
+  for (size_t i = 0; i < count; i++) {
+    units[i] = b->queue[i]->unit;
   }
   machine_compile(units, count,
                   &(MachineOptions){.level = b->level,
@@ -284,11 +302,8 @@ static void compile(Build *b) {
   }
   machine_gpu_free(b->gpu);
   gpu_build_finish(b->d.gpu);
-  count = 0;
-  for (size_t i = 0; i < b->inputs.count; i++) {
-    if (is_c(&b->units[i])) {
-      b->units[i].object = objects[count++];
-    }
+  for (size_t i = 0; i < count; i++) {
+    b->queue[i]->object = objects[i];
   }
 }
 
