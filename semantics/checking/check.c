@@ -962,13 +962,35 @@ int check_statement(Check *c, Node *n) {
 
 /* Resolve documentation against the bound module, including forward
  * declarations. JSDoc names never add runtime bindings. */
-static int jsdoc_declared(Node *list, const char *name) {
+static Node *jsdoc_declared(Node *list, const char *name) {
   for (Node *d = list; d; d = d->next) {
     if (d->text && !strcmp(d->text, name)) {
-      return 1;
+      return d;
     }
   }
-  return 0;
+  return NULL;
+}
+
+/* Primitive constraints are closed over the standard types, so they can be
+ * compared without evaluating a JS typedef as a runtime declaration. */
+static void jsdoc_constraints(Frontend *f, Scope *scope, Node *ref, Node *decl) {
+  Node *param = decl ? decl->type_parameters : NULL;
+  for (Node *arg = ref->items; arg && param; arg = arg->next, param = param->next) {
+    Node *bound = param->annotation;
+    if (!bound || bound->kind != N_TYPE_NAME ||
+        !typescript_predefined_type(bound->text) ||
+        (arg->kind != N_TYPE_LITERAL &&
+         (arg->kind != N_TYPE_NAME || !typescript_predefined_type(arg->text)))) {
+      continue;
+    }
+    Type *value = frontend_type(f, scope, arg);
+    Type *constraint = frontend_type(f, scope, bound);
+    if (!check_assignable(value, constraint, 0)) {
+      source_diagnostic(ref->source, ref->name_start + arg->start,
+                        "TS2344: Type argument violates the constraint on '%s'.",
+                        param->text);
+    }
+  }
 }
 
 static int jsdoc_namespace(Node *list, const char *name, size_t length) {
@@ -1012,7 +1034,9 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
     if (ref->kind == N_NAME) {
       if (!ref->a->symbol && !frontend_find(m->scope, name, 0)) {
         Symbol *type = frontend_find(m->scope, name, 1);
-        Node *decl = type ? type->declaration : NULL;
+        Node *decl = type && type->scope != f->library && type->scope != f->builtins
+                         ? type->declaration
+                         : NULL;
         if (decl && decl->kind == N_TYPE && (decl->flags & F_TEMPLATE) &&
             decl->annotation && (decl->annotation->flags & F_CLASS)) {
           continue;
@@ -1028,8 +1052,15 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
       }
       continue;
     }
-    if (jsdoc_declared(ref->type_parameters, name) || jsdoc_declared(ref->a, name) ||
-        jsdoc_declared(s->jsdoc_types, name) || !strcmp(name, "this") ||
+    Node *local = jsdoc_declared(ref->a, name);
+    if (!local) {
+      local = jsdoc_declared(s->jsdoc_types, name);
+    }
+    if (local) {
+      jsdoc_constraints(f, m->scope, ref, local);
+      continue;
+    }
+    if (jsdoc_declared(ref->type_parameters, name) || !strcmp(name, "this") ||
         !strcmp(name, "function") || !strcmp(name, "Function") ||
         !strcmp(name, "BigInt") || !strcmp(name, "Undefined") ||
         !strcmp(name, "Null") || !strcmp(name, "Void")) {
@@ -1037,6 +1068,7 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
     }
     Symbol *type = frontend_find(m->scope, name, 1);
     if (type && type->scope != f->builtins && type->scope != f->library) {
+      jsdoc_constraints(f, m->scope, ref, type->declaration);
       continue;
     }
     const char *dot = strrchr(name, '.');
