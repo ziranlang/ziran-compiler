@@ -357,6 +357,10 @@ static int flags_only(const Dynamic *d, uint32_t test, uint32_t target) {
   if (prev[ITEM_TO] != test) {
     return 0;
   }
+  if ((prev[ITEM_KIND] & 255) == KIND_SAME) {
+    return register_dead_after(d->f, d->pc + 1, test) &&
+           register_dead_after(d->f, target, test);
+  }
   uint32_t source = test;
   if ((prev[ITEM_KIND] & 255) == KIND_UNBOX) {
     source = prev[ITEM_X];

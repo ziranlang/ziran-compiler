@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <ziran_value.h>
 
@@ -6,11 +7,24 @@ static void show(zx_value value) {
 }
 
 static void compare(zx_value x, zx_value y) {
+  if (zxv_same(x, y)) {
+    printf("match ");
+  } else {
+    printf("different ");
+  }
+  int live = zxv_same(x, y);
+  if (live) {
+    printf("%d ", live);
+  }
   printf("%d %d %d\n", zxv_same(x, x), zxv_same(x, y), zxv_same(y, x));
 }
 
 int main(void) {
   compare(zxv_undefined(), zxv_null());
+  compare(zxv_null(), zxv_null());
+  compare(zxv_boolean(1), zxv_boolean(0));
+  compare(zxv_number(NAN), zxv_number(NAN));
+  compare(zxv_number(INFINITY), zxv_number(-INFINITY));
   compare(zxv_number(-0.0), zxv_number(0.0));
   compare(zxv_number(1.0), zxv_boolean(1));
   compare(zxv_array(), zxv_array());

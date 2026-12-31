@@ -333,7 +333,20 @@ void compare_zero(uint x) {
   put_value(P66, 0u, 0x12eu, 1u, x);
 }
 
+/* Use the runtime's integer result directly when neither successor reads
+ * the boxed result and no other edge can enter the branch. */
+bool branches_on_same(uint i) {
+  uint j = i + 1u;
+  return KIND_OF(i) == KIND_SAME && KIND_OF(j) == KIND_WHEN && labels[j] == 0u &&
+         DETAIL_OF(j) == 0u && TO_OF(i) == X_OF(j) && items[j * ITEM_WORDS + ITEM_Y] != 0u;
+}
+
 void item_when() {
+  if (branches_on_same(item_at - 1u)) {
+    put_rr(PLAIN, 0u, 0x85u, RAX, RAX);
+    put_jump(CC_E);
+    return;
+  }
   uint j = order_before(item_at), x = ITEM(ITEM_X);
   if (j != NO_ITEM) {
     if (!is_equality(j)) {
@@ -885,6 +898,9 @@ bool list_dynamic(uint i) {
     put_rm(PLAIN, 0u, 0x8bu, RDX, RBP, NO_INDEX, tag_place(ITEM(ITEM_Y)));
     put_value(PLAIN, 1u, 0x8bu, RCX, ITEM(ITEM_Y));
     call_runtime(CALL_SAME);
+    if (branches_on_same(i)) {
+      break;
+    }
     put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
     put_rr(PF2, 0u, 0x12au, 0u, RAX);
     store_result(TAG_NUMBER);
