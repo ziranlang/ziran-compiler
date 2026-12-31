@@ -24,6 +24,8 @@ ZxProgram frontend_website_scripts(Arena *, ZxRuntime *);
 ZxProgram frontend_script_image(Arena *, const ZxProgram *,
                                 const unsigned char *selected);
 SourceModule *frontend_import(Frontend *, SourceModule *from, const char *name);
+SourceAsset *frontend_asset(Frontend *f, Source *source, size_t start, const char *file,
+                            int text, int css);
 const char *frontend_asset_path(Frontend *, Node *, const char *name);
 int frontend_asset_require(Frontend *, Scope *, Node *);
 SourceModule *frontend_script(Frontend *, const char *path, const char *source,

@@ -345,6 +345,43 @@ FILE *frontend_open(Frontend *f, const char *path) {
   return host_fopen(path, "rb");
 }
 
+/* C-only builds omit tree lowering. Share the image resource table and cache
+ * across frontends, applying a stylesheet just once. */
+SourceAsset *frontend_asset(Frontend *f, Source *source, size_t start, const char *file,
+                            int text, int css) {
+  for (SourceAsset *asset = f->assets; asset; asset = asset->next) {
+    if (asset->stylesheet == css && !strcmp(asset->path, file)) {
+      return css ? NULL : asset;
+    }
+  }
+  const char *mime = text ? NULL : binary_resource_mime(file);
+  SourceAsset *asset = source_alloc(&f->arena, sizeof *asset);
+  asset->path = file;
+  asset->stylesheet = css;
+  asset->next = f->assets;
+  f->assets = asset;
+  FILE *in = frontend_open(f, file);
+  if (!in) {
+    source_error(source, start, "cannot read resource %s", file);
+  }
+  if (fseek(in, 0, SEEK_END) || ftell(in) < 0) {
+    zx_error("cannot size resource");
+  }
+  long size = ftell(in);
+  rewind(in);
+  unsigned char *bytes = malloc(size ? size : 1);
+  if (!bytes || fread(bytes, 1, size, in) != (size_t)size || fclose(in)) {
+    zx_error("cannot read resource");
+  }
+  if (mime) {
+    asset->index = zx_resource_append(f->runtime, mime, bytes, size);
+  } else {
+    asset->index = frontend_string(f, (const char *)bytes, size);
+    free(bytes);
+  }
+  return asset;
+}
+
 char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
 #ifdef ZIRAN_COMPILER_ZX
   if (!f->overlays) {

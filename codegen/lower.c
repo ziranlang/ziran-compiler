@@ -6460,56 +6460,13 @@ static uint32_t resource_import(Function *f, Node *n) {
   if (!text && !css && !resource) {
     return undefined(f);
   }
-  SourceAsset *asset = f->frontend->assets;
-  for (; asset; asset = asset->next) {
-    if (asset->stylesheet == css && !strcmp(asset->path, file)) {
-      break;
-    }
-  }
-  if (asset) {
-    if (!css) {
-      uint32_t value =
-          resource ? resource_value(f, n, asset->index) : TEMP(f, STRING, asset->index);
-      if (n->items) {
-        write_symbol(f, n->items->a->symbol, value, n);
-      }
-      return value;
-    }
+  SourceAsset *asset =
+      frontend_asset(f->frontend, n->source, n->start, file, text, css);
+  if (!asset) {
     return undefined(f);
   }
-  asset = source_alloc(&f->frontend->arena, sizeof *asset);
-  asset->path = file;
-  asset->stylesheet = css;
-  asset->next = f->frontend->assets;
-  f->frontend->assets = asset;
-  FILE *in = frontend_open(f->frontend, file);
-  if (!in) {
-    source_error(n->source, n->start, "cannot read resource %s", file);
-  }
-  if (fseek(in, 0, SEEK_END) || ftell(in) < 0) {
-    zx_error("cannot size resource");
-  }
-  long size = ftell(in);
-  rewind(in);
-  unsigned char *bytes = malloc(size ? size : 1);
-  if (!bytes || fread(bytes, 1, size, in) != (size_t)size || fclose(in)) {
-    zx_error("cannot read resource");
-  }
-  uint32_t value;
-  if (resource) {
-    ZxProgram *p = &f->frontend->runtime->program;
-    uint32_t index = p->resource_count++;
-    p->resources = resize(p->resources, p->resource_count, sizeof *p->resources);
-    p->resources[index] =
-        (ZxResource){.mime = strdup(mime), .bytes = bytes, .length = size};
-    asset->index = index;
-    value = resource_value(f, n, index);
-  } else {
-    uint32_t index = frontend_string(f->frontend, (const char *)bytes, size);
-    free(bytes);
-    asset->index = index;
-    value = TEMP(f, STRING, index);
-  }
+  uint32_t value =
+      resource ? resource_value(f, n, asset->index) : TEMP(f, STRING, asset->index);
   if (css) {
     uint32_t fn = TEMP(f, BUILTIN, ZX_BUILTIN_STYLESHEET);
     TEMP(f, CALL, fn, value);
