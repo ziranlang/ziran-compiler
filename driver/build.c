@@ -446,9 +446,15 @@ int driver_web(Driver *d, const char *output) {
   } else {
     /* A view exporting a service also binds the SDK's built-in apps adapter.
        It has no project service directory. */
-    int linked = strcmp(services, "{}") != 0 ||
+    int opens = 0;
+    for (size_t i = 0; i < d->web_features.heap->length; i++) {
+      const ZxHeap *feature = d->web_features.heap->items[i].heap;
+      opens |= feature->length == 12 && web_ascii_at(feature, 0, "opens-images");
+    }
+    int linked = opens || strcmp(services, "{}") != 0 ||
                  (program->view >= 0 && web_stock_mounted(program));
     WebStock stock = {.extended = extended,
+                      .opens = opens,
                       .natives = extended || linked ? natives : NULL,
                       .services = linked ? services : NULL,
                       .prepare = driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER")};

@@ -235,7 +235,8 @@ static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   for (size_t i = 0; i < d->web_features.heap->length; i++) {
     const ZxHeap *name = d->web_features.heap->items[i].heap;
     if (stock->natives &&
-        ((name->length == 8 && web_ascii_at(name, 0, "zoneinfo")) ||
+        ((name->length == 12 && web_ascii_at(name, 0, "opens-images")) ||
+         (name->length == 8 && web_ascii_at(name, 0, "zoneinfo")) ||
          (name->length == 6 && web_ascii_at(name, 0, "webgl2")) ||
          (name->length == 15 && web_ascii_at(name, 0, "host-suspension")))) {
       continue;
@@ -562,7 +563,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   const char *directory = stock->directory;
   int view = p->view >= 0;
   if (parts->graph) {
-    return web_stock_page(d, stock, scratch, p, parts, editing);
+    return !stock->opens && web_stock_page(d, stock, scratch, p, parts, editing);
   }
   if (stock->prepare && !stock->natives) {
     return 0;
@@ -575,7 +576,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   }
   /* Like buildWeb, a suspending stock engine interprets selected functions.
    * A plain synchronous engine can compile the entire numeric list directly. */
-  int waits = web_stock_async(parts, p);
+  int waits = stock->opens || web_stock_async(parts, p);
   const char *typed = driver_environment(d, "ZIRAN_WEB_TYPED");
   int suspend = stock->services && web_stock_suspends(d, p);
   for (size_t i = 0; i < d->web_features.heap->length; i++) {
@@ -609,6 +610,9 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     const char *start = stock->natives;
     if (stock->services) {
       name = suffix(d, name, mounted ? "-services-mounted" : "-services");
+      if (stock->opens) {
+        name = suffix(d, name, "-images");
+      }
       start = suffix(d, suffix(d, start, "\n"), stock->services);
       /* Registration order follows the service operands in string table order. */
       for (uint32_t i = 0; i < p->string_count; i++) {
@@ -694,16 +698,18 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (stock->natives) {
     web_stock_notices(d, scratch, name, &engine);
   }
+  /* Full runtime shells decode the view slot from each incoming image. */
+  int indexed = view && !editing && !mounted && !(stock->opens && hosted);
   if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
       !wasm_left(html) || !wasm_left(before) || (mounted && !hosted) ||
-      !!wasm_left(after) != (view && !editing && !mounted)) {
+      !!wasm_left(after) != indexed) {
     zx_error("invalid web SDK payload for %s", name);
   }
   WasmBuffer script = {0};
   if (assets) {
     web_assets(d, scratch, assets, &script);
   }
-  int fixed_hosted_view = hosted && view && !editing && !mounted;
+  int fixed_hosted_view = hosted && indexed;
   if (compiled || fixed_hosted_view) {
     char image_digest[65];
     zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, image_digest);
@@ -725,15 +731,16 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     parts->values[ZX_PART_LIVE] = 1;
   }
   wasm_copy(&script, before.at, wasm_left(before));
-  if (view && !editing && !mounted) {
+  if (indexed) {
     char index[16];
     snprintf(index, sizeof index, "%d", p->view);
     wasm_copy(&script, index, strlen(index));
     wasm_copy(&script, after.at, wasm_left(after));
   }
-  /* Asyncify engines, like previews, are linked whole without part metadata. */
-  unsigned char flags = editing || suspend ? 1 : compiled ? 0 : 4;
-  for (uint32_t i = 0; !editing && i < p->string_count && !(flags & 8); i++) {
+  /* Unknown guest images can use every part, including the scheduler. */
+  int whole = editing || suspend || stock->opens;
+  unsigned char flags = whole ? 1 : compiled ? 0 : 4;
+  for (uint32_t i = 0; !whole && i < p->string_count && !(flags & 8); i++) {
     const ZxHeap *text = p->strings[i].heap;
     for (size_t j = 0; j + 11 <= text->length; j++) {
       if (web_ascii_at(text, j, "ShadowRealm")) {
@@ -742,7 +749,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       }
     }
   }
-  parts->stock_mode = flags | (hosted && !editing && !suspend ? 2 : 0);
+  parts->stock_mode = flags | (hosted && !whole ? 2 : 0);
   parts->stock_wasm = wasm.at;
   parts->stock_length = wasm_left(wasm);
   DriverOutput files[] = {

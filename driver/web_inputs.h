@@ -83,7 +83,7 @@ static void web_indices(FILE *out, const char *key, const unsigned char *set,
 
 typedef struct {
   const char *directory, *natives, *prepare, *services;
-  int extended;
+  int extended, opens;
 } WebStock;
 
 static int web_ascii_at(const ZxHeap *, size_t, const char *);
