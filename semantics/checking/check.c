@@ -981,7 +981,7 @@ static int jsdoc_namespace(Node *list, const char *name, size_t length) {
 }
 
 static int jsdoc_module_value(Node *expr) {
-  while (expr && expr->kind == N_GET) {
+  while (expr && expr->kind == N_GET && !(expr->flags & F_OPTIONAL)) {
     expr = expr->a;
   }
   return expr && expr->kind == N_CALL && expr->a && expr->a->kind == N_NAME &&
@@ -1011,6 +1011,19 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
     const char *name = ref->text;
     if (ref->kind == N_NAME) {
       if (!ref->a->symbol && !frontend_find(m->scope, name, 0)) {
+        Symbol *type = frontend_find(m->scope, name, 1);
+        Node *decl = type ? type->declaration : NULL;
+        if (decl && decl->kind == N_TYPE && (decl->flags & F_TEMPLATE) &&
+            decl->annotation && (decl->annotation->flags & F_CLASS)) {
+          continue;
+        }
+        if (decl && (decl->kind == N_INTERFACE || decl->kind == N_TYPE)) {
+          source_diagnostic(
+              s, ref->start,
+              "TS2693: '%s' only refers to a type, but is being used as a value here.",
+              name);
+          continue;
+        }
         source_diagnostic(s, ref->start, "TS2304: Cannot find name '%s'.", name);
       }
       continue;
