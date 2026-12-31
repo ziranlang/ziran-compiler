@@ -339,9 +339,11 @@ static void write_web_image(Driver *d, const char *path) {
 #include "web_inputs.h"
 #include "web/fit.h"
 #include "web/stock.h"
+#include "web/site.h"
 
 /* Builds with the same output replace the same files, one after the other. */
-static HostLock *lock_web_output(Driver *d, const char *output) {
+static const char *web_output_record(Driver *d, const char *output,
+                                     const char *extension) {
   char *resolved = host_absolute(output) ? NULL : host_realpath(".");
   const char *path = resolved ? driver_path(d, resolved, output) : output;
   free(resolved);
@@ -349,8 +351,12 @@ static HostLock *lock_web_output(Driver *d, const char *output) {
   zx_sha256_hex(path, strlen(path), key);
   const char *project = d->project_root ? d->project_root : d->root;
   const char *cache = package_project_cache(&d->arena, project);
-  const char *name =
-      driver_path(d, driver_path(d, cache, "web-artifacts"), suffix(d, key, ".lock"));
+  return driver_path(d, driver_path(d, cache, "web-artifacts"),
+                     suffix(d, key, extension));
+}
+
+static HostLock *lock_web_output(Driver *d, const char *output) {
+  const char *name = web_output_record(d, output, ".lock");
   driver_directory(name);
   HostLock *lock = host_lock(name, 0, 1);
   if (!lock) {
@@ -451,6 +457,22 @@ int driver_web(Driver *d, const char *output) {
     }
   }
   HostLock *published = lock_web_output(d, output);
+  if (site) {
+    const char *ahead = driver_environment(d, "ZIRAN_WEB_AOT");
+    if (ahead && !strcmp(ahead, "1")) {
+      zx_error("WebAssembly AOT requires an application image, received a website");
+    }
+    const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
+    const ZxResource *index = &program->resources[program->resource_count - 1];
+    ZxValue manifest = web_site_manifest(d->runtime, index);
+    ZxValue scripts = package_field(d->runtime, manifest, "scripts");
+    if (scripts.type == ZX_ARRAY && !scripts.heap->length &&
+        (!engine || strcmp(engine, "build"))) {
+      web_static_site(d, output, web_output_record(d, output, ".site.json"), manifest);
+      host_unlock(published);
+      return 0;
+    }
+  }
   const char *scratch = driver_build_scratch(d);
   write_web_image(d, driver_path(d, scratch, "app.zx"));
   WebParts parts;
