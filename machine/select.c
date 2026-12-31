@@ -9,6 +9,7 @@ typedef struct {
   MachineFunction *f;
   MachineFacts facts;
   uint32_t *reads;      /* how many operations read each register */
+  uint32_t skip;        /* following blocks already selected as one expression */
   uint32_t stored;      /* one more than the last operation that wrote memory */
   unsigned char *dirty; /* An i32 in a register may have something in the upper half. */
   uint32_t line;
@@ -1134,6 +1135,98 @@ static void select_symbol(Select *s, const MachineOp *op) {
   }
 }
 
+/* MINSS/MAXSS (and their double versions) return their second operand on a
+ * tie or an unordered comparison. Keep the false arm there, even for -0. */
+static void float_limit(Select *s, unsigned type, int minimum, uint32_t to,
+                        uint32_t yes, uint32_t no) {
+  MachineStep *p = step(s, K_FLOAT, type, to);
+  p->detail = minimum ? 13 : 15; /* 0x5d and 0x5f, relative to 0x50 */
+  p->x = yes;
+  p->y = no;
+}
+
+static int gives(const Select *s, const MachineOp *op, uint32_t r) {
+  int64_t value;
+  return (op->op == MO_COPY && op->a == r) ||
+         (op->op == MO_CONST && is_number(&s->facts, r, &value) && op->value == value);
+}
+
+/* x < 0 ? 0 : x > bound ? bound : x. A nonnegative, ordered bound
+ * leaves the lower limit unchanged. Both operations keep x on a tie. */
+static int float_clamp(Select *s, const MachineBlock *b, const MachineOp *cmp,
+                       const MachineOp *yes, const MachineOp *no) {
+  MachineFacts *facts = &s->facts;
+  const MachineFlow *flow = &facts->flow;
+  uint32_t k = facts->block;
+  if (k + 6 >= flow->count || flow->label_block[yes[1].a] != k + 6 ||
+      cmp->kind != MC_LT || yes->op != MO_CONST || yes->value != 0 ||
+      !gives(s, yes, cmp->b) || b[2].end - b[2].first != 3 ||
+      b[3].end - b[3].first != 2 || b[4].end - b[4].first != 1 ||
+      b[5].end - b[5].first != 1 || b[3].before_count != 1 || b[4].before_count != 1 ||
+      b[5].before_count != 2) {
+    return 0;
+  }
+  const MachineOp *upper = no + 3, *keep = no + 5, *result = no + 6;
+  uint64_t infinity = cmp->type == MT_F32 ? 0x7f800000u : UINT64_C(0x7ff0000000000000);
+  if (no->op != MO_CONST || no->type != cmp->type || (uint64_t)no->value > infinity ||
+      no[1].op != MO_COMPARE || no[1].kind != MC_GT || no[1].a != cmp->a ||
+      no[1].b != no->to || no[2].op != MO_BRANCH || no[2].a != no[1].to ||
+      flow->label_block[no[2].b] != k + 3 || flow->label_block[no[2].c] != k + 4 ||
+      upper->op != MO_CONST || upper->value != no->value || upper->type != cmp->type ||
+      upper[1].op != MO_JUMP || flow->label_block[upper[1].a] != k + 5 ||
+      keep->op != MO_COPY || keep->a != cmp->a || keep->to != upper->to ||
+      result->op != MO_COPY || result->a != upper->to || result->to != yes->to ||
+      facts->writes[no->to] != 1 || s->reads[no->to] != 1 ||
+      facts->writes[no[1].to] != 1 || s->reads[no[1].to] != 1 ||
+      facts->writes[upper->to] != 2 || s->reads[upper->to] != 1) {
+    return 0;
+  }
+  step(s, K_NUMBER, cmp->type, no->to)->value = no->value;
+  float_limit(s, cmp->type, 1, upper->to, no->to, cmp->a);
+  float_limit(s, cmp->type, 0, yes->to, cmp->b, upper->to);
+  return 1;
+}
+
+/* A comparison followed by two private arms that assign the same result.
+ * The true arm jumps over the false one, which falls through to the join. */
+static int float_choice(Select *s, const MachineOp *branch_op) {
+  MachineFacts *facts = &s->facts;
+  MachineFlow *flow = &facts->flow;
+  uint32_t k = facts->block;
+  const MachineBlock *b = flow->blocks + k;
+  const MachineOp *code = s->f->code;
+  if (b->end - b->first < 2 || k + 3 >= flow->count) {
+    return 0;
+  }
+  const MachineOp *cmp = branch_op - 1;
+  if (cmp->op != MO_COMPARE || cmp->to != branch_op->a ||
+      (cmp->type != MT_F32 && cmp->type != MT_F64) ||
+      (cmp->kind != MC_LT && cmp->kind != MC_GT) ||
+      flow->label_block[branch_op->b] != k + 1 ||
+      flow->label_block[branch_op->c] != k + 2 || b[1].before_count != 1 ||
+      b[2].before_count != 1 || b[1].end - b[1].first != 2) {
+    return 0;
+  }
+  const MachineOp *yes = code + b[1].first, *no = code + b[2].first;
+  if (yes[1].op != MO_JUMP || yes->type != cmp->type) {
+    return 0;
+  }
+  uint32_t join = flow->label_block[yes[1].a];
+  if (join == k + 3 && b[2].end - b[2].first == 1 && no->to == yes->to &&
+      no->type == cmp->type) {
+    int left = gives(s, yes, cmp->a) && gives(s, no, cmp->b);
+    if (!left && !(gives(s, yes, cmp->b) && gives(s, no, cmp->a))) {
+      return 0;
+    }
+    float_limit(s, cmp->type, left == (cmp->kind == MC_LT), yes->to,
+                left ? cmp->a : cmp->b, left ? cmp->b : cmp->a);
+  } else if (!float_clamp(s, b, cmp, yes, no)) {
+    return 0;
+  }
+  s->skip = join - k - 1;
+  return 1;
+}
+
 static void select_operation(Select *s, const MachineOp *op) {
   MachineStep *made;
   int64_t value;
@@ -1399,6 +1492,9 @@ static void select_operation(Select *s, const MachineOp *op) {
     step(s, K_JUMP, MT_VOID, V_NONE)->target = s->facts.flow.label_block[op->a];
     break;
   case MO_BRANCH:
+    if (float_choice(s, op)) {
+      break;
+    }
     branch(s, condition_of(s, op->a), s->facts.flow.label_block[op->b],
            s->facts.flow.label_block[op->c]);
     break;
@@ -1650,6 +1746,8 @@ void machine_select(MachineWork *w) {
         facts->block_start = i + 1;
       }
     }
+    k += s.skip;
+    s.skip = 0;
   }
   remove_unused(w);
 }
