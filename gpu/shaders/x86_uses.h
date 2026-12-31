@@ -1,5 +1,5 @@
 /* From x86_uses.comp by tools/gpu-shaders.py. Do not edit.
- * Sources 74172c68beeda8e2ab0b3477d4c7981a1d2d12ee05e35953a9abf587664e7f26 */
+ * Sources 9d9a37fee430d0ace5c208d6cf357db7a6f2ff6d2bb3be00a06ec8d9d112b620 */
 /* clang-format off */
 static const uint32_t gpu_x86_uses_words[] = {
   0x07230203, 0x00010600, 0x0008000b, 0x00000208, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,

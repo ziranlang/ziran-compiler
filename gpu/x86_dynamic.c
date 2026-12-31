@@ -7,6 +7,7 @@
 #include "../../zx/ops01.h"
 #include "../../zx/typed.h"
 #include "shaders/x86_layout.glsl"
+#include "../codegen/native/register_dead.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -515,6 +516,27 @@ static void operation(Dynamic *d) {
   }
 }
 
+/* A value type query reads the signed tag directly. A jump into the call
+ * could bring a different callee. Keep an observable builtin register. */
+static int tag_query(Dynamic *d, const uint32_t *places) {
+  const ZxInstruction *op = d->f->code + d->pc;
+  if (op->op != ZX_OP_BUILTIN || op->args[1] != ZX_BUILTIN_VALUE_TYPE ||
+      d->pc + 1 >= d->f->length || places[d->pc + 1]) {
+    return 0;
+  }
+  uint32_t callee = op->args[0];
+  const ZxInstruction *call = op + 1;
+  const uint32_t *a = call->args;
+  if (call->op != ZX_OP_CALL || call->count != 3 || a[1] != callee || a[2] == callee) {
+    return 0;
+  }
+  if (a[0] != callee && !register_dead_after(d->f, d->pc + 2, callee)) {
+    general(d);
+  }
+  write(d, KIND_TAG, 0, TAG_NUMBER, a[0], a[2], 0, 0);
+  return 1;
+}
+
 /* Forgets what the registers hold. */
 static void forget(Dynamic *d) {
   for (uint32_t r = 0; r < d->f->registers; r++) {
@@ -558,7 +580,13 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
     uint32_t line = x86_line_of(f, pc);
     plan->line = line ? line & LINE_MASK : plan->line;
     d.pc = pc;
-    operation(&d);
+    if (tag_query(&d, places)) {
+      pc++;
+      line = x86_line_of(f, pc);
+      plan->line = line ? line & LINE_MASK : plan->line;
+    } else {
+      operation(&d);
+    }
   }
   places[f->length] = x86_next(plan);
   x86_add_item(plan, KIND_TAIL, 0, 0, NO_REGISTER, 0, 0, 0);

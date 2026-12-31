@@ -715,6 +715,11 @@ bool list_dynamic(uint i) {
   case KIND_CALL_ID:
     item_call_dynamic();
     break;
+  case KIND_TAG:
+    put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
+    put_rm(PF2, 0u, 0x12au, 0u, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
+    store_result(TAG_NUMBER);
+    break;
   case KIND_HELPER:
     put_helper(i);
     break;
