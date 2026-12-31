@@ -1326,8 +1326,7 @@ static void unary_number(Emitter *e, const ZxInstruction *op, uint32_t pc) {
   }
   int a_num = fa.known && fa.tag == ZX_NUMBER;
   int a_ssa = kind == 3 && fa.has_i32;
-  int check_x = kind == 3 && !a_ssa && !fa.word && !fa.fits_i64;
-  int need_dyn = !a_num || check_x;
+  int need_dyn = !a_num;
   if (!a_ssa) {
     address(e, pc, "a", src);
   }
@@ -1346,7 +1345,6 @@ static void unary_number(Emitter *e, const ZxInstruction *op, uint32_t pc) {
             pc, pc, pc, pc);
   }
   if (kind == 3) {
-    word_range_guard(out, pc, check_x, 0);
     if (a_ssa) {
       fprintf(out,
               "  %%res%u = xor i32 %%res%u, -1\n"
@@ -1354,11 +1352,10 @@ static void unary_number(Emitter *e, const ZxInstruction *op, uint32_t pc) {
               pc, fa.i32_id, pc, pc);
     } else {
       fprintf(out,
-              "  %%xi%u = fptosi double %%x%u to i64\n"
-              "  %%xw%u = trunc i64 %%xi%u to i32\n"
+              "  %%xw%u = call i32 @zx_ir_word(double %%x%u)\n"
               "  %%res%u = xor i32 %%xw%u, -1\n"
               "  %%v%u = sitofp i32 %%res%u to double\n",
-              pc, pc, pc, pc, pc, pc, pc, pc);
+              pc, pc, pc, pc, pc, pc);
     }
   } else if (kind == 1) {
     fprintf(out, "  %%v%u = fneg double %%x%u\n", pc, pc);
