@@ -248,26 +248,23 @@ static int word_constant(const Dynamic *d, uint32_t r, uint32_t *value) {
   return 1;
 }
 
-/* A value tag already has the exact i32 bits needed by a comparison.
- * Bypass the double and the converted word only when both die here and
- * no other edge can arrive between the query and the comparison. */
+/* A converted tag has the original i32 bits. If the converted value stays
+ * live, read the original tag only if the query did not overwrite it. */
 static int tag_comparison(Dynamic *d, uint32_t to, uint32_t *x) {
   X86Words *items = &d->plan->items;
-  if (x86_next(d->plan) < d->block_start + 2) {
+  if (x86_next(d->plan) <= d->block_start) {
     return 0;
   }
-  const uint32_t *change = items->words + items->count - ITEM_WORDS;
-  const uint32_t *tag = change - ITEM_WORDS;
-  uint32_t kind = change[ITEM_KIND], r = tag[ITEM_TO];
-  if ((kind & 255) != KIND_CHANGE || (kind >> ITEM_DETAIL_SHIFT) != 5 ||
-      !(kind & KNOWN_X) || change[ITEM_TO] != *x || change[ITEM_X] != r ||
-      (tag[ITEM_KIND] & 255) != KIND_TAG ||
-      (*x != to && !register_dead_after(d->f, d->pc + 1, *x)) ||
-      (r != *x && r != to && !register_dead_after(d->f, d->pc + 1, r))) {
+  const uint32_t *tag = items->words + items->count - ITEM_WORDS;
+  if ((tag[ITEM_KIND] & 255) != KIND_TAG || !tag[ITEM_Z] || tag[ITEM_TO] != *x) {
+    return 0;
+  }
+  if (*x == to || register_dead_after(d->f, d->pc + 1, *x)) {
+    items->count -= ITEM_WORDS;
+  } else if (tag[ITEM_X] == *x) {
     return 0;
   }
   *x = tag[ITEM_X];
-  items->count -= 2 * ITEM_WORDS;
   return 1;
 }
 
@@ -325,6 +322,28 @@ static int converts_plainly(uint32_t mode, uint32_t from, uint32_t to) {
   }
 }
 
+/* Produce the low 32 bits directly when a checked conversion consumes
+ * the query's last use. Equality and heap tests already return 0 or 1.
+ * Signed queries need zero extension before boxing the converted word. */
+static int query_word(Dynamic *d, uint32_t to, uint32_t x) {
+  if (x86_next(d->plan) <= d->block_start) {
+    return 0;
+  }
+  X86Words *items = &d->plan->items;
+  uint32_t *query = items->words + items->count - ITEM_WORDS;
+  uint32_t kind = query[ITEM_KIND] & 255;
+  if (query[ITEM_TO] != x ||
+      (kind != KIND_TAG && kind != KIND_RESULT_TYPE && kind != KIND_SAME &&
+       kind != KIND_HEAP_TEST) ||
+      (x != to && !register_dead_after(d->f, d->pc + 1, x))) {
+    return 0;
+  }
+  query[ITEM_TO] = to;
+  query[ITEM_Z] = 1;
+  d->facts[to] = (Fact){.tag = TAG_NUMBER, .integral = 1};
+  return 1;
+}
+
 static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
                     uint32_t to, uint32_t x) {
   int checked = (mode == 5 || mode == 6) && type == ZX01_I32;
@@ -338,6 +357,9 @@ static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
   int fits = checked && mode == 5 && fact(d, x).signed_word;
   if (!checked || fits) {
     forward_inputs(d, to, NO_REGISTER, &x, 1);
+  }
+  if (fits && query_word(d, to, x)) {
+    return;
   }
   uint32_t *words = write(d, KIND_CHANGE, mode,
                           type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to, x, 0, 0);

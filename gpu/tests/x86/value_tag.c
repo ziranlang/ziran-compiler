@@ -2,7 +2,17 @@
 #include <stdio.h>
 #include <ziran_value.h>
 
+static int choose(zx_value value) {
+  int tag = (int)zxv_value_type(value);
+  if (tag == 2) {
+    return tag + 10;
+  }
+  return tag;
+}
+
 static void show(zx_value value) {
+  int result = (int)zxv_result_type(value);
+  printf("%d %d %u\n", choose(value), result, (unsigned)result);
   printf("%d %d\n", (int)zxv_value_type(value), (int)zxv_value_type(value));
   int live = (int)zxv_value_type(value);
   printf("%d %d %d %d %d\n", (int)zxv_value_type(value) == 4,

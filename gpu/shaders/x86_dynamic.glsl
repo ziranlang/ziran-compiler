@@ -963,6 +963,11 @@ bool list_dynamic(uint i) {
   case KIND_RESULT_TYPE:
     put_rm(PLAIN, 1u, 0x8du, RSI, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
     call_helper(HELPER_RESULT_TYPE);
+    if (ITEM(ITEM_Z) != 0u) {
+      put_rr(PLAIN, 0u, 0x8bu, RAX, RAX);
+      store_word(TYPE_I32);
+      break;
+    }
     put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
     put_rr(PF2, 0u, 0x12au, 0u, RAX);
     store_result(TAG_NUMBER);
@@ -995,6 +1000,11 @@ bool list_dynamic(uint i) {
     store_result(TAG_NUMBER);
     break;
   case KIND_TAG:
+    if (ITEM(ITEM_Z) != 0u) {
+      put_rm(PLAIN, 0u, 0x8bu, RAX, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
+      store_word(TYPE_I32);
+      break;
+    }
     put_rr(PLAIN, 0u, 0x157u, 0u, 0u);
     put_rm(PF2, 0u, 0x12au, 0u, RBP, NO_INDEX, tag_place(ITEM(ITEM_X)));
     store_result(TAG_NUMBER);
