@@ -4772,6 +4772,7 @@ static void typescript_options(Frontend *f, const char *entry) {
     } else if (options && depth == 2 && l.token.kind == TOK_STRING &&
                (!strcmp(l.token.text, "noEmit") ||
                 !strcmp(l.token.text, "allowImportingTsExtensions") ||
+                !strcmp(l.token.text, "rewriteRelativeImportExtensions") ||
                 !strcmp(l.token.text, "checkJs") || !strcmp(l.token.text, "strict") ||
                 !strcmp(l.token.text, "strictNullChecks") ||
                 !strcmp(l.token.text, "noImplicitThis") ||
@@ -4783,8 +4784,9 @@ static void typescript_options(Frontend *f, const char *entry) {
         int value = token_is(&l, "true");
         if (!strcmp(key, "noEmit")) {
           f->import_cache->no_emit = value;
-        } else if (!strcmp(key, "allowImportingTsExtensions")) {
-          f->import_cache->allow_ts_extensions = value;
+        } else if (!strcmp(key, "allowImportingTsExtensions") ||
+                   !strcmp(key, "rewriteRelativeImportExtensions")) {
+          f->import_cache->allow_ts_extensions |= value; /* Either one allows them. */
         } else if (!strcmp(key, "checkJs")) {
           f->arena.check_js = value;
         } else if (!strcmp(key, "strict")) {
