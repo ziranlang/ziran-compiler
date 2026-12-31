@@ -25,7 +25,23 @@ __attribute__((noinline)) unsigned long reuse(unsigned a) {
 __attribute__((noinline)) unsigned long incoming(unsigned a) {
   return (unsigned long)a * 37;
 }
+__attribute__((noinline)) int append(char *a, int i, int n) {
+  for (int k = 0; k < n; k++) a[i++] = k + 2;
+  return i;
+}
+__attribute__((noinline)) int both(char *a, int i, int n) {
+  int total = 0;
+  for (int k = 0; k < n; k++) { int old = i++; a[old] = k; total += old; }
+  return total;
+}
 int main(void) {
+  char a[96] = {0};
+  for (int i = -32; i < 32; i++) {
+    printf("%d ", append(a + 32, i, 32));
+    for (int j = 0; j < 96; j++) printf("%d", a[j]);
+    printf(" %d\n", both(a + 32, i, 32));
+  }
+
   Point p[37];
   for (int i = 0; i < 37; i++) { p[i].x = i - 9; p[i].y = 1.0 / (i + 1); }
   for (int i = 0; i <= 37; i++) {
@@ -50,7 +66,12 @@ def main():
                                        cwd=root, text=True)
         if not re.search(r'\bimul\s+(\w+),(?!\1,)\w+,0x18\b', code):
             raise AssertionError(code)
-    print('PASS scaled indices, signed offsets and reused conversions')
+        code = subprocess.check_output(['objdump', '-d', '-Mintel', '--disassemble=append', 'ziran'],
+                                       cwd=root, text=True)
+        # Widen the incoming signed index directly before incrementing it.
+        if not re.search(r'\bmovsxd\s+\w+,esi\b', code):
+            raise AssertionError(code)
+    print('PASS post-incremented and scaled indices, signed offsets and reused conversions')
 
 
 if __name__ == '__main__':

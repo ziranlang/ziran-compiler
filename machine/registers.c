@@ -902,20 +902,44 @@ static int can_compare_byte(const MachineStep *p, size_t before) {
          p[-2].detail == load->detail;
 }
 
-/* Fold before assigning registers so the address stays live until the comparison.
- * Only count uses in functions with a candidate. */
-static void fold_byte_reads(MachineWork *w) {
+/* A post-increment saves the old index, updates it, then widens the saved
+ * value for an address. Widen directly from the old index before the update.
+ * Neither step of the update may use or overwrite the widened result. */
+static int saved_index(const MachineStep *p, size_t before) {
+  if (p->kind != K_CONVERT || p->type != MT_I32 || p->detail != MV_SIGN || before < 3 ||
+      !IS_VALUE(p->x) || !IS_VALUE(p->to)) {
+    return 0;
+  }
+  const MachineStep *save = p - 3, *add = p - 2, *update = p - 1;
+  return save->kind == K_MOVE && save->type == MT_I32 && save->to == p->x &&
+         IS_VALUE(save->x) && save->x != p->to && save->x != p->x &&
+         add->kind == K_ALU && add->type == MT_I32 && add->y == V_NUMBER &&
+         add->x == save->x && add->to != p->to && add->to != p->x &&
+         update->kind == K_MOVE && update->type == MT_I32 && update->x == add->to &&
+         update->to == save->x;
+}
+
+/* Fold before assigning registers so addresses stay live until the comparison
+ * and widened indices get their own registers. Count uses only on demand. */
+static void fold_single_uses(MachineWork *w) {
   uint32_t *reads = NULL;
   for (size_t i = 0; i < w->step_count; i++) {
     MachineStep *p = w->steps + i;
-    if (can_compare_byte(p, i)) {
+    int index = saved_index(p, i);
+    if (index || can_compare_byte(p, i)) {
       if (!reads) {
         reads = NEW(w->memory, uint32_t, w->f->register_count + (size_t)1);
         for (size_t j = 0; j < w->step_count; j++) {
           machine_step_reads(w, w->steps + j, count_read, reads);
         }
       }
-      if (reads[p->y] == 1) {
+      if (index) {
+        if (reads[p->x] == 1) {
+          p->x = p[-3].x;
+          p[-3] = *p;
+          p->kind = K_NOTHING;
+        }
+      } else if (reads[p->y] == 1) {
         const MachineStep *load = p - 1;
         if (load->detail == ML_U8 && p->detail >= MC_LT && p->detail <= MC_GE) {
           p->detail += MC_ULT - MC_LT;
@@ -947,7 +971,7 @@ void machine_registers(MachineWork *w) {
   enum { MOST_ROUNDS = 3 }; /* More find hardly anything. */
 
   if (w->level) {
-    fold_byte_reads(w);
+    fold_single_uses(w);
   }
   w->piece_count = w->f->register_count;
   w->pieces = NEW(w->memory, MachinePiece, w->piece_count + (size_t)1);
