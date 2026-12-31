@@ -4111,11 +4111,16 @@ static uint32_t typed_divide(TypedEmitter *t, uint32_t type, uint32_t op, uint32
     }
     return result;
   }
+  if (type == ZX01_I32) {
+    typed_printf(t->out, "  %%t%u = call i32 @zx_div32(i32 %%t%u, i32 %%t%u, i1 %s)\n",
+                 result, x, y, op == ZX01_SDIV ? "true" : "false");
+    return result;
+  }
   if (op == ZX01_UDIV) {
     typed_printf(t->out, "  %%t%u = udiv %s %%t%u, %%t%u\n", result, ir, x, y);
     return result;
   }
-  const char *minimum = type == ZX01_I64 ? "-9223372036854775808" : "-2147483648";
+  const char *minimum = "-9223372036854775808";
   uint32_t low = typed_temp(t), minus = typed_temp(t), both = typed_temp(t),
            safe = typed_temp(t), raw = typed_temp(t);
   typed_printf(
@@ -6365,6 +6370,7 @@ static void heap_query(FILE *out, const char *name, int type, int builtin) {
 static void declarations(FILE *out, const NativeCalls *calls) {
   context_reads(out, calls);
   remainder_helper(out);
+  word_division_helper(out);
   integer_remainder_helpers(out);
   wide_number_helpers(out);
   heap_query(out, "byte_string", ZX_STRING, ZX_HEAP_BYTES);

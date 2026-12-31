@@ -2,6 +2,7 @@
 """Check aggregate returns and portable pointer offsets against a C caller."""
 from pathlib import Path
 import platform
+import random
 import re
 import subprocess
 import tempfile
@@ -19,9 +20,15 @@ unsigned touch(Packet *base, int n, int i, unsigned delta) {
   return base[n].words[i] += delta;
 }
 int indexof(Packet *base, Packet *p) { return p - base; }
+unsigned row(unsigned char *p, unsigned char *base, int width, int sign, unsigned bias) {
+  int distance = p - base;
+  if (sign) return distance / width + bias;
+  return (unsigned)distance / (unsigned)width + bias;
+}
 int main(void) {
   Packet a = packet(5, 1);
-  return touch(&a, 0, 5, 3) + indexof(&a, &a);
+  return touch(&a, 0, 5, 3) + indexof(&a, &a)
+         + row((unsigned char *)&a, (unsigned char *)&a, 7, 1, 2);
 }
 '''
 ENTRY = '''
@@ -34,6 +41,14 @@ static __attribute__((noreturn)) void finish(int);
 unsigned zx_ir_memory(Memory *m, unsigned op, unsigned a, unsigned b, unsigned c) {
   finish(9);
 }
+extern unsigned ROW(unsigned, Memory *, void *, unsigned, unsigned, int, int, unsigned);
+static volatile unsigned trap;
+void zx_ir_typed_failure(Memory *m, void *trace, unsigned code, unsigned line, unsigned id) {
+  finish(trap && code == 1 ? 0 : 7);
+}
+static const unsigned rows[][4] = {
+#include "rows.inc"
+};
 static unsigned char bytes[4096];
 static int checks(void) {
   Memory m = {bytes, sizeof bytes, 2048};
@@ -53,9 +68,31 @@ static int checks(void) {
       if (bytes[j] != expected) return 4;
     }
   }
-  return 0;
+  for (unsigned i = 0; i < sizeof rows / sizeof *rows; ++i) {
+    const unsigned *r = rows[i];
+    for (unsigned sign = 0; sign < 2; ++sign) {
+      if (ROW(32, &m, 0, 513 + r[0], 513, r[1], sign, i) != r[2 + sign] + i) return 5;
+    }
+  }
+  trap = 1;
+  ROW(32, &m, 0, 128, 16, 0, 1, 0);
+  return 6;
 }
 '''
+
+
+def strides():
+    rng = random.Random(1036)
+    mask = 2**32 - 1
+    edges = [0, 1, 2, 3, 192, 2**31-1, 2**31, mask]
+    pairs = [(x, y) for x in edges for y in edges if y]
+    pairs.extend((rng.getrandbits(32), rng.randrange(1, 2**bits))
+                 for bits in (8, 32) for _ in range(64))
+    for x, y in pairs:
+        a, b = (v if v < 2**31 else v - 2**32 for v in (x, y))
+        q = abs(a) // abs(b)
+        signed = -q if (a < 0) != (b < 0) else q
+        yield '{%du, %du, %du, %du},\n' % (x, y, x // y, signed & mask)
 
 
 def check(work):
@@ -69,8 +106,10 @@ def check(work):
     run(ZIRAN, 'emit-native', 'app.zx', '-o', 'app.ll')
     ir = (work / 'app.ll').read_text()
     entries = {}
-    for name, last in [('PACKET', 2), ('TOUCH', 3), ('INDEXOF', 1)]:
+    for name, last in [('PACKET', 2), ('TOUCH', 3), ('INDEXOF', 1), ('ROW', 4)]:
         entries[name], = re.findall(rf'define internal i32 @zx_t(\d+)\(.* %a{last}\)', ir)
+    rows = list(strides())
+    (work / 'rows.inc').write_text(''.join(rows))
     (work / 'entry.c').write_text(ENTRY + START)
     for triple, emulator, names in TARGETS:
         run(ZIRAN, 'build', 'app.zx', '--target', 'asm', '--arch', names[0], '-o', 'app.s')
@@ -85,7 +124,7 @@ def check(work):
             '-Wl,--gc-sections', '-O2', *flags, 'entry.c', 'app.o', '-o', 'check')
         runner = [] if platform.machine() in names else [emulator]
         run(*runner, './check')
-        print(names[0], '48 aggregate returns and indexed writes passed')
+        print(names[0], '48 aggregate returns and indexed writes,', len(rows) * 2, 'strides and zero trap passed')
 
 
 if __name__ == '__main__':

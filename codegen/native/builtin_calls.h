@@ -129,6 +129,67 @@ static void builtin_helpers(FILE *out) {
           ZX_NUMBER, ZX_NUMBER);
 }
 
+/* Baseline ARMv7 has no integer divide. Keep constant divisors visible to
+ * LLVM and form a variable quotient one bit at a time on 32-bit targets.
+ * The caller traps zero. Unsigned magnitudes preserve INT_MIN / -1. */
+static void word_division_helper(FILE *out) {
+  fputs("declare i32 @llvm.ctlz.i32(i32, i1 immarg)\n"
+        "declare i32 @llvm.abs.i32(i32, i1 immarg)\n"
+        "define internal i32 @zx_div32(i32 %x, i32 %y, i1 %signed) alwaysinline "
+        "nounwind {\n"
+        "  %wide = icmp eq i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to "
+        "i64), 8\n"
+        "  %constant = call i1 @llvm.is.constant.i32(i32 %y)\n"
+        "  %direct = or i1 %wide, %constant\n"
+        "  br i1 %direct, label %native, label %magnitudes\n"
+        "native:\n"
+        "  %minus = icmp eq i32 %y, -1\n"
+        "  %safe = select i1 %minus, i32 1, i32 %y\n"
+        "  %neg = sub i32 0, %x\n"
+        "  %q = sdiv i32 %x, %safe\n"
+        "  %s = select i1 %minus, i32 %neg, i32 %q\n"
+        "  %u = udiv i32 %x, %y\n"
+        "  %result = select i1 %signed, i32 %s, i32 %u\n"
+        "  ret i32 %result\n"
+        "magnitudes:\n"
+        "  %ax = call i32 @llvm.abs.i32(i32 %x, i1 false)\n"
+        "  %ay = call i32 @llvm.abs.i32(i32 %y, i1 false)\n"
+        "  %a = select i1 %signed, i32 %ax, i32 %x\n"
+        "  %b = select i1 %signed, i32 %ay, i32 %y\n"
+        "  %less = icmp ult i32 %a, %b\n"
+        "  br i1 %less, label %zero, label %align\n"
+        "zero:\n"
+        "  ret i32 0\n"
+        "align:\n"
+        "  %az = call i32 @llvm.ctlz.i32(i32 %a, i1 true)\n"
+        "  %bz = call i32 @llvm.ctlz.i32(i32 %b, i1 true)\n"
+        "  %shift = sub i32 %bz, %az\n"
+        "  %top = shl i32 %b, %shift\n"
+        "  br label %divide\n"
+        "divide:\n"
+        "  %step = phi i32 [%top, %align], [%half, %divide]\n"
+        "  %rem = phi i32 [%a, %align], [%rest, %divide]\n"
+        "  %prefix = phi i32 [0, %align], [%quotient, %divide]\n"
+        "  %take = icmp uge i32 %rem, %step\n"
+        "  %sub = select i1 %take, i32 %step, i32 0\n"
+        "  %rest = sub i32 %rem, %sub\n"
+        "  %half = lshr i32 %step, 1\n"
+        "  %next = shl i32 %prefix, 1\n"
+        "  %bit = zext i1 %take to i32\n"
+        "  %quotient = or i32 %next, %bit\n"
+        "  %done = icmp eq i32 %step, %b\n"
+        "  br i1 %done, label %exit, label %divide\n"
+        "exit:\n"
+        "  %signs = xor i32 %x, %y\n"
+        "  %different = icmp slt i32 %signs, 0\n"
+        "  %negative = and i1 %signed, %different\n"
+        "  %opposite = sub i32 0, %quotient\n"
+        "  %answer = select i1 %negative, i32 %opposite, i32 %quotient\n"
+        "  ret i32 %answer\n"
+        "}\n",
+        out);
+}
+
 /* The caller checks the divisor before entry. On 32-bit targets align its
  * top bit with the dividend, then subtract at most once per bit. Unsigned
  * magnitudes include |INT64_MIN|. Retain native division on 64-bit targets.
