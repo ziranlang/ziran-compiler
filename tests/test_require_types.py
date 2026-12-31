@@ -27,6 +27,12 @@ def main():
           [':1:25: TS2306:'], entry='use.js', **js)
     check(star.replace('./use', './ex'), {'ex.js': 'module.exports = {};'},
           entry='use.js', **js)
+    exported = {'ex.js': '/** @enum {string} */\nexport const Kind = { A: "a" };'}
+    use = '/** @type {import("./ex").Kind} */ let item;'
+    check(use, exported, [':1:27: TS2694:'], entry='use.js', **js)
+    check(use.replace('import(', 'typeof import('), exported, entry='use.js', **js)
+    check(use, {'ex.js': 'export class Kind {}'}, entry='use.js', **js)
+    check(use, {'ex.ts': 'export interface Kind {}'}, entry='use.js', **js)
     print('Checked require namespace tests passed')
 
 

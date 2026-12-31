@@ -7,6 +7,14 @@ def checked(source, files=None, error=None):
 
 
 def main():
+    checked('const fn = function() {};\nexports = module.exports = fn;\nexports.version = 1;',
+            error=[':2:11: TS2309:'])
+    checked('exports = module.exports = {};')
+    checked('exports = {}; module.exports = {};')
+    checked('exports = {};', error=[':1:1: TS2304:'])
+    checked('exports = {}; export {};', error=[':1:1: TS2304:'])
+    checked('const module = {}; exports = module.exports = {};', error=['TS2304:'])
+    checked('let exports; exports = {};')
     checked('exports.run(); exports.run = Math.min;')
     checked('exports.missing(); exports.run = Math.min;', error=['TS2339:'])
     checked('exports.missing(); exports.run = Math.min; exports["missing"] = Math.max;')

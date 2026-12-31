@@ -258,23 +258,75 @@ static void check_commonjs_members(Frontend *f, SourceModule *m, Node *n) {
   }
 }
 
+/* A bare write to exports does not establish a CommonJS module by itself.
+ * Resolve it only after checking the rest of the file for an unshadowed
+ * module indicator. Keep the wrapper binding out of executable scopes. */
+static Node *commonjs_indicator(SourceModule *m) {
+  for (Node *n = m->tree->items; n; n = n->next) {
+    Node *part = n->kind == N_VARIABLES ? n->items : n->kind == N_EXPR ? n : NULL;
+    for (; part; part = part == n ? NULL : part->next) {
+      Node *expr = part == n ? n->a : part->b;
+      while (expr && expr->kind == N_BINARY && !strcmp(expr->text, "=")) {
+        Node *lhs = expr->a;
+        if (commonjs_receiver(lhs) ||
+            ((lhs->kind == N_GET || lhs->kind == N_INDEX) &&
+             (exports_object(lhs->a) || commonjs_receiver(lhs->a)))) {
+          return lhs;
+        }
+        expr = expr->b;
+      }
+      while (expr && (expr->kind == N_GET || expr->kind == N_INDEX)) {
+        expr = expr->a;
+      }
+      if (literal_require(expr)) {
+        return expr;
+      }
+    }
+  }
+  return NULL;
+}
+
+static void bind_commonjs_exports(Frontend *f, SourceModule *m) {
+  Symbol *binding = NULL;
+  for (Node *ref = m->tree->source->jsdoc_references; ref; ref = ref->next) {
+    if (ref->kind != N_NAME || ref->a->symbol || strcmp(ref->text, "exports")) {
+      continue;
+    }
+    if (!binding) {
+      Node *indicator = commonjs_indicator(m);
+      if (!indicator) {
+        return;
+      }
+      binding =
+          frontend_declare(f, frontend_scope(f, NULL, NULL), "exports", indicator, 0);
+    }
+    ref->symbol = binding;
+  }
+}
+
 static void check_commonjs_queries(Frontend *f, SourceModule *m) {
   Lexer first = {.source = &m->source, .js_mode = JS_CHECKED};
   lex_next(&first);
   if (first.js_mode != JS_CHECKED) {
     return;
   }
+  bind_commonjs_exports(f, m);
   import_require_types(f, m);
   for (Node *request = m->tree->source->jsdoc_imports; request;
        request = request->next) {
     SourceModule *dep = commonjs_dependency(f, m, request, request->text);
-    if (!dep || !dep->type_exports) {
+    if (!dep) {
       continue;
     }
     for (Node *member = request->items; member; member = member->next) {
       Symbol *exported =
           member->b ? query_export(dep, member->text) : type_export(dep, member->text);
-      if (!exported) {
+      if (!exported && !member->b && frontend_script_kind(dep->path) == SCRIPT_JS &&
+          !dep->type_exports && query_export(dep, member->text)) {
+        source_diagnostic(member->source, member->start,
+                          "TS2694: Namespace '\"%s\"' has no exported member '%s'.",
+                          request->text, member->text);
+      } else if (!exported && dep->type_exports) {
         missing_commonjs_member(member->source, member->start, dep, member->text);
       }
     }
