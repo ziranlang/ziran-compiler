@@ -122,7 +122,7 @@
 #define KIND_ANSWER 61u /* X has the result */
 #define KIND_TAG 62u    /* the signed tag of X as a number */
 #define KIND_SAME 63u   /* storage equality of X and Y as a number */
-#define KIND_INDEX 64u  /* X array, Y index, Z constant index when DETAIL is 1 */
+#define KIND_INDEX 64u  /* X array, Y key. DETAIL 1 constant Z, 2 integral Y */
 #define KIND_LENGTH 65u /* X receiver, Y and Z optional builtin operands and helper */
 
 /* ITEM_DATA of these is where the operands for the runtime are, behind their number, and

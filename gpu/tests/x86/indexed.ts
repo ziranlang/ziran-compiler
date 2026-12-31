@@ -2,6 +2,13 @@ function read(a: any, i: any) {
   return a[i];
 }
 
+function throughCopies(a: any, i: any) {
+  const source = a;
+  const index = i;
+  const value = source[index];
+  console.log(value, source === a, index === i);
+}
+
 function fixed(a: any) {
   console.log(a[0], a[1], a[2], a[10]);
 }
@@ -35,3 +42,8 @@ Object.defineProperty(a, "1", {
 });
 fixed(a);
 console.log(read(a, 1), read(new Uint8Array([7, 8]), 1));
+
+throughCopies(a, 1);
+throughCopies(new Uint8Array([7, 8]), 1);
+throughCopies({ 2: "two" }, 2);
+throughCopies("abc", 1);

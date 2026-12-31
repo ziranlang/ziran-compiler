@@ -39,10 +39,11 @@ _Static_assert(ZX_LOAD_F32 == 6 && ZX_LOAD_F64 == 7 && ZX_LOAD_I64 == 5 &&
  * tell. TAG is TAG_UNKNOWN when it is unknown. */
 typedef struct {
   uint32_t tag;
-  unsigned signed_word; /* known to fit in a signed i32 */
-  uint32_t text;        /* a constant text, plus one */
-  uint32_t pooled;      /* a constant number: where the data has it, or 0 */
-  uint64_t bits;        /* and its bits */
+  unsigned signed_word : 1; /* known to fit in a signed i32 */
+  unsigned integral : 1;    /* numeric with no fractional part */
+  uint32_t text;            /* a constant text, plus one */
+  uint32_t pooled;          /* a constant number: where the data has it, or 0 */
+  uint64_t bits;            /* and its bits */
 } Fact;
 
 enum {
@@ -56,7 +57,7 @@ enum {
 typedef struct {
   X86Plan *plan;
   const ZxFunction *f;
-  uint32_t pc;
+  uint32_t pc, block_start;
   Fact *facts;
   unsigned char *boxed; /* locals that closures share */
 } Dynamic;
@@ -236,6 +237,9 @@ static void integer(Dynamic *d, uint32_t detail, uint32_t type, uint32_t to, uin
   uint32_t *words =
       word(d, KIND_WORD, detail, type, type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to,
            x, detail == ZX01_NEG ? NO_REGISTER : y);
+  if (type == ZX01_I32) {
+    d->facts[to].integral = 1;
+  }
   if (detail >= ZX01_SDIV && detail <= ZX01_UREM) {
     aside(d, words);
   }
@@ -275,6 +279,10 @@ static void convert(Dynamic *d, uint32_t mode, uint32_t from, uint32_t type,
   uint32_t *words = write(d, KIND_CHANGE, mode,
                           type == ZX01_I64 ? TAG_UNKNOWN : TAG_NUMBER, to, x, 0, 0);
   words[ITEM_KIND] |= from << ITEM_TYPE_SHIFT | type << ITEM_RESULT_SHIFT;
+  if (type == ZX01_I32 ||
+      (from == ZX01_I32 && type == ZX01_F64 && (mode == 3 || mode == 4))) {
+    d->facts[to].integral = 1;
+  }
   if (fits) {
     words[ITEM_KIND] |= KNOWN_X;
   } else if (checked) {
@@ -302,9 +310,33 @@ static void indexed_read(Dynamic *d, uint32_t to, uint32_t base, uint32_t key) {
   uint32_t index = 0;
   int fixed = word_constant(d, key, &index) && index <= INT32_MAX / sizeof(ZxValue);
   uint32_t bits = known(d, key, TAG_NUMBER, KNOWN_Y);
+  uint32_t mode = fixed ? 1 : fact(d, key).integral ? 2 : 0;
   uint32_t offset = operands(d, 0, 0);
+  /* Follow adjacent copies back to their original registers. Stop at a
+   * jump target, a pooled operand, or a copy with another use. Keep the
+   * runtime GET operands in sync for holes, views and property access. */
+  X86Words *items = &d->plan->items;
+  while (x86_next(d->plan) > d->block_start) {
+    const uint32_t *prev = items->words + items->count - ITEM_WORDS;
+    uint32_t r = prev[ITEM_TO], source = prev[ITEM_X];
+    if ((prev[ITEM_KIND] & 255) != KIND_COPY || (source & POOLED) ||
+        (r != base && r != key) ||
+        (r != to && !register_dead_after(d->f, d->pc + 1, r))) {
+      break;
+    }
+    if (base == r) {
+      base = source;
+    }
+    if (key == r) {
+      key = source;
+    }
+    items->count -= ITEM_WORDS;
+  }
+  uint32_t *args = d->plan->data.words + offset / sizeof(uint32_t);
+  args[1] = base;
+  args[2] = key;
   uint32_t *words =
-      write(d, KIND_INDEX, fixed, TAG_UNKNOWN, to, base, key, fixed ? index : 0);
+      write(d, KIND_INDEX, mode, TAG_UNKNOWN, to, base, key, fixed ? index : 0);
   words[ITEM_KIND] |= bits;
   words[ITEM_DATA] = offset;
   words[ITEM_LINE] |= HELPER_GET_ITEM << HELPER_SHIFT;
@@ -750,8 +782,10 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   plan->line = 0;
   x86_add_item(plan, KIND_START, 0, 0, NO_REGISTER, 0, 0, 0);
   uint32_t first = x86_next(plan);
+  d.block_start = first;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     if (places[pc]) {
+      d.block_start = x86_next(plan);
       forget(&d);
     }
     places[pc] = x86_next(plan);

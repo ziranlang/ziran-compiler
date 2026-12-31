@@ -640,7 +640,7 @@ void item_length() {
  * destination until both inputs and the slot have been checked. */
 void item_index() {
   uint x = ITEM(ITEM_X), y = ITEM(ITEM_Y), index = ITEM(ITEM_Z);
-  bool constant_index = DETAIL_OF(item_at) != 0u;
+  bool constant_index = DETAIL_OF(item_at) == 1u;
   check_tag(x, TAG_ARRAY);
   put_value(PLAIN, 1u, 0x8bu, RAX, x);
   put_rm(P66, 0u, 0x83u, 7u, RAX, NO_INDEX, HEAP_BUILTIN);
@@ -664,10 +664,13 @@ void item_index() {
     put_goto(FORM_LABEL, CC_AE, 0u);
     put_rm(PLAIN, 1u, 0x3bu, RCX, RAX, NO_INDEX, HEAP_LENGTH);
     put_goto(FORM_LABEL, CC_AE, 0u);
-    put_rr(PLAIN, 0u, 0x157u, 1u, 1u);
-    put_rr(PF2, 1u, 0x12au, 1u, RCX);
-    put_rr(P66, 0u, 0x12eu, 1u, 0u);
-    put_goto(FORM_LABEL, CC_NE, 0u);
+    /* Integer results still need both bounds checks. */
+    if (DETAIL_OF(item_at) != 2u) {
+      put_rr(PLAIN, 0u, 0x157u, 1u, 1u);
+      put_rr(PF2, 1u, 0x12au, 1u, RCX);
+      put_rr(P66, 0u, 0x12eu, 1u, 0u);
+      put_goto(FORM_LABEL, CC_NE, 0u);
+    }
     put_rr(PLAIN, 1u, 0xc1u, 4u, RCX);
     with_number(1u, 4u);
   }
