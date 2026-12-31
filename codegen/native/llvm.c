@@ -4326,7 +4326,7 @@ static uint32_t typed_frame_bytes(TypedEmitter *t, uint32_t bytes) {
 /* Bound inline expansion for fixed-size guest frames and aggregate returns. */
 static uint32_t typed_inline_bytes(const TypedEmitter *t, uint32_t bytes) {
   const WideValue *v = wide_value(t, bytes);
-  return v->kind == WIDE_CONST && v->k >= 32 && v->k <= 256 ? (uint32_t)v->k : 0;
+  return v->kind == WIDE_CONST && v->k > 0 && v->k <= 256 ? (uint32_t)v->k : 0;
 }
 
 static void typed_set_bytes(TypedEmitter *t, uint32_t target, uint32_t bytes,
@@ -4338,14 +4338,17 @@ static void typed_set_bytes(TypedEmitter *t, uint32_t target, uint32_t bytes,
                    "  store <%u x i8> zeroinitializer, ptr %%t%u, align 1, !tbaa !4\n",
                    count, target);
     } else {
+      /* LLVM can merge partial fills with the preceding 16-byte aligned
+       * frame clear into a libc memset. Keep those stores distinct. */
+      const char *qualifier = count >= 16 && (count & 15) ? "volatile " : "";
       uint32_t first = typed_temp(t), fill = typed_temp(t);
       typed_printf(t->out,
                    "  %%t%u = insertelement <%u x i8> poison, i8 %%t%u, i32 0\n"
                    "  %%t%u = shufflevector <%u x i8> %%t%u, <%u x i8> poison, <%u x "
                    "i32> zeroinitializer\n"
-                   "  store <%u x i8> %%t%u, ptr %%t%u, align 1, !tbaa !4\n",
-                   first, count, byte, fill, count, first, count, count, count, fill,
-                   target);
+                   "  store %s<%u x i8> %%t%u, ptr %%t%u, align 1, !tbaa !4\n",
+                   first, count, byte, fill, count, first, count, count, qualifier,
+                   count, fill, target);
     }
   } else {
     char value[32] = "0";

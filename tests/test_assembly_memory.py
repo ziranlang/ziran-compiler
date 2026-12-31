@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check aggregate returns and portable pointer offsets against a C caller."""
+import json
 from pathlib import Path
 import platform
 import random
@@ -9,6 +10,15 @@ import tempfile
 
 from test_assembly_targets import CLANG, START, TARGETS, ZIRAN
 
+SIZES = (3, 13, 15, 17, 23, 31, 32, 33, 63, 65, 127, 129, 255, 256)
+PACKED = '''
+typedef struct { unsigned char data[SIZE]; } BlockSIZE;
+BlockSIZE makeSIZE(unsigned i, unsigned x) {
+  BlockSIZE p = {0};
+  p.data[i] = x;
+  return p;
+}
+'''
 SOURCE = '''
 typedef struct { unsigned words[48]; } Packet;
 Packet packet(unsigned i, unsigned value) {
@@ -27,7 +37,7 @@ unsigned row(unsigned char *p, unsigned char *base, int width, int sign, unsigne
 }
 int main(void) {
   Packet a = packet(5, 1);
-  return touch(&a, 0, 5, 3) + indexof(&a, &a)
+  return BLOCKS + touch(&a, 0, 5, 3) + indexof(&a, &a)
          + row((unsigned char *)&a, (unsigned char *)&a, 7, 1, 2);
 }
 '''
@@ -49,9 +59,23 @@ void zx_ir_typed_failure(Memory *m, void *trace, unsigned code, unsigned line, u
 static const unsigned rows[][4] = {
 #include "rows.inc"
 };
+typedef unsigned (*Make)(unsigned, Memory *, void *, unsigned, unsigned, unsigned);
+#include "blocks.inc"
 static unsigned char bytes[4096];
 static int checks(void) {
   Memory m = {bytes, sizeof bytes, 2048};
+  for (unsigned k = 0; k < sizeof blocks / sizeof *blocks; ++k) {
+    unsigned n = blocks[k].size;
+    for (unsigned i = 0; i < n; ++i) {
+      unsigned dest = 513 + (i & 3);
+      for (unsigned j = 0; j < n + 2; ++j) ((volatile unsigned char *)bytes)[dest - 1 + j] = 0xa5;
+      if (blocks[k].make(32, &m, 0, dest, i, 0x17b) != dest || m.top != sizeof bytes) return 10;
+      if (bytes[dest - 1] != 0xa5 || bytes[dest + n] != 0xa5) return 11;
+      for (unsigned j = 0; j < n; ++j) {
+        if (bytes[dest + j] != (j == i ? 0x7b : 0)) return 12;
+      }
+    }
+  }
   for (unsigned i = 0; i < 48; ++i) {
     unsigned dest = 513 + (i & 3), word = 0x803040ffu + i;
     for (unsigned j = 0; j < sizeof bytes; ++j) ((volatile unsigned char *)bytes)[j] = 0xa5;
@@ -100,14 +124,24 @@ def check(work):
         subprocess.run(args, cwd=work, check=True, timeout=30)
 
     src = work / 'memory.c'
-    src.write_text(SOURCE)
+    blocks = ''.join(PACKED.replace('SIZE', str(n)) for n in SIZES)
+    uses = ' + '.join(f'make{n}(1, 3).data[1]' for n in SIZES)
+    src.write_text(blocks + SOURCE.replace('BLOCKS', uses))
     run(ZIRAN, 'build', src.name, '-o', 'app.zx')
     src.unlink()
     run(ZIRAN, 'emit-native', 'app.zx', '-o', 'app.ll')
     ir = (work / 'app.ll').read_text()
     entries = {}
-    for name, last in [('PACKET', 2), ('TOUCH', 3), ('INDEXOF', 1), ('ROW', 4)]:
-        entries[name], = re.findall(rf'define internal i32 @zx_t(\d+)\(.* %a{last}\)', ir)
+    info = json.loads(subprocess.check_output([ZIRAN, 'inspect', 'app.zx', '--details'], cwd=work))
+    for index in re.findall(r'define internal i32 @zx_t(\d+)\(', ir):
+        entries[info['functionTable'][int(index)]['name'].upper()] = index
+    with (work / 'blocks.inc').open('w') as output:
+        for n in SIZES:
+            output.write(f'extern unsigned MAKE{n}(unsigned, Memory *, void *, unsigned, unsigned, unsigned);\n')
+        output.write('static const struct { unsigned size; Make make; } blocks[] = {\n')
+        for n in SIZES:
+            output.write(f'  {{{n}, MAKE{n}}},\n')
+        output.write('};\n')
     rows = list(strides())
     (work / 'rows.inc').write_text(''.join(rows))
     (work / 'entry.c').write_text(ENTRY + START)
@@ -124,7 +158,7 @@ def check(work):
             '-Wl,--gc-sections', '-O2', *flags, 'entry.c', 'app.o', '-o', 'check')
         runner = [] if platform.machine() in names else [emulator]
         run(*runner, './check')
-        print(names[0], '48 aggregate returns and indexed writes,', len(rows) * 2, 'strides and zero trap passed')
+        print(names[0], sum(SIZES), 'byte-array returns, 48 aggregate returns and indexed writes,', len(rows) * 2, 'strides and zero trap passed')
 
 
 if __name__ == '__main__':
