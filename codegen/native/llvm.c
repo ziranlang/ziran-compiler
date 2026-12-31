@@ -3972,6 +3972,14 @@ static uint32_t typed_temp(TypedEmitter *t) {
 /* LLVM spells float and double constants by their exact double value. */
 static void typed_constant(TypedEmitter *t, uint32_t reg, uint32_t type,
                            uint64_t bits) {
+  /* A reused register can still supply a fixed byte count in this block. */
+  if (type == ZX01_I32 && !t->only[reg] && t->block) {
+    uint32_t v = typed_temp(t);
+    typed_printf(t->out, "  %%t%u = add i32 0, %u\n", v, (uint32_t)bits);
+    wide_note(t, v, (WideValue){.kind = WIDE_CONST, .k = (uint32_t)bits});
+    typed_store(t, reg, type, v);
+    return;
+  }
   t->values[reg].block = 0;
   t->slots[reg] |= (unsigned char)(1u << type);
   typed_printf(t->out, "  store %s ", typed_ir(type));
@@ -4329,6 +4337,44 @@ static uint32_t typed_frame_bytes(TypedEmitter *t, uint32_t bytes) {
   return frame;
 }
 
+/* Bound inline expansion for fixed-size guest frames and aggregate returns. */
+static uint32_t typed_inline_bytes(const TypedEmitter *t, uint32_t bytes) {
+  const WideValue *v = wide_value(t, bytes);
+  return v->kind == WIDE_CONST && v->k >= 32 && v->k <= 256 ? (uint32_t)v->k : 0;
+}
+
+static void typed_set_bytes(TypedEmitter *t, uint32_t target, uint32_t bytes,
+                            uint32_t byte, int clear) {
+  uint32_t count = typed_inline_bytes(t, bytes);
+  if (count) {
+    if (clear) {
+      typed_printf(t->out,
+                   "  store <%u x i8> zeroinitializer, ptr %%t%u, align 1, !tbaa !4\n",
+                   count, target);
+    } else {
+      uint32_t first = typed_temp(t), fill = typed_temp(t);
+      typed_printf(t->out,
+                   "  %%t%u = insertelement <%u x i8> poison, i8 %%t%u, i32 0\n"
+                   "  %%t%u = shufflevector <%u x i8> %%t%u, <%u x i8> poison, <%u x "
+                   "i32> zeroinitializer\n"
+                   "  store <%u x i8> %%t%u, ptr %%t%u, align 1, !tbaa !4\n",
+                   first, count, byte, fill, count, first, count, count, count, fill,
+                   target);
+    }
+  } else {
+    char value[32] = "0";
+    if (!clear) {
+      snprintf(value, sizeof value, "%%t%u", byte);
+    }
+    uint32_t wide = typed_temp(t);
+    typed_printf(t->out,
+                 "  %%t%u = zext i32 %%t%u to i64\n"
+                 "  call void @llvm.memset.p0.i64(ptr %%t%u, i8 %s, i64 %%t%u, i1 "
+                 "false), !tbaa !4\n",
+                 wide, bytes, target, value, wide);
+  }
+}
+
 /* zx_memory_stack_enter for a frame that fits. The runtime makes a missing stack and
  * reports a full one. */
 static uint32_t typed_enter(TypedEmitter *t, uint32_t bytes) {
@@ -4347,18 +4393,12 @@ static uint32_t typed_enter(TypedEmitter *t, uint32_t bytes) {
         below, running, frame, missing, running, missing, missing, missing, missing,
         made, ZX_MEMORY_ENTER, bytes, ZX_MEMORY_LEAVE, bytes, missing, missing, missing,
         missing, own, below, missing, made, missing);
-    uint32_t start = typed_pointer(t, own), size = typed_temp(t);
-    typed_printf(
-        t->out,
-        "  %%t%u = zext i32 %%t%u to i64\n"
-        "  call void @llvm.memset.p0.i64(ptr %%t%u, i8 0, i64 %%t%u, i1 false), "
-        "!tbaa !4\n",
-        size, bytes, start, size);
+    typed_set_bytes(t, typed_pointer(t, own), bytes, 0, 1);
     return own;
   }
   uint32_t top = typed_stack(t, 1, &pointer), limit = typed_stack(t, 2, &unused);
   uint32_t room = typed_temp(t), fits = typed_temp(t), made = typed_temp(t);
-  uint32_t below = typed_temp(t), length = typed_temp(t), result = typed_temp(t);
+  uint32_t below = typed_temp(t), result = typed_temp(t);
   typed_printf(t->out,
                "  %%t%u = sub i32 %%t%u, %%t%u\n  %%t%u = icmp ult i32 %%t%u, %%t%u\n"
                "  br i1 %%t%u, label %%enter%u, label %%stack%u, !prof !8\nstack%u:\n"
@@ -4370,14 +4410,11 @@ static uint32_t typed_enter(TypedEmitter *t, uint32_t bytes) {
                "  %%t%u = sub i32 %%t%u, %%t%u\n  store i32 %%t%u, ptr %%t%u, !tbaa "
                "!16\n",
                below, top, frame, below, pointer);
-  uint32_t start = typed_pointer(t, below);
+  typed_set_bytes(t, typed_pointer(t, below), bytes, 0, 1);
   typed_printf(t->out,
-               "  %%t%u = zext i32 %%t%u to i64\n"
-               "  call void @llvm.memset.p0.i64(ptr %%t%u, i8 0, i64 %%t%u, i1 false), "
-               "!tbaa !4\n  br label %%entered%u\nentered%u:\n"
+               "  br label %%entered%u\nentered%u:\n"
                "  %%t%u = phi i32 [ %%t%u, %%enter%u ], [ %%t%u, %%stack%u ]\n",
-               length, bytes, start, length, fits, fits, result, below, fits, made,
-               fits);
+               fits, fits, result, below, fits, made, fits);
   return result;
 }
 
@@ -4419,6 +4456,16 @@ static uint32_t typed_memory_field(TypedEmitter *t, uint32_t field, const char *
 
 static void typed_move(TypedEmitter *t, uint32_t to, uint32_t from, uint32_t bytes) {
   uint32_t target = typed_pointer(t, to), source = typed_pointer(t, from);
+  uint32_t count = typed_inline_bytes(t, bytes);
+  if (count) {
+    /* Snapshot all bytes before writing, including for overlapping offsets. */
+    uint32_t data = typed_temp(t);
+    typed_printf(t->out,
+                 "  %%t%u = load <%u x i8>, ptr %%t%u, align 1, !tbaa !4\n"
+                 "  store <%u x i8> %%t%u, ptr %%t%u, align 1, !tbaa !4\n",
+                 data, count, source, count, data, target);
+    return;
+  }
   uint32_t wide = typed_temp(t);
   typed_printf(
       t->out,
@@ -4471,16 +4518,15 @@ static void typed_copy(TypedEmitter *t, uint32_t to, uint32_t from, uint32_t byt
 }
 
 static void typed_fill(TypedEmitter *t, uint32_t to, uint32_t byte, uint32_t bytes) {
-  uint32_t label = typed_short(t, bytes, 4096), wide = typed_temp(t);
+  uint32_t label = typed_short(t, bytes, 4096);
   uint32_t low = typed_temp(t), target = typed_pointer(t, to);
+  typed_printf(t->out, "  %%t%u = trunc i32 %%t%u to i8\n", low, byte);
+  typed_set_bytes(t, target, bytes, low, 0);
   typed_printf(t->out,
-               "  %%t%u = zext i32 %%t%u to i64\n  %%t%u = trunc i32 %%t%u to i8\n"
-               "  call void @llvm.memset.p0.i64(ptr %%t%u, i8 %%t%u, i64 %%t%u, i1 "
-               "false), !tbaa !4\n  br label %%filled%u\nlong%u:\n"
+               "  br label %%filled%u\nlong%u:\n"
                "  call i32 @zx_ir_memory(ptr %%mem, i32 %d, i32 %%t%u, i32 %%t%u, i32 "
                "%%t%u)\n  br label %%filled%u\nfilled%u:\n",
-               wide, bytes, low, byte, target, low, wide, label, label, ZX_MEMORY_FILL,
-               to, byte, bytes, label, label);
+               label, label, ZX_MEMORY_FILL, to, byte, bytes, label, label);
 }
 
 /* The address of the value of a module slot. The runtime owning %mem keeps
