@@ -87,6 +87,9 @@ struct Source {
   int evaluated; /* Text of eval or a Function constructor, which can be sloppy. */
   const char *const
       *excluded_globals; /* Builtins hidden from this source, null-ended. */
+  /* Checked JavaScript declarations and type-only uses never participate in
+   * executable lowering. Imports retain original source positions. */
+  Node *jsdoc_types, *jsdoc_imports, *jsdoc_references;
 };
 
 /* A recoverable type error still rejects the module before lowering. */
