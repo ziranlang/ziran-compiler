@@ -18,6 +18,19 @@ static zx_value lookup(zx_value array, zx_value key, zx_value other) {
   return value;
 }
 
+/* Keep this in the dynamic backend. Only an exact, in-range unsigned
+ * conversion may reach the one-based read. */
+static zx_value one_based(zx_value array, zx_value key) {
+  if (zxv_value_type(key) == 1.0) {
+    double index = zxv_as_number(key);
+    if (index >= 1.0 && index <= zxv_length(array) &&
+        (double)(unsigned)index == index) {
+      return zxv_get(array, zxv_number((unsigned)index - 1));
+    }
+  }
+  return zxv_undefined();
+}
+
 static zx_value number_at(zx_value array, zx_value key) {
   return zxv_number(zxv_as_number(zxv_get(array, key)));
 }
@@ -59,6 +72,15 @@ int main(void) {
     }
   }
   zxv_append(a, one);
+  zx_value get = zxv_callback(one_based), none = zxv_undefined();
+  if (!zxv_same(zxv_call2(get, a, one), answer) ||
+      !zxv_same(zxv_call2(get, a, zxv_number(2)), one) ||
+      !zxv_same(zxv_call2(get, a, zxv_number(1.5)), none) ||
+      !zxv_same(zxv_call2(get, a, zxv_number(3)), none) ||
+      !zxv_same(zxv_call2(get, a, zero), none) ||
+      !zxv_same(zxv_call2(get, a, zxv_boolean(1)), none)) {
+    return 1;
+  }
   if (measured(a, 3) != -2 || measured(a, 2) != 0) {
     return 1;
   }
