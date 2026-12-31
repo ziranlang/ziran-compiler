@@ -38,6 +38,10 @@ CASES = [
 
 
 NATIVE = [
+    ('const values = [1, 2]; <>{...values}</>', None),
+    ('const values: any = []; <>{...values}</>', None),
+    ('<div>{...<span />}</div>', 'TS2609'),
+    ('<>{..."abc"}</>', 'TS2609'),
     ('<div />', None),
     ('<unregistered />', 'TS7026'),
     ('var Tag = "h1"; <Tag />', None),
@@ -59,6 +63,12 @@ def test_intrinsics():
             accepted = result.returncode == 0
             if accepted != (expected is None) or (expected and codes[:1] != [expected + ':']):
                 errors.append(f'{source} expected {expected}: {output}')
+        path.write_text("import { print } from 'ziran'; const xs = ['b', 'c']; "
+                        "const result = <>a{...xs}d</> as any; print(result.join(''));")
+        run = subprocess.run([ROOT / 'build/ziran-compile', 'run', path.name],
+                             cwd=tmp, env=dict(os.environ, ZIRAN_ROOT=str(ROOT)),
+                             capture_output=True, text=True, timeout=10, check=True)
+        assert run.stdout.strip() == 'abcd', run.stdout
     assert not errors, '\n'.join(errors)
 
 

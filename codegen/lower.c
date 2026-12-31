@@ -3904,14 +3904,27 @@ static uint32_t jsx(Function *f, Node *n) {
                          : expression(f, p->a);
     push(&props, value);
   }
+  int spread_children = 0;
+  for (Node *c = n->a; c; c = c->next) {
+    if (c->kind == N_JSX_EXPR && (c->flags & F_SPREAD)) {
+      spread_children = 1;
+      break;
+    }
+  }
   for (Node *c = n->a; c; c = c->next) {
     Node *item = c->kind == N_JSX_EXPR ? c->a : c;
-    uint32_t value = (n->flags & F_THUNK)                ? thunk(f, item)
+    int spread = c->kind == N_JSX_EXPR && (c->flags & F_SPREAD);
+    uint32_t value = spread                 ? list_value(f, expression(f, item))
+                     : (n->flags & F_THUNK) ? thunk(f, item)
                      : !element && c->kind == N_JSX_EXPR ? jsx_binding(f, item)
                                                          : expression(f, item);
     push(&children, value);
+    if (spread_children) {
+      push(&children, TEMP(f, BOOLEAN, spread));
+    }
   }
-  uint32_t kids = temporary(f, ZX_OP_ARRAY, children.data, children.count);
+  uint32_t kids = temporary(f, spread_children ? ZX_OP_SPREAD_ARRAY : ZX_OP_ARRAY,
+                            children.data, children.count);
   free(children.data);
   if (fragment) {
     return kids;

@@ -5872,7 +5872,16 @@ static Type *jsx(Check *c, Node *n) {
     }
   }
   for (Node *child = n->a; child; child = child->next) {
-    check_expression(c, child->kind == N_JSX_EXPR ? child->a : child, NULL);
+    Type *value =
+        check_expression(c, child->kind == N_JSX_EXPR ? child->a : child, NULL);
+    if (child->kind == N_JSX_EXPR && (child->flags & F_SPREAD)) {
+      Type *spread = jsx_spread_type(c->frontend, value);
+      if (spread->kind != TYPE_ANY && spread->kind != TYPE_NEVER &&
+          frontend_kind(spread) != ZX_ARRAY) {
+        source_diagnostic(child->source, child->start,
+                          "TS2609: JSX spread child must be an array type.");
+      }
+    }
   }
   return primitive(c, TYPE_ELEMENT);
 }
