@@ -46,6 +46,13 @@ class Selection(unittest.TestCase):
                 self.assertEqual('src/compiler/frontends/typescript/parser.c' in paths,
                                  'typescript' in chosen)
 
+    def test_portable_views(self):
+        for language in ('c99', 'lua', 'typescript'):
+            paths = bootstrap.sources(bootstrap.select([language], portable=True))
+            self.assertIn('src/compiler/semantics/types/type_views.c', paths)
+            for editor in ('python', 'lua', 'c99'):
+                self.assertNotIn(f'src/compiler/driver/inspect/{editor}_view.c', paths)
+
     def test_tree_builtin_dependencies(self):
         # Inspect actual includes and declarations. A source list alone cannot
         # detect a checker table pulled into the shared loader through a header.

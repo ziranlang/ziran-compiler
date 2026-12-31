@@ -18,6 +18,9 @@ driver/windows_details.c
 driver/windows_objects.c
 driver/png.c
 driver/inspect/inspect.c
+driver/inspect/c99_view.c
+driver/inspect/lua_view.c
+driver/inspect/python_view.c
 driver/packages/packages.c
 driver/packages/package_update.c
 core/strings.c
@@ -45,6 +48,7 @@ codegen/parents.c
 codegen/regexp.c
 semantics/types/type_records.c
 semantics/types/type_views.c
+semantics/types/typescript_view.c
 semantics/types/member_lookup.c
 semantics/types/object_spread.c
 driver/inspect/inspect_html.c

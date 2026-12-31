@@ -27,6 +27,14 @@ def check(work):
     run('spec/zx-spec/build/zx01-check', consumer)
     assert run('build/ziran-run', consumer) == b'42\n'
 
+    # Native build publishes all editor views even for a single input language.
+    for compiler, name in [('ziran-compile', 'full'), ('ziran-compile-c99', 'direct')]:
+        run('build/' + compiler, 'build', work / 'api.c', '--target', 'zx',
+            '-o', work / (name + '.zx'))
+    for suffix in ('', '.h', '.lua', '.pyi', '.d.ts'):
+        expected = (work / ('full.zx' + suffix)).read_bytes()
+        assert expected and (work / ('direct.zx' + suffix)).read_bytes() == expected, suffix
+
     manual = work / 'manual.c'
     manual.write_text('#include <ziran_value.h>\n'
                       'static void zx_module_init(void) { '
