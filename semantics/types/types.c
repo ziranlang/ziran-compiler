@@ -9563,7 +9563,7 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
     break;
   }
   case N_JSX:
-    t = frontend_primitive(f, TYPE_ELEMENT);
+    t = frontend_jsx_element_type(f, n);
     break;
   default:
     t = frontend_primitive(f, TYPE_UNKNOWN);

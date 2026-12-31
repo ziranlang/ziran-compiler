@@ -56,6 +56,23 @@ def test_script_namespace():
                    'view.tsx': '<box n={1} />'}, {'view.tsx': 'TS7026'})
 
 
+def test_factory_types():
+    renderer = """export namespace h { namespace JSX {
+      interface Element { brand: number }
+      interface IntrinsicElements { box: { n: number } }
+    } } export function h(): h.JSX.Element;"""
+    header = '/** @jsx paint */\nimport {h as paint} from "./renderer";\n'
+    check_project({
+        'renderer.d.ts': renderer,
+        'widget.tsx': header + 'export default <box n={1} />;',
+        'valid.tsx': 'import x from "./widget"; const n: number = x.brand;',
+        'wrong.tsx': 'import x from "./widget"; const n: string = x.brand;',
+        'invalid.tsx': header + '<box n="bad" />;',
+        'no-pragma.tsx': '/* @jsxFrag paint */ import {h as paint} from "./renderer"; <box />;',
+    }, {'widget.tsx': None, 'valid.tsx': None, 'wrong.tsx': 'TS2322',
+        'invalid.tsx': 'TS2322', 'no-pragma.tsx': 'TS7026'})
+
+
 def test_imported_base():
     prefix = 'import * as UI from "ui"; export class View extends UI.Base<{}> { '
     body = 'tag: "span" = "span"; render() { return '
@@ -67,6 +84,7 @@ def test_imported_base():
 
 
 if __name__ == '__main__':
+    test_factory_types()
     test_script_namespace()
     test_imported_base()
     test_augmentation()

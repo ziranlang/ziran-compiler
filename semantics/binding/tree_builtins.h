@@ -117,6 +117,8 @@ static inline Node *frontend_reference(Node *n) {
 }
 
 Symbol *frontend_jsx_runtime(Frontend *);
+Symbol *frontend_jsx_interface(Frontend *, Node *, const char *);
+Type *frontend_jsx_element_type(Frontend *, Node *);
 int frontend_jsx_components(Frontend *);
 Symbol *frontend_jsx_alias(Frontend *, const char *);
 Symbol *frontend_jsx_form_event(Frontend *);

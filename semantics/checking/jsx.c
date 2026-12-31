@@ -3,6 +3,83 @@
 #include <stdio.h>
 #include <string.h>
 
+/* A classic JSX pragma selects the namespace on the leftmost identifier
+ * of the factory. Only leading block comments can contain this directive. */
+static const char *jsx_factory(Source *source) {
+  if (!source->jsx_factory) {
+    const char *p = source->text;
+    source->jsx_factory = "";
+    while (p && *p) {
+      p += strspn(p, " \t\r\n");
+      if (!strncmp(p, "//", 2)) {
+        p += strcspn(p, "\r\n");
+        continue;
+      }
+      if (strncmp(p, "/*", 2)) {
+        break;
+      }
+      const char *end = strstr(p + 2, "*/");
+      if (!end) {
+        break;
+      }
+      for (p += 2; p < end; p++) {
+        if (strncmp(p, "@jsx", 4) || !strchr(" \t", p[4])) {
+          continue;
+        }
+        p += 4;
+        p += strspn(p, " \t");
+        size_t len = strcspn(p, ". \t\r\n*");
+        if (len) {
+          source->jsx_factory = source_text(source->arena, p, len);
+        }
+        break;
+      }
+      p = end + 2;
+    }
+  }
+  return source->jsx_factory;
+}
+
+/* A renderer can augment the global JSX namespace from an imported module.
+ * The binder keeps those declarations in the module's parent scope, separate
+ * from private JSX interfaces that must not leak into other files. */
+Symbol *frontend_jsx_interface(Frontend *f, Node *n, const char *name) {
+  const char *factory = f->arena.jsx_preserve ? jsx_factory(n->source) : "";
+  if (*factory) {
+    size_t size = strlen(factory) + strlen(name) + 2;
+    char *qualified = source_alloc(&f->arena, size);
+    snprintf(qualified, size, "%s.%s", factory, name);
+    Symbol *symbol = frontend_find(n->scope, qualified, 1);
+    if (symbol) {
+      return frontend_resolve(symbol);
+    }
+  }
+  Symbol *local = frontend_find(n->scope, name, 1);
+  if (local) {
+    return local;
+  }
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    Scope *globals = m->scope ? m->scope->parent : NULL;
+    if (globals && globals != f->builtins && globals->owner == m->tree) {
+      Symbol *symbol = frontend_find(globals, name, 1);
+      if (symbol && symbol->scope == globals) {
+        return symbol;
+      }
+    }
+  }
+  return NULL;
+}
+
+Type *frontend_jsx_element_type(Frontend *f, Node *n) {
+  if (f->arena.jsx_preserve) {
+    Symbol *element = frontend_jsx_interface(f, n, "JSX.Element");
+    if (element) {
+      return frontend_symbol_type(f, element);
+    }
+  }
+  return frontend_primitive(f, TYPE_ELEMENT);
+}
+
 static Symbol *jsx_export(SourceModule *module, const char *name) {
   Symbol *symbol = module->scope ? frontend_find(module->scope, name, 1) : NULL;
   return symbol && symbol->scope == module->scope && symbol->declaration &&

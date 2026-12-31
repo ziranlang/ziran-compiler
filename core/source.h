@@ -97,6 +97,7 @@ struct Source {
    * executable lowering. Imports retain original source positions. */
   Node *jsdoc_types, *jsdoc_imports, *jsdoc_references;
   SourceIgnoredLine *ignored_lines;
+  const char *jsx_factory; /* Leading @jsx namespace, empty when absent. */
 };
 
 int source_ignored_line(const Source *, size_t);
