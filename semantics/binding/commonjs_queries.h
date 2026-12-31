@@ -145,6 +145,43 @@ static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
                     value->a->text);
 }
 
+/* Resolve each literal call once for diagnostics, including unused results.
+ * Member checks may later follow several different reads of the same call. */
+static void check_require_target(Frontend *f, SourceModule *m, Node *call) {
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+  Node *arg = call->items;
+  if (call->a->kind != N_NAME || call->a->symbol || strcmp(call->a->text, "require") ||
+      !arg || arg->next || arg->kind != N_STRING || !f->arena.diagnostic_root) {
+    return;
+  }
+  const char *name = arg->text;
+  if (*name == '.' || host_absolute(name)) {
+    if (resolve_request(f, m, call, name, 1, 1)) {
+      return;
+    }
+  } else {
+    if (package_has_mapping(f, name) || project_module(f, name)) {
+      return;
+    }
+    if (package_subpath(name)) {
+      char *dir = package_path(&f->arena, f->entry_dir, "node_modules");
+      char *base = package_path(&f->arena, dir, name);
+      if (package_exists(package_path(&f->arena, base, "index.js")) ||
+          (frontend_script_kind(name) == SCRIPT_JS && package_exists(base))) {
+        return;
+      }
+    }
+  }
+  source_diagnostic(
+      arg->source, arg->start,
+      "TS2307: Cannot find module '%s' or its corresponding type declarations.", name);
+#else
+  (void)f;
+  (void)m;
+  (void)call;
+#endif
+}
+
 static void check_commonjs_members(Frontend *f, SourceModule *m, Node *n) {
   if (!n) {
     return;
@@ -159,6 +196,7 @@ static void check_commonjs_members(Frontend *f, SourceModule *m, Node *n) {
   case N_BLOCK:
   case N_VARIABLES:
     if (n->kind == N_CALL) {
+      check_require_target(f, m, n);
       check_commonjs_members(f, m, n->a);
     }
     for (Node *item = n->items; item; item = item->next) {

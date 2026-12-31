@@ -181,6 +181,16 @@ def main():
     check('import {nope} from "absent";', error=['TS2307:'], entry='main.js', **js)
     check('/** @typedef {module:locale} hi */\nimport {nope} from "absent";',
           error=['TS1003:', 'TS1005:', 'TS2307:'], entry='main.js', **js)
+    check('const x = require("./missing"); x.y; x.z; const y = require("absent");',
+          error=["TS2307: Cannot find module './missing'", "TS2307: Cannot find module 'absent'"],
+          entry='main.js', **js)
+    check('const a = require("./dir"); const b = require("./defs"); const c = require("pkg");',
+          {'dir/index.js': 'module.exports = 42;', 'defs.d.ts': 'export const x: number;',
+           'node_modules/pkg/index.js': 'module.exports = 1;'}, entry='main.js', **js)
+    check('const x = require("virtual");', {'types.d.ts': 'declare module "virtual";'},
+          entry='main.js', **js)
+    check('function require() { return 1; } const x = require("./missing");', entry='main.js', **js)
+    check('// @ts-nocheck\nconst x = require("./missing");', entry='main.js', **js)
     export = {'lib.js': 'class Item { id = 1 } function run() { return 3 }\n'
                         '/** @typedef {{ id: number }} Info */\n'
                         'module.exports = {Record: Item, run, alias: run, text: ""};'}

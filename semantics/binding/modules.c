@@ -929,7 +929,7 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       strcpy(candidate + length, ".tsx");
       resolved = host_realpath(candidate);
     }
-    if (!resolved && typed && f->import_cache->no_emit) {
+    if (!resolved && (typed || substitute) && f->import_cache->no_emit) {
       strcpy(candidate + length, ".d.ts");
       resolved = regular_file(candidate);
     }
@@ -937,13 +937,17 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
       strcpy(candidate + length, "/index.ts");
       resolved = host_realpath(candidate);
     }
-    if (!resolved && typed && f->import_cache->no_emit) {
+    if (!resolved && (typed || substitute) && f->import_cache->no_emit) {
       strcpy(candidate + length, "/index.d.ts");
       resolved = regular_file(candidate);
     }
     if (!resolved && substitute && f->arena.check_js && f->import_cache->no_emit) {
       strcpy(candidate + length, ".js");
       resolved = regular_file(candidate);
+      if (!resolved) {
+        strcpy(candidate + length, "/index.js");
+        resolved = regular_file(candidate);
+      }
     }
     if (!resolved) {
       strcpy(candidate + length, ".c");
