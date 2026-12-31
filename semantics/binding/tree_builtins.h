@@ -1,6 +1,7 @@
 #ifndef ZIRAN_TREE_BUILTINS_H
 #define ZIRAN_TREE_BUILTINS_H
 #include "../../core/frontend.h"
+#include "../../core/language.h"
 
 /* Type-checking identities only. The methods lower through live members of
  * their compatibility module values, the others through their module's value. */
@@ -87,10 +88,10 @@ void frontend_held_types(Frontend *);
 void frontend_find_accessors(Frontend *);
 unsigned frontend_operand_rules(Frontend *);
 
-/* Python emits Reflect.apply with a real argument array. The engine can call
- * with a receiver directly, so this use alone needs no Reflect namespace. */
+/* A frontend that guarantees a real argument array can call with a receiver
+ * directly, so this use alone needs no Reflect namespace. */
 static inline int python_receiver_call(SourceModule *m, Node *member, Node *call) {
-  if (!python_module(m) || !member || member->kind != N_GET ||
+  if (!m->language || !m->language->apply_array || !member || member->kind != N_GET ||
       strcmp(member->text, "apply") || !call || call->kind != N_CALL ||
       call->a != member || (call->flags & F_CONSTRUCT) ||
       ((call->flags | member->flags) & F_OPTIONAL)) {

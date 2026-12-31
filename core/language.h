@@ -41,6 +41,8 @@ struct Language {
   CompilerImage (*read_script)(ScriptCache *);
   int (*script_inputs)(Frontend *, ScriptCache *);
   void (*write_script)(ScriptCache *, CompilerImage);
+  /* Generated Reflect.apply calls always pass an argument array. */
+  unsigned apply_array : 1;
   unsigned ieee_power : 1;
   unsigned trace_source : 1;
   unsigned replace_binary_classes : 1;
