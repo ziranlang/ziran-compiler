@@ -262,6 +262,16 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
   constant(&constants, &symbols, "zx_leaf_count", &no_leaves, sizeof no_leaves, 4);
   constant(&constants, &symbols, "zx_leaves", no_leaf, sizeof no_leaf, 8);
   constant(&constants, &symbols, "zx_frameless", frameless, count, 1);
+  uint32_t(*sizes)[2] = malloc((count ? count : 1) * sizeof *sizes);
+  if (!sizes) {
+    zx_error("out of memory");
+  }
+  for (uint32_t i = 0; i < count; i++) {
+    sizes[i][0] = p->functions[i].registers;
+    sizes[i][1] = p->functions[i].locals;
+  }
+  constant(&constants, &symbols, "zx_frame_sizes", sizes, count * sizeof *sizes, 4);
+  free(sizes);
   constant(&constants, &symbols, "zx_image_digest", digest, strlen(digest) + 1, 1);
   if (app_root) {
     constant(&constants, &symbols, "zx_app_root", app_root, strlen(app_root) + 1, 1);

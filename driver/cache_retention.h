@@ -95,7 +95,8 @@ static int cache_entry_name(const char *name, int kind) {
                       !strcmp(suffix, ".zcc"))
          : kind == 4 ? !strcmp(suffix, ".zo")
                      : (!strcmp(suffix, ".so") || !strcmp(suffix, ".so.sha256") ||
-                        !strcmp(suffix, ".code") || !strcmp(suffix, ".lock"));
+                        !strcmp(suffix, ".so.seen") || !strcmp(suffix, ".code") ||
+                        !strcmp(suffix, ".lock"));
 }
 
 /* One scanner, independent of the inherited reader/deletion lease. Automatic

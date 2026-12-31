@@ -5576,6 +5576,14 @@ static void typed_table(FILE *out, const ZxProgram *p, const unsigned char *type
     fprintf(out, "%si8 %u", i ? "," : "", typed[i] ? 1u : 0u);
   }
   fputs("]\n", out);
+  /* Registers and locals of each function. */
+  fprintf(out, "@zx_frame_sizes = %s constant [%u x i32] [", linkage,
+          p->function_count * 2);
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *f = p->functions + i;
+    fprintf(out, "%si32 %u,i32 %u", i ? "," : "", f->registers, f->locals);
+  }
+  fputs("]\n", out);
 }
 
 /* Large managed bodies use bounded CFG regions. Outgoing edges return a ZX pc
