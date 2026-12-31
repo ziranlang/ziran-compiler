@@ -406,6 +406,7 @@ void lex_next(Lexer *l) {
   const char *p = s->text;
   size_t n = s->length, i = l->at;
   int line_break = 0, invalid_before = 0, ignore = 0;
+  size_t ignored_start = n;
   for (;;) {
     while (i < n && isspace((unsigned char)p[i])) {
       line_break |= line_terminator(p + i, n - i);
@@ -452,6 +453,11 @@ void lex_next(Lexer *l) {
       continue;
     }
     if (i + 1 < n && p[i] == '/' && p[i + 1] == '*') {
+      /* A block comment consumes the directive's line. This matters when
+       * JSDoc errors and the following declaration are on separate lines. */
+      if (ignore && l->js_mode == JS_CHECKED && ignored_start == n) {
+        ignored_start = i;
+      }
       if (i + 3 < n && p[i + 2] == '*' && p[i + 3] != '/') {
         l->jsdoc = i + 3;
       }
@@ -470,13 +476,17 @@ void lex_next(Lexer *l) {
   }
   /* Record the token line once even when a speculative lexer visits it
    * first. A later type check may report a different token on this line. */
-  if (ignore && i < n && (!s->ignored_lines || s->ignored_lines->start != i)) {
-    size_t end = i;
+  if (ignored_start == n) {
+    ignored_start = i;
+  }
+  if (ignore && ignored_start < n &&
+      (!s->ignored_lines || s->ignored_lines->start != ignored_start)) {
+    size_t end = ignored_start;
     while (end < n && !line_terminator(p + end, n - end)) {
       end++;
     }
     SourceIgnoredLine *line = source_alloc(s->arena, sizeof *line);
-    *line = (SourceIgnoredLine){i, end, s->ignored_lines};
+    *line = (SourceIgnoredLine){ignored_start, end, s->ignored_lines};
     s->ignored_lines = line;
   }
   Token t = {.start = i,

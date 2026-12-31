@@ -971,6 +971,15 @@ static int jsdoc_declared(Node *list, const char *name) {
   return 0;
 }
 
+static int jsdoc_namespace(Node *list, const char *name, size_t length) {
+  for (Node *d = list; d; d = d->next) {
+    if (d->text && !strncmp(d->text, name, length) && d->text[length] == '.') {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int jsdoc_module_value(Node *expr) {
   while (expr && expr->kind == N_GET) {
     expr = expr->a;
@@ -1009,11 +1018,20 @@ static void check_jsdoc_names(Frontend *f, SourceModule *m) {
     if (jsdoc_declared(ref->type_parameters, name) || jsdoc_declared(ref->a, name) ||
         jsdoc_declared(s->jsdoc_types, name) || !strcmp(name, "this") ||
         !strcmp(name, "function") || !strcmp(name, "Function") ||
-        !strcmp(name, "Undefined") || !strcmp(name, "Null") || !strcmp(name, "Void")) {
+        !strcmp(name, "BigInt") || !strcmp(name, "Undefined") ||
+        !strcmp(name, "Null") || !strcmp(name, "Void")) {
       continue;
     }
     Symbol *type = frontend_find(m->scope, name, 1);
     if (type && type->scope != f->builtins && type->scope != f->library) {
+      continue;
+    }
+    const char *dot = strrchr(name, '.');
+    if (dot && (jsdoc_namespace(ref->a, name, dot - name) ||
+                jsdoc_namespace(s->jsdoc_types, name, dot - name))) {
+      source_diagnostic(s, ref->start + (dot - name) + 1,
+                        "TS2694: Namespace '%.*s' has no exported member '%s'.",
+                        (int)(dot - name), name, dot + 1);
       continue;
     }
     Symbol *value = frontend_find(m->scope, name, 0);
