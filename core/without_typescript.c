@@ -138,10 +138,6 @@ void frontend_declare_type_parameters(Frontend *f, Scope *scope, Node *n) {
 }
 
 /* Declarations and checks of trees. */
-void frontend_web_globals(Frontend *f, Scope *scope) {
-  (void)f, (void)scope;
-}
-
 void frontend_declare_javascript(Frontend *f, SourceModule *m) {
   (void)f;
   refuse(m->path);

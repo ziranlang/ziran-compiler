@@ -1,4 +1,4 @@
-#include "../../core/frontend.h"
+#include "tree_builtins.h"
 #include "../../frontends/typescript/namespace.h"
 #include "../../../ui/html/document.h"
 #include "../../core/methods.h"

@@ -1,6 +1,6 @@
 #ifndef ZIRAN_CHECK_H
 #define ZIRAN_CHECK_H
-#include "../../core/frontend.h"
+#include "../binding/tree_builtins.h"
 typedef struct Narrow Narrow;
 typedef struct CheckLabel CheckLabel;
 typedef struct LoopVariable LoopVariable; /* See loop_types.h. */

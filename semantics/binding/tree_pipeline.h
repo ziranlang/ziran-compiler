@@ -1,5 +1,108 @@
 /* Included by modules.c only for builds that consume program trees. Source
  * discovery and diagnostics also serve compilers with only direct emitters. */
+#include "tree_builtins.h"
+
+static void declare_core(Frontend *f, Scope *scope) {
+  static const struct {
+    const char *name;
+    int id;
+  } names[] = {{"print", ZX_BUILTIN_PRINT},
+               {"createRealm", ZX_BUILTIN_CREATE_REALM},
+               {"runScript", FRONTEND_RUN_SCRIPT},
+               {"signal", ZX_BUILTIN_SIGNAL},
+               {"String", ZX_BUILTIN_STRING},
+               {"today", ZX_BUILTIN_TODAY},
+               {"readData", ZX_BUILTIN_READ_DATA},
+               {"writeData", ZX_BUILTIN_WRITE_DATA},
+               {"parseJson", -2},
+               {"localTime", ZX_BUILTIN_LOCAL_TIME},
+               {"randomId", ZX_BUILTIN_RANDOM_ID},
+               {"viewport", ZX_BUILTIN_VIEWPORT},
+               {"monitorBounds", ZX_BUILTIN_MONITOR_BOUNDS},
+               {"setWindowBounds", ZX_BUILTIN_WINDOW_BOUNDS},
+               {"requestClose", ZX_BUILTIN_REQUEST_CLOSE},
+               {"close", ZX_BUILTIN_CLOSE},
+               {"bounds", ZX_BUILTIN_BOUNDS},
+               {"droppedFiles", ZX_BUILTIN_DROPPED},
+               {"focus", ZX_BUILTIN_FOCUS},
+               {"service", ZX_BUILTIN_COUNT},
+               {"valueService", ZX_BUILTIN_VALUE_SERVICE_BINDING},
+               {"native", ZX_BUILTIN_NATIVE_BINDING},
+               {"console", -2},
+               {"Math", -2},
+               {"JSON", -2},
+               /* Frontend-synthesized object operations: construct and apply. */
+               {"[[Object]]", -2},
+
+#define ZX_ERROR_GLOBAL(id, name) {#name, id},
+               ZX_ERROR_CLASSES(ZX_ERROR_GLOBAL)
+#undef ZX_ERROR_GLOBAL
+                   {"Iterator", -2},
+               {"ShadowRealm", -2},
+               {"Symbol", -2},
+               {"BigInt", -2},
+               {"Date", -2},
+               {"Promise", -2},
+               {"document", -2},
+               {"Document", -2},
+               {"DOMParser", ZX_BUILTIN_DOM_PARSER},
+               {"Array", -2},
+               {"Map", -2},
+               {"Set", -2},
+               {"WeakMap", -2},
+               {"WeakSet", -2},
+               {"WeakRef", -2},
+               {"FinalizationRegistry", -2},
+               {"Boolean", ZX_BUILTIN_BOOLEAN},
+               {"isNaN", -2},
+               {"isFinite", -2},
+               {"encodeURI", ZX_BUILTIN_ENCODE_URI},
+               {"encodeURIComponent", ZX_BUILTIN_ENCODE_COMPONENT},
+               {"decodeURI", ZX_BUILTIN_DECODE_URI},
+               {"decodeURIComponent", ZX_BUILTIN_DECODE_COMPONENT},
+               {"parseFloat", ZX_BUILTIN_PARSE_FLOAT},
+               {"parseInt", ZX_BUILTIN_PARSE_INT},
+               {"RegExp", FRONTEND_REGEXP},
+               {"DisposableStack", FRONTEND_DISPOSABLE_STACK},
+               {"AsyncDisposableStack", FRONTEND_ASYNC_DISPOSABLE_STACK},
+               {"Atomics", -2},
+               {"Intl", -2},
+               {"Proxy", -2},
+               {"Object", -2},
+               {"NaN", FRONTEND_GLOBAL_CONSTANT},
+               {"Infinity", FRONTEND_GLOBAL_CONSTANT},
+               {"undefined", FRONTEND_GLOBAL_CONSTANT},
+               {"Number", ZX_BUILTIN_NUMBER}};
+
+  static Source source = {"ziran", "", 0, NULL};
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+    Node *n = source_node(&(Source){"ziran", "", 0, &f->arena}, N_NAME, 0);
+    n->source = &source;
+    if (f->exclude_dom &&
+        (!strcmp(names[i].name, "document") || !strcmp(names[i].name, "console"))) {
+      continue;
+    }
+    Symbol *s = frontend_declare(f, scope, names[i].name, n, 0);
+    s->builtin = names[i].id;
+  }
+  frontend_web_globals(f, scope);
+  for (int i = ZX_TA_BUFFER; i < ZX_TA_COUNT; i++) {
+    Node *n = source_node(&(Source){"ziran", "", 0, &f->arena}, N_NAME, 0);
+    n->source = &source;
+    frontend_declare(f, scope, zx_view_names[i], n, 0)->builtin = -2;
+  }
+  static const char *types[] = {
+      "Element",        "Signal",      "FormEvent",   "ClickEvent",       "PinchEvent",
+      "PointerEvent",   "WheelEvent",  "ScrollEvent", "ScrollPhaseEvent", "KeyEvent",
+      "SelectionEvent", "ToggleEvent", "Resource",    "ImageHandle"};
+  for (size_t i = 0; i < sizeof types / sizeof *types; i++) {
+    Node *n = source_node(&(Source){"ziran", "", 0, &f->arena}, N_TYPE, 0);
+    n->source = &source;
+    n->text = types[i];
+    frontend_declare(f, scope, types[i], n, 1);
+  }
+}
+
 // Tarjan's algorithm over static JS imports. A cycle shares an evaluation
 // failure, even when a member returned before another member threw. The
 // lowest image index is the first initializer on standalone ZX runners.

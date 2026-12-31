@@ -44,6 +44,21 @@ class Selection(unittest.TestCase):
                 self.assertEqual('src/compiler/frontends/typescript/parser.c' in paths,
                                  'typescript' in chosen)
 
+    def test_tree_builtin_dependencies(self):
+        # Inspect actual includes and declarations. A source list alone cannot
+        # detect a checker table pulled into the shared loader through a header.
+        for language in ('c99', 'lua', 'typescript'):
+            with self.subTest(language=language):
+                selected = bootstrap.select([language], portable=False)
+                loader = subprocess.check_output(
+                    ['cc', '-E', '-Isrc', *bootstrap.selection_flags(selected),
+                     'src/compiler/semantics/binding/modules.c'],
+                    cwd=bootstrap.ROOT, text=True)
+                for marker in ('tree_builtins.h', 'FRONTEND_PROMISE_RESOLVE',
+                               'frontend_web_globals', '"AsyncDisposableStack"'):
+                    self.assertEqual(marker in loader, language == 'typescript', marker)
+                self.assertIn('"print"', loader)
+
     def test_tree_without_parser(self):
         package = bootstrap.TOOLS['load_package']('go')
         package.REQUIRES = ()
