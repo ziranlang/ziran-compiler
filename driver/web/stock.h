@@ -579,9 +579,6 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (parts->graph) {
     return web_stock_page(d, stock, scratch, p, parts, editing, services);
   }
-  if (stock->prepare && !stock->natives) {
-    return 0;
-  }
   int mounted = view && web_stock_mounted(p);
   if ((mounted && !stock->services) ||
       (!stock->services &&
@@ -598,7 +595,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     suspend |= feature->length == 15 && web_ascii_at(feature, 0, "host-suspension");
   }
   int compiled = units && (!waits || suspend) && !typed;
-  int automatic = compiled && !stock->natives;
+  if (stock->prepare && !stock->natives && !compiled) {
+    return 0;
+  }
+  int automatic = 0;
   if ((compiled && driver_environment(d, "ZIRAN_NATIVE_PROFILE")) ||
       (units && (!waits || suspend) && typed && strcmp(typed, "@selected"))) {
     return 0;
@@ -616,12 +616,12 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (assets || (stock->prepare && preload && !strcmp(preload, "1"))) {
     name = suffix(d, "assets-", name);
   }
-  if (stock->natives) {
+  if (stock->natives || compiled) {
     /* Preserve registration and link order. The descriptor includes sources,
        include paths, features, files and ports. Zone data is pruned by use. */
     char digest[65];
     ZxSha256 hash = zx_sha256_begin();
-    const char *start = stock->natives;
+    const char *start = stock->natives ? stock->natives : "{}";
     if (stock->services) {
       name = suffix(d, name, mounted ? "-services-mounted" : "-services");
       if (stock->opens) {
@@ -663,8 +663,12 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
        can also bind to the same provider without embedded LLVM units. */
     if (compiled && !suspend &&
         !package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
-      zx_sha256_finish(reusable, digest);
-      name = suffix(d, suffix(d, base, variant), digest);
+      if (stock->natives) {
+        zx_sha256_finish(reusable, digest);
+        name = suffix(d, suffix(d, base, variant), digest);
+      } else {
+        name = base;
+      }
       automatic = 1;
     }
     if (!web_stock_available(d, directory, name)) {
@@ -695,6 +699,11 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     /* Decide eligibility before staging assets or opening the engine. A list
        with any nonnumeric root still belongs to the source compiler. */
     if (!web_typed(d, scratch, image, "@selected", units, &direct)) {
+      const char *requested = driver_environment(d, "ZIRAN_WEB_STOCK");
+      if (requested && *requested) {
+        zx_error("unsupported compiled ZX function list; prepare this image or set "
+                 "ZIRAN_WEB_ENGINE=build");
+      }
       return 0;
     }
     compiled = 0;
