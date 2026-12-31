@@ -2,7 +2,7 @@
 """Link saved ZX with real function pointer relocations in a Linux PIE.
 
 In addition to test_assembly_runtime dependencies, install the Debian
-libc6-armhf-cross and libc6-arm64-cross runtime libraries under the cross
+libc6-armhf-cross, libc6-armel-cross and libc6-arm64-cross runtime libraries under the cross
 sysroot or set ZIRAN_CROSS_LIB_ROOT to their extraction directory.
 """
 import json
@@ -71,7 +71,7 @@ def check(work):
         flags, objects = runtimes[arch]
         runner, libs = dynamic_link(arch, flags)
         text = listing.read_text()
-        defines = [f'-DMIXED={bodies["mixed"]}', f'-DTHUMB={int(target == "thumb2")}']
+        defines = [f'-DMIXED={bodies["mixed"]}', f'-DTHUMB={int(target in ("thumb2", "thumb2-soft"))}']
         for name in ('rise', 'fall'):
             index = bodies[name]
             symbol, = re.findall(rf'^(zx_tu_[0-9a-f]+_{index}):', text, re.M)

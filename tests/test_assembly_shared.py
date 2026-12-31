@@ -88,12 +88,13 @@ def check(work):
         run(*runner, host, *args, expected=0)
         print(target, '256 mixed calls per path (external, ZX, reentrant), isolation and reload passed', flush=True)
 
-    # ARM and Thumb share the hard-float ABI. Unload and reopen each mode
+    # ARM and Thumb interwork within each ABI. Unload and reopen each mode
     # while a library in the other instruction set remains bound and live.
-    runner, host, *_ = hosts['arm32']
-    for first, second in [('arm32', 'thumb2'), ('thumb2', 'arm32')]:
-        run(*runner, host, *libraries[first][:3], *libraries[second][3:], expected=0)
-        print(first, second, 'mixed-mode shared calls and reload passed', flush=True)
+    for arm, thumb in [('arm32', 'thumb2'), ('armel', 'thumb2-soft')]:
+        runner, host, *_ = hosts[arm]
+        for first, second in [(arm, thumb), (thumb, arm)]:
+            run(*runner, host, *libraries[first][:3], *libraries[second][3:], expected=0)
+            print(first, second, 'mixed-mode shared calls and reload passed', flush=True)
 
 
 if __name__ == '__main__':

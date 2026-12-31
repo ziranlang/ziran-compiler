@@ -92,7 +92,7 @@ static int call(App *app, int i, int count, double scale) {
 #else
 #define CORE "rbx"
 #endif
-#if defined(__arm__) || defined(__aarch64__)
+#if defined(__ARM_PCS_VFP) || defined(__aarch64__)
 #define GUARD() __asm__ volatile("" : "+r"(core), "+w"(low), "+w"(high) : : "memory")
 #else
 #define GUARD() __asm__ volatile("" : "+r"(core) : : "memory")
@@ -101,7 +101,7 @@ static int call(App *app, int i, int count, double scale) {
 static __attribute__((noinline)) double external(const struct Mixed *api, ZxMemory *mem,
                                                  int single, PARAMS) {
   register uintptr_t core __asm__(CORE) = 0x752193ab;
-#if defined(__arm__) || defined(__aarch64__)
+#if defined(__ARM_PCS_VFP) || defined(__aarch64__)
   register double low __asm__("d8") = -123.75, high __asm__("d9") = 456.25;
 #endif
   GUARD();
@@ -111,7 +111,7 @@ static __attribute__((noinline)) double external(const struct Mixed *api, ZxMemo
   if (core != 0x752193ab) {
     abort();
   }
-#if defined(__arm__) || defined(__aarch64__)
+#if defined(__ARM_PCS_VFP) || defined(__aarch64__)
   if (low != -123.75 || high != 456.25) {
     abort();
   }
