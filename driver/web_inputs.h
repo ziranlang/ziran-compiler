@@ -9,7 +9,7 @@ enum { WEB_PARTS = 0xfff };
 typedef struct {
   unsigned char operations[WEB_PARTS], builtins[WEB_PARTS], methods[WEB_PARTS];
   unsigned char values[ZX_PART_HOSTED + 1];
-  int dynamic, async, graph, zone, document_engine, stock_page;
+  int dynamic, async, graph, zone, document_engine, document_native, stock_page;
   const char *provider;
   unsigned char stock_mode;
   const unsigned char *stock_wasm;
@@ -115,7 +115,7 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
           if (zx_html_binding(p->strings[a[1]].heap)) {
             parts.graph = 1;
           } else {
-            parts.document_engine = 1;
+            parts.document_native = 1;
           }
           names[a[1]] = 1;
           const ZxHeap *name = p->strings[a[1]].heap;

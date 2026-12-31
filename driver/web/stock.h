@@ -512,9 +512,21 @@ static int web_document_pinch(const ZxProgram *p) {
 static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
                           const ZxProgram *p, WebParts *parts, int editing,
                           const unsigned char *services) {
-  if ((stock->extended && !stock->services) || p->view >= 0 ||
+  int linked = parts->document_native;
+  if ((stock->extended && !stock->services && !linked) || p->view >= 0 ||
       driver_environment(d, "ZIRAN_WEB_TYPED")) {
     return 0;
+  }
+  /* Supplying a native binding to a page is distinct from running the
+     program in the C executor. Never reuse a page for an engine-only import. */
+  if (linked) {
+    for (size_t i = 0; i < d->web_features.heap->length; i++) {
+      const ZxHeap *feature = d->web_features.heap->items[i].heap;
+      if ((feature->length == 10 && web_ascii_at(feature, 0, "c-executor")) ||
+          (feature->length == 8 && web_ascii_at(feature, 0, "zoneinfo"))) {
+        return 0;
+      }
+    }
   }
   if (editing) {
     if (parts->document_engine ||
@@ -533,7 +545,10 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   if (pinch) {
     name = suffix(d, name, "-pinch");
   }
-  if (stock->services) {
+  if (linked) {
+    name = suffix(d, name, "-linked");
+  }
+  if (stock->services || linked) {
     char digest[65];
     ZxSha256 hash = zx_sha256_begin();
     /* The built-in apps adapter has no manifest entry. A document opening
@@ -554,9 +569,12 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     if (stock->extended || stock->opens) {
       web_stock_descriptor(d, &hash, stock->natives);
     }
-    web_stock_descriptor(d, &hash, stock->services);
+    if (stock->services) {
+      web_stock_descriptor(d, &hash, stock->services);
+    }
     zx_sha256_finish(hash, digest);
-    name = suffix(d, suffix(d, name, "-services-"), digest);
+    name = suffix(d, suffix(d, name, stock->services ? "-services-" : "-provider-"),
+                  digest);
   }
   const char *assets = driver_environment(d, "ZIRAN_WEB_ASSETS");
   const char *preload = driver_environment(d, "ZIRAN_WEB_PREPARE_ASSETS");
@@ -575,7 +593,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmReader page = web_stock_pack(d, stock->directory, name, scratch, stock->services);
   WasmReader html = wasm_chunk(&page), script = wasm_chunk(&page);
-  int module_present = wasm_left(page) && (stock->services || pinch);
+  int module_present = wasm_left(page) && (stock->services || pinch || linked);
   if (module_present) {
     WasmReader glue = wasm_chunk(&page), wasm = wasm_chunk(&page);
     if (!wasm_left(glue) || wasm_left(wasm) < 8 ||
@@ -590,7 +608,7 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
     web_stock_notices(d, scratch, name, &page);
   }
   if (!wasm_left(html) || !wasm_left(script) || wasm_left(page) ||
-      ((assets || pinch) && !module_present)) {
+      ((assets || pinch || linked) && !module_present)) {
     zx_error("invalid web SDK document payload for %s", name);
   }
   WasmBuffer entry = {0};
