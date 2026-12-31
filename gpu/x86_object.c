@@ -214,6 +214,11 @@ void x86_object(FILE *out, const X86Plan *plan, const X86Code *code,
           plan->functions.words[(size_t)index * FUNCTION_WORDS + FUNCTION_HEAD];
       if (plan->dynamic[id] && plan->items.words[(size_t)head * ITEM_WORDS + ITEM_Z]) {
         guarded[id] = (uint8_t)p->functions[id].registers;
+        /* The high bit lets try_guarded omit the initial clear. Older
+         * runtimes reject counts above 32 and use a managed frame. */
+        if (!plan->items.words[(size_t)head * ITEM_WORDS + ITEM_DATA]) {
+          guarded[id] |= 128;
+        }
       }
       frameless[id] = !plan->dynamic[id] ||
                       plan->items.words[(size_t)head * ITEM_WORDS + ITEM_Y] != 0;
