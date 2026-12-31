@@ -93,6 +93,11 @@ def main():
           namespace, 'TS2353:')
     check('import * as ns from "./a"; function f(ns: {A: string}) { '
           'let x: typeof ns.A = "local"; return x; }', namespace)
+    forwarded = {'a.ts': 'export class A {}', 'b.ts': 'export * as a from "./a";'}
+    forward = 'import type {a} from "./b"; export {a as ns};'
+    check(forward, forwarded)
+    check('import {ns} from "./c"; new ns.A();', {**forwarded, 'c.ts': forward}, 'TS1361:')
+    check('import type {a} from "./b"; export {missing};', forwarded, 'TS2661:')
     defaults = {'a.ts': 'export default class Model { id!: number }'}
     check('import type Model from "./a"; const x: Model = {id: 1};', defaults)
     check('import type Model from "./a"; const x: Model = {};', defaults, 'TS2741:')

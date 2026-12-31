@@ -3803,6 +3803,17 @@ imports:
      * with the same spelling can still be exported. */
     if (n->kind == N_EXPORT && !n->text && !frontend_javascript_source(&m->source)) {
       for (Node *e = n->items; e; e = e->next) {
+        /* Resolve an erased import before the runtime binder diagnoses a
+         * missing local. bind_type_exports forwards the query alias. */
+        if (!e->symbol && f->import_cache->no_emit && m->scope->queries &&
+            !(n->flags & F_TYPE_ONLY) && !(e->flags & F_TYPE_ONLY) &&
+            frontend_script_kind(m->path) == SCRIPT_TYPED) {
+          Symbol *query = frontend_find(m->scope->queries, e->text, 0);
+          if (query && query->scope == m->scope->queries && query->alias &&
+              query->declaration && (query->declaration->flags & F_TYPE_ONLY)) {
+            e->symbol = query;
+          }
+        }
         if (!e->symbol && typescript_predefined_type(e->text)) {
           Symbol *local = frontend_find(m->scope, e->text, 0);
           if (!local || local->scope != m->scope) {
