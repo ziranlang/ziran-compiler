@@ -35,12 +35,116 @@ static int js_project_module(Node *tree) {
   return 0;
 }
 
+/* A qualified typedef belongs to the object exported under that name.
+ * Follow local aliases on both sides of an ES or CommonJS binding. */
+static const char *jsdoc_export_name(Node *tree, const char *name) {
+  for (Node *n = tree->items; n; n = n->next) {
+    if (n->kind == N_EXPORT && !n->text && !(n->flags & F_DEFAULT)) {
+      for (Node *e = n->items; e; e = e->next) {
+        if (e->a && e->a->text && !strcmp(e->a->text, name)) {
+          return e->text;
+        }
+      }
+    }
+    if (n->kind == N_VARIABLES && (n->flags & F_EXPORT)) {
+      for (Node *b = n->items; b; b = b->next) {
+        if (b->a && b->a->kind == N_NAME && !strcmp(b->a->text, name)) {
+          return name;
+        }
+      }
+    }
+    Node *expr = n->kind == N_EXPR ? n->a : NULL;
+    if (!expr || expr->kind != N_BINARY || strcmp(expr->text, "=") ||
+        expr->b->kind != N_NAME) {
+      continue;
+    }
+    Node *left = expr->a;
+    if (left->kind == N_GET && !strcmp(left->text, name) &&
+        (commonjs_receiver(left->a) ||
+         (left->a->kind == N_NAME && !strcmp(left->a->text, "exports")))) {
+      return expr->b->text;
+    }
+  }
+  return NULL;
+}
+
+static void jsdoc_root_types(Frontend *f, Scope *scope, Node *tree, Node *binding) {
+  const char *prefix = NULL;
+  if (binding) {
+    if (!binding->text || !binding->a || binding->a->kind != N_NAME) {
+      return;
+    }
+    prefix = jsdoc_export_name(tree, binding->text);
+    if (!prefix) {
+      return;
+    }
+  }
+  for (Node *doc = tree->source->jsdoc_types; doc; doc = doc->next) {
+    const char *name = doc->text;
+    if (prefix) {
+      size_t len = strlen(prefix);
+      if (strncmp(name, prefix, len) || name[len] != '.') {
+        continue;
+      }
+      size_t size = strlen(binding->a->text) + strlen(name + len) + 1;
+      char *qualified = source_alloc(&f->arena, size);
+      snprintf(qualified, size, "%s%s", binding->a->text, name + len);
+      name = qualified;
+    }
+    const char *dot = strchr(name, '.');
+    if (dot) {
+      const char *root = source_text(&f->arena, name, dot - name);
+      Symbol *space = frontend_find(scope, root, SYMBOL_NAMESPACE);
+      if (!space || space->scope != scope) {
+        frontend_declare(f, scope, root, doc, SYMBOL_NAMESPACE);
+      }
+    }
+    Node *alias = class_node(doc, N_TYPE, name);
+    alias->scope = scope;
+    alias->annotation = doc->annotation;
+    alias->type_parameters = doc->type_parameters;
+    alias->symbol = frontend_declare(f, scope, name, alias, 1);
+  }
+}
+
+static void jsdoc_imported_types(Frontend *f, SourceModule *m, Node *tree) {
+  for (Node *n = m->tree->items; n; n = n->next) {
+    if (n->kind == N_IMPORT && n->a && n->a->text &&
+        !strcmp(n->a->text, tree->source->path)) {
+      for (Node *b = n->items; b; b = b->next) {
+        jsdoc_root_types(f, m->scope, tree, b);
+      }
+    }
+    if (n->kind != N_VARIABLES) {
+      continue;
+    }
+    for (Node *decl = n->items; decl; decl = decl->next) {
+      Node *call = decl->b;
+      if (!decl->a || decl->a->kind != N_OBJECT || !call || call->kind != N_CALL ||
+          !call->a || call->a->kind != N_NAME || strcmp(call->a->text, "require") ||
+          frontend_find(m->scope, "require", 0) || !call->items ||
+          call->items->kind != N_STRING || call->items->next ||
+          call->items->text[0] != '.') {
+        continue;
+      }
+      const char *path = resolve_request(f, m, call, call->items->text, 1, 1);
+      if (path && !strcmp(path, tree->source->path)) {
+        for (Node *b = decl->a->items; b; b = b->next) {
+          jsdoc_root_types(f, m->scope, tree, b);
+        }
+      }
+    }
+  }
+}
+
 #endif
 
 static void import_js_project_roots(Frontend *f, SourceModule *m) {
 #ifndef ZIRAN_WITHOUT_TYPESCRIPT
+  int js = frontend_script_kind(m->path) == SCRIPT_JS;
   if (!f->arena.check_js || !f->import_cache->no_emit || m->next ||
-      frontend_script_kind(m->path) != SCRIPT_TYPED) {
+      (js ? !m->tree->source->jsdoc_references
+          : frontend_script_kind(m->path) != SCRIPT_TYPED)) {
     return;
   }
   Scope *globals = NULL;
@@ -50,8 +154,8 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
     if (!path) {
       continue;
     }
-    if (strncmp(path, f->entry_dir, len) || path[len] != '/' ||
-        frontend_script_kind(path) != SCRIPT_JS) {
+    if (!strcmp(path, m->path) || strncmp(path, f->entry_dir, len) ||
+        path[len] != '/' || frontend_script_kind(path) != SCRIPT_JS) {
       free(path);
       continue;
     }
@@ -59,7 +163,21 @@ static void import_js_project_roots(Frontend *f, SourceModule *m) {
     source->path = source_text(&f->arena, path, strlen(path));
     free(path);
     source->text = frontend_read_source(f, source->path, &source->length);
-    Node *tree = parse_script_source(source, 0, 1);
+    Node *tree = parse_script_source(source, 0, js ? 2 : 1);
+    if (js) {
+      if (tree && source->jsdoc_types) {
+        if (js_project_module(tree)) {
+          jsdoc_imported_types(f, m, tree);
+        } else {
+          if (!globals) {
+            globals = frontend_scope(f, m->scope->parent, NULL);
+            m->scope->parent = globals;
+          }
+          jsdoc_root_types(f, globals, tree, NULL);
+        }
+      }
+      continue;
+    }
     if (!tree || js_project_module(tree)) {
       continue;
     }
