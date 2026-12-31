@@ -155,7 +155,6 @@ static int web_stock_mounted(const ZxProgram *p) {
 static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
   if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
-      (stock->services && driver_environment(d, "ZIRAN_WEB_PREVIEW")) ||
       (driver_environment(d, "ZIRAN_WEB_ASSETS") && stock->prepare) ||
       driver_environment(d, "ZIRAN_WEB_WAITS") ||
       driver_environment(d, "ZIRAN_WEB_AOT") ||
@@ -430,7 +429,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       shell = suffix(d, "assets-", shell);
     }
     /* Preview packs are optional and always include locale and pattern support. */
-    if (!package_exists(driver_path(d, directory, suffix(d, shell, ".pack")))) {
+    if (!stock->services &&
+        !package_exists(driver_path(d, directory, suffix(d, shell, ".pack")))) {
       return 0;
     }
   } else if (parts->builtins[ZX_BUILTIN_LOCALE]) {
@@ -461,7 +461,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   if (assets) {
     web_assets(d, scratch, assets, &script);
   }
-  if (compiled || (hosted && view)) {
+  int fixed_hosted_view = hosted && view && !editing;
+  if (compiled || fixed_hosted_view) {
     char image_digest[65];
     zx_sha256_hex((const char *)d->web_image.data, d->web_image.length, image_digest);
     static const char start[] =
@@ -470,7 +471,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     wasm_copy(&script, image_digest, 64);
     wasm_copy(&script, "';\n", 3);
   }
-  if (hosted && view) {
+  if (fixed_hosted_view) {
     web_stock_exports(&script, p);
   }
   if (typed) {
@@ -494,7 +495,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       }
     }
   }
-  parts->stock_mode = flags | (hosted ? 2 : 0);
+  parts->stock_mode = flags | (hosted && !editing ? 2 : 0);
   parts->stock_wasm = wasm.at;
   parts->stock_length = wasm_left(wasm);
   DriverOutput files[] = {
