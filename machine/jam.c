@@ -12,6 +12,8 @@
  * and sums that each outer turn has for itself no longer wait for each other. Such a
  * sum in memory, as in c[i][j] += a[i][k] * b[k][j], is only written when the inner
  * loop is over. Every float comes from the same ones in the same order as before.
+ * Registers in front of the inner loop have the addresses of its rows, so that
+ * a[i * n + j] with ints needs no other calculation in it than a[j].
  *
  * The old loop does the turns that are left, and all of them if there are few, or if
  * arrays overlap. machine_vectors comes next and may use vectors for the inner loop. */
@@ -31,6 +33,7 @@ enum {
   LEAST_TESTED = 16,    /* turns of the inner loop that are worth such tests */
   MOST_FLOATS = 14,     /* registers that the inner loop needs all the time */
   MOST_BASES = 10,      /* the same for addresses */
+  LEAST_WRAPS = 8,      /* turns that are worth tests of indexes for addresses alone */
   LARGE = 1 << 20,      /* a factor or a number of an index */
   FRONT = MOST_TURNS    /* in front of all, where there is no outer turn yet */
 };
@@ -88,6 +91,17 @@ typedef struct {
   int64_t low[2], high[2];
 } Test;
 
+/* A place that the inner loop goes through, for all accesses at a fixed distance. Its
+ * address is that in BASE plus STEP times the number of the turn. If that is no factor
+ * of an address in the processor, BASE goes on by MORE after each turn. */
+typedef struct {
+  uint32_t first; /* of these accesses */
+  int64_t step;
+  unsigned char moves;
+  unsigned char is_near; /* All outer turns have one, at the distance of the access. */
+  uint32_t base[MOST_TURNS], more;
+} Row;
+
 /* A register of the function. */
 typedef struct {
   uint32_t writes;       /* by the operations of the loops */
@@ -136,6 +150,8 @@ typedef struct {
   uint32_t access_count;
   /* Each access: the inner loop keeps what is in its place in registers. */
   unsigned char rests[MOST_ACCESSES];
+  Row rows[MOST_ACCESSES];
+  uint32_t row_of[MOST_ACCESSES], count_of_rows; /* each access: its row plus one */
   Test tests[MOST_TESTS];
   uint32_t test_count, range_count;
   uint32_t first_at;      /* the operation that gives the inner counter its start */
@@ -985,6 +1001,54 @@ static void find_differences(Jam *j) {
   }
 }
 
+/* ---------- the addresses of the inner loop ---------- */
+
+static int has_term(const Sum *s, Times times) {
+  for (uint32_t n = 0; n < s->count; n++) {
+    if (s->terms[n].times == times) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Whether a register in front of the inner loop can help with the address of A. */
+static int has_row(const Jam *j, const Access *a) {
+  return a->part == INSIDE && a->place.known && !j->lifted[a->at] &&
+         !(a->place.varies && has_term(&a->place, BY_INNER)) &&
+         !(a->place.wraps && j->trips && j->trips < LEAST_WRAPS);
+}
+
+static void find_rows(Jam *j) {
+  j->count_of_rows = 0;
+  for (uint32_t k = 0; k < j->access_count; k++) {
+    const Access *a = j->accesses + k;
+    j->row_of[k] = 0;
+    if (j->rests[k] || !has_row(j, a)) {
+      continue;
+    }
+    j->needed |= a->place.wraps;
+    for (uint32_t n = 0; n < j->count_of_rows && !j->row_of[k]; n++) {
+      const Sum *first = &j->accesses[j->rows[n].first].place;
+      int64_t distance = a->place.number - first->number;
+      if (is_same_row(first, &a->place) && distance > -LARGE && distance < LARGE) {
+        j->row_of[k] = n + 1;
+      }
+    }
+    if (!j->row_of[k]) {
+      int64_t step = a->place.inner, outer = a->place.outer;
+      j->rows[j->count_of_rows++] =
+          (Row){.first = k,
+                .step = step,
+                .moves = has_term(&a->place, BY_INNER) ||
+                         (step && step != 1 && step != 2 && step != 4 && step != 8),
+                .is_near = !a->place.varies && !has_term(&a->place, BY_OUTER) &&
+                           outer > -LARGE && outer < LARGE};
+      j->row_of[k] = j->count_of_rows;
+    }
+  }
+}
+
 /* ---------- whether it is worth it ---------- */
 
 typedef struct {
@@ -1035,10 +1099,11 @@ static int has_room(Jam *j) {
   }
   for (uint32_t k = 0; k < j->access_count; k++) {
     const Access *a = j->accesses + k;
-    int is_new = a->part == INSIDE && !j->lifted[a->at] && !j->rests[k];
     if (j->rests[k] && place_number(j, a) == k && op_at(j, a->at)->type >= MT_F32) {
       pressure.floats += j->turns_at_once;
     }
+    int is_new =
+        a->part == INSIDE && !j->lifted[a->at] && !j->rests[k] && !j->row_of[k];
     for (uint32_t n = 0; is_new && n < k; n++) {
       const Access *b = j->accesses + n;
       is_new = b->part != INSIDE || !is_same_row(&a->place, &b->place);
@@ -1047,6 +1112,9 @@ static int has_room(Jam *j) {
       uint32_t r = op_at(j, a->at)->a;
       bases += j->registers[r].differs ? j->turns_at_once : 1;
     }
+  }
+  for (uint32_t k = 0; k < j->count_of_rows; k++) {
+    bases += j->rows[k].is_near ? 1 : j->turns_at_once;
   }
   return size <= (has_sums(j) ? MOST_SUMS : MOST_INNER) &&
          pressure.floats <= MOST_FLOATS && bases <= MOST_BASES;
@@ -1192,6 +1260,7 @@ static int study_loops(Jam *j) {
     }
     find_rests(j);
     find_differences(j);
+    find_rows(j);
     if (!is_worth_it(j)) {
       return 0;
     }
@@ -1268,6 +1337,15 @@ static uint32_t times(MachineFunction *f, uint32_t r, int64_t factor) {
   return factor == 1 ? r : calculated(f, MO_MUL, MT_I64, r, number(f, MT_I64, factor));
 }
 
+/* The register of TERM in front of the inner loop, for number TURN of the outer turns.
+ */
+static uint32_t term_in_front(Jam *j, const Term *term, uint32_t turn, int last) {
+  return !term->from ? term->reg
+         : part_of(j, term->from - 1) == BEFORE
+             ? name_of(j, term->reg, turn)
+             : copy_in_front(j, turn, last, term->from - 1);
+}
+
 /* Goes to OTHERWISE if the index of WRAP is not its sum in this corner of the turns. */
 static void test_wrap(Jam *j, const Wrap *wrap, uint32_t turn, int last,
                       uint32_t otherwise) {
@@ -1284,10 +1362,7 @@ static void test_wrap(Jam *j, const Wrap *wrap, uint32_t turn, int last,
   }
   for (uint32_t n = 0; n < wrap->sum.count; n++) {
     const Term *term = wrap->sum.terms + n;
-    uint32_t r = !term->from ? term->reg
-                 : part_of(j, term->from - 1) == BEFORE
-                     ? name_of(j, term->reg, turn)
-                     : copy_in_front(j, turn, last, term->from - 1);
+    uint32_t r = term_in_front(j, term, turn, last);
     r = times(f, extended(f, r, kind), term->factor);
     if (term->times != ONCE) {
       r = calculated(f, MO_MUL, MT_I64, r, term->times == BY_OUTER ? outer : inner);
@@ -1469,15 +1544,108 @@ static void write_rests(Jam *j, uint32_t resting[][MOST_TURNS], int stores) {
   }
 }
 
-/* Writes one turn of the new inner loop, without its test. */
+/* The number of an inner turn as an i64. */
+static uint32_t wide_turn(const Jam *j, uint32_t turn) {
+  return extended(j->f, turn, j->inner_counter.compare == MC_LT ? MV_SIGN : MV_ZERO);
+}
+
+/* What the addresses of a row go on by from one inner turn to the next. */
+static uint32_t step_of(Jam *j, const Row *row) {
+  MachineFunction *f = j->f;
+  const Sum *place = &j->accesses[row->first].place;
+  uint32_t sum = number(f, MT_I64, place->inner);
+  for (uint32_t n = 0; n < place->count; n++) {
+    const Term *term = place->terms + n;
+    if (term->times == BY_INNER) {
+      uint32_t r = term_in_front(j, term, 0, 0);
+      r = extended(f, r, term->extended ? term->extended - 1u : MV_SIGN);
+      sum = calculated(f, MO_ADD, MT_I64, sum, times(f, r, term->factor));
+    }
+  }
+  return sum;
+}
+
+/* The registers for the addresses, in front of the new inner loop. */
+static void write_rows(Jam *j) {
+  MachineFunction *f = j->f;
+  for (uint32_t k = 0; k < j->count_of_rows; k++) {
+    Row *row = j->rows + k;
+    uint32_t at = j->accesses[row->first].at;
+    row->more = row->moves ? step_of(j, row) : MACHINE_NONE;
+    for (uint32_t turn = 0; turn < (row->is_near ? 1 : j->turns_at_once); turn++) {
+      uint32_t base = operand_in_front(j, turn, 0, at, 0);
+      if (row->moves) {
+        row->base[turn] = machine_register(f, MT_I64);
+        machine_op(f, MO_COPY, MT_I64, row->base[turn], base, MACHINE_NONE);
+      } else {
+        row->base[turn] = calculated(f, MO_SUB, MT_I64, base,
+                                     times(f, wide_turn(j, j->first), row->step));
+      }
+    }
+  }
+}
+
+/* The rows go on to the next inner turn. */
+static void move_rows(Jam *j) {
+  for (uint32_t k = 0; k < j->count_of_rows; k++) {
+    const Row *row = j->rows + k;
+    for (uint32_t turn = 0; row->moves && turn < (row->is_near ? 1 : j->turns_at_once);
+         turn++) {
+      machine_op(j->f, MO_ADD, MT_I64, row->base[turn], row->base[turn], row->more);
+    }
+  }
+}
+
+/* Does the load or store A for number TURN of the outer turns. */
+static void copy_access(Jam *j, const Access *a, uint32_t turn) {
+  MachineFunction *f = j->f;
+  uint32_t k = (uint32_t)(a - j->accesses);
+  if (!j->row_of[k]) {
+    copy_op(j, a->at, turn);
+    return;
+  }
+  const Row *row = j->rows + j->row_of[k] - 1;
+  const Access *first = j->accesses + row->first;
+  MachineOp op = *op_at(j, a->at);
+  op.a = row->base[row->is_near ? 0 : turn];
+  if (!row->moves && row->step) {
+    uint32_t inner = wide_turn(j, name_of(j, j->inner_counter.turn, 0));
+    op.a = calculated(f, MO_ADD, MT_I64, op.a, times(f, inner, row->step));
+  }
+  op.value = op_at(j, first->at)->value + a->place.number - first->place.number +
+             (row->is_near ? turn * a->place.outer : 0);
+  if (op.op == MO_LOAD) {
+    op.to = name_of(j, op.to, turn);
+  } else {
+    op.b = name_of(j, op.b, turn);
+  }
+  *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
+}
+
+/* Whether only the end of the inner loop needs the number of the next turn, so that the
+ * counter can stay where it is until then. */
+static int advances_late(const Jam *j) {
+  const MachineCounter *c = &j->inner_counter;
+  uint32_t reads = 0;
+  for (uint32_t k = j->inner; k < j->end; k++) {
+    const MachineOp *op = op_at(j, k);
+    reads += (k == c->written || k == c->test) && op->a == c->next;
+    reads += k == c->test && op->b == c->next;
+  }
+  return c->advance != c->written && j->registers[c->next].reads == reads;
+}
+
+/* Writes one turn of the new inner loop, without the branch at its end. */
 static void write_inner(Jam *j, uint32_t resting[][MOST_TURNS]) {
   MachineFunction *f = j->f;
   const MachineCounter *c = &j->inner_counter;
   uint32_t held[MOST_ACCESSES] = {0}; /* each place: what is to be there plus one */
+  int is_late = advances_late(j);
   for (uint32_t turn = 0; turn < j->turns_at_once; turn++) {
     for (uint32_t k = j->inner; k + 1 < j->end; k++) {
       const MachineOp *op = op_at(j, k);
-      if (k == c->written || k == c->test || j->lifted[k] || (turn && !j->differs[k])) {
+      if (k == c->written || k == c->test || j->lifted[k] || (turn && !j->differs[k]) ||
+          (k == c->advance && is_late)) {
         continue;
       }
       if (op->op != MO_LOAD && op->op != MO_STORE) {
@@ -1503,7 +1671,7 @@ static void write_inner(Jam *j, uint32_t resting[][MOST_TURNS]) {
           machine_op(f, MO_COPY, op->type, name_of(j, op->to, turn), held[place] - 1,
                      MACHINE_NONE);
         } else {
-          copy_op(j, k, turn);
+          copy_access(j, a, turn);
         }
         continue;
       }
@@ -1514,10 +1682,16 @@ static void write_inner(Jam *j, uint32_t resting[][MOST_TURNS]) {
       }
       /* Only the last turn has to write what stays. */
       if (!a->stays || turn + 1 == j->turns_at_once) {
-        copy_op(j, k, turn);
+        copy_access(j, a, turn);
       }
     }
   }
+  move_rows(j);
+  if (is_late) {
+    copy_op(j, c->advance, 0);
+  }
+  copy_op(j, c->written, 0);
+  copy_op(j, c->test, 0);
 }
 
 /* The turns of the inner loop: the first, the last, and whether they are worth it. */
@@ -1573,10 +1747,9 @@ static void write_loops(Jam *j, uint32_t old, uint32_t leave) {
   lift_loads(j);
   uint32_t resting[MOST_ACCESSES][MOST_TURNS];
   write_rests(j, resting, 0);
+  write_rows(j);
   machine_place(f, inner);
   write_inner(j, resting);
-  copy_op(j, j->inner_counter.written, 0);
-  copy_op(j, j->inner_counter.test, 0);
   uint32_t flag = name_of(j, op_at(j, j->end - 1)->a, 0);
   machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, flag, inner)->c = after;
   machine_place(f, after);

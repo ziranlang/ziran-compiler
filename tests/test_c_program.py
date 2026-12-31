@@ -430,6 +430,43 @@ int main(void) {
             self.assertNotRegex(inner, r"movsd +QWORD PTR")
             self.assertLessEqual(inner.count("movaps"), 3, inner)
 
+    def test_rows_of_flat_arrays(self):
+        """An inner loop calculates no int indexes for the rows that four outer turns go through."""
+        (self.folder / "flat.c").write_text(r"""
+#include <stdio.h>
+#define LOOPS(S, T) \
+__attribute__((noinline)) void columns##S(T *c, T *a, T *b, int n) { \
+  for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) { \
+    double s = 0; for (int k = 0; k < n; k++) s += a[i * n + k] * b[k * n + j]; c[i * n + j] = s; } } \
+__attribute__((noinline)) void filter##S(T *y, T *x, T *h, int n, int m) { \
+  for (int i = 0; i < n; i++) { double s = 0; for (int k = 0; k < m; k++) s += x[i + k] * h[k]; y[i] = s; } } \
+__attribute__((noinline)) void product##S(T *y, T *a, T *x, int n, int m) { \
+  for (int i = 0; i < n; i++) { double s = 0; for (int k = 0; k < m; k++) s += a[i * m + k] * x[k]; y[i] = s; } } \
+__attribute__((noinline)) void back##S(T *y, T *a, T *x, int n, int m) { \
+  for (int i = 0; i < n; i++) { double s = 0; for (int k = 1; m > k; k++) s += a[(m - k) * n + i] * x[m - k]; y[i] = s; } }
+LOOPS(_new, double)
+LOOPS(_old, volatile double)
+int main(void) {
+  static double a[2000], x[200], y[2][2000];
+  for (int i = 0; i < 2000; i++) a[i] = (i * 7919 % 201 - 100) / 7.0;
+  for (int i = 0; i < 200; i++) x[i] = i / 3.0 - 20;
+  for (int n = 0; n < 23; n++) for (int m = 0; m < 23; m += 3) {
+    columns_new(y[0], a, a + 700, n); columns_old(y[1], a, a + 700, n);
+    filter_new(y[0] + 600, a, x, n, m); filter_old(y[1] + 600, a, x, n, m);
+    product_new(y[0] + 700, a, x, n, m); product_old(y[1] + 700, a, x, n, m);
+    back_new(y[0] + 800, a, x, n, m); back_old(y[1] + 800, a, x, n, m);
+    for (int i = 0; i < 2000; i++) if (y[0][i] != y[1][i]) return printf("%d %d %d\n", n, m, i), 1; }
+  return 0; }
+""")
+        done = self.cc("-O2", "-fwrapv", "flat.c")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        ran = subprocess.run([self.folder / "a.out"], capture_output=True, text=True)
+        self.assertEqual((ran.returncode, ran.stdout), (0, ""))
+        for name in ("columns_new", "filter_new", "product_new"):
+            code = subprocess.check_output(["objdump", "-Mintel", "-d", f"--disassemble={name}", self.folder / "a.out"], text=True)
+            inner = re.search(r"mul[sp]d.*?\bj[a-z]+ ", code, re.DOTALL).group()
+            self.assertNotRegex(inner, r"movsx|imul|shl", inner)
+
     def test_many_factors(self):
         """The turns that vectors leave over calculate with the same factors, which need no place on the stack."""
         (self.folder / "factors.c").write_text(r"""
