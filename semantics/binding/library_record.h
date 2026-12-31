@@ -95,9 +95,8 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
     return NULL;
   }
   const char *id = library_id(f, m->path);
-  int lua = !strncmp(id, PACKAGE_ID "ziran/lua/", sizeof(PACKAGE_ID "ziran/lua/") - 1);
   const char *variant = NULL;
-  if (!lua && !strncmp(id, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
+  if (!strncmp(id, PACKAGE_ID, sizeof(PACKAGE_ID) - 1)) {
     SourceModule *entry = m;
     while (entry->next) {
       entry = entry->next;
@@ -137,23 +136,15 @@ static const char *record_path(Frontend *f, SourceModule *m, const char *option)
       break;
     }
   }
-  if (!lua && !variant && strcmp(id, PACKAGE_ID "ziran/javascript/string-number.c") &&
-      strcmp(id, PACKAGE_ID "ziran/javascript/regexp.c") &&
-      strcmp(id, PACKAGE_ID "ziran/javascript/regexp-pattern.c") &&
-      strcmp(id, PACKAGE_ID "ziran/javascript/operands.c") &&
-      strcmp(id, PACKAGE_ID "ziran/javascript/console.c") &&
-      strcmp(id, PACKAGE_ID "ziran/javascript/json.c") &&
-      strcmp(id, PACKAGE_ID "ziran/javascript/operators.c") &&
-      strcmp(id, PACKAGE_ID "ziran/javascript/parents.c")) {
+  if (!variant) {
     return NULL;
   }
   const char *leaf = strrchr(m->path, '/') + 1;
   if (f->console_without_json && !strcmp(leaf, "console.c")) {
     leaf = "console-no-json.c";
   }
-  const char *prefix = variant ? variant : lua ? "lua-" : "";
-  char *path = source_alloc(&f->arena, strlen(dir) + strlen(prefix) + strlen(leaf) + 7);
-  sprintf(path, "%s/%s%s.zlib", dir, prefix, leaf);
+  char *path = source_alloc(&f->arena, strlen(dir) + strlen(variant) + strlen(leaf) + 7);
+  sprintf(path, "%s/%s%s.zlib", dir, variant, leaf);
   return path;
 }
 
