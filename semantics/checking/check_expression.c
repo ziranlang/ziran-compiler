@@ -7174,7 +7174,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
       }
       Symbol *prop = source_alloc(&c->frontend->arena, sizeof *prop);
       prop->name = p->text;
-      if (c->const_context) {
+      if (c->const_context || !strncmp(p->text, "[Symbol.", 8)) {
         prop->declaration = p;
       }
       prop->type = target || c->const_context || const_assertion(p->a)

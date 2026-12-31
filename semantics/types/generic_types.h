@@ -2041,6 +2041,15 @@ static int overload_accepts(Frontend *f, Scope *scope, Node *call, Type *signatu
       break;
     case N_OBJECT:
       value = frontend_infer(f, scope, arg);
+      /* Match a fresh discriminant before widening it to string, number or
+       * boolean. Keep the mutable argument intact for the selected call. */
+      for (Symbol *field = parameter->properties; field; field = field->next) {
+        if (field->type && field->type->kind == TYPE_LITERAL &&
+            literal_field(arg, field->name)) {
+          value = infer_constant(f, scope, arg);
+          break;
+        }
+      }
       break;
     case N_ARRAY:
       if (arg->a) {

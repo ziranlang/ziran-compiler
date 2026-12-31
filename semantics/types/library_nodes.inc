@@ -5302,6 +5302,66 @@
 "\0014NavigationInterceptHandler \177\220\200\020\020redirect\021\321\001\200\200\020"
 "\000\302\001\010void\241\274\001\000V\006url\003\330\001\000\302\001\014string\000\302\001\006URL!\275\001\010\000V\016opti"
 "ons\000\302\0012NavigationNavigateOptions",176},
+{"__lib.ByteLengthQueuingStrategy",0,
+"\021\314\001\021\321\001\200@\000\302\0012ByteLengthQueuingStrategy!\274\001\000V\010init\000"
+"\302\001&QueuingStrategyInit \177\020\022prototype\000\302\0012ByteLengt"
+"hQueuingStrategy",112},
+{"__lib.CountQueuingStrategy",0,
+"\021\314\001\021\321\001\200@\000\302\001(CountQueuingStrategy!\274\001\000V\010init\000\302\001&Qu"
+"euingStrategyInit \177\020\022prototype\000\302\001(CountQueuingSt"
+"rategy",102},
+{"__lib.ReadableByteStreamController",0,
+"\021\314\001\001\321\001\200@\000\302\0018ReadableByteStreamController \177\020\022prot"
+"otype\000\302\0018ReadableByteStreamController",85},
+{"__lib.ReadableStream",0,
+"\021\314\001\221\321\001\200@\020\302\001\034ReadableStream\020\302\001\024Uint8Array\000\302\001\026Arra"
+"yBuffer\241\274\001\000V underlyingSource\000\302\001(UnderlyingByteS"
+"ource!\275\001\010\000V\020strategy\020\314\001 \177\030\032highWaterMark\000\302\001\014numb"
+"er\321\321\001\200@\020\302\001\034ReadableStream\000\302\001\002R\241\274\001\000V underlyingSo"
+"urce\020\302\001.UnderlyingDefaultSource\000\302\001\002R!\275\001\010\000V\020strat"
+"egy\020\302\001\036QueuingStrategy\000\302\001\002R\001\366\001\002R\000\302\001\006anyQ\321\001\200@\020\302\001\034"
+"ReadableStream\000\302\001\002R\241\275\001\010\000V underlyingSource\020\302\001 Un"
+"derlyingSource\000\302\001\002R!\275\001\010\000V\020strategy\020\302\001\036QueuingStr"
+"ategy\000\302\001\002R\001\366\001\002R\000\302\001\006any \177\020\022prototype\000\302\001\034ReadableS"
+"tream",437},
+{"__lib.ReadableStreamBYOBReader",0,
+"\021\314\001\021\321\001\200@\000\302\0010ReadableStreamBYOBReader!\274\001\000V\014stream"
+"\020\302\001\034ReadableStream\020\302\001\024Uint8Array\000\302\001\026ArrayBuffer "
+"\177\020\022prototype\000\302\0010ReadableStreamBYOBReader",136},
+{"__lib.ReadableStreamBYOBRequest",0,
+"\021\314\001\001\321\001\200@\000\302\0012ReadableStreamBYOBRequest \177\020\022prototy"
+"pe\000\302\0012ReadableStreamBYOBRequest",79},
+{"__lib.ReadableStreamDefaultController",0,
+"\021\314\001\001\321\001\200@\000\302\001>ReadableStreamDefaultController \177\020\022p"
+"rototype\000\302\001>ReadableStreamDefaultController",91},
+{"__lib.ReadableStreamDefaultReader",0,
+"\021\314\001Q\321\001\200@\020\302\0016ReadableStreamDefaultReader\000\302\001\002R!\274\001\000"
+"V\014stream\020\302\001\034ReadableStream\000\302\001\002R\001\366\001\002R\000\302\001\006any \177\020\022p"
+"rototype\000\302\0016ReadableStreamDefaultReader",135},
+{"__lib.TransformStream",0,
+"\021\314\001Q\321\001\200@\020\302\001\036TransformStream\200\302\001\002I\000\302\001\002O\241\275\001\010\000V\026tran"
+"sformer\020\302\001\026Transformer\200\302\001\002I\000\302\001\002O\241\275\001\010\000V writableS"
+"trategy\020\302\001\036QueuingStrategy\000\302\001\002I!\275\001\010\000V readableSt"
+"rategy\020\302\001\036QueuingStrategy\000\302\001\002O\201\366\001\002I\000\302\001\006any\001\366\001\002O\000"
+"\302\001\006any \177\020\022prototype\000\302\001\036TransformStream",230},
+{"__lib.TransformStreamDefaultController",0,
+"\021\314\001\001\321\001\200@\000\302\001@TransformStreamDefaultController \177\020\022"
+"prototype\000\302\001@TransformStreamDefaultController",93},
+{"__lib.WritableStream",0,
+"\021\314\001Q\321\001\200@\020\302\001\034WritableStream\000\302\001\002W\241\275\001\010\000V\034underlying"
+"Sink\020\302\001\034UnderlyingSink\000\302\001\002W!\275\001\010\000V\020strategy\020\302\001\036Qu"
+"euingStrategy\000\302\001\002W\001\366\001\002W\000\302\001\006any \177\020\022prototype\000\302\001\034W"
+"ritableStream",157},
+{"__lib.WritableStreamDefaultController",0,
+"\021\314\001\001\321\001\200@\000\302\001>WritableStreamDefaultController \177\020\022p"
+"rototype\000\302\001>WritableStreamDefaultController",91},
+{"__lib.WritableStreamDefaultWriter",0,
+"\021\314\001Q\321\001\200@\020\302\0016WritableStreamDefaultWriter\000\302\001\002W!\274\001\000"
+"V\014stream\020\302\001\034WritableStream\000\302\001\002W\001\366\001\002W\000\302\001\006any \177\020\022p"
+"rototype\000\302\0016WritableStreamDefaultWriter",135},
+{"ReadableStreamAsyncIterator",2,
+"`\014\020\302\001&AsyncIteratorObject\200\302\001\002T\200\302\001\022undefined\000\302\001\016u"
+"nknown\000\366\001\002T",59},
 {"Body",2,
 " \014\020\314\001\240\177\220 \010body\003\330\001\020\302\001\034ReadableStream\020\302\001\024Uint8Arra"
 "y\000\302\001\026ArrayBuffer\000\302\001\010null\240\177\220 \020bodyUsed\000\302\001\016boolean"
@@ -5387,9 +5447,13 @@
 "\302\001(ReadableWritablePair\200\302\001\002T\000\302\001\002R!\275\001\010\000V\016options\000"
 "\302\001\042StreamPipeOptions\000\366\001\002T\240\177\220\200\020\014pipeTo\021\321\001\200\200\020\020\302\001\016P"
 "romise\000\302\001\010void\241\274\001\000V\026destination\020\302\001\034WritableStrea"
-"m\000\302\001\002R!\275\001\010\000V\016options\000\302\001\042StreamPipeOptions \177\220\200\020\006t"
+"m\000\302\001\002R!\275\001\010\000V\016options\000\302\001\042StreamPipeOptions\240\177\220\200\020\006t"
 "ee\001\321\001\200\200\020\020\340\001\220\302\001\034ReadableStream\000\302\001\002R\020\302\001\034ReadableSt"
-"ream\000\302\001\002R\001\366\001\002R\000\302\001\006any",645},
+"ream\000\302\001\002R\240\177\220\200\020,[Symbol.asyncIterator]\021\321\001\200\200\020\020\302\0016R"
+"eadableStreamAsyncIterator\000\302\001\002R!\275\001\010\000V\016options\000\302\001"
+":ReadableStreamIteratorOptions \177\220\200\020\014values\021\321\001\200\200\020"
+"\020\302\0016ReadableStreamAsyncIterator\000\302\001\002R!\275\001\010\000V\016optio"
+"ns\000\302\001:ReadableStreamIteratorOptions\001\366\001\002R\000\302\001\006any",863},
 {"ReadableStreamDefaultReader",2,
 "`\014\020\314\001\240\177\220 \014closed\020\302\001\016Promise\000\302\001\010void\240\177\220\200\020\014cancel\021"
 "\321\001\200\200\020\020\302\001\016Promise\000\302\001\010void!\275\001\010\000V\014reason\000\302\001\006any\240\177\220\200"
@@ -5404,15 +5468,23 @@
 "eStreamBYOBReaderReadOptions \366\001\002T\020\302\001\016Exclude\200\302\001\030"
 "BufferSource\000\302\001\026ArrayBuffer \177\220\200\020\026releaseLock\001\321\001\200"
 "\200\020\000\302\001\010void",298},
-{"ReadableStreamReadDoneResult",2,
-"`\014\020\314\001\240\177\020\010done\000\337\001\201\002\010true \177\020\012value\003\330\001\000\302\001\002T\000\302\001\022unde"
-"fined\000\366\001\002T",58},
-{"ReadableStreamReadValueResult",2,
-"`\014\020\314\001\240\177\020\010done\000\337\001\201\002\012false \177\020\012value\000\302\001\002T\000\366\001\002T",43},
-{"ReadableWritablePair",2,
-"`\014\020\314\001\240\177\020\020readable\020\302\001\034ReadableStream\000\302\001\002R \177\020\020writ"
-"able\020\302\001\034WritableStream\000\302\001\002W\201\366\001\002R\000\302\001\006any\001\366\001\002W\000\302\001\006"
-"any",99},
+{"ReadableStreamDefaultController",2,
+"`\014\020\314\001\240\177\220 \026desiredSize\003\330\001\000\302\001\014number\000\302\001\010null\240\177\220\200\020\012"
+"close\001\321\001\200\200\020\000\302\001\010void\240\177\220\200\020\016enqueue\021\321\001\200\200\020\000\302\001\010void!\274"
+"\001\000V\012chunk\000\302\001\002R \177\220\200\020\012error\021\321\001\200\200\020\000\302\001\010void!\275\001\010\000V\002e\000"
+"\302\001\006any\001\366\001\002R\000\302\001\006any",162},
+{"ReadableByteStreamController",2,
+" \014\020\314\001\240\177\220 \026byobRequest\003\330\001\000\302\0012ReadableStreamBYOBRe"
+"quest\000\302\001\010null\240\177\220 \026desiredSize\003\330\001\000\302\001\014number\000\302\001\010nu"
+"ll\240\177\220\200\020\012close\001\321\001\200\200\020\000\302\001\010void\240\177\220\200\020\016enqueue\021\321\001\200\200\020\000\302"
+"\001\010void!\274\001\000V\012chunk\020\302\001\036ArrayBufferView\000\302\001\026ArrayBuf"
+"fer \177\220\200\020\012error\021\321\001\200\200\020\000\302\001\010void!\275\001\010\000V\002e\000\302\001\006any",235},
+{"ReadableStreamBYOBRequest",2,
+" \014\020\314\001\240\177\220 \010view\003\330\001\020\302\001\036ArrayBufferView\000\302\001\026ArrayBuf"
+"fer\000\302\001\010null\240\177\220\200\020\016respond\021\321\001\200\200\020\000\302\001\010void!\274\001\000V\030byte"
+"sWritten\000\302\001\014number \177\220\200\020$respondWithNewView\021\321\001\200\200\020"
+"\000\302\001\010void!\274\001\000V\010view\020\302\001\036ArrayBufferView\000\302\001\026ArrayBu"
+"ffer",196},
 {"WritableStream",2,
 "`\014\020\314\001\240\177\220 \014locked\000\302\001\016boolean\240\177\220\200\020\012abort\021\321\001\200\200\020\020\302\001\016"
 "Promise\000\302\001\010void!\275\001\010\000V\014reason\000\302\001\006any\240\177\220\200\020\012close\001\321"
@@ -5426,10 +5498,115 @@
 "d\240\177\220\200\020\026releaseLock\001\321\001\200\200\020\000\302\001\010void \177\220\200\020\012write\021\321\001\200\200"
 "\020\020\302\001\016Promise\000\302\001\010void!\275\001\010\000V\012chunk\000\302\001\002W\001\366\001\002W\000\302\001\006an"
 "y",289},
+{"WritableStreamDefaultController",2,
+" \014\020\314\001\240\177\220 \014signal\000\302\001\026AbortSignal \177\220\200\020\012error\021\321\001\200\200\020"
+"\000\302\001\010void!\275\001\010\000V\002e\000\302\001\006any",71},
+{"TransformStream",2,
+"`\014\020\314\001\240\177\220 \020readable\020\302\001\034ReadableStream\000\302\001\002O \177\220 \020wr"
+"itable\020\302\001\034WritableStream\000\302\001\002I\201\366\001\002I\000\302\001\006any\001\366\001\002O\000\302"
+"\001\006any",101},
+{"TransformStreamDefaultController",2,
+"`\014\020\314\001\240\177\220 \026desiredSize\003\330\001\000\302\001\014number\000\302\001\010null\240\177\220\200\020\016"
+"enqueue\021\321\001\200\200\020\000\302\001\010void!\275\001\010\000V\012chunk\000\302\001\002O\240\177\220\200\020\012erro"
+"r\021\321\001\200\200\020\000\302\001\010void!\275\001\010\000V\014reason\000\302\001\006any \177\220\200\020\022termina"
+"te\001\321\001\200\200\020\000\302\001\010void\001\366\001\002O\000\302\001\006any",172},
+{"ByteLengthQueuingStrategy",2,
+" \014\020\314\001\240\177\220 \032highWaterMark\000\302\001\014number \177\220 \010size\020\302\001&Qu"
+"euingStrategySize\000\302\001\036ArrayBufferView",84},
+{"CountQueuingStrategy",2,
+" \014\020\314\001\240\177\220 \032highWaterMark\000\302\001\014number \177\220 \010size\000\302\001&Qu"
+"euingStrategySize",65},
+{"ReadableStreamGenericReader",2,
+" \014\020\314\001\240\177\220 \014closed\020\302\001\016Promise\000\302\001\010void \177\220\200\020\014cancel\021"
+"\321\001\200\200\020\020\302\001\016Promise\000\302\001\010void!\275\001\010\000V\014reason\000\302\001\006any",92},
+{"ReadableStreamReadDoneResult",2,
+"`\014\020\314\001\240\177\020\010done\000\337\001\201\002\010true \177\020\012value\003\330\001\000\302\001\002T\000\302\001\022unde"
+"fined\000\366\001\002T",58},
+{"ReadableStreamReadValueResult",2,
+"`\014\020\314\001\240\177\020\010done\000\337\001\201\002\012false \177\020\012value\000\302\001\002T\000\366\001\002T",43},
+{"ReadableWritablePair",2,
+"`\014\020\314\001\240\177\020\020readable\020\302\001\034ReadableStream\000\302\001\002R \177\020\020writ"
+"able\020\302\001\034WritableStream\000\302\001\002W\201\366\001\002R\000\302\001\006any\001\366\001\002W\000\302\001\006"
+"any",99},
+{"GenericTransformStream",2,
+" \014\020\314\001\240\177\220 \020readable\000\302\001\034ReadableStream \177\220 \020writabl"
+"e\000\302\001\034WritableStream",67},
+{"QueuingStrategy",2,
+"`\014\020\314\001\240\177\030\032highWaterMark\000\302\001\014number \177\030\010size\020\302\001&Queu"
+"ingStrategySize\000\302\001\002T\001\366\001\002T\000\302\001\006any",80},
+{"QueuingStrategySize",2,
+"`\014\001\314\001\021\320\001\000\302\001\014number!\274\001\000V\012chunk\000\302\001\002T\001\366\001\002T\000\302\001\006any",46},
+{"UnderlyingByteSource",2,
+" \014\020\314\001\240\177\030*autoAllocateChunkSize\000\302\001\014number\240\177\030\014canc"
+"el\000\302\001<UnderlyingSourceCancelCallback\240\177\030\010pull\021\320\001\003"
+"\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void!\274\001\000V\024controlle"
+"r\000\302\0018ReadableByteStreamController\240\177\030\012start\021\320\001\000\302\001"
+"\006any!\274\001\000V\024controller\000\302\0018ReadableByteStreamContro"
+"ller \177\020\010type\000\337\001\203\002\012bytes",263},
+{"UnderlyingDefaultSource",2,
+"`\014\020\314\001\240\177\030\014cancel\000\302\001<UnderlyingSourceCancelCallbac"
+"k\240\177\030\010pull\021\320\001\003\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void!\274"
+"\001\000V\024controller\020\302\001>ReadableStreamDefaultControlle"
+"r\000\302\001\002R\240\177\030\012start\021\320\001\000\302\001\006any!\274\001\000V\024controller\020\302\001>Rea"
+"dableStreamDefaultController\000\302\001\002R \177\030\010type\000\302\001\022und"
+"efined\001\366\001\002R\000\302\001\006any",258},
+{"UnderlyingSource",2,
+"`\014\020\314\001\240\177\030*autoAllocateChunkSize\000\302\001\014number\240\177\030\014canc"
+"el\000\302\001<UnderlyingSourceCancelCallback\240\177\030\010pull\020\302\0018"
+"UnderlyingSourcePullCallback\000\302\001\002R\240\177\030\012start\020\302\001:Un"
+"derlyingSourceStartCallback\000\302\001\002R \177\030\010type\000\302\001$Read"
+"ableStreamType\001\366\001\002R\000\302\001\006any",218},
+{"UnderlyingSink",2,
+"`\014\020\314\001\240\177\030\012abort\000\302\0016UnderlyingSinkAbortCallback\240\177\030"
+"\012close\000\302\0016UnderlyingSinkCloseCallback\240\177\030\012start\000\302"
+"\0016UnderlyingSinkStartCallback\240\177\030\010type\000\302\001\022undefin"
+"ed \177\030\012write\020\302\0016UnderlyingSinkWriteCallback\000\302\001\002W\001"
+"\366\001\002W\000\302\001\006any",203},
+{"Transformer",2,
+"`\014\020\314\001\240\177\030\012flush\020\302\0010TransformerFlushCallback\000\302\001\002O\240"
+"\177\030\030readableType\000\302\001\022undefined\240\177\030\012start\020\302\0010Transfo"
+"rmerStartCallback\000\302\001\002O\240\177\030\022transform\020\302\0018Transform"
+"erTransformCallback\200\302\001\002I\000\302\001\002O \177\030\030writableType\000\302\001"
+"\022undefined\201\366\001\002I\000\302\001\006any\001\366\001\002O\000\302\001\006any",226},
+{"UnderlyingSinkAbortCallback",2,
+" \014\001\314\001\021\320\001\003\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void!\275\001\010\000V"
+"\014reason\000\302\001\006any",62},
+{"UnderlyingSinkCloseCallback",2,
+" \014\001\314\001\001\320\001\003\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void",42},
+{"UnderlyingSinkStartCallback",2,
+" \014\001\314\001\021\320\001\000\302\001\006any!\274\001\000V\024controller\000\302\001>WritableStrea"
+"mDefaultController",66},
+{"UnderlyingSinkWriteCallback",2,
+"`\014\001\314\001\021\320\001\003\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void\241\274\001\000V\012"
+"chunk\000\302\001\002W!\274\001\000V\024controller\000\302\001>WritableStreamDefa"
+"ultController\000\366\001\002W",114},
+{"UnderlyingSourceCancelCallback",2,
+" \014\001\314\001\021\320\001\003\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void!\275\001\010\000V"
+"\014reason\000\302\001\006any",62},
+{"UnderlyingSourcePullCallback",2,
+"`\014\001\314\001\021\320\001\003\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void!\274\001\000V\024"
+"controller\020\302\0010ReadableStreamController\000\302\001\002R\000\366\001\002R",96},
+{"UnderlyingSourceStartCallback",2,
+"`\014\001\314\001\021\320\001\000\302\001\006any!\274\001\000V\024controller\020\302\0010ReadableStrea"
+"mController\000\302\001\002R\000\366\001\002R",69},
+{"TransformerFlushCallback",2,
+"`\014\001\314\001\021\320\001\003\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void!\274\001\000V\024"
+"controller\020\302\001@TransformStreamDefaultController\000\302"
+"\001\002O\000\366\001\002O",104},
+{"TransformerStartCallback",2,
+"`\014\001\314\001\021\320\001\000\302\001\006any!\274\001\000V\024controller\020\302\001@TransformStre"
+"amDefaultController\000\302\001\002O\000\366\001\002O",77},
+{"TransformerTransformCallback",2,
+"`\014\001\314\001\021\320\001\003\330\001\000\302\001\010void\020\302\001\026PromiseLike\000\302\001\010void\241\274\001\000V\012"
+"chunk\000\302\001\002I!\274\001\000V\024controller\020\302\001@TransformStreamDef"
+"aultController\000\302\001\002O\200\366\001\002I\000\366\001\002O",125},
 {"StreamPipeOptions",2,
 " \014\020\314\001\240\177\030\030preventAbort\000\302\001\016boolean\240\177\030\032preventCance"
 "l\000\302\001\016boolean\240\177\030\030preventClose\000\302\001\016boolean \177\030\014signa"
 "l\000\302\001\026AbortSignal",112},
+{"ReadableStreamController",2,
+"`\014\003\330\001\020\302\001>ReadableStreamDefaultController\000\302\001\002T\000\302\001"
+"8ReadableByteStreamController\000\366\001\002T",82},
 {"ReadableStreamReadResult",2,
 "`\014\003\330\001\020\302\001:ReadableStreamReadValueResult\000\302\001\002T\020\302\0018R"
 "eadableStreamReadDoneResult\000\302\001\002T\000\366\001\002T",85},
@@ -11996,6 +12173,8 @@
 "nd-rtp\000\337\001\203\002\036peer-connection\000\337\001\203\002 remote-candidat"
 "e\000\337\001\203\002$remote-inbound-rtp\000\337\001\203\002&remote-outbound-r"
 "tp\000\337\001\203\002\022transport",305},
+{"ReadableStreamType",0,
+"\000\337\001\203\002\012bytes",11},
 {"ReadyState",0,
 "\003\330\001\003\330\001\000\337\001\203\002\014closed\000\337\001\203\002\010open\000\337\001\203\002\012ended",39},
 {"RecordingState",0,

@@ -234,15 +234,15 @@ static Symbol *property(Frontend *f, Type *object, const char *name, Type *type,
   return s;
 }
 
-static void own_property(Frontend *f, Type *object, const char *name, Type *type,
-                         int optional) {
+static Symbol *own_property(Frontend *f, Type *object, const char *name, Type *type,
+                            int optional) {
   for (Symbol **s = &object->properties; *s; s = &(*s)->next) {
     if (!strcmp((*s)->name, name)) {
       *s = (*s)->next;
       break;
     }
   }
-  property(f, object, name, type, optional);
+  return property(f, object, name, type, optional);
 }
 
 static void check_property_pair(Symbol *p, Symbol *q) {
@@ -1268,7 +1268,12 @@ Type *frontend_symbol_member(Frontend *f, Type *object, const char *name) {
       continue;
     }
     Node *decl = p->declaration;
-    if (decl && !symbol_key_access(decl->d) && !symbol_key_access(decl->b)) {
+    /* The DOM generator serializes computed names as quoted keys. User
+     * string properties with that spelling must remain ordinary strings. */
+    if (decl && !symbol_key_access(decl->d) && !symbol_key_access(decl->b) &&
+        !(decl->source && !decl->source->length &&
+          !strcmp(decl->source->path, "ReadableStream") &&
+          !strcmp(name, "[Symbol.asyncIterator]"))) {
       continue;
     }
     return p->optional ? check_union(f, p->type, frontend_undefined(f)) : p->type;
@@ -7017,6 +7022,24 @@ static Type *window_operation(Frontend *f, const char *name) {
   return NULL;
 }
 
+static Type *stream_constructor(Frontend *f, const char *key) {
+  if (f->exclude_dom || (!strstr(key, "Stream") && !strstr(key, "QueuingStrategy"))) {
+    return NULL;
+  }
+  Symbol *s = frontend_find(f->builtins, key, 0);
+  if (!s || s->builtin != FRONTEND_WINDOW_CONSTRUCTOR) {
+    return NULL;
+  }
+  if (!f->library) {
+    f->library = frontend_scope(f, NULL, NULL);
+  }
+  size_t size = strlen(key) + sizeof "__lib.";
+  char *name = source_alloc(&f->arena, size);
+  snprintf(name, size, "__lib.%s", key);
+  Node usage = {.text = name};
+  return frontend_library_type(f, f->library, &usage);
+}
+
 /* Preserve the receiver through constructor aliases and explicit annotations.
  * Look up event maps lazily: ProgressEvent.target refers back to its owner. */
 Type *frontend_webidl_member(Frontend *f, Type *receiver, const char *key) {
@@ -7028,7 +7051,10 @@ Type *frontend_webidl_member(Frontend *f, Type *receiver, const char *key) {
     if (!strcmp(key, "window") || !strcmp(key, "self")) {
       return receiver;
     }
-    Type *operation = window_operation(f, key);
+    Type *operation = stream_constructor(f, key);
+    if (!operation) {
+      operation = window_operation(f, key);
+    }
     if (operation) {
       return operation;
     }
@@ -8878,6 +8904,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       t = s->type;
     } else if (s->builtin == FRONTEND_WINDOW_MEMBER ||
                s->builtin == FRONTEND_WINDOW_CONSTRUCTOR) {
+      if (s->builtin == FRONTEND_WINDOW_CONSTRUCTOR &&
+          (t = stream_constructor(f, s->name))) {
+        break;
+      }
       if (s->builtin == FRONTEND_WINDOW_MEMBER && (t = window_operation(f, s->name))) {
         break;
       }
@@ -9142,7 +9172,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         for (Symbol *member = present->properties; member; member = member->next) {
           Type *copy = frontend_spread_member(f, present, member);
           if (copy) {
-            own_property(f, t, member->name, copy, member->optional);
+            Symbol *own = own_property(f, t, member->name, copy, member->optional);
+            if (!strncmp(member->name, "[Symbol.", 8)) {
+              own->declaration = member->declaration;
+            }
           }
         }
         continue;
@@ -9163,7 +9196,10 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
         Type **slot = key->kind == TYPE_SYMBOL ? &t->symbol_index : &t->element;
         *slot = *slot ? frontend_union(f, *slot, value) : value;
       } else {
-        own_property(f, t, p->text, frontend_widen(f, value), 0);
+        Symbol *own = own_property(f, t, p->text, frontend_widen(f, value), 0);
+        if (!strncmp(p->text, "[Symbol.", 8)) {
+          own->declaration = p;
+        }
       }
     }
     break;
