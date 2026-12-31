@@ -248,6 +248,9 @@ static void check_erased_imports(SourceModule *m, Node *list) {
                                   : "TS1362: '%s' cannot be used as a value because it "
                                     "was exported using 'export type'.",
                               n->text);
+            /* The name did resolve. Keep its query symbol for subsequent
+             * checking so it isn't reported again as an unknown binding. */
+            n->symbol = query;
             break;
           }
         }

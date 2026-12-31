@@ -1968,10 +1968,13 @@ static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
 }
 
 static void import_namespace(Frontend *f, SourceModule *m, Node *binding,
-                             SourceModule *dependency) {
+                             SourceModule *dependency, int runtime) {
+  Scope *locals = runtime ? m->scope : m->scope->queries;
+  Scope *exports = !runtime && dependency->scope->queries ? dependency->scope->queries
+                                                          : dependency->scope;
   size_t index = 0;
   Node **tail = &binding->b->items;
-  for (Symbol *s = dependency->scope->symbols; s; s = s->next) {
+  for (Symbol *s = exports->symbols; s; s = s->next) {
     if (s->is_type || (dependency->tree && !(s->declaration->flags & F_EXPORT))) {
       continue;
     }
@@ -1987,7 +1990,7 @@ static void import_namespace(Frontend *f, SourceModule *m, Node *binding,
     }
     char *alias = source_alloc(&f->arena, 72);
     snprintf(alias, 72, "[[Namespace%zu.%zu]]", binding->start, index++);
-    Symbol *local = frontend_declare(f, m->scope, alias, binding, 0);
+    Symbol *local = frontend_declare(f, locals, alias, binding, 0);
     local->alias = s;
     Node *property = *tail = source_node(&m->source, N_PROPERTY, binding->start);
     property->text = s->name;
@@ -2099,6 +2102,9 @@ static int declaration_import(Node *tree, Node *request) {
             type_mentions(n->type_parameters, name)) {
           return 1;
         }
+      } else if (n->kind == N_EXPORT && (n->flags & F_DEFAULT) && n->a &&
+                 n->a->kind == N_NAME && !strcmp(n->a->text, name)) {
+        return 1;
       } else if (n->kind == N_EXPORT && !n->text && (n->flags & F_TYPE_ONLY)) {
         for (Node *item = n->items; item; item = item->next) {
           if (!strcmp(item->text, name)) {
@@ -2111,7 +2117,8 @@ static int declaration_import(Node *tree, Node *request) {
           return 1;
         }
         for (Node *item = n->items; item; item = item->next) {
-          if (type_mentions(item->annotation, name)) {
+          if ((binding->b && item->b == binding->b) ||
+              type_mentions(item->annotation, name)) {
             return 1;
           }
         }
@@ -2743,6 +2750,65 @@ static void forward_class_types(Frontend *f, SourceModule *m) {
   }
 }
 
+/* A cycle of modules is legal. Only a repeated export binding without an
+ * intervening declaration is a circular import alias. Follow the exported
+ * spelling through both direct re-exports and local import aliases. */
+static void check_alias_cycle(Frontend *f, SourceModule *m, const char *name) {
+  typedef struct AliasStep {
+    Node *alias;
+    struct AliasStep *next;
+  } AliasStep;
+
+  AliasStep *seen = NULL;
+  while (m && m->state == 1 && m->tree) {
+    Node *request = NULL, *alias = NULL;
+    for (Node *n = m->tree->items; n && !alias; n = n->next) {
+      if (n->kind != N_EXPORT || !(n->flags & F_TYPE_ONLY)) {
+        continue;
+      }
+      for (Node *e = n->items; e; e = e->next) {
+        if (!strcmp(e->a->text, name)) {
+          request = n;
+          alias = e;
+          break;
+        }
+      }
+    }
+    if (!alias) {
+      return;
+    }
+    for (AliasStep *s = seen; s; s = s->next) {
+      if (s->alias == alias) {
+        source_error(alias->source, alias->start,
+                     "TS2303: Circular definition of import alias '%s'.", name);
+      }
+    }
+    AliasStep *step = source_alloc(&f->arena, sizeof *step);
+    *step = (AliasStep){alias, seen};
+    seen = step;
+    name = alias->text;
+    if (!request->text) {
+      request = NULL;
+      for (Node *n = m->tree->items; n && !request; n = n->next) {
+        if (n->kind != N_IMPORT) {
+          continue;
+        }
+        for (Node *b = n->items; b; b = b->next) {
+          if (!strcmp(b->a->text, name)) {
+            request = n;
+            name = b->text;
+            break;
+          }
+        }
+      }
+      if (!request) {
+        return;
+      }
+    }
+    m = requested_module(f, m, request);
+  }
+}
+
 static void bind_type_exports(Frontend *f, SourceModule *m, Scope *builtins,
                               int runtime) {
   for (Node *n = m->tree->items; n; n = n->next) {
@@ -2837,6 +2903,9 @@ static void bind_type_exports(Frontend *f, SourceModule *m, Scope *builtins,
         }
       }
       if (!original) {
+        if (n->text && f->import_cache->no_emit) {
+          check_alias_cycle(f, dependency, e->text);
+        }
         source_error(e->source, e->start, "unknown type export %s", e->text);
       }
       Symbol *local = frontend_find(m->scope, e->a->text, 1);
@@ -3494,6 +3563,13 @@ parsed:
       n->scope = m->scope;
       n->symbol = frontend_declare(f, m->scope, n->text, n, 1);
     }
+    if (n->kind == N_EMPTY && (n->flags & F_NAMESPACE) && (n->flags & F_EXPORT) &&
+        n->text && f->import_cache->no_emit) {
+      Symbol *existing = frontend_find(m->scope, n->text, SYMBOL_NAMESPACE);
+      if (!existing || existing->scope != m->scope) {
+        frontend_declare(f, m->scope, n->text, n, SYMBOL_NAMESPACE);
+      }
+    }
     /* The imported name may be await, but its local binding cannot. */
     if (n->kind == N_IMPORT && frontend_script_kind(m->path) == SCRIPT_TYPED) {
       for (Node *b = n->items; b; b = b->next) {
@@ -3690,7 +3766,7 @@ imports:
                 dependency->script_entry = SCRIPT_IMPORT;
               }
             } else if (runtime) {
-              import_namespace(f, m, b, dependency);
+              import_namespace(f, m, b, dependency, 1);
               int live = !b->c && dependency->tree &&
                          javascript_namespace_source(m->path) &&
                          javascript_namespace_source(dependency->path);
@@ -3710,6 +3786,9 @@ imports:
                 }
                 hoist_module_object(m, n, b->b);
               }
+            } else if (f->import_cache->no_emit && b->b &&
+                       frontend_script_kind(m->path) == SCRIPT_TYPED) {
+              import_namespace(f, m, b, dependency, 0);
             }
             continue;
           }
@@ -3769,6 +3848,18 @@ imports:
           if (!original && frontend_script_kind(m->path) == SCRIPT_TYPED &&
               strcmp(b->text, "default") &&
               frontend_script_kind(target) == SCRIPT_TYPED) {
+            if (is_type && f->import_cache->no_emit) {
+              check_alias_cycle(f, dependency, b->text);
+              Symbol *ns = frontend_find(dependency->scope, b->text, SYMBOL_NAMESPACE);
+              if (ns && ns->scope == dependency->scope && ns->declaration &&
+                  (ns->declaration->flags & F_EXPORT)) {
+                b->a->symbol =
+                    frontend_declare(f, m->scope, b->a->text, b, SYMBOL_NAMESPACE);
+                b->a->symbol->alias = ns;
+                import_namespace_types(f, m, dependency, b);
+                continue;
+              }
+            }
             source_error(b->source, b->start,
                          "TS2305: Module '%s' has no exported member '%s'.", name,
                          b->text);
@@ -3827,9 +3918,36 @@ imports:
             name);
       }
     }
-    /* Predefined TS types do not have ordinary symbol entries. A local value
-     * with the same spelling can still be exported. */
     if (n->kind == N_EXPORT && !n->text && !frontend_javascript_source(&m->source)) {
+      /* A default export of an erased namespace forwards the import alias
+       * without reading the namespace or creating a runtime property. */
+      if ((n->flags & F_DEFAULT) && n->a && n->a->kind == N_NAME && m->scope->queries &&
+          f->import_cache->no_emit) {
+        Symbol *query = frontend_find(m->scope->queries, n->a->text, 0);
+        if (query && query->scope == m->scope->queries && query->declaration &&
+            query->declaration->kind == N_BIND &&
+            (query->declaration->flags & F_TYPE_ONLY) && query->declaration->text &&
+            !strcmp(query->declaration->text, "*")) {
+          if (!m->type_exports) {
+            m->type_exports = frontend_scope(f, NULL, NULL);
+          }
+          frontend_declare(f, m->type_exports, "default", n, 0)->alias = query;
+          size_t prefix = strlen(n->a->text);
+          for (Symbol *s = m->scope->symbols; s; s = s->next) {
+            if (s->is_type != 1 || s->declaration != query->declaration ||
+                strncmp(s->name, n->a->text, prefix) || s->name[prefix] != '.') {
+              continue;
+            }
+            char *qualified =
+                source_alloc(&f->arena, sizeof "default" + strlen(s->name + prefix));
+            sprintf(qualified, "default%s", s->name + prefix);
+            frontend_declare(f, m->type_exports, qualified, n, 1)->alias = s;
+          }
+          n->kind = N_EMPTY;
+          n->a = NULL;
+          continue;
+        }
+      }
       for (Node *e = n->items; e; e = e->next) {
         /* Resolve an erased import before the runtime binder diagnoses a
          * missing local. bind_type_exports forwards the query alias. */
@@ -3842,6 +3960,8 @@ imports:
             e->symbol = query;
           }
         }
+        /* Predefined types lack symbol entries. A local value with the
+         * same spelling can still be exported. */
         if (!e->symbol && typescript_predefined_type(e->text)) {
           Symbol *local = frontend_find(m->scope, e->text, 0);
           if (!local || local->scope != m->scope) {

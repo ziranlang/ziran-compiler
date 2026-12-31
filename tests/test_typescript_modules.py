@@ -115,6 +115,29 @@ def main():
     check('import {await} from "./a";', reserved, 'TS1262:')
     check('import {await as await} from "./a";', reserved, 'TS1262:')
     check('import await from "./a";', reserved, 'TS1262:')
+    check('export type {A} from "./other";',
+          {'other.ts': 'export type {A} from "./main";'}, 'TS2303:')
+    check('import type {A} from "./other"; export type {A as B};',
+          {'other.ts': 'import type {B} from "./main"; export type {B as A};'}, 'TS2303:')
+    check('export type Local = number; export type {Next} from "./other";',
+          {'other.ts': 'export type {Local as Next} from "./main";'})
+    check('import type {Y} from "./other"; export namespace X {export type T = Y.T;}',
+          {'other.ts': 'import type {X} from "./main"; export namespace Y {export type T = X.T;}'},
+          'TS2456:')
+    check('import type {X as Y} from "./other"; const a: Y.T = 1;',
+          {'other.ts': 'export namespace X {export type T = number;}'})
+    check('import type {X} from "./other";',
+          {'other.ts': 'namespace X {export type T = number;} export {};'}, 'TS2305:')
+    erased = {'lib.ts': 'export class Model { id!: number }',
+              'barrel.ts': 'import type * as ns from "./lib"; export default ns;'}
+    check('import ns from "./barrel"; new ns.Model();', erased, 'TS1361:')
+    check('import * as ns from "./barrel"; new ns.default.Model();', erased, 'TS2339:')
+    check('import type ns from "./barrel"; const i: ns.Model = {id: 1};', erased)
+    check('import type ns from "./barrel"; const i: ns.Model = {};', erased, 'TS2741:')
+    live = {**erased, 'barrel.ts': 'import * as ns from "./lib"; export default ns;'}
+    check('import type ns from "./barrel"; let ctor: typeof ns.Model;', live)
+    check('import type ns from "./barrel"; let ctor: typeof ns.Missing;', live, 'TS2339:')
+    check('import ns from "./barrel"; new ns.Model();', live)
     js = dict(checkJs=True, allowJs=True)
     export = {'lib.js': 'class Item { id = 1 } function run() { return 3 } '
                         'module.exports = {Record: Item, run, alias: run, text: ""};'}
