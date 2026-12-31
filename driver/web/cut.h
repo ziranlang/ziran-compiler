@@ -340,6 +340,14 @@ static void web_cut_body(WebEngine *e, WebBody *body, WebStack *s) {
       if (value >= WEB_TABLE_BASE && web_relocation(e, start)) {
         uint32_t target = web_element(e, value - WEB_TABLE_BASE);
         unsigned next = r.at < r.end ? *r.at : 0;
+        /* A computed offset before the base can select any table entry. */
+        if (value == WEB_TABLE_BASE && next == 0x6a) {
+          for (size_t slot = 1; slot < e->elements.n; slot++) {
+            uint32_t index = web_element(e, slot);
+            wasm_add(&e->makes, WEB_ADDRESS + index);
+            wasm_add(&body->calls, index);
+          }
+        }
         if (top && (next == 0x46 || next == 0x47)) {
           if (!web_holds(e, WEB_ADDRESS + target, 0)) {
             r.at++;

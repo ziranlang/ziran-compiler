@@ -133,6 +133,10 @@ static void web_code(WebEngine *e, WasmReader r) {
       }
       if (address == WEB_TABLE_BASE && i != web_element(e, 0)) {
         unsigned next = wasm_byte(&operand);
+        /* The index can already be on the stack before the table base. */
+        if (next == 0x6a) {
+          continue;
+        }
         if (next != 0x20 && next != 0x21 && next != 0x22 && next != 0x41) {
           zx_error("unknown relative web engine call");
         }

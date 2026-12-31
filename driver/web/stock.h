@@ -479,6 +479,28 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   }
   WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
              after = wasm_chunk(&page);
+  /* Only the known license files can follow a provider. Never interpret a
+     name from the pack as a destination path. */
+  if (stock->natives) {
+    static const char *const notices[] = {"native-avif-licenses.txt",
+                                          "native-cairo-licenses.txt"};
+    unsigned seen = 0;
+    while (wasm_left(engine)) {
+      WasmReader entry = wasm_chunk(&engine), data = wasm_chunk(&engine);
+      size_t i = 0;
+      while (i < sizeof notices / sizeof *notices && !wasm_is(entry, notices[i])) {
+        i++;
+      }
+      if (i == sizeof notices / sizeof *notices || !wasm_left(data) ||
+          (seen & (1u << i))) {
+        zx_error("invalid web SDK provider license for %s", name);
+      }
+      seen |= 1u << i;
+      driver_publish(&(DriverOutput){driver_path(d, scratch, notices[i]),
+                                     (const char *)data.at, wasm_left(data)},
+                     1);
+    }
+  }
   if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
       !wasm_left(html) || !wasm_left(before) ||
       !!wasm_left(after) != (view && !editing)) {
