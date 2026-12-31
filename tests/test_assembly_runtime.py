@@ -12,7 +12,7 @@ from test_assembly_callbacks import SOURCE, callback_rows
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / 'tests/asm-roundtrip'))
-from verify import CLANG, EXPORTS, TARGETS, ZIRAN, assemble, run, runtime_objects
+from verify import CLANG, EXPORTS, TARGETS, ZIRAN, arm_mode, assemble, run, runtime_objects
 
 
 CAPTURES = '''
@@ -69,11 +69,15 @@ def run_exports(work, image, harness, defines, message, hooks=(), typed=None, pe
         extra = []
         if peer:
             peer_obj = work / (target + '-peer.o')
-            mode = other = []
-            if arch == 'arm32':
-                mode = ['-mthumb' if target == 'thumb2' else '-marm']
-                other = ['-marm' if target == 'thumb2' else '-mthumb']
-            run(CLANG, *flags, *other, '-O2', '-c', peer, '-o', peer_obj)
+            mode = arm_mode(target)
+            other = {'-mthumb': '-marm', '-marm': '-mthumb'}
+            run(CLANG, *flags, *(other[m] for m in mode), '-O2', '-c', peer, '-o', peer_obj)
+            if mode:
+                for part in (obj, peer_obj):
+                    attrs = run('readelf', '-A', part).stdout
+                    vfp = b'Tag_ABI_VFP_args: VFP registers' in attrs
+                    if vfp != (arch == 'arm32') or (arch == 'armel' and b'Tag_FP_arch' in attrs):
+                        raise AssertionError(f'{part} has unexpected ARM ABI: {attrs!r}')
             extra = [*mode, peer_obj]
         exe = work / target
         run(CLANG, *flags, '-fuse-ld=lld-19', '-static', '-Wl,--gc-sections',
