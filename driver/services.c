@@ -460,6 +460,17 @@ static char *service_directory(Driver *d, ZxValue locked, const char *name,
     }
     return declared;
   }
+  if (!directory && !external && !strcmp(name, "process")) {
+    /* The SDK's own C headers, and so Python's os, reach files, children and the
+     * environment through this service. A project need not declare it. */
+    char *own = sdk_service_directory(d, name);
+    if (host_readable(driver_path(d, own, "service.json"))) {
+      if (identity) {
+        *identity = NULL;
+      }
+      return own;
+    }
+  }
   if (!directory && !external) {
     zx_error("host service %s is missing: declare its provider folder under [services] "
              "in %s, or add the package that provides it and run ziran update",
