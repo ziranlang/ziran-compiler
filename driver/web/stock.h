@@ -739,9 +739,10 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
       parts->provider = name;
       return 0;
     }
-    /* Prefer a prepared image-specific engine. After an edit a numeric list
-       can also bind to the same provider without embedded LLVM units. */
-    if (compiled && !ahead && !suspend &&
+    /* Prefer a prepared image-specific engine. A numeric graph cannot suspend,
+       even if its caller waits on a host service between calls. It can bind to
+       the same provider without embedded LLVM units after an edit. */
+    if (compiled && !ahead &&
         !package_exists(driver_path(d, directory, suffix(d, name, ".pack")))) {
       if (provider) {
         zx_sha256_finish(reusable, digest);
