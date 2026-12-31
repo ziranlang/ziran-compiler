@@ -5139,6 +5139,9 @@
 "\020\314\001\240\177\220 \042attributeStyleMap\000\302\001 StylePropertyMap&\177\020"
 "\012style\001\320\001\000\302\001&CSSStyleDeclaration\020\320\001!\274\001\000V\016cssText"
 "\000\302\001\014string\000\302\001&CSSStyleDeclaration",129},
+{"RTCCertificate",0,
+"\020\314\001\240\177\220 \016expires\000\302\001\034EpochTimeStamp \177\220\200\020\036getFinger"
+"prints\001\321\001\200\200\020\001\310\001\000\302\001$RTCDtlsFingerprint",85},
 {"RTCRtpScriptTransform",0,
 "\000\314\001",3},
 {"RTCSetParameterOptions",0,
@@ -10766,6 +10769,13 @@
 "\020\314\001 \177\020\032highWaterMark\000\302\001\014number",30},
 {"RTCCertificateExpiration",0,
 "\020\314\001 \177\030\016expires\000\302\001\014number",24},
+{"RTCConfiguration",2,
+" \014\020\314\001\240\177\030\030bundlePolicy\003\330\001\003\330\001\000\337\001\203\002\020balanced\000\337\001\203\002\024m"
+"ax-bundle\000\337\001\203\002\024max-compat\240\177\030\030certificates\001\310\001\000\302\001\034"
+"RTCCertificate\240\177\030(iceCandidatePoolSize\000\302\001\014number"
+"\240\177\030\024iceServers\001\310\001\000\302\001\030RTCIceServer\240\177\030$iceTranspor"
+"tPolicy\003\330\001\000\337\001\203\002\012relay\000\337\001\203\002\006all \177\030\032rtcpMuxPolicy\000"
+"\337\001\203\002\016require",252},
 {"RTCDTMFToneChangeEventInit",0,
 "\020\314\001\240\177\030\010tone\000\302\001\014string\240\177\030\016bubbles\000\302\001\016boolean\240\177\030\024c"
 "ancelable\000\302\001\016boolean \177\030\020composed\000\302\001\016boolean",91},
@@ -11249,6 +11259,9 @@
 "\024cancelable\000\302\001\016boolean \177\030\020composed\000\302\001\016boolean",141},
 {"ULongRange",0,
 "\020\314\001\240\177\030\006max\000\302\001\014number \177\030\006min\000\302\001\014number",37},
+{"URLPatternComponentResult",2,
+" \014\020\314\001\240\177\020\014groups\020\302\001\014Record\200\302\001\014string\003\330\001\000\302\001\014string"
+"\000\302\001\022undefined \177\020\012input\000\302\001\014string",80},
 {"URLPatternInit",0,
 "\020\314\001\240\177\030\016baseURL\000\302\001\014string\240\177\030\010hash\000\302\001\014string\240\177\030\020ho"
 "stname\000\302\001\014string\240\177\030\020password\000\302\001\014string\240\177\030\020pathna"
@@ -11256,6 +11269,15 @@
 "ring\240\177\030\014search\000\302\001\014string \177\030\020username\000\302\001\014string",190},
 {"URLPatternOptions",0,
 "\020\314\001 \177\030\024ignoreCase\000\302\001\016boolean",28},
+{"URLPatternResult",2,
+" \014\020\314\001\240\177\020\010hash\000\302\0012URLPatternComponentResult\240\177\020\020ho"
+"stname\000\302\0012URLPatternComponentResult\240\177\020\014inputs\001\310\001"
+"\000\302\001\036URLPatternInput\240\177\020\020password\000\302\0012URLPatternCom"
+"ponentResult\240\177\020\020pathname\000\302\0012URLPatternComponentR"
+"esult\240\177\020\010port\000\302\0012URLPatternComponentResult\240\177\020\020pr"
+"otocol\000\302\0012URLPatternComponentResult\240\177\020\014search\000\302\001"
+"2URLPatternComponentResult \177\020\020username\000\302\0012URLPat"
+"ternComponentResult",355},
 {"UnknownCredentialOptions",0,
 "\020\314\001\240\177\020\030credentialId\000\302\001\014string \177\020\010rpId\000\302\001\014string",47},
 {"ValidityStateFlags",0,
@@ -11498,6 +11520,8 @@
 "\003\330\001\000\302\001\014number\000\302\001&ConstrainULongRange",36},
 {"DOMHighResTimeStamp",0,
 "\000\302\001\014number",10},
+{"EpochTimeStamp",0,
+"\000\302\001\014number",10},
 {"EventListenerOrEventListenerObject",0,
 "\003\330\001\000\302\001\032EventListener\000\302\001&EventListenerObject",43},
 {"GPUBindingResource",0,
@@ -11589,6 +11613,8 @@
 "tributes",56},
 {"SelectionDirection",0,
 "\003\330\001\003\330\001\000\337\001\203\002\010none\000\337\001\203\002\016forward\000\337\001\203\002\020backward",43},
+{"URLPatternInput",0,
+"\003\330\001\000\302\001\014string\000\302\001\034URLPatternInit",31},
 {"XMLHttpRequestBodyInit",0,
 "\003\330\001\003\330\001\003\330\001\003\330\001\000\302\001\010Blob\000\302\001\030BufferSource\000\302\001\020FormData"
 "\000\302\001\036URLSearchParams\000\302\001\014string",77},
