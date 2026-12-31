@@ -677,7 +677,7 @@ static int compares_strings(const MachineUnit *u, const MachineFunction *f,
          arguments[0].type == MT_I64 && arguments[1].type == MT_I64;
 }
 
-static uint32_t first_byte(MachineFunction *f, uint32_t address) {
+static uint32_t byte_at(MachineFunction *f, uint32_t address) {
   uint32_t to = machine_register(f, MT_I32);
   MachineOp *op = machine_op(f, MO_LOAD, MT_I32, to, address, MACHINE_NONE);
   op->kind = ML_U8;
@@ -722,8 +722,80 @@ static Tests find_tests(MachineFunction *f) {
   return t;
 }
 
+/* The operations of OLD that a jump back goes around. */
+static char *find_repeated(const MachineFunction *f, const MachineOp *old,
+                           size_t count) {
+  char *repeated = zeroed(count + 1, 1);
+  uint32_t first = MACHINE_NONE; /* the furthest that a later jump goes back to */
+  for (size_t i = count; i--;) {
+    const MachineOp *op = old + i;
+    uint32_t to[2] = {MACHINE_NONE, MACHINE_NONE};
+    if (op->op == MO_JUMP) {
+      to[0] = f->labels[op->a];
+    } else if (op->op == MO_BRANCH) {
+      to[0] = f->labels[op->b];
+      to[1] = f->labels[op->c];
+    }
+    for (int k = 0; k < 2; k++) {
+      if (to[k] <= i && to[k] < first) {
+        first = to[k];
+      }
+    }
+    repeated[i] = first <= i;
+  }
+  return repeated;
+}
+
+/* Two strings whose first bytes X and Y are the same. The next few are compared in
+ * place too: short strings need no call, and one that was just written byte by byte
+ * does not have to reach the cache before a vector can read it. Falls through to the
+ * call. */
+static void compare_next_bytes(MachineFunction *f, const MachineValue *arguments,
+                               uint32_t to, uint32_t x, int counts, uint32_t other,
+                               uint32_t end) {
+  enum { MOST_BYTES = 8 };
+
+  uint32_t head = machine_label(f), equal = machine_label(f), on = machine_label(f);
+  uint32_t next = machine_label(f), call = machine_label(f);
+  uint32_t at = machine_register(f, MT_I64), one = machine_register(f, MT_I64);
+  uint32_t most = machine_register(f, MT_I64), more = machine_register(f, MT_I32);
+  machine_op(f, MO_CONST, MT_I64, at, MACHINE_NONE, MACHINE_NONE)->value = 1;
+  machine_op(f, MO_CONST, MT_I64, one, MACHINE_NONE, MACHINE_NONE)->value = 1;
+  machine_op(f, MO_CONST, MT_I64, most, MACHINE_NONE, MACHINE_NONE)->value = MOST_BYTES;
+  machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, x, head)->c = equal;
+
+  machine_place(f, head);
+  uint32_t bytes[2];
+  for (int k = 0; k < 2; k++) {
+    uint32_t address = machine_register(f, MT_I64);
+    machine_op(f, MO_ADD, MT_I64, address, arguments[k].reg, at);
+    bytes[k] = byte_at(f, address);
+  }
+  uint32_t differ = machine_register(f, MT_I32);
+  machine_op(f, MO_COMPARE, MT_I32, differ, bytes[0], bytes[1])->kind = MC_NE;
+  uint32_t unlike = counts ? machine_label(f) : other;
+  machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, differ, unlike)->c = on;
+  machine_place(f, on);
+  machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, bytes[0], next)->c = equal;
+  machine_place(f, next);
+  machine_op(f, MO_ADD, MT_I64, at, at, one);
+  machine_op(f, MO_COMPARE, MT_I64, more, at, most)->kind = MC_ULT;
+  machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, more, head)->c = call;
+
+  if (counts) {
+    machine_place(f, unlike);
+    machine_op(f, MO_SUB, MT_I32, to, bytes[0], bytes[1]);
+    machine_op(f, MO_JUMP, 0, MACHINE_NONE, end, MACHINE_NONE);
+  }
+  machine_place(f, equal);
+  machine_op(f, MO_CONST, MT_I32, to, MACHINE_NONE, MACHINE_NONE)->value = 0;
+  machine_op(f, MO_JUMP, 0, MACHINE_NONE, end, MACHINE_NONE);
+  machine_place(f, call);
+}
+
 /* Compares the first bytes in front of each strcmp, which usually are different. Then
- * there is no call. The result is their difference, or 1 if only 0 matters. */
+ * there is no call. In a loop, a few more follow. The result is their difference, or 1
+ * if only 0 matters. */
 static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
   size_t count = f->count, label_count = f->label_count, calls = 0;
   for (size_t i = 0; i < count && !calls; i++) {
@@ -734,6 +806,7 @@ static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
   }
   Tests tests = find_tests(f);
   MachineOp *old = f->code;
+  char *repeated = find_repeated(f, old, count);
   uint32_t *new_place = zeroed(count + 1, sizeof *new_place);
   f->code = NULL;
   f->count = f->capacity = 0;
@@ -743,16 +816,17 @@ static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
     new_place[i] = (uint32_t)f->count;
     if (compares_strings(u, f, &op)) {
       const MachineValue *arguments = f->arguments + f->calls[op.b].arguments;
-      uint32_t same = machine_label(f);
+      uint32_t same = machine_label(f), other = MACHINE_NONE;
       end = machine_label(f);
       f->line = op.line;
-      uint32_t a = first_byte(f, arguments[0].reg);
-      uint32_t b = first_byte(f, arguments[1].reg);
+      uint32_t a = byte_at(f, arguments[0].reg);
+      uint32_t b = byte_at(f, arguments[1].reg);
       if (tests.counts[op.to]) {
         machine_op(f, MO_SUB, MT_I32, op.to, a, b);
         machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, op.to, end)->c = same;
       } else {
-        uint32_t differ = machine_register(f, MT_I32), other = machine_label(f);
+        uint32_t differ = machine_register(f, MT_I32);
+        other = machine_label(f);
         machine_op(f, MO_COMPARE, MT_I32, differ, a, b)->kind = MC_NE;
         machine_op(f, MO_BRANCH, MT_I32, MACHINE_NONE, differ, other)->c = same;
         machine_place(f, other);
@@ -760,6 +834,10 @@ static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
         machine_op(f, MO_JUMP, 0, MACHINE_NONE, end, MACHINE_NONE);
       }
       machine_place(f, same);
+      if (repeated[i]) {
+        MachineValue strings[2] = {arguments[0], arguments[1]};
+        compare_next_bytes(f, strings, op.to, a, tests.counts[op.to], other, end);
+      }
     }
     *machine_op(f, op.op, 0, MACHINE_NONE, MACHINE_NONE, MACHINE_NONE) = op;
     if (end != MACHINE_NONE) {
@@ -772,6 +850,7 @@ static void compare_first_bytes(const MachineUnit *u, MachineFunction *f) {
     }
   }
   free(new_place);
+  free(repeated);
   free(old);
   free(tests.is_zero);
   free(tests.counts);
