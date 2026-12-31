@@ -35,8 +35,8 @@ _Static_assert(ZX_LOAD_F32 == 6 && ZX_LOAD_F64 == 7 && ZX_LOAD_I64 == 5 &&
                    ZX_STORE_POINTER == 6,
                "the shaders know loads and stores by other numbers");
 
-/* What a register holds at a place, as far as the operations since the last jump target
- * tell. TAG is TAG_UNKNOWN when it is unknown. */
+/* Facts within one block, plus numeric constants that survive all branches.
+ * TAG is TAG_UNKNOWN when it is unknown. */
 typedef struct {
   uint32_t tag;
   unsigned signed_word : 1; /* known to fit in a signed i32 */
@@ -58,7 +58,7 @@ typedef struct {
   X86Plan *plan;
   const ZxFunction *f;
   uint32_t pc, block_start;
-  Fact *facts;
+  Fact *facts, *entry;
   unsigned char *boxed; /* locals that closures share */
 } Dynamic;
 
@@ -148,15 +148,16 @@ static void constant(Dynamic *d, uint32_t to, uint32_t tag, uint64_t bits) {
 }
 
 /* A pooled operand or immediate needs no frame store if this instruction
- * consumes its last use. A jump target clears the pool facts. Replacing the
- * last item keeps any incoming edge to the constant at the same index.
+ * consumes its last use in the same block. Replacing the last item keeps
+ * any incoming edge to the constant at the same index.
  * Only use this for operations without a runtime path reading the frame. */
 static void omit_constant(Dynamic *d, uint32_t to, uint32_t x, uint32_t y) {
   X86Words *items = &d->plan->items;
   const uint32_t *prev = items->words + items->count - ITEM_WORDS;
   uint32_t r = prev[ITEM_TO];
-  if ((prev[ITEM_KIND] & 255) == KIND_VALUE && (r == x || r == y) &&
-      fact(d, r).pooled && (r == to || register_dead_after(d->f, d->pc + 1, r))) {
+  if (x86_next(d->plan) > d->block_start && (prev[ITEM_KIND] & 255) == KIND_VALUE &&
+      (r == x || r == y) && fact(d, r).pooled &&
+      (r == to || register_dead_after(d->f, d->pc + 1, r))) {
     items->count -= ITEM_WORDS;
   }
 }
@@ -873,10 +874,48 @@ static int value_query(Dynamic *d, const uint32_t *places) {
   return 1;
 }
 
-/* Forgets what the registers hold. */
+/* Before the first branch or jump target every instruction runs in order.
+ * A numeric constant established there survives every join if no remaining
+ * instruction can replace or clear its register. */
+static void entry_constants(Dynamic *d, uint32_t start) {
+  const ZxFunction *f = d->f;
+  if (!start) {
+    return;
+  }
+  for (uint32_t r = 0; r < f->registers; r++) {
+    if (d->facts[r].pooled) {
+      if (!d->entry) {
+        d->entry = calloc(f->registers, sizeof *d->entry);
+        if (!d->entry) {
+          zx_error("out of memory");
+        }
+      }
+      d->entry[r] = d->facts[r];
+    }
+  }
+  if (!d->entry) {
+    return;
+  }
+  for (uint32_t pc = start; pc < f->length; pc++) {
+    const ZxInstruction *op = f->code + pc;
+    if (op->op == ZX_OP_CLEAR) {
+      for (uint32_t k = 0; k < op->args[1] && op->args[0] + k < f->registers; k++) {
+        d->entry[op->args[0] + k].pooled = 0;
+      }
+    } else if (op->op != ZX_OP_JUMP && op->op != ZX_OP_BRANCH &&
+               op->op != ZX_OP_RETURN) {
+      uint32_t r = written(op);
+      if (r < f->registers) {
+        d->entry[r].pooled = 0;
+      }
+    }
+  }
+}
+
 static void forget(Dynamic *d) {
   for (uint32_t r = 0; r < d->f->registers; r++) {
-    d->facts[r] = (Fact){.tag = TAG_UNKNOWN};
+    d->facts[r] =
+        d->entry && d->entry[r].pooled ? d->entry[r] : (Fact){.tag = TAG_UNKNOWN};
   }
 }
 
@@ -984,10 +1023,18 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   if (!places || !d.facts || !d.boxed) {
     zx_error("out of memory");
   }
+  uint32_t split = f->length;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     const ZxInstruction *op = f->code + pc;
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
-      places[op->args[op->op == ZX_OP_BRANCH]] = 1;
+      uint32_t target = op->args[op->op == ZX_OP_BRANCH];
+      places[target] = 1;
+      if (pc < split) {
+        split = pc;
+      }
+      if (target < split) {
+        split = target;
+      }
     } else if (op->op == ZX_OP_CELL_LOCAL) {
       d.boxed[op->args[1]] = 1;
     }
@@ -999,6 +1046,9 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   uint32_t first = x86_next(plan);
   d.block_start = first;
   for (uint32_t pc = 0; pc < f->length; pc++) {
+    if (pc == split) {
+      entry_constants(&d, pc);
+    }
     if (places[pc]) {
       d.block_start = x86_next(plan);
       forget(&d);
@@ -1047,6 +1097,7 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
     plan->items.words[(size_t)end * ITEM_WORDS + ITEM_KIND] = KIND_RETRY;
   }
   free(places);
+  free(d.entry);
   free(d.facts);
   free(d.boxed);
 }

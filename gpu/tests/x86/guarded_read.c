@@ -22,6 +22,21 @@ static zx_value number_at(zx_value array, zx_value key) {
   return zxv_number(zxv_as_number(zxv_get(array, key)));
 }
 
+/* The fixed key survives the loop. The second key changes on only one
+ * predecessor of the join and must still be read on every iteration. */
+static int read_loop(zx_value array, int change) {
+  zx_value fixed = zxv_number(0), key = zxv_number(0);
+  int sum = 0;
+  for (int i = 0; i < 4; i++) {
+    if (i == change) {
+      key = zxv_number(1);
+    }
+    sum += (int)zxv_as_number(zxv_get(array, fixed));
+    sum += (int)zxv_as_number(zxv_get(array, key));
+  }
+  return sum;
+}
+
 int main(void) {
   zx_value a = zxv_array();
   zx_value zero = zxv_number(0), one = zxv_number(1), answer = zxv_number(42);
@@ -31,6 +46,10 @@ int main(void) {
         !zxv_same(number_at(a, zero), answer)) {
       return 1;
     }
+  }
+  zxv_append(a, one);
+  if (read_loop(a, 2) != 254 || read_loop(a, 4) != 336 || read_loop(a, 0) != 172) {
+    return 1;
   }
   printf("%d\n", calls);
   return calls != 100;
