@@ -14,8 +14,8 @@ SOURCE = r'''
 __attribute__((noinline)) unsigned NAME(QUAL unsigned *a, int n) { \
   T i = FIRST; \
   for (; i < (END); ++i) { \
-    unsigned x = a[((unsigned)i - 1) & 15] + (unsigned)i; \
-    a[(unsigned)i & 15] ^= (x << 9) | (x >> 23); \
+    unsigned x = a[((unsigned)i - 1) & 31] + (unsigned)i; \
+    a[(unsigned)i & 31] ^= (x << 9) | (x >> 23); \
   } \
   return (unsigned)i; \
 }
@@ -46,13 +46,13 @@ __attribute__((noinline)) double advance(Point *a, const Point *b, double scale)
   return total;
 }
 int main(void) {
-  unsigned a[16] = {1, 3, 7, 17};
+  unsigned a[32] = {1, 3, 7, 17};
   for (int n = -8; n < 70; ++n) {
 #define CHECK(NAME) printf("%u ", NAME(a, n));
     CHECK(even) CHECK(odd) CHECK(negative) CHECK(cross) CHECK(limit)
     CHECK(high) CHECK(small) CHECK(few) CHECK(near) CHECK(near_signed)
     CHECK(large) CHECK(dynamic) CHECK(start) CHECK(ordered) CHECK(short_ordered)
-    for (int k = 0; k < 16; ++k) printf("%u ", a[k]);
+    for (int k = 0; k < 32; ++k) printf("%u ", a[k]);
     Point p[7];
     for (int i = 0; i < 7; i++) p[i] = (Point){i + n, i - n, 0};
     for (int delta = 0; delta < 3; delta++) {

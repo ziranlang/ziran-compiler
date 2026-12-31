@@ -92,6 +92,7 @@ machine/objects.c
 machine/loops.c
 machine/turns.c
 machine/expand.c
+machine/rings.c
 machine/rows.c
 machine/jam.c
 machine/lanes.c

@@ -83,6 +83,16 @@ static inline int returns_twice(const MachineFacts *f, const MachineOp *op) {
 /* The bytes that a load or a store touches, and whether they are one float. */
 int64_t machine_bytes(const MachineOp *);
 int machine_is_float(const MachineOp *);
+
+/* Whether C lets the two accesses touch the same bytes, by their types. */
+static inline int may_share(const MachineOp *x, const MachineOp *y) {
+  if ((x->aliases | y->aliases) & 1) {
+    return 1;
+  }
+  return machine_bytes(x) == machine_bytes(y) &&
+         (x->aliases || y->aliases || machine_is_float(x) == machine_is_float(y));
+}
+
 /* Whether the store at AT in OUT may touch what the load or store OP does. Operation
  * SINCE is OP, or V_NONE if OP comes next. */
 int machine_overlap(const MachineFacts *, const MachineUnit *, uint32_t at,
@@ -93,5 +103,16 @@ static inline void now_writes(MachineFacts *f, uint32_t r, uint32_t at) {
   f->def[r] = at;
   f->def_block[r] = f->block;
 }
+
+/* Which registers have an address in a stack object. */
+typedef struct {
+  uint32_t count;         /* registers with an entry in the next one */
+  uint32_t *of;           /* each register: the stack object it points into plus one */
+  unsigned char *escaped; /* each stack object: another address may lead to it */
+} MachineOrigins;
+
+/* Finds the stack objects whose addresses only serve to read and write them here. No
+ * other pointer leads to one of these. */
+void machine_origins(MachineMemory *, MachineFunction *, MachineOrigins *);
 
 #endif

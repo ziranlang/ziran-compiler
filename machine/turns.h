@@ -2,8 +2,8 @@
 #define ZIRAN_MACHINE_TURNS_H
 #include "facts.h"
 
-/* What vectors.c, jam.c, rows.c and lanes.c share: they put a loop in front of another
- * one that does several of its turns at once. */
+/* What vectors.c, jam.c, rows.c, lanes.c and rings.c share: they put a loop in front of
+ * another one that does several of its turns at once. */
 
 /* The operations of a loop in the order in which a turn does them, its test last. */
 typedef struct {
