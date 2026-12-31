@@ -104,7 +104,7 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
     zx_ready_function(image, i);
     const ZxFunction *fn = p->functions + i;
     parts.async |= fn->result == ZX_RESULT_ASYNC;
-    int defines = 0;
+    int defines = 0, absent = 0, bytes = 0;
     for (uint32_t j = 0; j < fn->length; j++) {
       const ZxInstruction *ins = fn->code + j;
       const uint32_t *a = ins->args;
@@ -119,11 +119,12 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
           }
           names[a[1]] = 1;
           const ZxHeap *name = p->strings[a[1]].heap;
+          absent |= web_absent_native(name);
           parts.zone |= name->length == 13 && web_ascii_at(name, 0, "time.zoneFile");
         }
         break;
       case ZX_OP_TYPED_MEMORY:
-        parts.document_engine |= a[1] == ZX_MEMORY_BYTES;
+        bytes |= a[1] == ZX_MEMORY_BYTES;
         break;
       case ZX_OP_SERVICE:
       case ZX_OP_VALUE_SERVICE:
@@ -151,6 +152,7 @@ static void write_web_inputs(Driver *d, ZxRuntime *image, const char *scratch,
         break;
       }
     }
+    parts.document_engine |= bytes && !absent;
     if (defines && !parts.dynamic) {
       web_methods(&parts, p, fn);
     }

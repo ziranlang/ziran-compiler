@@ -71,6 +71,12 @@ static int browser_builtin(uint32_t id) {
 
 static int web_document_pinch(const ZxProgram *p);
 
+/* Match makesBytes in platform/web/execution.ts. Only the function that
+   sends bytes to an unavailable native may ignore the byte operation. */
+static int web_absent_native(const ZxHeap *name) {
+  return zx_name_is(name, "host.terminal") || zx_name_is(name, "host.scheduler");
+}
+
 /* For editor previews, only the application image changes on most builds.
    Match the host choices made in tools/web/build.ts before reusing its output.
    Service adapters and async validation still go through the full web builder. */
@@ -99,15 +105,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     if (fn->result == ZX_RESULT_ASYNC) {
       return NULL;
     }
-    /* Terminal and scheduler calls send byte strings to natives that no page has. */
-    int absent = 0;
-    for (uint32_t j = 0; j < fn->length; j++) {
-      if (fn->code[j].op == ZX_OP_NATIVE) {
-        char *name = zx_to_utf8(d->runtime, p->strings[fn->code[j].args[1]]);
-        absent |= !strcmp(name, "host.terminal") || !strcmp(name, "host.scheduler");
-        free(name);
-      }
-    }
+    int absent = 0, bytes = 0;
     for (uint32_t j = 0; j < fn->length; j++) {
       int op = fn->code[j].op;
       if (op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE || op == ZX_OP_AWAIT ||
@@ -120,10 +118,10 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
       int idle =
           op == ZX_OP_BUILTIN && (fn->code[j].args[1] == ZX_BUILTIN_FIBER_RESUME ||
                                   fn->code[j].args[1] == ZX_BUILTIN_FIBER_YIELD);
-      engine |=
-          (op == ZX_OP_BUILTIN && !idle && !browser_builtin(fn->code[j].args[1])) ||
-          (op == ZX_OP_TYPED_MEMORY && !absent &&
-           fn->code[j].args[1] == ZX_MEMORY_BYTES);
+      engine |= op == ZX_OP_BUILTIN && !idle && !browser_builtin(fn->code[j].args[1]);
+      absent |=
+          op == ZX_OP_NATIVE && web_absent_native(p->strings[fn->code[j].args[1]].heap);
+      bytes |= op == ZX_OP_TYPED_MEMORY && fn->code[j].args[1] == ZX_MEMORY_BYTES;
       document |= op == ZX_OP_NATIVE &&
                   zx_html_binding(p->strings[fn->code[j].args[1]].heap) &&
                   !zx_page_question(p, fn->code + j, fn->length - j);
@@ -135,6 +133,7 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
           op == ZX_OP_BUILTIN && (fn->code[j].args[1] == ZX_BUILTIN_QUERY_SELECTOR ||
                                   fn->code[j].args[1] == ZX_BUILTIN_ELEMENT_BY_ID);
     }
+    engine |= bytes && !absent;
   }
   /* The full builder reports a page that needs both the engine and a DOM. */
   if (engine && document && p->view < 0) {

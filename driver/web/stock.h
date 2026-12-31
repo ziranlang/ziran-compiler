@@ -676,7 +676,13 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     zx_error("ZIRAN_WEB_DOCUMENT=runtime requires a browser document");
   }
   if (parts->graph) {
-    return web_stock_page(d, stock, scratch, p, parts, editing, services);
+    int ready = web_stock_page(d, stock, scratch, p, parts, editing, services);
+    const char *requested = driver_environment(d, "ZIRAN_WEB_STOCK");
+    if (!ready && !stock->prepare && requested && *requested) {
+      zx_error("incompatible web SDK document; set ZIRAN_WEB_ENGINE=build for a source "
+               "build");
+    }
+    return ready;
   }
   int mounted = view && web_stock_mounted(p);
   if ((mounted && !stock->services) ||
