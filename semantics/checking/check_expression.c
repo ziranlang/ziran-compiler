@@ -5622,7 +5622,7 @@ static int jsx_has_attribute(Frontend *f, Node *n, const char *name) {
 
 /* An empty ElementAttributesProperty selects the entire instance. A single
  * member names the instance property to use instead of the constructor input. */
-static Type *jsx_class_props(Check *c, Node *n, Type *fn) {
+static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props) {
   Frontend *f = c->frontend;
   Symbol *marker = frontend_find(n->scope, "JSX.ElementAttributesProperty", 1);
   Type *props = fn->arity ? fn->parameters[0] : NULL;
@@ -5646,9 +5646,36 @@ static Type *jsx_class_props(Check *c, Node *n, Type *fn) {
       return NULL;
     }
   }
+  if (props && props->kind == TYPE_ANY) {
+    return props;
+  }
+  /* IntrinsicClassAttributes<T> receives the constructed instance, not the
+   * type of the constructor's first parameter. */
+  Symbol *classes = frontend_find(n->scope, "JSX.IntrinsicClassAttributes", 1);
   Symbol *common = frontend_find(n->scope, "JSX.IntrinsicAttributes", 1);
-  if (common && (!props || props->kind != TYPE_ANY)) {
-    Type *extra = frontend_symbol_type(f, common);
+  Type *extra = common ? frontend_symbol_type(f, common) : NULL;
+  if (classes) {
+    Type *specific;
+    if (classes->declaration && classes->declaration->type_parameters) {
+      Node *use = source_node(n->source, N_TYPE_NAME, n->start);
+      use->text = classes->name;
+      use->items = source_node(n->source, N_TYPE_NAME, n->start);
+      use->items->type = fn->result;
+      specific = frontend_instantiate_alias(f, n->scope, classes, use);
+    } else {
+      specific = frontend_symbol_type(f, classes);
+    }
+    extra = extra ? frontend_intersection(f, extra, specific) : specific;
+  }
+  if (props &&
+      (frontend_kind(props) == ZX_STRING || frontend_kind(props) == ZX_NUMBER ||
+       frontend_kind(props) == ZX_BOOLEAN)) {
+    /* An attributes object cannot satisfy a primitive constructor input.
+     * Check the required intrinsic fields before reporting that mismatch. */
+    *primitive_props = 1;
+    return extra;
+  }
+  if (extra) {
     props = props ? frontend_intersection(f, props, extra) : extra;
   }
   return props;
@@ -5657,6 +5684,7 @@ static Type *jsx_class_props(Check *c, Node *n, Type *fn) {
 static Type *jsx(Check *c, Node *n) {
   size_t diagnostics = n->source->arena->diagnostic_count;
   Type *class_instance = NULL;
+  int primitive_props = 0;
   int excess = 0;
   Type *props = NULL;
   Symbol *renderer = frontend_jsx_runtime(c->frontend);
@@ -5723,7 +5751,7 @@ static Type *jsx(Check *c, Node *n) {
       }
       if (fn->constructor && fn->result) {
         class_instance = fn->result;
-        props = jsx_class_props(c, n, fn);
+        props = jsx_class_props(c, n, fn, &primitive_props);
       } else {
         props = fn->parameters[0];
       }
@@ -5783,7 +5811,7 @@ static Type *jsx(Check *c, Node *n) {
       continue;
     }
     Type *expected = props ? check_property(c->frontend, props, p->text) : NULL;
-    if (declared && props && props->kind != TYPE_ANY && !expected &&
+    if (declared && !primitive_props && props && props->kind != TYPE_ANY && !expected &&
         !strchr(p->text, '-')) {
       excess = 1;
       source_diagnostic(p->source, p->start,
@@ -5866,6 +5894,12 @@ static Type *jsx(Check *c, Node *n) {
         break;
       }
     }
+  }
+  if (primitive_props && diagnostics == n->source->arena->diagnostic_count) {
+    source_diagnostic(
+        n->source, n->start,
+        "TS2322: JSX attributes are not assignable to the primitive parameter of '%s'.",
+        component);
   }
   if (class_instance && diagnostics == n->source->arena->diagnostic_count) {
     Symbol *base = frontend_find(n->scope, "JSX.ElementClass", 1);

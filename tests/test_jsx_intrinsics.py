@@ -38,7 +38,20 @@ CASES = [
 ]
 
 
+CLASS = """declare namespace JSX {
+  interface Element {}
+  interface IntrinsicClassAttributes<T> { ref: T }
+}
+interface Instance { id: number }
+declare var Widget: { new(props: {name: string}): Instance };
+"""
+
 NATIVE = [
+    (CLASS + '<Widget name="ok" ref={{id: 1}} />', None),
+    (CLASS + '<Widget name="ok" />', 'TS2741'),
+    (CLASS + '<Widget name="ok" ref={1} />', 'TS2322'),
+    (CLASS + '<Widget ref={{id: 1}} />', 'TS2741'),
+    (CLASS + 'declare var Other: { new(value: string): Instance }; <Other />', 'TS2741'),
     ('const values = [1, 2]; <>{...values}</>', None),
     ('const values: any = []; <>{...values}</>', None),
     ('<div>{...<span />}</div>', 'TS2609'),
