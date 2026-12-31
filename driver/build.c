@@ -74,7 +74,8 @@ static int web_document_pinch(const ZxProgram *p);
 /* Match makesBytes in platform/web/execution.ts. Only the function that
    sends bytes to an unavailable native may ignore the byte operation. */
 static int web_absent_native(const ZxHeap *name) {
-  return zx_name_is(name, "host.terminal") || zx_name_is(name, "host.scheduler");
+  return zx_name_is(name, "host.terminal") || zx_name_is(name, "host.scheduler") ||
+         zx_name_is(name, "host.spliceOverlap");
 }
 
 /* For editor previews, only the application image changes on most builds.
@@ -105,7 +106,10 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
     if (fn->result == ZX_RESULT_ASYNC) {
       return NULL;
     }
-    int absent = 0, bytes = 0;
+    ZxValue called = p->strings[fn->name];
+    /* No page can open the socket that the TCP calls of C run on. */
+    int absent = called.heap->length > 8 && !memcmp(called.heap->text, "__c_tcp_", 8);
+    int bytes = 0;
     for (uint32_t j = 0; j < fn->length; j++) {
       int op = fn->code[j].op;
       if (op == ZX_OP_SERVICE || op == ZX_OP_VALUE_SERVICE || op == ZX_OP_AWAIT ||
