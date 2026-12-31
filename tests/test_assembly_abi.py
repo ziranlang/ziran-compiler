@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Call saved ZX typed bodies from separately compiled, freestanding C."""
+import math
 import platform
 from pathlib import Path
 import random
@@ -19,8 +20,13 @@ double mix(int a, double b, long long c, double d, unsigned e, double f,
 unsigned long long bits(unsigned long long x, int i, long long y, int j, unsigned k) {
   return (x << i) ^ (y >> j) ^ (x >> k);
 }
+int s32(double x) { return (int)x; }
+unsigned u32(double x) { return (unsigned)x; }
+long long s64(double x) { return (long long)x; }
+unsigned long long u64(double x) { return (unsigned long long)x; }
 int main(void) {
-  return (int)mix(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16) + bits(1,2,3,4,5);
+  return (int)mix(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16) + bits(1,2,3,4,5)
+         + s32(1) + u32(2) + s64(3) + u64(4);
 }
 '''
 ENTRY = '''
@@ -32,6 +38,15 @@ extern U BITS(unsigned, void *, void *, U, int, S, int, unsigned);
 static const struct { U x, y; int i, j; unsigned k; U bits; double mixed; } cases[] = {
 #include "cases.inc"
 };
+extern int S32(unsigned, void *, void *, double);
+extern unsigned U32(unsigned, void *, void *, double);
+extern S S64(unsigned, void *, void *, double);
+extern U U64(unsigned, void *, void *, double);
+static __attribute__((noreturn)) void finish(int);
+static volatile unsigned expected;
+void zx_ir_typed_failure(void *mem, void *trace, unsigned code, unsigned line, unsigned id) {
+  finish(expected && expected == line && code == 4 ? 0 : 8);
+}
 static int checks(void) {
   for (unsigned t = 0; t < sizeof cases / sizeof *cases; ++t) {
     U x = cases[t].x;
@@ -40,7 +55,10 @@ static int checks(void) {
     if (MIX(32, 0, 0, -17, 0.5, y, 3.25, 0x80000001u, 4.75, x, 6.5, -19, 1.25,
             22, 8.125, 31.5, 0.25, 16.75, 61.375) != cases[t].mixed) return 2;
   }
-  return 0;
+#include "convert.inc"
+  expected = LINE;
+  INVALID(32, 0, 0, INPUT);
+  return 7;
 }
 '''
 
@@ -61,6 +79,24 @@ def vectors():
         yield f'{{{x}ULL, {raw}ULL, {i}, {j}, {k & 0xffffffff}u, {bits}ULL, {mixed.hex()}}},\n'
 
 
+def conversions():
+    rng = random.Random(1032)
+    for status, name in enumerate(('s32', 'u32', 's64', 'u64'), 3):
+        width = int(name[1:])
+        high = 1 << (width - int(name[0] == 's'))
+        low = -high if name[0] == 's' else 0
+        values = [float(low), math.nextafter(low, math.inf), math.nextafter(high, 0),
+                  -0.999, -0.0, 0.125, 1.999, 2**31 - 0.5, float.fromhex('0x1p-1074')]
+        if width == 32:
+            values.append(math.nextafter(low - 1, math.inf))
+        else:
+            values.extend([2**32 - 0.25, 2**32 + 0.75, float(2**53 + 2)])
+        values.extend(rng.uniform(low, high) for _ in range(64))
+        for x in values:
+            result = int(x) & (2**64 - 1)
+            yield f'  if ((U){name.upper()}(32, 0, 0, {x.hex()}) != {result}ULL) return {status};\n'
+
+
 def check(work):
     def run(*args):
         subprocess.run(args, cwd=work, check=True, timeout=30)
@@ -74,6 +110,16 @@ def check(work):
     entries = {}
     for name, result, last in [('MIX', 'double', 15), ('BITS', 'i64', 4)]:
         entries[name], = re.findall(rf'define internal {result} @zx_t(\d+)\(.* %a{last}\)', ir)
+    lines = {}
+    for line, index in re.findall(r'@zx_ir_typed_failure\(ptr %mem, ptr %trace, i32 4, i32 (\d+), i32 (\d+)\)', ir):
+        text = SOURCE.splitlines()[int(line) - 1]
+        match = re.search(r'\b([su](?:32|64))\(double x\)', text)
+        if match:
+            name = match[1].upper()
+            entries[name] = index
+            lines[name] = line
+    casts = list(conversions())
+    (work / 'convert.inc').write_text(''.join(casts))
     data = list(vectors())
     (work / 'cases.inc').write_text(''.join(data))
     (work / 'entry.c').write_text(ENTRY + START)
@@ -86,11 +132,15 @@ def check(work):
         for name, index in entries.items():
             symbol, = re.findall(r'^(zx_tu_[0-9a-f]+_' + index + '):', listing, re.M)
             flags.append(f'-D{name}={symbol}')
-        run(CLANG, target, '-fuse-ld=lld', '-ffreestanding', '-nostdlib', '-static',
-            '-Wl,--gc-sections', '-O2', *flags, 'entry.c', 'app.o', '-o', 'check')
         runner = [] if platform.machine() in names else [emulator]
-        run(*runner, './check')
-        print(names[0], len(data), 'ABI inputs passed')
+        invalid = [('S32', '-2147483649.0'), ('U32', '-1.0'), ('S64', '-0x1.0000000000001p63'),
+                   ('U64', '0x1p64'), ('S64', '__builtin_nan("")'), ('U32', '__builtin_inf()')]
+        for name, value in invalid:
+            run(CLANG, target, '-fuse-ld=lld', '-ffreestanding', '-nostdlib', '-static',
+                '-Wl,--gc-sections', '-O2', *flags, '-DINVALID=' + name, '-DINPUT=' + value,
+                '-DLINE=' + lines[name], 'entry.c', 'app.o', '-o', 'check')
+            run(*runner, './check')
+        print(names[0], len(data), 'ABI inputs,', len(casts), 'casts,', len(invalid), 'traps passed')
 
 
 if __name__ == '__main__':

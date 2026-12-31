@@ -4236,24 +4236,31 @@ static uint32_t typed_float_integer(TypedEmitter *t, uint32_t from, uint32_t x,
     wide = typed_temp(t);
     typed_printf(t->out, "  %%t%u = fpext float %%t%u to double\n", wide, x);
   }
-  const char *low = is_signed
-                        ? (to == ZX01_I64 ? "0xC3E0000000000000" : "0xC1E0000000000000")
-                        : "0.0";
+  /* fptosi/fptoui already truncate. Fractions down to (min - 1) are valid.
+   * For i64 the next double below INT64_MIN is already out of range. */
+  const char *predicate = is_signed && to == ZX01_I64 ? "oge" : "ogt";
+  const char *minimum = !is_signed       ? "-1.0"
+                        : to == ZX01_I64 ? "0xC3E0000000000000"
+                                         : "-2147483649.0";
   const char *high = to == ZX01_I64
                          ? (is_signed ? "0x43E0000000000000" : "0x43F0000000000000")
                          : (is_signed ? "0x41E0000000000000" : "0x41F0000000000000");
-  uint32_t whole = typed_temp(t), above = typed_temp(t), below = typed_temp(t),
-           valid = typed_temp(t), invalid = typed_temp(t), result = typed_temp(t);
+  uint32_t above = typed_temp(t), below = typed_temp(t), valid = typed_temp(t),
+           invalid = typed_temp(t), result = typed_temp(t);
   typed_printf(
       t->out,
-      "  %%t%u = call double @llvm.trunc.f64(double %%t%u)\n"
-      "  %%t%u = fcmp oge double %%t%u, %s\n  %%t%u = fcmp olt double %%t%u, %s\n"
+      "  %%t%u = fcmp %s double %%t%u, %s\n  %%t%u = fcmp olt double %%t%u, %s\n"
       "  %%t%u = and i1 %%t%u, %%t%u\n  %%t%u = xor i1 %%t%u, true\n",
-      whole, wide, above, whole, low, below, whole, high, valid, above, below, invalid,
+      above, predicate, wide, minimum, below, wide, high, valid, above, below, invalid,
       valid);
   typed_trap(t, invalid, code);
-  typed_printf(t->out, "  %%t%u = %s double %%t%u to %s\n", result,
-               is_signed ? "fptosi" : "fptoui", whole, typed_ir(to));
+  if (to == ZX01_I64) {
+    typed_printf(t->out, "  %%t%u = call i64 @zx_number_wide(double %%t%u, i1 %s)\n",
+                 result, wide, is_signed ? "true" : "false");
+  } else {
+    typed_printf(t->out, "  %%t%u = %s double %%t%u to i32\n", result,
+                 is_signed ? "fptosi" : "fptoui", wide);
+  }
   return result;
 }
 

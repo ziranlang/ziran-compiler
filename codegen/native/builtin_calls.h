@@ -214,6 +214,36 @@ static void wide_number_helpers(FILE *out) {
         "}\n",
         sign ? "" : "u", sign ? 's' : 'u', sign ? 's' : 'u');
   }
+  /* The caller has checked the truncated value fits. Split the magnitude at
+   * exactly 2^32, truncate the low part, then restore the sign modulo 2^64. */
+  fputs("define internal i64 @zx_number_wide(double %x, i1 %signed) alwaysinline "
+        "nounwind {\n"
+        "  %wide = icmp eq i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) to "
+        "i64), 8\n"
+        "  br i1 %wide, label %native, label %split\n"
+        "native:\n"
+        "  %s = fptosi double %x to i64\n"
+        "  %u = fptoui double %x to i64\n"
+        "  %direct = select i1 %signed, i64 %s, i64 %u\n"
+        "  ret i64 %direct\n"
+        "split:\n"
+        "  %abs = call double @llvm.fabs.f64(double %x)\n"
+        "  %scaled = fmul double %abs, 0x3DF0000000000000\n"
+        "  %hi = fptoui double %scaled to i32\n"
+        "  %upper = uitofp i32 %hi to double\n"
+        "  %base = fmul double %upper, 4294967296.0\n"
+        "  %rest = fsub double %abs, %base\n"
+        "  %lo = fptoui double %rest to i32\n"
+        "  %a = zext i32 %hi to i64\n"
+        "  %b = zext i32 %lo to i64\n"
+        "  %head = shl i64 %a, 32\n"
+        "  %magnitude = or i64 %head, %b\n"
+        "  %negative = fcmp olt double %x, 0.0\n"
+        "  %neg = sub i64 0, %magnitude\n"
+        "  %result = select i1 %negative, i64 %neg, i64 %magnitude\n"
+        "  ret i64 %result\n"
+        "}\n",
+        out);
 }
 
 static void remainder_helper(FILE *out) {
