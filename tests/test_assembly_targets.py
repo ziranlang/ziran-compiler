@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Linux cross-export smoke test. Requires Clang, LLD and QEMU user mode."""
+import os
+from pathlib import Path
+import platform
+import subprocess
+import tempfile
+
+ZIRAN = Path(__file__).resolve().parents[3] / 'ziran'
+CLANG = os.environ.get('ZIRAN_CLANG', 'clang')
+TARGETS = (
+    ('armv7-linux-gnueabihf', 'qemu-arm', ('arm32', 'arm', 'armv7', 'armv7l', 'armhf')),
+    ('aarch64-linux-gnu', 'qemu-aarch64', ('aarch64', 'arm64')),
+    ('x86_64-linux-gnu', 'qemu-x86_64', ('x86_64', 'x86-64', 'amd64')),
+)
+
+# Call the emitted leaf through the public body table without a target libc.
+# The module initializer is interpreted, so its entry must still be null.
+ENTRY = r'''
+typedef struct { unsigned tag; double number; } Value;
+typedef unsigned (*Body)(void *, Value *, Value *, Value *, unsigned);
+extern Body const zx_bodies[];
+extern const unsigned zx_body_count;
+extern const unsigned long long zx_image_size;
+static Value regs[2];
+void _start(void) {
+  int failed = zx_image_size != IMAGE_SIZE || zx_body_count != 2 || zx_bodies[0] ||
+               !zx_bodies[1] || zx_bodies[1](0, regs, 0, 0, 0) != 0 ||
+               regs[0].tag != 1 || regs[0].number != 42.0;
+#if defined(__arm__)
+  register int status asm("r0") = failed;
+  register int number asm("r7") = 1;
+  asm volatile("svc 0" : : "r"(status), "r"(number));
+#elif defined(__aarch64__)
+  register int status asm("w0") = failed;
+  register int number asm("w8") = 93;
+  asm volatile("svc 0" : : "r"(status), "r"(number));
+#elif defined(__x86_64__)
+  asm volatile("syscall" : : "a"(60), "D"(failed) : "rcx", "r11");
+#endif
+  __builtin_unreachable();
+}
+'''
+
+
+def main():
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+
+        def run(*args):
+            subprocess.run(args, cwd=work, check=True)
+
+        (work / 'answer.js').write_text('function answer() { return 42; } answer();\n')
+        (work / 'entry.c').write_text(ENTRY)
+        run(ZIRAN, 'build', 'answer.js', '--target', 'zx', '-o', 'answer.zx')
+        size = (work / 'answer.zx').stat().st_size
+        build = [ZIRAN, 'build', 'answer.zx', '--target', 'asm', '-o', 'answer.s']
+        run(*build)
+        run(CLANG, '-c', 'answer.s', '-o', 'host.o')
+        for triple, emulator, names in TARGETS:
+            target = '--target=' + triple
+            run(*build, '--arch', names[0])
+            listing = (work / 'answer.s').read_bytes()
+            run(CLANG, target, '-c', 'answer.s', '-o', 'answer.o')
+            run(CLANG, target, '-fuse-ld=lld', '-ffreestanding', '-nostdlib', '-static',
+                '-O2', f'-DIMAGE_SIZE={size}', 'entry.c', 'answer.o', '-o', 'answer')
+            runner = [] if platform.machine() in names else [emulator]
+            run(*runner, './answer')
+            for alias in names[1:]:
+                run(*build, '--arch=' + alias)
+                assert (work / 'answer.s').read_bytes() == listing, alias
+
+        for options, diagnostic in (
+            (['--target', 'asm', '--arch'], '--arch requires'),
+            (['--target', 'asm', '--arch', 'mips'], 'unsupported --arch mips'),
+            (['--target', 'asm', '--arch', 'arm', '--arch=amd64'], 'only once'),
+            (['--target', 'native', '--arch', 'arm64'], '--arch requires build'),
+        ):
+            result = subprocess.run(build[:3] + options, cwd=work, capture_output=True, text=True)
+            assert result.returncode and diagnostic in result.stderr, result
+
+
+if __name__ == '__main__':
+    main()
