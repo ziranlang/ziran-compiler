@@ -2,7 +2,11 @@
  * that nobody uses, and multiplication and division by a constant. */
 #include "facts.h"
 
-enum { WAYS = 4 };
+enum {
+  WAYS = 4,
+  MOST_STATES = 48, /* writes to memory between a value there and what looks for it */
+  MOST_BEHIND = 512 /* operations between a store and the one that replaces it */
+};
 
 /* A state of memory. */
 typedef struct {
@@ -26,6 +30,7 @@ typedef struct {
   State *states;
   uint32_t *state_after; /* each block, or 0 as long as that is not known */
   uint32_t *state_of;    /* what a load in OUT saw */
+  uint32_t first;        /* the first operation of the block in OUT */
 } Fold;
 
 /* ---------- what is known about a register ---------- */
@@ -231,7 +236,7 @@ static void new_state(Fold *f, uint32_t store) {
 /* Whether the load OP finds the same now as in the state THEN. */
 static int still_there(const Fold *f, const MachineOp *op, uint32_t then) {
   uint32_t state = f->state;
-  for (int n = 0; n < 16 && state != then; n++) {
+  for (int n = 0; n < MOST_STATES && state != then; n++) {
     const State *s = f->states + state;
     if (!s->store || machine_overlap(&f->facts, f->u, s->store - 1, op, V_NONE)) {
       return 0;
@@ -251,7 +256,7 @@ static uint32_t stored_value(const Fold *f, const MachineOp *op) {
     return V_NONE;
   }
   uint32_t state = f->state;
-  for (int n = 0; n < 16 && f->states[state].store; n++) {
+  for (int n = 0; n < MOST_STATES && f->states[state].store; n++) {
     uint32_t at = f->states[state].store - 1;
     const MachineOp *old = f->facts.out + at;
     if (old->value == op->value && old->kind + 1 == stores[op->kind] &&
@@ -264,6 +269,41 @@ static uint32_t stored_value(const Fold *f, const MachineOp *op) {
     state = f->states[state].before;
   }
   return V_NONE;
+}
+
+/* Whether an operation between the store at AT and the next one to come may need what
+ * it stores. Calls and the like begin a state of memory that hides the store. */
+static int is_needed(const Fold *f, uint32_t at) {
+  for (uint32_t k = at + 1; k < f->count; k++) {
+    const MachineOp *op = f->facts.out + k;
+    if (op->op == MO_LOAD &&
+        (op->is_volatile || machine_overlap(&f->facts, f->u, at, op, k))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Removes the store in this block whose bytes the store OP, which comes next, replaces
+ * before something reads them. */
+static void remove_replaced(Fold *f, const MachineOp *op) {
+  uint32_t state = f->state;
+  for (int n = 0; n < MOST_STATES && f->states[state].store; n++) {
+    uint32_t at = f->states[state].store - 1;
+    MachineOp *old = f->facts.out + at;
+    if (at < f->first || f->count - at > MOST_BEHIND) {
+      return;
+    }
+    if (old->op == MO_STORE && !old->is_volatile && old->value >= op->value &&
+        old->value - op->value <= machine_bytes(op) - machine_bytes(old) &&
+        same_operand(f, op->a, old->a, at)) {
+      if (!is_needed(f, at)) {
+        old->op = MO_NOTHING;
+      }
+      return;
+    }
+    state = f->states[state].before;
+  }
 }
 
 /* Whether the load OP reads whole numbers of a constant, such as a letter of a string.
@@ -1405,6 +1445,7 @@ static void fold_operation(Fold *f, MachineOp op) {
   }
   case MO_STORE:
     shorten_address(f, &op);
+    remove_replaced(f, &op);
     write(f, op);
     new_state(f, f->count);
     return;
@@ -1692,7 +1733,7 @@ void machine_fold(MachineMemory *m, const MachineUnit *u, MachineFunction *funct
     f.facts.block_start = f.count;
     for (uint32_t k = sorted[n]; k != V_NONE; k = next_of(flow, k, done)) {
       done[k] = 1;
-      starts[k] = f.count;
+      starts[k] = f.first = f.count;
       f.facts.block = k;
       enter_block(&f, k, &loops);
       for (uint32_t i = flow->blocks[k].first; i < flow->blocks[k].end; i++) {
