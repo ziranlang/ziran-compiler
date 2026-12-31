@@ -214,6 +214,7 @@ static int web_stock_mounted(const ZxProgram *p) {
 static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   const char *engine = driver_environment(d, "ZIRAN_WEB_ENGINE");
   const char *aot = driver_environment(d, "ZIRAN_WEB_AOT");
+  const char *runner = driver_environment(d, "ZIRAN_WEB_RUNNER");
   const char *waits = driver_environment(d, "ZIRAN_WEB_WAITS");
   if (waits && strcmp(waits, "0") && strcmp(waits, "1")) {
     zx_error("ZIRAN_WEB_WAITS must be 0 or 1 when set");
@@ -221,7 +222,7 @@ static const char *web_stock_directory(Driver *d, const WebStock *stock) {
   if ((!stock->prepare && engine && !strcmp(engine, "build")) ||
       (driver_environment(d, "ZIRAN_WEB_ASSETS") && stock->prepare) ||
       (stock->services && driver_environment(d, "ZIRAN_WASM_CC")) ||
-      (aot && strcmp(aot, "1")) || driver_environment(d, "ZIRAN_WEB_RUNNER") ||
+      (aot && strcmp(aot, "1")) || (runner && strcmp(runner, "1")) ||
       driver_environment(d, "CPATH") || driver_environment(d, "C_INCLUDE_PATH") ||
       driver_environment(d, "EMCC_CFLAGS")) {
     return NULL;
@@ -686,6 +687,51 @@ static int web_stock_page(Driver *d, const WebStock *stock, const char *scratch,
   return 1;
 }
 
+/* The picker opens arbitrary images, so retain the whole view engine. The
+   program supplied at build time selects providers and is never published. */
+static int web_stock_runner(Driver *d, const WebStock *stock, const char *scratch,
+                            WebParts *parts, int editing) {
+  if (stock->prepare || stock->natives || d->web_engine.heap->length || editing ||
+      parts->operations[ZX_OP_SERVICE] || parts->operations[ZX_OP_VALUE_SERVICE] ||
+      driver_environment(d, "ZIRAN_WEB_ASSETS") ||
+      driver_environment(d, "ZIRAN_WEB_TYPED")) {
+    const char *requested = driver_environment(d, "ZIRAN_WEB_STOCK");
+    if (requested && *requested) {
+      zx_error(
+          "incompatible web SDK runner; set ZIRAN_WEB_ENGINE=build for a source build");
+    }
+    return 0;
+  }
+  const char *dir = stock->directory;
+  if (!web_stock_available(d, dir, "shell-runner") ||
+      !web_stock_available(d, dir, "view-async-patterns")) {
+    return 0;
+  }
+  WasmReader engine = web_stock_pack(d, dir, "view-async-patterns", NULL, NULL);
+  WasmReader glue = wasm_chunk(&engine), wasm = wasm_chunk(&engine);
+  WasmReader page = web_stock_pack(d, dir, "shell-runner", NULL, NULL);
+  WasmReader html = wasm_chunk(&page), picker = wasm_chunk(&page),
+             guest = wasm_chunk(&page);
+  if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
+      !wasm_left(html) || !wasm_left(picker) || !wasm_left(guest)) {
+    zx_error("invalid web SDK runner payload");
+  }
+  DriverOutput files[] = {
+      {driver_path(d, scratch, "native-module.mjs"), (const char *)glue.at,
+       wasm_left(glue)},
+      {driver_path(d, scratch, "index.html"), (const char *)html.at, wasm_left(html)},
+      {driver_path(d, scratch, "main.js"), (const char *)picker.at, wasm_left(picker)},
+      {driver_path(d, scratch, "guest.js"), (const char *)guest.at, wasm_left(guest)}};
+  driver_publish(files, sizeof files / sizeof *files);
+  if (host_unlink(driver_path(d, scratch, "app.zx"))) {
+    zx_error("cannot remove runner input image");
+  }
+  parts->stock_mode = 1;
+  parts->stock_wasm = wasm.at;
+  parts->stock_length = wasm_left(wasm);
+  return 1;
+}
+
 static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
                      ZxRuntime *image, WebParts *parts, const unsigned char *units,
                      int editing, const unsigned char *services) {
@@ -693,6 +739,12 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   const char *directory = stock->directory;
   int view = p->view >= 0;
   int ahead = driver_environment(d, "ZIRAN_WEB_AOT") != NULL;
+  if (driver_environment(d, "ZIRAN_WEB_RUNNER")) {
+    if (ahead) {
+      zx_error("ZIRAN_WEB_AOT requires a fixed C engine without a native profile");
+    }
+    return web_stock_runner(d, stock, scratch, parts, editing);
+  }
   if (ahead && (editing || parts->graph || stock->opens ||
                 driver_environment(d, "ZIRAN_WEB_TYPED") ||
                 driver_environment(d, "ZIRAN_NATIVE_PROFILE") ||
