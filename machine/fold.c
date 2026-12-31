@@ -566,6 +566,46 @@ static Magic unsigned_magic(uint64_t d) {
   return m;
 }
 
+/* A factor of 32 bits and a shift that divide every number below 2^BITS by D: Granlund
+ * and Montgomery, Division by Invariant Integers using Multiplication. The product fits
+ * in 64 bits. Returns 0 if the factor needs more. */
+static int short_magic(uint32_t d, unsigned bits, uint64_t *factor, unsigned *shift) {
+  for (unsigned s = 32; s < 63; s++) {
+    uint64_t power = UINT64_C(1) << s, m = power / d + 1;
+    if (m >> 32) {
+      return 0;
+    }
+    /* The error, times the largest number, has to stay below one step of 1 / D. */
+    if (m * d - power <= power >> bits) {
+      *factor = m;
+      *shift = s;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* Divide a 32-bit value by a positive non-power of two. Use the low product when
+ * it fits. Otherwise take the high half with the full 64-bit reciprocal (Lemire,
+ * Kaser and Kurz, Faster Remainder by Direct Computation). The caller corrects
+ * negative dividends to round toward zero. */
+static uint32_t divide_word(Fold *f, uint32_t line, uint32_t x, uint32_t d, int uns) {
+  uint32_t wide =
+      made(f, line, MO_CONVERT, MT_I32, uns ? MV_ZERO : MV_SIGN, MT_I64, x, V_NONE);
+  uint64_t factor;
+  unsigned shift;
+  if (short_magic(d, uns ? 32 : 31, &factor, &shift)) {
+    wide = made(f, line, MO_MUL, MT_I64, 0, MT_I64, wide,
+                number(f, line, MT_I64, (int64_t)factor));
+    wide = made(f, line, uns ? MO_SHR : MO_SAR, MT_I64, 0, MT_I64, wide,
+                number(f, line, MT_I32, shift));
+  } else {
+    uint32_t by = number(f, line, MT_I64, (int64_t)(UINT64_MAX / d + 1));
+    wide = made(f, line, uns ? MO_UHIGH : MO_HIGH, MT_I64, 0, MT_I64, wide, by);
+  }
+  return made(f, line, MO_CONVERT, MT_I64, MV_WRAP, MT_I32, wide, V_NONE);
+}
+
 /* X / D, or its remainder, without a division. Returns 0 if D has no such way. */
 static int divide(Fold *f, MachineOp *op, int64_t d) {
   unsigned type = op->type, line = op->line, bits = type == MT_I32 ? 32 : 64;
@@ -587,12 +627,7 @@ static int divide(Fold *f, MachineOp *op, int64_t d) {
       return 1;
     }
     if (type == MT_I32) {
-      /* Lemire, Kaser and Kurz, Faster Remainder by Direct Computation: 64 bits of the
-       * reciprocal divide any number of 32 bits. */
-      uint32_t wide = made(f, line, MO_CONVERT, MT_I32, MV_ZERO, MT_I64, x, V_NONE);
-      uint32_t by = number(f, line, MT_I64, (int64_t)(UINT64_MAX / size + 1));
-      wide = made(f, line, MO_UHIGH, MT_I64, 0, MT_I64, wide, by);
-      quotient = made(f, line, MO_CONVERT, MT_I64, MV_WRAP, MT_I32, wide, V_NONE);
+      quotient = divide_word(f, line, x, (uint32_t)size, 1);
     } else {
       Magic m = unsigned_magic(size);
       uint32_t by = number(f, line, MT_I64, (int64_t)m.magic);
@@ -626,10 +661,7 @@ static int divide(Fold *f, MachineOp *op, int64_t d) {
       quotient =
           made(f, line, MO_SAR, type, 0, type, sum, number(f, line, MT_I32, power));
     } else if (type == MT_I32) {
-      uint32_t wide = made(f, line, MO_CONVERT, MT_I32, MV_SIGN, MT_I64, x, V_NONE);
-      uint32_t by = number(f, line, MT_I64, (int64_t)(UINT64_MAX / positive + 1));
-      wide = made(f, line, MO_HIGH, MT_I64, 0, MT_I64, wide, by);
-      quotient = made(f, line, MO_CONVERT, MT_I64, MV_WRAP, MT_I32, wide, V_NONE);
+      quotient = divide_word(f, line, x, (uint32_t)positive, 0);
       uint32_t sign =
           made(f, line, MO_SHR, MT_I32, 0, MT_I32, x, number(f, line, MT_I32, 31));
       quotient = made(f, line, MO_ADD, MT_I32, 0, MT_I32, quotient, sign);

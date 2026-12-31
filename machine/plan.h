@@ -15,6 +15,7 @@
  *   memory.c    which loads and stores can touch the same bytes
  *   ranges.c    between which numbers the counters of loops stay
  *   pairs.c     two floats at once that go to neighbouring places
+ *   sink.c      loads and calculations into the only branch that uses them
  *   select.c    operations to steps of the processor, with addresses and conditions
  *   registers.c where every value lives
  *   blocks.c    the blocks of the steps, loops, and how often each of them runs
@@ -97,6 +98,9 @@ int machine_signs(MachineMemory *, MachineFunction *);
 /* Makes a load and a store of each move of 1, 2, 4 or 8 bytes, so that the passes after
  * it see the value. */
 void machine_moves(MachineMemory *, MachineFunction *);
+
+/* Moves loads and calculations into the only branch that uses them. */
+void machine_sink(MachineMemory *, MachineFunction *);
 
 /* Moves what is the same in every turn of a loop in front of it. */
 void machine_loops(MachineMemory *, const MachineUnit *, MachineFunction *);

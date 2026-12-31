@@ -168,6 +168,96 @@ int main(void) {
                          for name in ("plain", "limits"))
         self.assertEqual(limits.splitlines(), plain.splitlines())
 
+    def test_divides_by_constants(self):
+        """The multiplications that stand for divisions, at the numbers where a quotient changes."""
+        divisors = [3, 5, 6, 7, 10, 13, 14, 17, 26, 28, 60, 100, 127, 641, 1000, 3600, 65535, 65537, 100000,
+                    1000000007, 2147483647]
+        functions = "".join(f"""
+__attribute__((noinline)) void by{d}(uint32_t x, uint32_t y) {{
+  int32_t a = (int32_t)x, b = (int32_t)y;
+  bad += x / {d} != x / divisor || x % {d} != x % divisor || a / {d} != a / (int32_t)divisor;
+  bad += a % {d} != a % (int32_t)divisor || a / -{d} != a / -(int32_t)divisor || b / {d} != b / (int32_t)divisor;
+}}""" for d in divisors)
+        calls = "".join(f"""
+  divisor = {d};
+  for (uint32_t k = 0; k < 400; k++) {{
+    uint32_t q = k < 100 ? k : k < 200 ? UINT32_MAX / {d} - (k - 100) : k < 300 ? 2147483648u / {d} + 50 - (k - 200)
+                                       : k * 2654435761u / {d};
+    by{d}(q * {d}, 0 - q * {d});
+    by{d}(q * {d} - 1, 1 - q * {d});
+    by{d}(q * {d} + {d - 1}, 2147483648u);
+  }}""" for d in divisors)
+        (self.folder / "divide.c").write_text(f"""
+#include <stdint.h>
+volatile uint32_t divisor;
+int bad;{functions}
+int main(void) {{{calls}
+  return bad != 0;
+}}
+""")
+        done = self.cc("-O2", "divide.c", "-o", "divide")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        subprocess.run([self.folder / "divide"], check=True)
+
+    def test_moves_choices_and_loads(self):
+        """What a loop chooses, adds and loads the same way in every turn, also with calls and stores in it."""
+        (self.folder / "choices.c").write_text(r"""
+#include <math.h>
+#include <stdio.h>
+typedef struct { float w, h, c[4]; } Box;
+static float shift = 0.5f;
+__attribute__((noinline)) static void change(Box *b, int i) { if (i % 5 == 3) b->c[i % 4] += shift; }
+__attribute__((noinline)) static float paint(unsigned char *p, Box *b, int n, int swap, float y, float bw) {
+  float sum = 0;
+  for (int i = 0; i < n; i++) {
+    int r = swap ? 2 : 0, l = swap ? 0 : 2;
+    float x = i - y, m = b->w < b->h ? b->w : b->h, inset = bw + 0.5f, half = y - bw;
+    float tl = b->c[0], tr = b->c[1], br = b->c[2], bl = b->c[3];
+    if (fabsf(x) <= half - inset && i & 1) { p[4 * i + 1] = 7; continue; }
+    float q = x < 0 ? (y < 0 ? tl : bl) : (y < 0 ? tr : br);
+    if (q > m) q = m;
+    p[4 * i + r] = i;
+    p[4 * i + l] = 3 * i;
+    sum += q * (half - inset) + fabsf(y) - m;
+    if (i % 7 == 6) change(b, i);
+  }
+  return sum;
+}
+/* The load may not go behind the store in front of the branch. */
+__attribute__((noinline)) static int late(int *p, int *q, int c) { int a = *p, b = *q; *q = 9; return c ? a : b * 2; }
+/* The operand changes on the way to the branch. */
+__attribute__((noinline)) static float turned(float a, float b, int c) {
+  float s = a * b;
+  a += 1;
+  if (c) return a + s;
+  return a;
+}
+int main(void) {
+  for (int swap = 0; swap < 2; swap++) {
+    for (int k = -4; k < 5; k++) {
+      unsigned char p[160] = {0};
+      Box b = {k * 1.5f + (k == 4 ? NAN : 0), 2.5f, {1, 2, 3, k}};
+      printf("%d %d %.6f", swap, k, paint(p, &b, 40, swap, k * 0.75f, 0.25f * k));
+      for (int i = 0; i < 160; i++) printf(" %d", p[i]);
+      printf(" %.6f\n", b.c[0] + b.c[1] * 3 + b.c[2] * 5);
+    }
+  }
+  int a = 4, b = 5;
+  int first = late(&a, &a, 1);
+  int second = late(&b, &b, 0);
+  printf("%d %d %d\n", first, second, late(&a, &b, 0));
+  printf("%.3f %.3f\n", turned(2, 3, 1), turned(2, 3, 0));
+}
+""")
+        subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-w", "-O0", "choices.c", "-lm", "-o", "plain"],
+                       cwd=self.folder, check=True)
+        done = self.cc("-O2", "choices.c", "-lm", "-o", "choices")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        plain, choices = (subprocess.run([self.folder / name], capture_output=True, text=True, check=True).stdout
+                          for name in ("plain", "choices"))
+        self.assertEqual(choices.splitlines(), plain.splitlines())
+        self.assertEqual(len(plain.splitlines()), 20)
+
     def test_compiles_c(self):
         """Without a PATH, no other compiler, assembler or linker can help."""
         for level in ("-O0", "-O2"):

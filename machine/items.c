@@ -522,6 +522,20 @@ static void put_step(Items *g, const MachineStep *p, uint32_t i) {
     return;
   }
   case K_NUMBER:
+    if (w->level > 1 && (p->type == MT_F32 || p->type == MT_F64) && p->value &&
+        is_register(place_of(g, p->to))) {
+      /* One instruction from memory instead of two through rax. */
+      MachineStep load = *p;
+      load.kind = K_LOAD;
+      load.detail = p->type == MT_F32 ? ML_F32 : ML_F64;
+      load.flags = 0;
+      load.value = 0;
+      load.base = V_SYMBOL;
+      load.symbol =
+          machine_number_symbol(w->unit, p->type == MT_F32 ? 4 : 8, (uint64_t)p->value);
+      put_step(g, &load, i);
+      return;
+    }
     made = item(g, K_NUMBER, p->type, p->type, 0);
     made[MI_TO] = place_of(g, p->to);
     made[MI_X] = (uint32_t)p->value;

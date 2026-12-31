@@ -11,7 +11,9 @@ enum {
   MOST_DEPTH = 6, /* operations between a value and what it comes from */
   MOST_INTEGERS =
       6, /* values that a loop gets from outside, for the registers there are */
-  MOST_FLOATS = 8
+  MOST_FLOATS = 8,
+  MOST_CALLS_FLOATS = 12, /* The same in a loop that calls something. */
+  MOST_CALLS_INTEGERS = 4
 };
 
 typedef struct Moved Moved;
@@ -51,6 +53,7 @@ typedef struct {
   uint32_t count;
   Write *writes;
   uint32_t write_count;
+  uint32_t *reads;   /* uses of each register before moving choices */
   uint32_t *written; /* each register: a list in WRITES plus one */
   uint32_t *copy,
       *copy_in;       /* a register before a loop with the same value, and the loop */
@@ -332,9 +335,11 @@ static void add_write(Loops *l, uint32_t reg, uint32_t op) {
 
 static void find_writes(Loops *l) {
   const MachineFunction *f = l->f;
+  l->reads = NEW(l->m, uint32_t, f->register_count + (size_t)1);
   l->writes = NEW(l->m, Write, 2 * f->count + 1);
   l->written = NEW(l->m, uint32_t, f->register_count + (size_t)1);
   for (uint32_t i = 0; i < f->count; i++) {
+    machine_reads(l->f, f->code + i, count_read, l->reads);
     if (f->code[i].to != MACHINE_NONE) {
       add_write(l, f->code[i].to, i);
     }
@@ -658,8 +663,11 @@ static int is_same(const Loops *l, uint32_t loop, uint32_t r, int depth) {
     return 1;
   }
   uint32_t d = definition_of(l, r);
+  if (d == V_NONE || depth >= MOST_DEPTH) {
+    return 0;
+  }
   const MachineOp *op = l->f->code + d;
-  return d != V_NONE && depth < MOST_DEPTH && is_cheap(op) &&
+  return is_cheap(op) &&
          (op->op == MO_CONST || op->op == MO_SYMBOL || op->op == MO_STACK ||
           (is_same(l, loop, op->a, depth + 1) &&
            (op->op == MO_COPY || op->op == MO_CONVERT || op->op == MO_NEG ||
@@ -697,6 +705,12 @@ static int is_large_number(const MachineOp *op) {
                                    op->value != (int64_t)(uint32_t)op->value);
 }
 
+/* Sums of floats, and their sizes, which then stay in memory if registers run out. */
+static int adds_floats(const MachineOp *op) {
+  return op->type >= MT_F32 &&
+         (op->op == MO_ADD || op->op == MO_SUB || op->op == MO_ABS);
+}
+
 /* An integer or another float as a float. */
 static int makes_float(const Loops *l, const MachineOp *op) {
   return op->op == MO_CONVERT && l->f->types[op->to] >= MT_F32;
@@ -709,7 +723,8 @@ static uint32_t already_there(const Loops *l, uint32_t loop, const MachineOp *op
     if (old->op == op->op && old->type == op->type && old->value == op->value &&
         (op->op == MO_CONST ||
          (old->kind == op->kind && old->result == op->result && old->a == op->a &&
-          old->b == op->b && !old->is_volatile))) {
+          old->b == op->b && (op->op != MO_SELECT || old->c == op->c) &&
+          !old->is_volatile))) {
       return old->to;
     }
   }
@@ -720,16 +735,17 @@ static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common
   const MachineOp *op = l->f->code + at;
   const Loop *loop = l->loops + index;
   int is_there = 1;
-  if (l->f->types[op->to] >= MT_F32 ? loop->floats == MOST_FLOATS
-                                    : loop->integers == MOST_INTEGERS) {
+  if (l->f->types[op->to] >= MT_F32
+          ? loop->floats >= (loop->calls ? MOST_CALLS_FLOATS : MOST_FLOATS)
+          : loop->integers >= MOST_INTEGERS) {
     return 0;
   }
   if (loop->calls) {
-    /* A floating literal reused by a pixel loop costs a pair of integer
-       and vector moves on every iteration. A spill across a call still
-       lets consumers use the literal as a memory operand. */
-    return op->type >= MT_F32 && is_large_number(op) && loop->floats < 4 &&
-           l->loop_of[l->block_of[at]] == index;
+    /* No float stays in a register across a call, but the next instruction reads a sum
+     * from memory just as well. A number is there already. */
+    return adds_floats(op) && l->loop_of[l->block_of[at]] == index &&
+           is_same(l, index, op->a, 0) &&
+           (op->op == MO_ABS || is_same(l, index, op->b, 0));
   }
   if (is_large_number(op)) {
     return 1;
@@ -741,7 +757,7 @@ static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common
     if (!same_in(l, index, op, &is_there)) {
       return 0;
     }
-  } else if (makes_float(l, op)) {
+  } else if (makes_float(l, op) || op->op == MO_ABS) {
     return 1;
   } else if (!is_same(l, index, op->b, 0)) {
     return 0;
@@ -751,6 +767,128 @@ static int can_move(const Loops *l, uint32_t index, uint32_t at, uint32_t common
     is_there = by && (int32_t)by != -1;
   }
   return is_there || machine_dominates(&l->flow, l->block_of[at], common);
+}
+
+/* The register with what OP gives in front of LOOP. */
+static uint32_t put_before(Loops *l, uint32_t loop, MachineOp op) {
+  uint32_t same = already_there(l, loop, &op);
+  if (same != MACHINE_NONE) {
+    return same;
+  }
+  unsigned type = op.op == MO_COMPARE ? MT_I32 : op.type;
+  op.to = machine_register(l->f, type);
+  move(l, loop, &op);
+  Loop *in = l->loops + loop;
+  if (op.op == MO_SELECT) {
+    *(type >= MT_F32 ? &in->floats : &in->integers) += 1;
+  }
+  return op.to;
+}
+
+/* The only thing that block B does: it writes one register, with a number or a copy. */
+static MachineOp *only_write(const Loops *l, uint32_t b) {
+  const MachineBlock *block = l->flow.blocks + b;
+  MachineOp *op = l->f->code + block->first, *end = l->f->code + block->end;
+  if (block->before_count != 1 || block->next_count != 1 || op == end) {
+    return NULL;
+  }
+  end -= end[-1].op == MO_JUMP;
+  if (end - op == 2 && (op->op == MO_CONST || op->op == MO_COPY) &&
+      op[1].op == MO_COPY && op[1].a == op->to && l->reads[op->to] == 1 &&
+      definition_of(l, op->to) == (uint32_t)(op - l->f->code)) {
+    op++;
+  }
+  return end - op == 1 && (op->op == MO_CONST || op->op == MO_COPY) ? op : NULL;
+}
+
+/* The register that R is a copy of and that has the same value in front of LOOP, or a
+ * new one. Equal values get the same register if they are numbers or come from outside.
+ */
+static uint32_t bring_original(Loops *l, uint32_t loop, uint32_t r) {
+  while (writes_register(l, loop, r)) {
+    const MachineOp *op = l->f->code + definition_of(l, r);
+    if (op->op == MO_CONST) {
+      return put_before(l, loop, *op);
+    }
+    if (op->op != MO_COPY) {
+      return bring(l, loop, r);
+    }
+    r = op->a;
+  }
+  return r;
+}
+
+/* c ? x : y at the end of block B, where none of the three changes in the loop: chooses
+ * once in front of it. */
+static void move_choice(Loops *l, uint32_t b) {
+  MachineOp *code = l->f->code;
+  const MachineBlock *block = l->flow.blocks + b;
+  uint32_t loop = l->loop_of[b];
+  if (block->end == block->first || code[block->end - 1].op != MO_BRANCH) {
+    return;
+  }
+  MachineOp *branch = code + block->end - 1;
+  uint32_t yes = l->flow.label_block[branch->b], no = l->flow.label_block[branch->c];
+  if (yes == no || l->loop_of[yes] != loop || l->loop_of[no] != loop ||
+      l->f->types[branch->a] != MT_I32) {
+    return;
+  }
+  MachineOp *x = only_write(l, yes), *y = only_write(l, no);
+  if (!x || !y || x->to != y->to || x->type != y->type ||
+      l->flow.edges[l->flow.blocks[yes].next] !=
+          l->flow.edges[l->flow.blocks[no].next]) {
+    return;
+  }
+  const Loop *in = l->loops + loop;
+  if (l->f->types[x->to] >= MT_F32
+          ? in->floats >= (in->calls ? MOST_CALLS_FLOATS : MOST_FLOATS)
+          : in->integers >= (in->calls ? MOST_CALLS_INTEGERS : MOST_INTEGERS)) {
+    return;
+  }
+  uint32_t best = V_NONE;
+  for (uint32_t at = loop; at != V_NONE && is_same(l, at, branch->a, 0) &&
+                           (x->op == MO_CONST || is_same(l, at, x->a, 0)) &&
+                           (y->op == MO_CONST || is_same(l, at, y->a, 0));
+       at = in->calls ? V_NONE : l->loops[at].parent) {
+    best = at;
+  }
+  if (best == V_NONE) {
+    return;
+  }
+  uint32_t condition = branch->a;
+  if (writes_register(l, best, condition)) {
+    MachineOp test = code[definition_of(l, condition)];
+    if (test.op == MO_COMPARE) {
+      test.a = bring_original(l, best, test.a);
+      test.b = bring_original(l, best, test.b);
+      condition = put_before(l, best, test);
+    } else {
+      condition = bring_original(l, best, condition);
+    }
+  }
+  MachineOp choice = {
+      .op = MO_SELECT,
+      .type = l->f->types[x->to],
+      .line = branch->line,
+      .to = MACHINE_NONE,
+      .a = condition,
+      .b = x->op == MO_CONST ? put_before(l, best, *x) : bring_original(l, best, x->a),
+      .c = y->op == MO_CONST ? put_before(l, best, *y) : bring_original(l, best, y->a)};
+  uint32_t made = put_before(l, best, choice);
+  /* The other arm is never reached, and its operations go. */
+  *x = (MachineOp){.op = MO_COPY,
+                   .type = x->type,
+                   .line = x->line,
+                   .to = x->to,
+                   .a = made,
+                   .b = MACHINE_NONE,
+                   .c = MACHINE_NONE};
+  *branch = (MachineOp){.op = MO_JUMP,
+                        .line = branch->line,
+                        .to = MACHINE_NONE,
+                        .a = branch->b,
+                        .b = MACHINE_NONE,
+                        .c = MACHINE_NONE};
 }
 
 static void read_same(void *data, uint32_t *reg) {
@@ -799,15 +937,16 @@ static void move_out(Loops *l) {
     if (!in_order[k] || l->loop_of[b] == V_NONE) {
       continue;
     }
+    move_choice(l, b);
     for (uint32_t i = l->flow.blocks[b].first; i < l->flow.blocks[b].end; i++) {
       if (makes_float(l, f->code + i)) {
         make_number(l, f->code + i);
       }
       MachineOp op = f->code[i];
       uint32_t best = V_NONE;
-      int adds = op.type >= MT_F32 && (op.op == MO_ADD || op.op == MO_SUB);
-      if (!(op.op == MO_LOAD && !op.is_volatile) && op.op != MO_MUL && !adds &&
-          !divides(&op) && !is_large_number(&op) && !makes_float(l, &op)) {
+      if (!(op.op == MO_LOAD && !op.is_volatile) && op.op != MO_MUL &&
+          !adds_floats(&op) && !divides(&op) && !is_large_number(&op) &&
+          !makes_float(l, &op)) {
         continue;
       }
       if (definition_of(l, op.to) != i) {
@@ -821,8 +960,10 @@ static void move_out(Loops *l) {
         continue;
       }
       if (op.op != MO_CONST) {
-        op.a = bring(l, best, op.a);
-        op.b = op.op == MO_LOAD || op.op == MO_CONVERT ? op.b : bring(l, best, op.b);
+        op.a = bring_original(l, best, op.a);
+        op.b = op.op == MO_LOAD || op.op == MO_CONVERT || op.op == MO_ABS
+                   ? op.b
+                   : bring_original(l, best, op.b);
       }
       l->moved_to[i] = best + 1;
       machine_reads(f, &op, read_same, l);

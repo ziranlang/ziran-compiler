@@ -98,6 +98,7 @@ machine/webs.c
 machine/split.c
 machine/blocks.c
 machine/saves.c
+machine/sink.c
 machine/spare.c
 machine/items.c
 machine/rules.c

@@ -17,6 +17,7 @@ enum {
   MARKED = 40,          /* with `inline` */
   STRUCT_INLINE = 512,  /* marked, with a small struct argument and few calls */
   ONCE = 300,           /* with one call in the whole unit */
+  FEW = 100,            /* all copies together of a local function that calls nothing */
   LARGE_CALLER = 12000, /* gets nothing more, except what is small */
   LARGE_FRAME = 256     /* bytes of stack objects that a caller does not want */
 };
@@ -163,6 +164,10 @@ static int wanted(const Inliner *in, const MachineFunction *caller, size_t calle
   }
   if (s->binding == MB_LOCAL && facts->calls == 1 && !facts->other_uses) {
     return facts->size <= ONCE;
+  }
+  if (s->binding == MB_LOCAL && !facts->other_uses && !f->call_count &&
+      facts->size <= 2 * SMALL && facts->calls * facts->size <= FEW) {
+    return 1;
   }
   /* A constant size can eliminate tail loops from a short local helper. */
   if (s->binding == MB_LOCAL && facts->calls <= 8 && facts->size <= 128 &&
