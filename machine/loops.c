@@ -525,6 +525,55 @@ static int may_meet(const Loops *l, uint32_t a, uint32_t b) {
          (!l->origin[b] || l->escaped[l->origin[b] - 1]);
 }
 
+static const MachineOp *producer(const Loops *l, uint32_t reg) {
+  uint32_t at = definition_of(l, reg);
+  return at == V_NONE ? NULL : l->f->code + at;
+}
+
+/* Match base + widened_i32 * stride. Even for mixed signed and unsigned
+ * indices the distance between any two such products is less than 2^64
+ * with room for a whole record, so wrapping cannot make fields coincide. */
+static uint32_t record_stride(const Loops *l, const Place *p, uint32_t *base) {
+  if (p->op != MO_NOTHING || p->offset < 0) {
+    return 0;
+  }
+  const MachineOp *add = producer(l, p->base);
+  if (!add || add->op != MO_ADD || add->type != MT_I64) {
+    return 0;
+  }
+  const MachineOp *mul = producer(l, add->b);
+  if (!mul || mul->op != MO_MUL || mul->type != MT_I64) {
+    return 0;
+  }
+  const MachineOp *index = producer(l, mul->a), *size = producer(l, mul->b);
+  if (!index || index->op != MO_CONVERT || index->type != MT_I32 ||
+      (index->kind != MV_SIGN && index->kind != MV_ZERO) || !size ||
+      size->op != MO_CONST || size->value <= 0 || size->value > INT32_MAX) {
+    return 0;
+  }
+  const MachineOp *object = producer(l, add->a);
+  if (!object || object->op != MO_STACK || object->value) {
+    return 0;
+  }
+  *base = object->a;
+  return (uint32_t)size->value;
+}
+
+/* Different elements of one array cannot overlap. For equal indices the
+ * byte intervals must be disjoint, including partial and unaligned stores. */
+static int separate_fields(const Loops *l, const Place *a, const Place *b,
+                           uint64_t read, uint64_t written) {
+  uint32_t first, second;
+  uint32_t stride = record_stride(l, a, &first);
+  if (!stride || record_stride(l, b, &second) != stride || first != second ||
+      a->offset >= stride || b->offset >= stride || read > stride || written > stride) {
+    return 0;
+  }
+  uint64_t end_a = (uint64_t)a->offset + read, end_b = (uint64_t)b->offset + written;
+  return end_a <= stride && end_b <= stride &&
+         (end_a <= (uint64_t)b->offset || end_b <= (uint64_t)a->offset);
+}
+
 static int may_overlap(const Loops *l, uint32_t loop, const Place *a,
                        const MachineOp *load, const MachineOp *store) {
   if (store->op == MO_STORE && !store->aliases && !load->aliases &&
@@ -536,6 +585,10 @@ static int may_overlap(const Loops *l, uint32_t loop, const Place *a,
   }
   Place b = place_of(l, loop, store->a, store->op == MO_STORE ? store->value : 0);
   if (a->op != b.op || a->base != b.base) {
+    if (a->op == MO_NOTHING && b.op == MO_NOTHING &&
+        separate_fields(l, a, &b, bytes_of(load), bytes_of(store))) {
+      return 0;
+    }
     /* Symbols of other units can be two names of one place. */
     return a->op == MO_NOTHING || b.op == MO_NOTHING ||
            !(is_defined(l, a) || is_defined(l, &b));
