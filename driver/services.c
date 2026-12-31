@@ -596,6 +596,11 @@ static void collect_web_service_modules(Driver *d, const char *directory,
   if (executor.type == ZX_VOID ||
       (d->runtime->program.view < 0 && zx_truth(get(d, descriptor, "ui")))) {
     executor = web;
+    if (!strcmp(service, "host") && web.type == ZX_STRING) {
+      /* Window input can suspend through the browser Runtime. */
+      d->web_window_adapter = 1;
+      d->executor_waits.always = 1;
+    }
   }
   collect_web_waits(d, &d->executor_waits, executor, path);
   ZxValue modules = get(d, descriptor, "webNatives");
@@ -618,6 +623,7 @@ static void collect_web_service_modules(Driver *d, const char *directory,
 
 char *driver_web_services(Driver *d) {
   d->web_service_modules = zx_array(d->runtime, NULL, 0);
+  d->web_window_adapter = 0;
   d->document_waits = (WebWaits){.operations = zx_array(d->runtime, NULL, 0)};
   d->executor_waits = (WebWaits){.operations = zx_array(d->runtime, NULL, 0)};
   d->web_files = zx_array(d->runtime, NULL, 0);

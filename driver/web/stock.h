@@ -753,7 +753,8 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
     web_stock_notices(d, scratch, name, &engine);
   }
   /* Full runtime shells decode the view slot from each incoming image. */
-  int indexed = view && !editing && !mounted && !(stock->opens && hosted);
+  int indexed = view && !editing && !mounted && !d->web_window_adapter &&
+                !(stock->opens && hosted);
   if (wasm_left(engine) || wasm_left(page) || !wasm_left(glue) || !wasm_left(wasm) ||
       !wasm_left(html) || !wasm_left(before) || (mounted && !hosted) ||
       !!wasm_left(after) != indexed) {
