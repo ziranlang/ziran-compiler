@@ -547,7 +547,10 @@ static void write_value(Lower *l, uint32_t reg, uint32_t id) {
     id = EMIT(BOX, DYN, l->numbers[reg] - 1);
   }
   if (l->named[reg]) {
-    l->numbers[reg] = 0;
+    /* The store supersedes any typed temporary that used this register.
+     * A later edge must not flush that stale definition over the cell. */
+    l->value[reg] = NONE;
+    l->dirty[reg] = l->numbers[reg] = 0;
     EMIT(SET, VOID, l->spill[reg], id);
     return;
   }
