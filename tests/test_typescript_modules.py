@@ -71,6 +71,21 @@ def main():
           {'node_modules/@scope/pkg/index.ts': 'export const y = 1;',
            'node_modules/@types/scope__pkg/index.d.ts': 'export declare const x: number;'},
           'TS2305:')
+    classes = {'a.ts': 'export class A { x!: number }'}
+    check('import type {A} from "./a"; let ctor: typeof A; let instance: A;', classes)
+    check('import type {A} from "./a"; new A();', classes, 'TS1361:')
+    check('import type {A} from "./a"; function f(A: number) { return A; }', classes)
+    check('import {A} from "./a"; new A();', classes)
+    check('import type {A} from "./a"; const a: A = {};', classes, 'TS2741:')
+    aliases = {'a.ts': 'class A { x!: number } export type { A as B };',
+               'b.ts': 'export type {B as C} from "./a";'}
+    check('import {C} from "./b"; new C();', aliases, 'TS1362:')
+    check('import type {C} from "./b"; declare let c: C; c.x;', aliases)
+    check('import {C} from "./b"; let ctor: typeof C;', aliases)
+    check('import type {x} from "./a"; let v: typeof x;',
+          {'a.ts': 'const x = 1; export type {x};'})
+    check('import type {B} from "./b"; let x: B;',
+          {**classes, 'b.ts': 'export {A as B} from "./a";'})
     print('TypeScript source-project module checks passed')
 
 

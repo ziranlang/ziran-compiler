@@ -1829,6 +1829,26 @@ static Symbol *type_export(SourceModule *m, const char *name) {
   return s;
 }
 
+/* The value side of a class or an export type clause is visible to typeof,
+ * even when we are only visiting the dependency for its declarations. */
+static Symbol *query_export(SourceModule *m, const char *name) {
+  Symbol *s = module_export(m, name, 0);
+  if (!s && m->scope->queries) {
+    Symbol *local = frontend_find(m->scope->queries, name, 0);
+    if (local && local->scope == m->scope->queries &&
+        (local->declaration->flags & F_EXPORT)) {
+      s = local;
+    }
+  }
+  if (!s && m->type_exports) {
+    Symbol *query = frontend_find(m->type_exports, name, 0);
+    if (query && query->scope == m->type_exports) {
+      s = query;
+    }
+  }
+  return s;
+}
+
 static void import_type_alias(Frontend *f, SourceModule *m, Node *binding,
                               const char *name, Symbol *original) {
   Symbol *existing = frontend_find(m->scope, name, 1);
@@ -2664,15 +2684,113 @@ static void forward_class_types(Frontend *f, SourceModule *m) {
     Node *e = target ? exports->items : NULL;
     for (Node *b = n->items; b && e; b = b->next, e = e->next) {
       Symbol *type = type_export(target, b->text);
-      if (!type) {
+      Symbol *query = query_export(target, b->text);
+      if (!type && (!query || query->scope != target->type_exports)) {
         continue;
       }
       if (!m->type_exports) {
         m->type_exports = frontend_scope(f, NULL, NULL);
       }
-      if (!frontend_find(m->type_exports, e->a->text, 1)) {
+      /* A type-only source has no runtime value to snapshot. The parser
+       * creates one local forwarding variable per named re-export. */
+      if (!module_export(target, b->text, 0) &&
+          (!query || query->scope == target->type_exports)) {
+        if (query && !frontend_find(m->type_exports, e->a->text, 0)) {
+          frontend_declare(f, m->type_exports, e->a->text, exports, 0)->alias = query;
+        }
+        e->flags |= F_TYPE_ONLY;
+        for (Node *slot = n->next; slot && slot != exports; slot = slot->next) {
+          Node *binding = slot->items;
+          if (slot->kind == N_VARIABLES && binding && binding->b &&
+              binding->b->kind == N_NAME && !strcmp(binding->b->text, b->a->text)) {
+            slot->kind = N_EMPTY;
+            slot->items = NULL;
+            break;
+          }
+        }
+      }
+      if (type && !frontend_find(m->type_exports, e->a->text, 1)) {
         frontend_declare(f, m->type_exports, e->a->text, exports, 1)->alias = type;
       }
+    }
+  }
+}
+
+static void bind_type_exports(Frontend *f, SourceModule *m, Scope *builtins,
+                              int runtime) {
+  for (Node *n = m->tree->items; n; n = n->next) {
+    if (n->kind != N_EXPORT) {
+      continue;
+    }
+    /* A local export list can expose a type-only import or a declaration
+     * from the query scope. Forward both sides under the exported name. */
+    if (!(n->flags & (F_TYPE_ONLY | F_DEFAULT)) && !n->text && m->scope->queries &&
+        frontend_script_kind(m->path) == SCRIPT_TYPED) {
+      for (Node *e = n->items; e; e = e->next) {
+        if (e->flags & F_TYPE_ONLY) {
+          continue;
+        }
+        Symbol *query = frontend_find(m->scope->queries, e->text, 0);
+        if (!query || query->scope != m->scope->queries || (runtime && !query->alias)) {
+          continue;
+        }
+        if (!m->type_exports) {
+          m->type_exports = frontend_scope(f, NULL, NULL);
+        }
+        if (!frontend_find(m->type_exports, e->a->text, 0)) {
+          frontend_declare(f, m->type_exports, e->a->text, n, 0)->alias = query;
+        }
+        Symbol *type = frontend_find(m->scope->queries, e->text, 1);
+        if (type && (type->scope == m->scope || type->scope == m->scope->queries) &&
+            !frontend_find(m->type_exports, e->a->text, 1)) {
+          frontend_declare(f, m->type_exports, e->a->text, n, 1)->alias = type;
+        }
+      }
+    }
+    if (!(n->flags & F_TYPE_ONLY)) {
+      continue;
+    }
+    if (!m->type_exports) {
+      m->type_exports = frontend_scope(f, NULL, NULL);
+    }
+    SourceModule *dependency =
+        n->text ? load_module(f, resolve_path(f, m, n, n->text, 1), builtins, 0, NULL)
+                : m;
+    for (Node *e = n->items; e; e = e->next) {
+      if (e->symbol || (e->flags & F_TYPE_ONLY)) {
+        continue;
+      }
+      Scope *scope = runtime ? m->scope : m->scope->queries;
+      Symbol *original =
+          n->text ? type_export(dependency, e->text) : frontend_find(scope, e->text, 1);
+      Symbol *value = n->text ? query_export(dependency, e->text)
+                              : frontend_find(scope, e->text, 0);
+      if (!n->text) {
+        if (original && original->scope != scope && original->scope != m->scope) {
+          original = NULL;
+        }
+        if (value && value->scope != scope && value->scope != m->scope) {
+          value = NULL;
+        }
+      }
+      if (value) {
+        Symbol *query = frontend_declare(f, m->type_exports, e->a->text, n, 0);
+        query->alias = value;
+        if (!original) {
+          e->symbol = query;
+          continue;
+        }
+      }
+      if (!original) {
+        source_error(e->source, e->start, "unknown type export %s", e->text);
+      }
+      Symbol *local = frontend_find(m->scope, e->a->text, 1);
+      if (local && local->scope == m->scope && (local->declaration->flags & F_EXPORT)) {
+        source_error(e->source, e->start, "duplicate type export %s", e->a->text);
+      }
+      Symbol *alias = frontend_declare(f, m->type_exports, e->a->text, n, 1);
+      alias->alias = original;
+      e->symbol = alias;
     }
   }
 }
@@ -3472,10 +3590,10 @@ imports:
             continue;
           }
           int is_type = !!((n->flags | b->flags) & F_TYPE_ONLY);
+          if (is_type) {
+            b->flags |= F_TYPE_ONLY;
+          }
           if (!strcmp(b->text, "*")) {
-            if (is_type) {
-              b->flags |= F_TYPE_ONLY;
-            }
             if (!(n->flags & F_ASYNC)) {
               import_module_types(f, m, b, dependency);
             }
@@ -3541,28 +3659,24 @@ imports:
           }
           /* A type-only import can name a function or variable for typeof.
            * Its alias never enters runtime name lookup or module emission. */
-          if ((is_type || !runtime) && (!original || !original->is_type)) {
-            Symbol *value = module_export(dependency, b->text, 0);
-            if (!value && dependency->scope->queries) {
-              Symbol *local = frontend_find(dependency->scope->queries, b->text, 0);
-              if (local && local->scope == dependency->scope->queries &&
-                  (local->declaration->flags & F_EXPORT)) {
-                value = local;
-              }
-            }
+          if (is_type || !runtime ||
+              ((!original || original->is_type) && dependency->type_exports)) {
+            Symbol *value = query_export(dependency, b->text);
             if (value) {
               if (!m->scope->queries) {
                 m->scope->queries = frontend_scope(f, m->scope, NULL);
               }
               Symbol *alias = frontend_declare(f, m->scope->queries, b->a->text, b, 0);
               alias->alias = value;
-              if (is_type) {
-                b->a->symbol = alias;
-              } else {
-                import_instance_type(f, m, dependency, b);
+              if (!original || !original->is_type) {
+                if (is_type || runtime) {
+                  b->a->symbol = alias;
+                } else {
+                  import_instance_type(f, m, dependency, b);
+                }
+                import_namespace_types(f, m, dependency, b);
+                continue;
               }
-              import_namespace_types(f, m, dependency, b);
-              continue;
             }
           }
           if (!runtime && !is_type && !original) {
@@ -3646,35 +3760,20 @@ imports:
         }
       }
     }
-    if (n->kind != N_EXPORT || !(n->flags & F_TYPE_ONLY)) {
-      continue;
-    }
-    if (!m->type_exports) {
-      m->type_exports = frontend_scope(f, NULL, NULL);
-    }
-    SourceModule *dependency =
-        n->text ? load_module(f, resolve_path(f, m, n, n->text, 1), builtins, 0, NULL)
-                : m;
-    for (Node *e = n->items; e; e = e->next) {
-      if (e->symbol || (e->flags & F_TYPE_ONLY)) {
-        continue;
-      }
-      Symbol *original = n->text ? module_export(dependency, e->text, 1)
-                                 : frontend_find(m->scope, e->text, 1);
-      if (!original || (!n->text && original->scope != m->scope)) {
-        source_error(e->source, e->start, "unknown type export %s", e->text);
-      }
-      Symbol *local = frontend_find(m->scope, e->a->text, 1);
-      if (local && local->scope == m->scope && (local->declaration->flags & F_EXPORT)) {
-        source_error(e->source, e->start, "duplicate type export %s", e->a->text);
-      }
-      Symbol *alias = frontend_declare(f, m->type_exports, e->a->text, n, 1);
-      alias->alias = original;
-      e->symbol = alias;
-    }
   }
+  /* Class instance types and value declarations appear during binding. Resolve
+   * export type clauses afterwards, including declaration-only visits. */
   if (runtime) {
     frontend_bind(f, m);
+    if (f->import_cache->no_emit && m->scope->queries &&
+        frontend_script_kind(m->path) == SCRIPT_TYPED) {
+      check_erased_imports(m, m->tree->items);
+    }
+  } else {
+    frontend_bind_queries(f, m);
+  }
+  bind_type_exports(f, m, builtins, runtime);
+  if (runtime) {
     if (m->required_libraries[LIBRARY_CONSOLE]) {
       /* Only the outermost standalone module has already seen every
        * dependency that could replace a method before a call. */
@@ -3846,8 +3945,6 @@ imports:
         load_module(f, file, builtins, 1, NULL)->linked_target = 1;
       }
     }
-  } else {
-    frontend_bind_queries(f, m);
   }
   m->state = 2;
   return m;

@@ -223,3 +223,40 @@ static void check_import_extension(Frontend *f, Node *request, const char *name)
                  strrchr(name, '.'));
   }
 }
+
+/* Name binding deliberately excludes erased imports from the value scope.
+ * Retain the reason for each unresolved read, following renamed aliases.
+ * A shadowing value already has a symbol. Type syntax and export clauses do
+ * not perform a read. */
+static void check_erased_imports(SourceModule *m, Node *list) {
+  for (Node *n = list; n; n = n->next) {
+    if (n->kind == N_IMPORT || n->kind == N_TYPE || n->kind == N_INTERFACE ||
+        (n->kind == N_EXPORT && !n->a)) {
+      continue;
+    }
+    if (n->kind == N_NAME && !n->symbol && n->scope && n->text) {
+      Symbol *query = frontend_find(m->scope->queries, n->text, 0);
+      if (query && query->scope == m->scope->queries && query->alias) {
+        for (Symbol *s = query; s; s = s->alias) {
+          Node *decl = s->declaration;
+          if (decl && (decl->flags & F_TYPE_ONLY) &&
+              (decl->kind == N_BIND || decl->kind == N_EXPORT)) {
+            source_diagnostic(n->source, n->start,
+                              decl->kind == N_BIND
+                                  ? "TS1361: '%s' cannot be used as a value because it "
+                                    "was imported using 'import type'."
+                                  : "TS1362: '%s' cannot be used as a value because it "
+                                    "was exported using 'export type'.",
+                              n->text);
+            break;
+          }
+        }
+      }
+    }
+    check_erased_imports(m, n->a);
+    check_erased_imports(m, n->b);
+    check_erased_imports(m, n->c);
+    check_erased_imports(m, n->d);
+    check_erased_imports(m, n->items);
+  }
+}
