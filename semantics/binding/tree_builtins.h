@@ -47,4 +47,72 @@ static inline int frontend_object_method(int id) {
 
 void frontend_web_globals(Frontend *, Scope *);
 
+/* Web globals are properties of the active document's Window. They share the
+ * existing document ABI and have ordinary lexical shadowing. */
+enum { FRONTEND_WINDOW_MEMBER = -4, FRONTEND_WINDOW_CONSTRUCTOR = -5 };
+
+/* The Console type, binder and installer share one declaration. */
+enum {
+  CONSOLE_LOG,
+  CONSOLE_INFO,
+  CONSOLE_DEBUG,
+  CONSOLE_WARN,
+  CONSOLE_ERROR,
+  CONSOLE_ASSERT,
+  CONSOLE_CLEAR,
+  CONSOLE_COUNT,
+  CONSOLE_COUNT_RESET,
+  CONSOLE_DIR,
+  CONSOLE_DIRXML,
+  CONSOLE_GROUP,
+  CONSOLE_GROUP_COLLAPSED,
+  CONSOLE_GROUP_END,
+  CONSOLE_TABLE,
+  CONSOLE_TIME,
+  CONSOLE_TIME_END,
+  CONSOLE_TIME_LOG,
+  CONSOLE_TIME_STAMP,
+  CONSOLE_TRACE,
+  CONSOLE_METHODS
+};
+
+extern const char *const frontend_console_names[CONSOLE_METHODS];
+int frontend_console_call(Node *);
+int frontend_console_direct(SourceModule *, Node *);
+int frontend_console_text_only(SourceModule *);
+int frontend_console_json(SourceModule *);
+
+/* Follows the check of every module: see checking/held_types.h. */
+void frontend_held_types(Frontend *);
+void frontend_find_accessors(Frontend *);
+unsigned frontend_operand_rules(Frontend *);
+
+/* Python emits Reflect.apply with a real argument array. The engine can call
+ * with a receiver directly, so this use alone needs no Reflect namespace. */
+static inline int python_receiver_call(SourceModule *m, Node *member, Node *call) {
+  if (!python_module(m) || !member || member->kind != N_GET ||
+      strcmp(member->text, "apply") || !call || call->kind != N_CALL ||
+      call->a != member || (call->flags & F_CONSTRUCT) ||
+      ((call->flags | member->flags) & F_OPTIONAL)) {
+    return 0;
+  }
+  int count = 0;
+  for (Node *arg = call->items; arg; arg = arg->next) {
+    if (arg->flags & F_SPREAD) {
+      return 0;
+    }
+    count++;
+  }
+  return count == 3;
+}
+
+/* Erased assertions preserve the underlying JavaScript reference, including
+ * its receiver for method calls and deletion. */
+static inline Node *frontend_reference(Node *n) {
+  while (n && (n->kind == N_NON_NULL || n->kind == N_CAST)) {
+    n = n->a;
+  }
+  return n;
+}
+
 #endif

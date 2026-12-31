@@ -2836,6 +2836,15 @@ static void bind_reference(Frontend *f, SourceModule *m, Scope *scope, Node *n,
       return;
     }
     if (m->script && n->a->kind == N_NAME) {
+      const char *name = n->a->text;
+      if (!strcmp(name, "eval") || !strcmp(name, "Function")) {
+        Symbol *s = frontend_find(n->scope, name, 0);
+        if (s && (s->builtin == FRONTEND_WINDOW_MEMBER ||
+                  s->builtin == FRONTEND_WINDOW_CONSTRUCTOR)) {
+          source_error(n->source, n->start,
+                       "dynamic script source cannot be compiled to ZX");
+        }
+      }
       frontend_script_call(f, m, n);
     }
     break;

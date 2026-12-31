@@ -12,41 +12,6 @@
 /* Immutable global value properties have no writable storage slot. */
 enum { FRONTEND_GLOBAL_CONSTANT = -3 };
 
-/* Web globals are properties of the active document's Window. They share the
- * existing document ABI and have ordinary lexical shadowing. */
-enum { FRONTEND_WINDOW_MEMBER = -4, FRONTEND_WINDOW_CONSTRUCTOR = -5 };
-
-/* The Console type, binder and installer share one declaration. */
-enum {
-  CONSOLE_LOG,
-  CONSOLE_INFO,
-  CONSOLE_DEBUG,
-  CONSOLE_WARN,
-  CONSOLE_ERROR,
-  CONSOLE_ASSERT,
-  CONSOLE_CLEAR,
-  CONSOLE_COUNT,
-  CONSOLE_COUNT_RESET,
-  CONSOLE_DIR,
-  CONSOLE_DIRXML,
-  CONSOLE_GROUP,
-  CONSOLE_GROUP_COLLAPSED,
-  CONSOLE_GROUP_END,
-  CONSOLE_TABLE,
-  CONSOLE_TIME,
-  CONSOLE_TIME_END,
-  CONSOLE_TIME_LOG,
-  CONSOLE_TIME_STAMP,
-  CONSOLE_TRACE,
-  CONSOLE_METHODS
-};
-
-extern const char *const frontend_console_names[CONSOLE_METHODS];
-int frontend_console_call(Node *);
-int frontend_console_direct(SourceModule *, Node *);
-int frontend_console_text_only(SourceModule *);
-int frontend_console_json(SourceModule *);
-
 Node *frontend_html(Source *);
 struct HtmlNode;
 int frontend_html_document(const char *path);
@@ -119,10 +84,6 @@ void frontend_use_module(SourceModule *m, Node *object);
 int frontend_ignores_receiver(Symbol *symbol);
 int frontend_page_name(const Symbol *);
 void frontend_check(Frontend *, SourceModule *);
-/* Follows the check of every module: see checking/held_types.h. */
-void frontend_held_types(Frontend *);
-void frontend_find_accessors(Frontend *);
-unsigned frontend_operand_rules(Frontend *);
 void frontend_lower(Frontend *, SourceModule *);
 void frontend_lower_eval(Frontend *, SourceModule *);
 extern const char frontend_realm_names[];
@@ -136,39 +97,11 @@ void frontend_ask_prototype(Frontend *, uint32_t function, int prototype);
 /* Whether MODULE is Python, whose own runtime reflects on Python values only. */
 int python_module(const SourceModule *module);
 
-/* Python emits Reflect.apply with a real argument array. The engine can call
- * with a receiver directly, so this use alone needs no Reflect namespace. */
-static inline int python_receiver_call(SourceModule *m, Node *member, Node *call) {
-  if (!python_module(m) || !member || member->kind != N_GET ||
-      strcmp(member->text, "apply") || !call || call->kind != N_CALL ||
-      call->a != member || (call->flags & F_CONSTRUCT) ||
-      ((call->flags | member->flags) & F_OPTIONAL)) {
-    return 0;
-  }
-  int count = 0;
-  for (Node *arg = call->items; arg; arg = arg->next) {
-    if (arg->flags & F_SPREAD) {
-      return 0;
-    }
-    count++;
-  }
-  return count == 3;
-}
-
 void frontend_declare_type_parameters(Frontend *, Scope *, Node *);
 Type *frontend_type(Frontend *, Scope *, Node *);
 Node *frontend_copy_type_syntax(Arena *, Node *);
 Type *frontend_expand_application(Frontend *, Type *);
 int frontend_same_application(Type *, Type *);
-
-/* Erased assertions preserve the underlying JavaScript reference, including
- * its receiver for method calls and deletion. */
-static inline Node *frontend_reference(Node *n) {
-  while (n && (n->kind == N_NON_NULL || n->kind == N_CAST)) {
-    n = n->a;
-  }
-  return n;
-}
 
 Type *frontend_call_receiver(Frontend *, Scope *, Node *);
 Type *frontend_call_signatures(Frontend *, Node *, Type *);

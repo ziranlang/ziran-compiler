@@ -412,14 +412,6 @@ void frontend_script_call(Frontend *f, SourceModule *m, Node *call) {
     arg->target.module_reference = target;
     return;
   }
-  if (!strcmp(name, "eval") || !strcmp(name, "Function")) {
-    Symbol *s = frontend_find(call->scope, name, 0);
-    if (s && (s->builtin == FRONTEND_WINDOW_MEMBER ||
-              s->builtin == FRONTEND_WINDOW_CONSTRUCTOR)) {
-      source_error(call->source, call->start,
-                   "dynamic script source cannot be compiled to ZX");
-    }
-  }
   if (strcmp(name, "URL") || !(call->flags & F_CONSTRUCT) || !arg ||
       arg->kind != N_STRING) {
     return;

@@ -160,29 +160,6 @@ void frontend_check(Frontend *f, SourceModule *m) {
   (void)f, (void)m;
 }
 
-void frontend_find_accessors(Frontend *f) {
-  (void)f;
-}
-
-void frontend_held_types(Frontend *f) {
-  (void)f;
-}
-
-unsigned frontend_operand_rules(Frontend *f) {
-  (void)f;
-  return 0;
-}
-
-int frontend_console_text_only(SourceModule *m) {
-  (void)m;
-  return 1;
-}
-
-int frontend_console_json(SourceModule *m) {
-  (void)m;
-  return 0;
-}
-
 /* Code of trees. */
 static uint32_t emit(CodeBuffer *code, ZxFunction *fn, uint32_t op,
                      const uint32_t *args, size_t count) {

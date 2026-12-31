@@ -55,7 +55,8 @@ class Selection(unittest.TestCase):
                      'src/compiler/semantics/binding/modules.c'],
                     cwd=bootstrap.ROOT, text=True)
                 for marker in ('tree_builtins.h', 'FRONTEND_PROMISE_RESOLVE',
-                               'frontend_web_globals', '"AsyncDisposableStack"'):
+                               'frontend_web_globals', 'CONSOLE_METHODS', 'FRONTEND_WINDOW_MEMBER',
+                               'frontend_reference(', 'python_receiver_call(', '"AsyncDisposableStack"'):
                     self.assertEqual(marker in loader, language == 'typescript', marker)
                 self.assertIn('"print"', loader)
 
