@@ -2011,6 +2011,11 @@ static int overload_accepts(Frontend *f, Scope *scope, Node *call, Type *signatu
     case N_NUMBER:
       value = frontend_written_literal(f, arg, ZX_NUMBER);
       break;
+    case N_BINARY:
+      /* settle_arguments has already checked side-effect-free expressions,
+       * including the bitwise conversions used for signed integers. */
+      value = arg->type;
+      break;
     case N_UNARY:
       /* A minus sign is a separate syntax node. Preserve the signed literal
        * when choosing between overloads, just as the argument check does. */

@@ -16,6 +16,9 @@ interface Formatter {
 export function check(f: Formatter) {
   const tag: number = f.tag(-42);
   const positive: string = f.tag(42);
+  const converted: number = f.append(-42 | 0, 4, 95);
+  const difference: number = f.append(0 - 42, 4, 95);
+  const joined: string = f.append("a" + "b", 0, 1);
   const short: number = f.append(-42, 4);
   const padded: number = f.append(-2147483648, 0, 95);
   const wide: number = f.append(-12345678901, 18, 95);
