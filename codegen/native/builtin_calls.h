@@ -274,6 +274,33 @@ static void wide_number_helpers(FILE *out) {
         "  ret double %%result\n"
         "}\n",
         sign ? "" : "u", sign ? 's' : 'u', sign ? 's' : 'u');
+    /* A binary64 intermediate can round an integer just off a binary32
+     * midpoint onto that midpoint. Above 2^53 keep the top 53 bits and
+     * jam discarded bits into bit 11. The intermediate is then exact and
+     * stays on the original side of every binary32 rounding boundary. */
+    fprintf(out,
+            "define internal float @zx_%swide_float(i64 %%x) alwaysinline nounwind {\n"
+            "  %%wide = icmp eq i64 ptrtoint (ptr getelementptr (ptr, ptr null, i32 1) "
+            "to i64), 8\n"
+            "  br i1 %%wide, label %%native, label %%split\n"
+            "native:\n"
+            "  %%direct = %citofp i64 %%x to float\n"
+            "  ret float %%direct\n"
+            "split:\n"
+            "  %%biased = add i64 %%x, %s\n"
+            "  %%large = icmp uge i64 %%biased, %s\n"
+            "  %%low = and i64 %%x, 2047\n"
+            "  %%lost = icmp ne i64 %%low, 0\n"
+            "  %%adjust = and i1 %%large, %%lost\n"
+            "  %%top = and i64 %%x, -2048\n"
+            "  %%odd = or i64 %%top, 2048\n"
+            "  %%exact = select i1 %%adjust, i64 %%odd, i64 %%x\n"
+            "  %%number = call double @zx_%swide_number(i64 %%exact)\n"
+            "  %%result = fptrunc double %%number to float\n"
+            "  ret float %%result\n"
+            "}\n",
+            sign ? "" : "u", sign ? 's' : 'u', sign ? "9007199254740992" : "0",
+            sign ? "18014398509481984" : "9007199254740992", sign ? "" : "u");
   }
   /* The caller has checked the truncated value fits. Split the magnitude at
    * exactly 2^32, truncate the low part, then restore the sign modulo 2^64. */
