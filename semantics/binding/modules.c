@@ -4080,12 +4080,13 @@ SourceModule *frontend_script(Frontend *f, const char *path, const char *source,
  * source lexer for JSONC comments, escaped keys and trailing commas. Ignore
  * similarly named keys outside compilerOptions and keep non-TS hosts intact. */
 static void typescript_options(Frontend *f, const char *entry) {
-  if (!ends(entry, ".ts") && !ends(entry, ".tsx") && !ends(entry, ".mts") &&
-      !ends(entry, ".cts") && !ends(entry, ".js")) {
+  unsigned kind = frontend_script_kind(entry);
+  if (!kind) {
     return;
   }
   /* An explicit @ts-check also works outside a configured project. */
   f->arena.no_implicit_this = f->arena.no_implicit_any = 1;
+  f->arena.strict_null_checks = 1;
   char *path = package_path(&f->arena, f->entry_dir, "tsconfig.json");
   if (!package_exists(path)) {
     return;
@@ -4094,7 +4095,7 @@ static void typescript_options(Frontend *f, const char *entry) {
   config.text = frontend_read_source(f, path, &config.length);
   Lexer l = {.source = &config};
   int depth = 0, options = 0;
-  int strict = 1, receiver = -1, parameter = -1;
+  int strict = 1, receiver = -1, parameter = -1, null_checks = -1;
   for (lex_next(&l); l.token.kind != TOK_END; lex_next(&l)) {
     if (l.token.kind == TOK_STRING && depth == 1 && !strcmp(l.token.text, "files")) {
       lex_next(&l);
@@ -4128,6 +4129,7 @@ static void typescript_options(Frontend *f, const char *entry) {
                (!strcmp(l.token.text, "noEmit") ||
                 !strcmp(l.token.text, "allowImportingTsExtensions") ||
                 !strcmp(l.token.text, "checkJs") || !strcmp(l.token.text, "strict") ||
+                !strcmp(l.token.text, "strictNullChecks") ||
                 !strcmp(l.token.text, "noImplicitThis") ||
                 !strcmp(l.token.text, "noImplicitAny"))) {
       const char *key = l.token.text;
@@ -4143,6 +4145,8 @@ static void typescript_options(Frontend *f, const char *entry) {
           f->arena.check_js = value;
         } else if (!strcmp(key, "strict")) {
           strict = value;
+        } else if (!strcmp(key, "strictNullChecks")) {
+          null_checks = value;
         } else if (!strcmp(key, "noImplicitThis")) {
           receiver = value;
         } else {
@@ -4185,11 +4189,12 @@ static void typescript_options(Frontend *f, const char *entry) {
       }
     }
   }
-  if (!f->arena.check_js && ends(entry, ".js")) {
+  if (!f->arena.check_js && kind != SCRIPT_TYPED) {
     f->exclude_dom = 0;
   }
   f->arena.no_implicit_this = receiver < 0 ? strict : receiver;
   f->arena.no_implicit_any = parameter < 0 ? strict : parameter;
+  f->arena.strict_null_checks = null_checks < 0 ? strict : null_checks;
 }
 #endif
 

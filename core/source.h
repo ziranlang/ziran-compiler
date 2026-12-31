@@ -69,7 +69,8 @@ typedef struct {
   SourcePosition *positions;
   struct SourceDiagnostic *diagnostics;
   size_t diagnostic_count;
-  int check_js, no_implicit_this, no_implicit_any; /* TypeScript project options. */
+  /* TypeScript project options. */
+  int check_js, no_implicit_this, no_implicit_any, strict_null_checks;
 } Arena;
 
 void *source_alloc(Arena *, size_t);
