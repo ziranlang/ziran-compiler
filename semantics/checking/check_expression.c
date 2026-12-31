@@ -5620,11 +5620,32 @@ static int jsx_has_attribute(Frontend *f, Node *n, const char *name) {
   return 0;
 }
 
+/* A renderer can augment the global JSX namespace from an imported module.
+ * The binder keeps those declarations in the module's parent scope, separate
+ * from private JSX interfaces that must not leak into other files. */
+static Symbol *jsx_interface(Check *c, Node *n, const char *name) {
+  Symbol *local = frontend_find(n->scope, name, 1);
+  if (local) {
+    return local;
+  }
+  Frontend *f = c->frontend;
+  for (SourceModule *m = f->modules; m; m = m->next) {
+    Scope *globals = m->scope ? m->scope->parent : NULL;
+    if (globals && globals != f->builtins && globals->owner == m->tree) {
+      Symbol *symbol = frontend_find(globals, name, 1);
+      if (symbol && symbol->scope == globals) {
+        return symbol;
+      }
+    }
+  }
+  return NULL;
+}
+
 /* An empty ElementAttributesProperty selects the entire instance. A single
  * member names the instance property to use instead of the constructor input. */
 static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props) {
   Frontend *f = c->frontend;
-  Symbol *marker = frontend_find(n->scope, "JSX.ElementAttributesProperty", 1);
+  Symbol *marker = jsx_interface(c, n, "JSX.ElementAttributesProperty");
   Type *props = fn->arity ? fn->parameters[0] : NULL;
   if (marker) {
     Symbol *field = frontend_symbol_type(f, marker)->properties;
@@ -5651,8 +5672,8 @@ static Type *jsx_class_props(Check *c, Node *n, Type *fn, int *primitive_props) 
   }
   /* IntrinsicClassAttributes<T> receives the constructed instance, not the
    * type of the constructor's first parameter. */
-  Symbol *classes = frontend_find(n->scope, "JSX.IntrinsicClassAttributes", 1);
-  Symbol *common = frontend_find(n->scope, "JSX.IntrinsicAttributes", 1);
+  Symbol *classes = jsx_interface(c, n, "JSX.IntrinsicClassAttributes");
+  Symbol *common = jsx_interface(c, n, "JSX.IntrinsicAttributes");
   Type *extra = common ? frontend_symbol_type(f, common) : NULL;
   if (classes) {
     Type *specific;
@@ -5761,13 +5782,13 @@ static Type *jsx(Check *c, Node *n) {
       }
     }
   }
-  Symbol *elements = tag ? frontend_find(n->scope, "JSX.IntrinsicElements", 1) : NULL;
+  Symbol *elements = tag ? jsx_interface(c, n, "JSX.IntrinsicElements") : NULL;
   int preserve = !renderer && c->frontend->jsx_preserve;
   if (tag && preserve) {
     n->flags |= F_JSX_ELEMENT;
   }
   if (tag && !elements && c->frontend->arena.no_implicit_any &&
-      (preserve || frontend_find(n->scope, "JSX.Element", 1))) {
+      (preserve || jsx_interface(c, n, "JSX.Element"))) {
     source_diagnostic(n->source, n->start,
                       "TS7026: JSX element implicitly has type 'any' because no "
                       "interface JSX.IntrinsicElements exists.");
@@ -5902,7 +5923,7 @@ static Type *jsx(Check *c, Node *n) {
         component);
   }
   if (class_instance && diagnostics == n->source->arena->diagnostic_count) {
-    Symbol *base = frontend_find(n->scope, "JSX.ElementClass", 1);
+    Symbol *base = jsx_interface(c, n, "JSX.ElementClass");
     if (base &&
         !check_assignable(class_instance, frontend_symbol_type(c->frontend, base), 0)) {
       source_diagnostic(n->source, n->start,

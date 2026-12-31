@@ -1,0 +1,47 @@
+"""Check JSX declarations across renderer and consumer modules."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def check_project(files, checks):
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, source in files.items():
+            (Path(tmp) / name).write_text(source)
+        options = {'jsx': 'preserve', 'strict': True, 'noEmit': True, 'module': 'ESNext',
+                   'moduleResolution': 'bundler', 'lib': ['ESNext']}
+        (Path(tmp) / 'tsconfig.json').write_text(json.dumps({
+            'compilerOptions': options, 'files': list(files)}))
+        for name, expected in checks.items():
+            result = subprocess.run([ROOT / 'build/ziran-compile', 'check', name], cwd=tmp,
+                                    env=dict(os.environ, ZIRAN_ROOT=str(ROOT)),
+                                    capture_output=True, text=True, timeout=10)
+            output = result.stderr + result.stdout
+            assert (result.returncode == 0) == (expected is None), (name, output)
+            if expected:
+                assert re.findall(r'\b(TS\d+):', output)[:1] == [expected], (name, output)
+                assert name in output.splitlines()[0], output
+
+
+def test_augmentation():
+    factory = 'export function h(): void;'
+    namespace = 'namespace JSX { interface IntrinsicElements { box: { n: number } } }'
+    header = 'import { h } from "./factory";\n'
+    check_project({
+        'factory.d.ts': 'declare global { ' + namespace + ' } ' + factory,
+        'valid.tsx': header + '<box n={1} />',
+        'invalid.tsx': header + '<box n="bad" />',
+        'unknown.tsx': header + '<other />',
+    }, {'factory.d.ts': None, 'valid.tsx': None, 'invalid.tsx': 'TS2322',
+        'unknown.tsx': 'TS2339'})
+    check_project({'factory.d.ts': 'declare ' + namespace + factory,
+                   'view.tsx': header + '<box n={1} />'}, {'view.tsx': 'TS7026'})
+
+
+if __name__ == '__main__':
+    test_augmentation()
