@@ -550,6 +550,7 @@ typedef struct ResolvedImport {
 
 typedef struct ModuleEntry {
   SourceModule module;
+  Symbol *pending_default;
   /* Discovery selects the lowering path once. A literal-only source can
    * select the neutral tree even when its language normally emits directly. */
   void (*prepare)(Frontend *, SourceModule *, int early);
@@ -583,7 +584,7 @@ typedef struct AmbientModule {
 } AmbientModule;
 
 typedef struct ImportCache {
-  ProjectFile *roots;
+  ProjectFile *roots, *js_roots;
   Node *quoted_modules;
   AmbientModule *ambient;
   int no_emit, allow_ts_extensions;
@@ -916,9 +917,9 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
   if (!resolved) {
     resolved = regular_file(candidate);
   }
-  /* A missing dynamic target rejects when requested. Do not search for
-   * other extensions or turn the request into a static link error. */
-  if (!resolved && dynamic) {
+  /* Runtime dynamic targets require exact paths. A checked TypeScript
+   * project also resolves extensionless dynamic imports against sources. */
+  if (!resolved && dynamic && !(typed && f->arena.diagnostic_root)) {
     return NULL;
   }
   if (!resolved && source) {
@@ -1936,6 +1937,7 @@ static void import_module_types(Frontend *f, SourceModule *m, Node *binding,
 }
 
 #include "commonjs_queries.h"
+#include "js_project_roots.h"
 
 /* typeof import() observes the exported values without adding a runtime
  * edge. A type-only dependency keeps its values in the query scope. */
@@ -2395,6 +2397,7 @@ typedef struct ExportName {
   const char *name, *file, *text;
   int is_type, twice;
   struct ExportName *next;
+  const char *request;
 } ExportName;
 
 static int star_export(const Node *n) {
@@ -2410,7 +2413,7 @@ static void add_export_name(Frontend *f, ExportName **list, const char *name,
     }
   }
   ExportName *e = source_alloc(&f->arena, sizeof *e);
-  *e = (ExportName){name, file, text, is_type, 0, *list};
+  *e = (ExportName){name, file, text, is_type, 0, *list, NULL};
   *list = e;
 }
 
@@ -2599,6 +2602,19 @@ static void own_export_names(Frontend *f, SourceModule *m, ExportName **list) {
   }
 }
 
+static const char *suggest_export(Frontend *f, SourceModule *m, const char *name) {
+  Scope exports = {0};
+  ExportName *names = NULL;
+  own_export_names(f, m, &names);
+  for (ExportName *e = names; e; e = e->next) {
+    Symbol *item = source_alloc(&f->arena, sizeof *item);
+    item->name = e->name;
+    item->next = exports.symbols;
+    exports.symbols = item;
+  }
+  return frontend_suggest_binding(&exports, name);
+}
+
 static void module_export_names(Frontend *f, SourceModule *m, ExportName **list) {
   if (!m->tree) {
     for (Symbol *s = m->scope->symbols; s; s = s->next) {
@@ -2655,8 +2671,11 @@ static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
   if (!stars) {
     return;
   }
-  ExportName *all = NULL;
-  module_export_names(f, m, &all);
+  int typed = f->arena.diagnostic_root && frontend_script_kind(m->path) == SCRIPT_TYPED;
+  ExportName *all = NULL, *forwarded = NULL;
+  if (!typed) {
+    module_export_names(f, m, &all);
+  }
   ExportName *own = NULL;
   own_export_names(f, m, &own);
   for (Node *n = m->tree->items; n; n = n->next) {
@@ -2667,7 +2686,19 @@ static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
     module_export_names(f, requested_module(f, m, n), &names);
     Node *lists[2] = {NULL, NULL}, *tails[2] = {NULL, NULL};
     for (ExportName *e = names; e; e = e->next) {
-      int wanted = 0;
+      int wanted = typed;
+      /* TypeScript retains the first binding for consumers and reports
+       * the conflicting star in the forwarding file. */
+      for (ExportName *a = forwarded; a; a = a->next) {
+        if (a->is_type == e->is_type && !strcmp(a->name, e->name) &&
+            (strcmp(a->file, e->file) || strcmp(a->text, e->text))) {
+          source_diagnostic(
+              n->source, n->start,
+              "TS2308: Module '%s' has already exported a member named '%s'. Consider "
+              "explicitly re-exporting to resolve the ambiguity.",
+              a->request, e->name);
+        }
+      }
       for (ExportName *a = all; a && !wanted; a = a->next) {
         wanted = a->is_type == e->is_type && !a->twice && !strcmp(a->name, e->name) &&
                  !strcmp(a->file, e->file) && !strcmp(a->text, e->text);
@@ -2681,6 +2712,10 @@ static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
       }
       if (!wanted || !strcmp(e->name, "default")) {
         continue;
+      }
+      if (typed) {
+        add_export_name(f, &forwarded, e->name, e->is_type, e->file, e->text);
+        forwarded->request = n->text;
       }
       add_export_name(f, &own, e->name, e->is_type, e->file, e->text);
       Node *name = source_node(&m->source, N_NAME, n->start);
@@ -2708,6 +2743,50 @@ static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
   }
 }
 
+/* Imported bindings stay live for semantic lookup. Like export-from clauses,
+ * local export lists also need a module-owned slot for the ZX export table. */
+typedef struct ExportSlot {
+  Node *item, *name;
+  struct ExportSlot *next;
+} ExportSlot;
+
+static ExportSlot *import_export_slots(Frontend *f, SourceModule *m) {
+  ExportSlot *slots = NULL;
+  for (Node *n = m->tree->items; n; n = n->next) {
+    if (n->kind != N_EXPORT || n->text || (n->flags & (F_DEFAULT | F_TYPE_ONLY))) {
+      continue;
+    }
+    for (Node *e = n->items; e; e = e->next) {
+      Symbol *s = frontend_find(m->scope, e->text, 0);
+      if (!s || s->scope != m->scope || !s->alias || e->symbol ||
+          (e->flags & F_TYPE_ONLY) || !s->declaration ||
+          s->declaration->kind != N_BIND) {
+        continue;
+      }
+      Node *decl = frontend_resolve(s)->declaration;
+      char *slot = source_alloc(&f->arena, 64);
+      snprintf(slot, 64, "[[ImportSlot%zu]]", e->start);
+      Node *vars = class_node(e, N_VARIABLES, NULL);
+      vars->flags = F_CONST;
+      Node *binding = vars->items = class_node(e, N_BIND, NULL);
+      binding->a = class_node(e, N_NAME, slot);
+      if (decl && decl->kind == N_BIND && decl->a &&
+          (decl->a->flags & F_CONST_ENUM_NAME)) {
+        vars->flags |= F_AMBIENT;
+        binding->annotation = class_node(e, N_TYPE_QUERY, e->text);
+      } else {
+        binding->b = class_node(e, N_NAME, e->text);
+      }
+      vars->next = n->next;
+      n->next = vars;
+      ExportSlot *item = source_alloc(&f->arena, sizeof *item);
+      *item = (ExportSlot){e, binding->a, slots};
+      slots = item;
+    }
+  }
+  return slots;
+}
+
 /* `export { Box } from` forwards a class, and with it the type of the same name. */
 static void forward_class_types(Frontend *f, SourceModule *m) {
   for (Node *n = m->script ? NULL : m->tree->items; n; n = n->next) {
@@ -2724,7 +2803,10 @@ static void forward_class_types(Frontend *f, SourceModule *m) {
     for (Node *b = n->items; b && e; b = b->next, e = e->next) {
       Symbol *type = type_export(target, b->text);
       Symbol *query = query_export(target, b->text);
-      if (!type && (!query || query->scope != target->type_exports)) {
+      Symbol *ns = b->a->symbol && b->a->symbol->is_type == SYMBOL_NAMESPACE
+                       ? b->a->symbol
+                       : NULL;
+      if (!type && !ns && (!query || query->scope != target->type_exports)) {
         continue;
       }
       if (!m->type_exports) {
@@ -2736,6 +2818,10 @@ static void forward_class_types(Frontend *f, SourceModule *m) {
           (!query || query->scope == target->type_exports)) {
         if (query && !frontend_find(m->type_exports, e->a->text, 0)) {
           frontend_declare(f, m->type_exports, e->a->text, exports, 0)->alias = query;
+        }
+        if (ns) {
+          frontend_declare(f, m->scope, e->a->text, exports, SYMBOL_NAMESPACE)->alias =
+              ns;
         }
         e->flags |= F_TYPE_ONLY;
         for (Node *slot = n->next; slot && slot != exports; slot = slot->next) {
@@ -3143,7 +3229,9 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     m = &e->module;
     if (m->file_only == file_only && !strcmp(m->path, path)) {
       if (m->state == 1) {
-        if (!runtime || (m->tree && frontend_javascript(m))) {
+        if (!runtime || (m->tree && (frontend_javascript(m) ||
+                                     (f->arena.diagnostic_root &&
+                                      frontend_script_kind(path) == SCRIPT_TYPED)))) {
           return m;
         }
         source_error(&m->source, 0, "cyclic module initialization is unsupported");
@@ -3808,6 +3896,36 @@ imports:
           }
           Symbol *original = is_type ? type_export(dependency, b->text)
                                      : module_export(dependency, b->text, 0);
+          /* A merged class and function default has a callable value as well
+           * as the class instance type. The producer reports the bad merge. */
+          if (original && !is_type && f->arena.diagnostic_root &&
+              !strcmp(b->text, "default") && original->declaration &&
+              (original->declaration->flags & F_CLASS) && dependency->tree) {
+            for (Node *d = dependency->tree->items; d; d = d->next) {
+              if (d->kind == N_FUNCTION && (d->flags & F_DEFAULT) && d->symbol) {
+                original = d->symbol;
+                break;
+              }
+            }
+          }
+          if (!original && !is_type && dependency->state == 1 &&
+              f->arena.diagnostic_root && !strcmp(b->text, "default") &&
+              frontend_script_kind(target) == SCRIPT_TYPED) {
+            /* A back edge may reach a class or function before its module
+             * has bound the declaration. Link the alias once binding ends. */
+            ModuleEntry *entry = (ModuleEntry *)dependency;
+            for (Node *d = dependency->tree->items; d; d = d->next) {
+              if ((d->flags & F_DEFAULT) &&
+                  (d->kind == N_FUNCTION || d->kind == N_EXPORT)) {
+                if (!entry->pending_default) {
+                  entry->pending_default = frontend_declare(
+                      f, frontend_scope(f, NULL, NULL), "default", d, 0);
+                }
+                original = entry->pending_default;
+                break;
+              }
+            }
+          }
           if (!original && is_type && f->arena.check_js && ends(target, ".js") &&
               !strncmp(b->a->text, "[[TypeImport", 12) && dependency->type_exports) {
             missing_commonjs_member(b->source, b->start, dependency, b->text);
@@ -3850,11 +3968,19 @@ imports:
           if (!runtime && !is_type && !original) {
             continue;
           }
+          if (!original && f->arena.diagnostic_root && !strcmp(b->text, "default") &&
+              frontend_script_kind(m->path) == SCRIPT_TYPED &&
+              frontend_script_kind(target) == SCRIPT_TYPED) {
+            source_error(b->source, b->start,
+                         "TS1192: Module '%s' has no default export.", name);
+          }
           if (!original && frontend_script_kind(m->path) == SCRIPT_TYPED &&
               strcmp(b->text, "default") &&
               frontend_script_kind(target) == SCRIPT_TYPED) {
-            if (is_type && f->import_cache->no_emit) {
-              check_alias_cycle(f, dependency, b->text);
+            if (f->import_cache->no_emit) {
+              if (is_type) {
+                check_alias_cycle(f, dependency, b->text);
+              }
               Symbol *ns = frontend_find(dependency->scope, b->text, SYMBOL_NAMESPACE);
               if (ns && ns->scope == dependency->scope && ns->declaration &&
                   (ns->declaration->flags & F_EXPORT)) {
@@ -3864,6 +3990,15 @@ imports:
                 import_namespace_types(f, m, dependency, b);
                 continue;
               }
+            }
+            const char *suggestion = dependency->tree && f->import_cache->no_emit
+                                         ? suggest_export(f, dependency, b->text)
+                                         : NULL;
+            if (suggestion) {
+              source_error(b->source, b->start,
+                           "TS2724: Module '%s' has no exported member named '%s'. Did "
+                           "you mean '%s'?",
+                           name, b->text, suggestion);
             }
             source_error(b->source, b->start,
                          "TS2305: Module '%s' has no exported member '%s'.", name,
@@ -3883,7 +4018,8 @@ imports:
           b->a->symbol = s;
 #ifndef ZIRAN_WITHOUT_TYPESCRIPT
           if (f->import_cache->no_emit && original->declaration) {
-            forward_const_enum(f, n, b->a->text, original->declaration);
+            forward_const_enum(f, n, b->a->text,
+                               frontend_resolve(original)->declaration);
           }
 #endif
           if (runtime && !m->script && !original->is_type &&
@@ -3984,7 +4120,25 @@ imports:
   /* Class instance types and value declarations appear during binding. Resolve
    * export type clauses afterwards, including declaration-only visits. */
   if (runtime) {
+    ExportSlot *slots =
+        f->arena.diagnostic_root && frontend_script_kind(m->path) == SCRIPT_TYPED
+            ? import_export_slots(f, m)
+            : NULL;
+    import_js_project_roots(f, m);
     frontend_bind(f, m);
+    for (; slots; slots = slots->next) {
+      if (slots->item->symbol) {
+        slots->item->symbol->export_slot = slots->name->symbol;
+      }
+    }
+    Symbol *pending = ((ModuleEntry *)m)->pending_default;
+    if (pending) {
+      pending->alias = module_export(m, "default", 0);
+      if (!pending->alias) {
+        source_error(pending->declaration->source, pending->declaration->start,
+                     "TS1192: Module has no default export.");
+      }
+    }
     if (f->arena.check_js && f->import_cache->no_emit && ends(m->path, ".js")) {
       check_commonjs_queries(f, m);
     }
@@ -4313,42 +4467,67 @@ static void typescript_options(Frontend *f, const char *entry) {
   /* An explicit @ts-check also works outside a configured project. */
   f->arena.no_implicit_this = f->arena.no_implicit_any = 1;
   f->arena.strict_null_checks = 1;
-  char *path = package_path(&f->arena, f->entry_dir, "tsconfig.json");
-  if (!package_exists(path)) {
-    return;
+  char *dir = source_text(&f->arena, f->entry_dir, strlen(f->entry_dir));
+  char *path = package_path(&f->arena, dir, "tsconfig.json");
+  while (!package_exists(path)) {
+    if (package_exists(package_path(&f->arena, dir, ".git")) || !host_parent(dir)) {
+      return;
+    }
+    path = package_path(&f->arena, dir, "tsconfig.json");
   }
   Source config = {.path = path, .arena = &f->arena};
   config.text = frontend_read_source(f, path, &config.length);
   Lexer l = {.source = &config};
-  int depth = 0, options = 0;
-  int strict = 1, receiver = -1, parameter = -1, null_checks = -1;
+  /* Resolve explicit roots relative to the configuration. Only inherit an
+   * enclosing project's options when it names this entry. */
+  ProjectFile *types = NULL, *scripts = NULL;
+  const char *root = NULL;
+  int nesting = 0;
   for (lex_next(&l); l.token.kind != TOK_END; lex_next(&l)) {
-    if (l.token.kind == TOK_STRING && depth == 1 && !strcmp(l.token.text, "files")) {
+    if (l.token.kind == TOK_STRING && nesting == 1 && !strcmp(l.token.text, "files")) {
       lex_next(&l);
       if (token_take(&l, ":") && token_take(&l, "[")) {
-        ProjectFile **tail = &f->import_cache->roots;
+        ProjectFile **typed = &types, **js = &scripts;
         while (l.token.kind == TOK_STRING) {
           const char *name = l.token.text;
-          if (frontend_script_kind(name) == SCRIPT_TYPED) {
+          if (frontend_script_kind(name) == SCRIPT_TYPED || ends(name, ".js")) {
             ProjectFile *file = source_alloc(&f->arena, sizeof *file);
-            file->source.path = host_absolute(name)
-                                    ? name
-                                    : package_path(&f->arena, f->entry_dir, name);
+            file->source.path =
+                host_absolute(name) ? name : package_path(&f->arena, dir, name);
             file->source.arena = &f->arena;
-            *tail = file;
-            tail = &file->next;
+            if (!strcmp(file->source.path, entry)) {
+              root = file->source.path;
+            }
+            if (ends(name, ".js")) {
+              *js = file;
+              js = &file->next;
+            } else {
+              *typed = file;
+              typed = &file->next;
+            }
           }
           lex_next(&l);
           if (!token_take(&l, ",")) {
             break;
           }
         }
-        if (token_is(&l, "]")) {
-          continue;
-        }
       }
-    } else if (l.token.kind == TOK_STRING && depth == 1 &&
-               !strcmp(l.token.text, "compilerOptions")) {
+      break;
+    }
+    nesting += token_is(&l, "{") || token_is(&l, "[");
+    nesting -= token_is(&l, "}") || token_is(&l, "]");
+  }
+  if (!root && strcmp(dir, f->entry_dir)) {
+    return;
+  }
+  f->import_cache->roots = types;
+  f->import_cache->js_roots = scripts;
+  l = (Lexer){.source = &config};
+  int depth = 0, options = 0;
+  int strict = 1, receiver = -1, parameter = -1, null_checks = -1;
+  for (lex_next(&l); l.token.kind != TOK_END; lex_next(&l)) {
+    if (l.token.kind == TOK_STRING && depth == 1 &&
+        !strcmp(l.token.text, "compilerOptions")) {
       lex_next(&l);
       options = token_take(&l, ":") && token_is(&l, "{");
     } else if (options && depth == 2 && l.token.kind == TOK_STRING &&
@@ -4419,6 +4598,9 @@ static void typescript_options(Frontend *f, const char *entry) {
         options = 0;
       }
     }
+  }
+  if (f->import_cache->no_emit) {
+    f->arena.diagnostic_root = root;
   }
   if (!f->arena.check_js && kind != SCRIPT_TYPED) {
     f->exclude_dom = 0;

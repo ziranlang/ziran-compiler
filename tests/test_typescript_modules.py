@@ -143,6 +143,40 @@ def main():
     check('import type ns from "./barrel"; let ctor: typeof ns.Model;', live)
     check('import type ns from "./barrel"; let ctor: typeof ns.Missing;', live, 'TS2339:')
     check('import ns from "./barrel"; new ns.Model();', live)
+    public = {'lib.ts': 'export function assertNever() {} function hiddenName() {}'}
+    check('import {assertNevar} from "./lib";', public, ["TS2724:"])
+    check('import {hiddenNamo} from "./lib";', public, ['TS2305:'])
+    check('import {assertNever} from "./lib"; assertNever();', public)
+    stars = {'a.ts': 'export const x = 1; export default 2;', 'b.ts': 'export const x = 3;'}
+    both = 'export * from "./a"; export * from "./b";'
+    check(both, stars, ["TS2308: Module './a' has already exported a member named 'x'"])
+    check(both + ' export {x} from "./a";', stars)
+    check(both, {**stars, 'b.ts': 'export {x} from "./a";'})
+    check('import value from "./all";', {**stars, 'all.ts': both}, ['TS1192:'])
+    check('import {x} from "./all"; const n: number = x;', {**stars, 'all.ts': both})
+    swapped = {'lib.ts': 'export const x = 1, y = "yes";',
+               'swap.ts': 'import {x, y} from "./lib"; export {x as y, y as x};'}
+    check('import {x, y} from "./swap"; const a: string = x; const b: number = y;', swapped)
+    check('import {x} from "./swap"; const bad: number = x;', swapped, ['TS2322:'])
+    erased_ns = {'lib.ts': 'namespace N {export interface I {}} export {N as Other}; '
+                           'export const enum D {A, B}'}
+    check('export {Other as N, D} from "./lib";', erased_ns)
+    check('import {Other, D} from "./lib"; export {Other, D};', erased_ns)
+    check('import {D} from "./lib"; const x = D;', erased_ns, 'TS2475:')
+    cyclic_a = 'import run from "./b"; export default class Item {} run();'
+    cyclic_b = 'import Item from "./a"; export default function run() { new Item(); } import("./a");'
+    check(cyclic_a, {'src/b.ts': cyclic_b}, entry='src/a.ts')
+    check(cyclic_b, {'src/a.ts': cyclic_a}, entry='src/b.ts')
+    check(cyclic_a, {'src/b.ts': cyclic_b}, 'cyclic module initialization',
+          entry='src/a.ts', noEmit=False)
+    check(cyclic_a, {'src/b.ts': 'import Item from "./a"; new Item();'}, 'TS1192:', entry='src/a.ts')
+    duplicate = 'export default class C {} export default function run() {}'
+    check(duplicate, error='TS2323:')
+    check('import run from "./lib"; run();', {'lib.ts': duplicate})
+    check('import C from "./lib"; C();', {'lib.ts': 'export default class C {}'}, 'TS2348:')
+    malformed = 'export default {a: 1 b: 2};'
+    check(malformed, error=['TS1005:'])
+    check('import obj from "./lib"; obj.a;', {'lib.ts': malformed})
     js = dict(checkJs=True, allowJs=True)
     check('import {nope} from "absent";', error=['TS2307:'], entry='main.js', **js)
     check('/** @typedef {module:locale} hi */\nimport {nope} from "absent";',

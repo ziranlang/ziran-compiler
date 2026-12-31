@@ -154,12 +154,12 @@ static char *project_module(Frontend *f, const char *name) {
   return NULL;
 }
 
-/* An ambient const enum re-export declares the same enum shape locally.
+/* A const enum re-export declares the same enum shape locally.
  * Reading the enum itself to initialize a snapshot would violate TS2475. */
 static void forward_const_enum(Frontend *f, Node *request, const char *alias,
                                Node *decl) {
-  if (strncmp(alias, "[[Reexport", 10) || decl->kind != N_BIND ||
-      !(decl->flags & F_AMBIENT) || !decl->a || !(decl->a->flags & F_CONST_ENUM_NAME)) {
+  if (strncmp(alias, "[[Reexport", 10) || decl->kind != N_BIND || !decl->a ||
+      !(decl->a->flags & F_CONST_ENUM_NAME)) {
     return;
   }
   for (Node *n = request->next; n && n->kind == N_VARIABLES; n = n->next) {
@@ -168,7 +168,9 @@ static void forward_const_enum(Frontend *f, Node *request, const char *alias,
         !strcmp(binding->b->text, alias)) {
       n->flags |= F_AMBIENT | F_CONST;
       binding->a->flags |= F_CONST_ENUM_NAME;
-      binding->annotation = frontend_copy_type_syntax(&f->arena, decl->annotation);
+      binding->annotation = decl->annotation
+                                ? frontend_copy_type_syntax(&f->arena, decl->annotation)
+                                : class_node(binding, N_TYPE_QUERY, alias);
       binding->b = NULL;
       return;
     }
