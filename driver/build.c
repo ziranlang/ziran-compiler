@@ -76,6 +76,14 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
                                   const char *natives, const char **host,
                                   const char **pack_key) {
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
+  /* The editor cache has no identity for an explicitly chosen stock pack.
+     Validate that pack even if this output has a current local preview. */
+  const char *stock = driver_environment(d, "ZIRAN_WEB_STOCK");
+  const char *choice = driver_environment(d, "ZIRAN_WEB_ENGINE");
+  if (stock && *stock && preview && !strcmp(preview, "1") &&
+      (!choice || strcmp(choice, "build"))) {
+    return NULL;
+  }
   if (!preview || (strcmp(preview, "1") && strcmp(preview, "prepare")) ||
       !host_absolute(output) || driver_environment(d, "ZIRAN_WEB_ASSETS") ||
       driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER") ||
