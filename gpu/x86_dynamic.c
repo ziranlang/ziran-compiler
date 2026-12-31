@@ -604,7 +604,6 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   if (!places || !d.facts || !d.boxed) {
     zx_error("out of memory");
   }
-  int memory = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     const ZxInstruction *op = f->code + pc;
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
@@ -612,12 +611,11 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
     } else if (op->op == ZX_OP_CELL_LOCAL) {
       d.boxed[op->args[1]] = 1;
     }
-    memory |= op->op == ZX_OP_TYPED_LOAD || op->op == ZX_OP_TYPED_STORE;
   }
   forget(&d);
   function[FUNCTION_HEAD] = x86_next(plan);
   plan->line = 0;
-  x86_add_item(plan, KIND_START, 0, 0, NO_REGISTER, (uint32_t)memory, 0, 0);
+  x86_add_item(plan, KIND_START, 0, 0, NO_REGISTER, 0, 0, 0);
   uint32_t first = x86_next(plan);
   for (uint32_t pc = 0; pc < f->length; pc++) {
     if (places[pc]) {
@@ -637,13 +635,24 @@ void x86_dynamic_function(X86Plan *plan, uint32_t id) {
   }
   places[f->length] = x86_next(plan);
   x86_add_item(plan, KIND_TAIL, 0, 0, NO_REGISTER, 0, 0, 0);
+  /* Only the emitted items need these bases. General operations use the context. */
+  uint32_t saved = 0;
   for (uint32_t i = first; i < places[f->length]; i++) {
     uint32_t *words = plan->items.words + i * (size_t)ITEM_WORDS;
     uint32_t kind = words[ITEM_KIND] & 255;
     if (kind == KIND_GO || kind == KIND_WHEN) {
       words[ITEM_Z] = places[words[ITEM_Z]];
+    } else if (kind == KIND_LOCAL_GET || kind == KIND_LOCAL_SET) {
+      saved |= SAVE_LOCALS;
+    } else if (kind == KIND_GIVEN) {
+      saved |= SAVE_ARGUMENTS;
+    } else if (kind == KIND_STRING) {
+      saved |= SAVE_STRINGS;
+    } else if (kind == KIND_READ || kind == KIND_WRITE) {
+      saved |= SAVE_MEMORY;
     }
   }
+  plan->items.words[(size_t)function[FUNCTION_HEAD] * ITEM_WORDS + ITEM_X] = saved;
   free(places);
   free(d.facts);
   free(d.boxed);

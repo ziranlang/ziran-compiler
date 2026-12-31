@@ -652,23 +652,38 @@ void put_capture() {
 
 /* ---------- calls and control flow ---------- */
 
-/* Room for the values that calls pass, and a stack that is a multiple of sixteen. */
-uint dynamic_room() { return 16u * FUNCTION_FIELD(item_of, FUNCTION_OUT) + 8u; }
+/* The return address and an even number of pushes need one alignment slot
+ * before the next SysV call. The two unconditional pushes cancel out. */
+uint dynamic_room(uint saved) {
+  return 16u * FUNCTION_FIELD(item_of, FUNCTION_OUT) +
+         ((COUNT_BITS(saved) & 1u) == 0u ? 8u : 0u);
+}
 
 /* The entry: u32 f(context, registers, arguments, locals, count). */
 void item_start() {
   put_alone(0u, 0x50u, RBX);
   put_alone(0u, 0x50u, RBP);
+  uint saved = ITEM(ITEM_X), room = dynamic_room(saved);
   for (uint reg = R12; reg <= R15; reg++) {
-    put_alone(0u, 0x50u, reg);
+    if ((saved & (1u << (reg - R12))) != 0u) {
+      put_alone(0u, 0x50u, reg);
+    }
   }
-  put_with(1u, 5u, RSP, dynamic_room());
+  if (room != 0u) {
+    put_with(1u, 5u, RSP, room);
+  }
   put_copy(1u, RBX, RDI);
   put_rm(PLAIN, 1u, 0x8du, RBP, RSI, NO_INDEX, 128u);
-  put_copy(1u, R12, RCX);
-  put_copy(1u, R13, RDX);
-  put_rm(PLAIN, 1u, 0x8bu, R14, RBX, NO_INDEX, CONTEXT_STRINGS);
-  if (ITEM(ITEM_X) != 0u) {
+  if ((saved & SAVE_LOCALS) != 0u) {
+    put_copy(1u, R12, RCX);
+  }
+  if ((saved & SAVE_ARGUMENTS) != 0u) {
+    put_copy(1u, R13, RDX);
+  }
+  if ((saved & SAVE_STRINGS) != 0u) {
+    put_rm(PLAIN, 1u, 0x8bu, R14, RBX, NO_INDEX, CONTEXT_STRINGS);
+  }
+  if ((saved & SAVE_MEMORY) != 0u) {
     call_runtime(CALL_TYPED_MEMORY); /* rdi still is the context. */
     put_copy(1u, R15, RAX);
   }
@@ -677,9 +692,14 @@ void item_start() {
 /* The number of the register with the result is the value returned. */
 void item_answer() {
   put_number(RAX, ITEM(ITEM_X), 0u);
-  put_with(1u, 0u, RSP, dynamic_room());
+  uint saved = X_OF(FUNCTION_FIELD(item_of, FUNCTION_HEAD)), room = dynamic_room(saved);
+  if (room != 0u) {
+    put_with(1u, 0u, RSP, room);
+  }
   for (uint reg = R15; reg >= R12; reg--) {
-    put_alone(0u, 0x58u, reg);
+    if ((saved & (1u << (reg - R12))) != 0u) {
+      put_alone(0u, 0x58u, reg);
+    }
   }
   put_alone(0u, 0x58u, RBP);
   put_alone(0u, 0x58u, RBX);
