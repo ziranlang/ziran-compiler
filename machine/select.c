@@ -999,6 +999,40 @@ static void place(Select *s, uint32_t label) {
   step(s, S_LABEL, MT_VOID, V_NONE)->target = label;
 }
 
+/* A byte or a mask may already keep a zero-based switch inside its table.
+ * In a dispatch loop several cases jump back to the same test. There a few
+ * more default entries let each case go straight to the next instruction. */
+static int table_covers(const Select *s, uint32_t x, uint64_t *range) {
+  const MachineFacts *facts = &s->facts;
+  uint32_t d = definition(facts, original(facts, x));
+  if (s->w->level < 2 || d == V_NONE) {
+    return 0;
+  }
+  const MachineOp *op = facts->out + d;
+  int64_t limit;
+  if (op->op == MO_LOAD && op->kind == ML_U8) {
+    limit = UINT8_MAX;
+  } else if (op->op != MO_AND || !was_number(facts, op->b, d, &limit) || limit < 0 ||
+             limit > UINT8_MAX) {
+    return 0;
+  }
+  if ((uint64_t)limit <= *range) {
+    return 1;
+  }
+  const MachineFlow *flow = &facts->flow;
+  const MachineBlock *block = flow->blocks + facts->block;
+  unsigned returns = 0;
+  for (uint32_t k = 0; k < block->before_count; k++) {
+    uint32_t from = flow->edges[block->before + k];
+    if (flow->blocks[from].order && machine_dominates(flow, facts->block, from) &&
+        ++returns >= 3) {
+      *range = (uint64_t)limit;
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void choose(Select *s, unsigned type, uint32_t x, const Case *cases,
                    uint32_t count, uint32_t other) {
   if (count <= 4) {
@@ -1017,7 +1051,7 @@ static void choose(Select *s, unsigned type, uint32_t x, const Case *cases,
   uint64_t range = (uint64_t)cases[count - 1].value - (uint64_t)cases[0].value;
   if (range < 4 * (uint64_t)count + 8) {
     MachineWork *w = s->w;
-    uint32_t from = x, table = new_label(s);
+    uint32_t from = x;
     if (cases[0].value) {
       from = temporary(s, type);
       MachineStep *made = step(s, K_ALU, type, from);
@@ -1044,8 +1078,11 @@ static void choose(Select *s, unsigned type, uint32_t x, const Case *cases,
         made->y = low;
       }
     }
-    branch_on(s, type, MC_UGT, from, (int64_t)range, other, table);
-    place(s, table);
+    if (from != x || !table_covers(s, x, &range)) {
+      uint32_t table = new_label(s);
+      branch_on(s, type, MC_UGT, from, (int64_t)range, other, table);
+      place(s, table);
+    }
     MachineStep *made = step(s, K_TABLE, type, V_NONE);
     made->x = from;
     made->flags = from != x || !s->dirty[x] ? STEP_CLEAN : 0;
@@ -1057,7 +1094,7 @@ static void choose(Select *s, unsigned type, uint32_t x, const Case *cases,
     for (uint32_t k = 0, at = 0; k <= range; k++) {
       w->table_labels = machine_longer(w->memory, w->table_labels, w->table_count,
                                        &w->table_capacity, sizeof *w->table_labels);
-      int hit = (uint64_t)cases[at].value - (uint64_t)cases[0].value == k;
+      int hit = at < count && (uint64_t)cases[at].value - (uint64_t)cases[0].value == k;
       w->table_labels[w->table_count++] = hit ? cases[at].block : other;
       at += (uint32_t)hit;
     }

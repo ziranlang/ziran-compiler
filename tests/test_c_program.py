@@ -86,6 +86,49 @@ int main(int argc, char **argv) {
         for args in ([], ["change"]):
             subprocess.run([self.folder / "a.out", *args], check=True)
 
+    def test_bounded_switch_tables(self):
+        """Exercise all byte values, holes, signed inputs and partially covered masks."""
+        (self.folder / "dispatch.c").write_text("""
+#include <stdio.h>
+unsigned dispatch(const unsigned char *p, int count) {
+  unsigned result = 1;
+  while (count--) {
+    switch (*p++) {
+      case 0: result += 7; break;
+      case 1: result *= 11; break;
+      case 2: result ^= 13; break;
+      case 4: result >>= 3; break;
+      case 6: result -= 17; break;
+      case 7: result |= 16; break;
+      default: result += 19;
+    }
+  }
+  return result;
+}
+#define PICK(name, value) int name(int x) { switch (value) { \\
+  case 0: return 11; case 1: return 4; case 3: return 7; \\
+  case 5: return 13; case 7: return 23; default: return 29; } }
+PICK(masked, x & 7)
+PICK(partial, x & 15)
+PICK(signed_byte, (signed char)x)
+PICK(offset, (x & 7) - 1)
+int main(void) {
+  unsigned char code[256];
+  for (int i = 0; i < 256; ++i) {
+    code[i] = i;
+    printf("%u %d %d %d %d\\n", dispatch(code, i+1), masked(i), partial(i),
+           signed_byte(i), offset(i));
+  }
+}
+""")
+        subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-O0", "dispatch.c", "-o", "ref"],
+                       cwd=self.folder, check=True)
+        expected = subprocess.check_output([self.folder / "ref"])
+        for option in ("-pie", "-no-pie"):
+            done = self.cc("-O2", option, "dispatch.c")
+            self.assertEqual((done.returncode, done.stderr), (0, ""))
+            self.assertEqual(subprocess.check_output([self.folder / "a.out"]), expected)
+
     def test_loop_byte_copies(self):
         """Unaligned repeated words, scalar tails and a changing byte in the next loop."""
         (self.folder / "fill.c").write_text("""
