@@ -880,7 +880,8 @@ static Node *parse_script_source(Source *s, int website, int sibling) {
   if (sibling) {
     arena->trial = &trial;
     arena->trial_silent = 1;
-    arena->check_js = 0;
+    /* Mode 1 reads syntax only. Mode 2 also collects JSDoc declarations. */
+    arena->check_js = sibling == 2 && checked;
     if (setjmp(trial)) {
       tree = NULL;
       goto restore;
@@ -1963,12 +1964,31 @@ static void import_namespace_types(Frontend *f, SourceModule *m,
   }
 }
 
+static void qualify_module_types(Frontend *f, SourceModule *m, SourceModule *dependency,
+                                 Node *binding, const char *prefix) {
+  Scope *scopes[] = {dependency->scope, dependency->type_exports,
+                     dependency->scope->queries};
+  for (size_t i = 0; i < 3; i++) {
+    for (Symbol *s = scopes[i] ? scopes[i]->symbols : NULL; s; s = s->next) {
+      if (s->is_type != 1 || type_export(dependency, s->name) != s) {
+        continue;
+      }
+      size_t size = strlen(prefix) + strlen(s->name) + 2;
+      char *name = source_alloc(&f->arena, size);
+      snprintf(name, size, "%s.%s", prefix, s->name);
+      if (binding->kind == N_EXPORT) {
+        frontend_declare(f, m->type_exports, name, binding, 1)->alias = s;
+      } else {
+        import_type_alias(f, m, binding, name, s);
+      }
+    }
+  }
+}
+
 /* A star import qualifies every exported type with the local module name.
  * Include re-exports and class instances from dependencies loaded for types. */
 static void import_module_types(Frontend *f, SourceModule *m, Node *binding,
                                 SourceModule *dependency) {
-  Scope *scopes[] = {dependency->scope, dependency->type_exports,
-                     dependency->scope->queries};
   const char *prefix = binding->a->text;
   Symbol *space = frontend_find(m->scope, prefix, SYMBOL_NAMESPACE);
   if (!space || space->scope != m->scope) {
@@ -1991,30 +2011,13 @@ static void import_module_types(Frontend *f, SourceModule *m, Node *binding,
       }
     }
   }
-  for (size_t i = 0; i < 3; i++) {
-    for (Symbol *s = scopes[i] ? scopes[i]->symbols : NULL; s; s = s->next) {
-      if (s->is_type != 1 || type_export(dependency, s->name) != s) {
-        continue;
-      }
-      size_t size = strlen(prefix) + strlen(s->name) + 2;
-      char *name = source_alloc(&f->arena, size);
-      snprintf(name, size, "%s.%s", prefix, s->name);
-      import_type_alias(f, m, binding, name, s);
-    }
-  }
+  qualify_module_types(f, m, dependency, binding, prefix);
 }
 
 #include "commonjs_queries.h"
 #include "js_project_roots.h"
 
-/* typeof import() observes the exported values without adding a runtime
- * edge. A type-only dependency keeps its values in the query scope. */
-static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
-                                   SourceModule *dependency) {
-  if (!m->scope->queries) {
-    m->scope->queries = frontend_scope(f, m->scope, NULL);
-  }
-  Symbol *space = frontend_declare(f, m->scope->queries, binding->a->text, binding, 0);
+static void bind_namespace_shape(Frontend *f, SourceModule *dependency, Symbol *space) {
   space->type = frontend_primitive(f, ZX_OBJECT);
   Symbol **tail = &space->type->properties;
   Scope *scope =
@@ -2041,6 +2044,33 @@ static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
     *tail = property;
     tail = &property->next;
   }
+}
+
+/* An exported namespace introduces no local binding in the barrel. Keep
+ * its query shape and qualified type members in the export scope only. */
+static void export_type_namespace(Frontend *f, SourceModule *m, Node *request,
+                                  SourceModule *dependency) {
+  Node *binding = request->items;
+  const char *prefix = binding->a->text;
+  request->kind = N_EXPORT;
+  if (!m->type_exports) {
+    m->type_exports = frontend_scope(f, NULL, NULL);
+  }
+  Symbol *ns = frontend_declare(f, m->type_exports, prefix, request, 0);
+  bind_namespace_shape(f, dependency, ns);
+  qualify_module_types(f, m, dependency, request, prefix);
+  binding->symbol = ns;
+}
+
+/* typeof import() observes the exported values without adding a runtime
+ * edge. A type-only dependency keeps its values in the query scope. */
+static void import_namespace_query(Frontend *f, SourceModule *m, Node *binding,
+                                   SourceModule *dependency) {
+  if (!m->scope->queries) {
+    m->scope->queries = frontend_scope(f, m->scope, NULL);
+  }
+  Symbol *space = frontend_declare(f, m->scope->queries, binding->a->text, binding, 0);
+  bind_namespace_shape(f, dependency, space);
 }
 
 static void import_namespace(Frontend *f, SourceModule *m, Node *binding,
@@ -2735,7 +2765,10 @@ static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
       }
       n->a = source_node(&m->source, N_STRING, n->start);
       n->a->text = target;
-      load_module(f, target, builtins, 0, NULL);
+      SourceModule *dependency = load_module(f, target, builtins, 0, NULL);
+      if ((n->flags & F_TYPE_ONLY) && n->items) {
+        export_type_namespace(f, m, n, dependency);
+      }
     }
   }
   if (!stars) {
@@ -2752,6 +2785,20 @@ static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
     if (!star_export(n)) {
       continue;
     }
+    /* A live star from the same source supplies both spaces regardless
+     * of the order of the two clauses. */
+    if (n->flags & F_TYPE_ONLY) {
+      for (Node *next = n->next; next; next = next->next) {
+        if (star_export(next) && !(next->flags & F_TYPE_ONLY) && next->a &&
+            !strcmp(next->a->text, n->a->text)) {
+          n->flags &= ~F_EXPORT;
+          break;
+        }
+      }
+      if (!star_export(n)) {
+        continue;
+      }
+    }
     ExportName *names = NULL;
     module_export_names(f, requested_module(f, m, n), &names);
     Node *lists[2] = {NULL, NULL}, *tails[2] = {NULL, NULL};
@@ -2760,13 +2807,15 @@ static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
       /* TypeScript retains the first binding for consumers and reports
        * the conflicting star in the forwarding file. */
       for (ExportName *a = forwarded; a; a = a->next) {
-        if (a->is_type == e->is_type && !strcmp(a->name, e->name) &&
+        if (!strcmp(a->name, e->name) &&
             (strcmp(a->file, e->file) || strcmp(a->text, e->text))) {
           source_diagnostic(
               n->source, n->start,
               "TS2308: Module '%s' has already exported a member named '%s'. Consider "
               "explicitly re-exporting to resolve the ambiguity.",
               a->request, e->name);
+          wanted = 0;
+          break;
         }
       }
       for (ExportName *a = all; a && !wanted; a = a->next) {
@@ -2792,8 +2841,9 @@ static void expand_star_exports(Frontend *f, SourceModule *m, Scope *builtins) {
       name->text = e->name;
       name->a = source_node(&m->source, N_NAME, n->start);
       name->a->text = e->name;
-      Node **end = tails[e->is_type] ? &tails[e->is_type]->next : &lists[e->is_type];
-      *end = tails[e->is_type] = name;
+      int erased = e->is_type || (n->flags & F_TYPE_ONLY);
+      Node **end = tails[erased] ? &tails[erased]->next : &lists[erased];
+      *end = tails[erased] = name;
     }
     n->flags &= ~F_EXPORT;
     if (lists[1]) {
@@ -3006,25 +3056,29 @@ static void bind_type_exports(Frontend *f, SourceModule *m, Scope *builtins,
     }
     /* A local export list can expose a type-only import or a declaration
      * from the query scope. Forward both sides under the exported name. */
-    if (!(n->flags & (F_TYPE_ONLY | F_DEFAULT)) && !n->text && m->scope->queries &&
+    if (!(n->flags & (F_TYPE_ONLY | F_DEFAULT)) && !n->text &&
         frontend_script_kind(m->path) == SCRIPT_TYPED) {
       for (Node *e = n->items; e; e = e->next) {
         if (e->flags & F_TYPE_ONLY) {
           continue;
         }
-        Symbol *query = frontend_find(m->scope->queries, e->text, 0);
-        if (!query || query->scope != m->scope->queries || (runtime && !query->alias)) {
-          continue;
+        Scope *scope = m->scope->queries ? m->scope->queries : m->scope;
+        Symbol *query = frontend_find(scope, e->text, 0);
+        if (query && query->scope == m->scope->queries && (!runtime || query->alias)) {
+          if (!m->type_exports) {
+            m->type_exports = frontend_scope(f, NULL, NULL);
+          }
+          if (!frontend_find(m->type_exports, e->a->text, 0)) {
+            frontend_declare(f, m->type_exports, e->a->text, n, 0)->alias = query;
+          }
         }
-        if (!m->type_exports) {
-          m->type_exports = frontend_scope(f, NULL, NULL);
-        }
-        if (!frontend_find(m->type_exports, e->a->text, 0)) {
-          frontend_declare(f, m->type_exports, e->a->text, n, 0)->alias = query;
-        }
-        Symbol *type = frontend_find(m->scope->queries, e->text, 1);
+        /* An imported type and a local value can share an export name. */
+        Symbol *type = frontend_find(scope, e->text, 1);
         if (type && (type->scope == m->scope || type->scope == m->scope->queries) &&
-            !frontend_find(m->type_exports, e->a->text, 1)) {
+            !type_export(m, e->a->text)) {
+          if (!m->type_exports) {
+            m->type_exports = frontend_scope(f, NULL, NULL);
+          }
           frontend_declare(f, m->type_exports, e->a->text, n, 1)->alias = type;
         }
       }
@@ -4216,7 +4270,8 @@ imports:
       check_commonjs_queries(f, m);
     }
     if (f->import_cache->no_emit && m->scope->queries &&
-        frontend_script_kind(m->path) == SCRIPT_TYPED) {
+        (frontend_script_kind(m->path) == SCRIPT_TYPED ||
+         (f->arena.check_js && frontend_script_kind(m->path) == SCRIPT_JS))) {
       check_erased_imports(m, m->tree->items);
       for (Symbol *s = m->scope->queries->symbols; s; s = s->next) {
         if (!s->is_type && (s->namespace_module || strchr(s->name, '.'))) {
