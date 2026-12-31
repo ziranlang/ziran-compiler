@@ -566,7 +566,7 @@ static int web_stock(Driver *d, const WebStock *stock, const char *scratch,
   WasmReader page = stock->services ? wasm_chunk(&engine)
                                     : web_stock_pack(d, directory, shell, NULL, NULL);
   unsigned hosted = stock->services ? wasm_byte(&page) : 0;
-  if (hosted > 1 || (hosted && !view && typed)) {
+  if (hosted > 1) {
     zx_error("incompatible hosted web SDK service for %s", name);
   }
   WasmReader html = wasm_chunk(&page), before = wasm_chunk(&page),
