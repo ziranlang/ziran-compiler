@@ -11,8 +11,11 @@ typedef struct {
   uint32_t *label_step; /* where each label stands */
   uint32_t *label_item; /* and the item there */
   uint32_t *table_item; /* the first word of each table */
-  uint32_t entry;       /* from the frame to the first argument on the stack */
-  uint32_t frame;       /* the register with its address */
+  uint32_t *early;     /* for a label at the end of a loop: the one of its copy, or 0 */
+  uint32_t *end_first; /* for the start of a loop: the first step of its end, or 0 */
+  uint32_t *end_last;  /* and the last one, which jumps back */
+  uint32_t entry;      /* from the frame to the first argument on the stack */
+  uint32_t frame;      /* the register with its address */
 } Items;
 
 enum { RSP = 4, RBP = 5 };
@@ -283,9 +286,14 @@ static int is_next(const Items *g, uint32_t label, uint32_t i) {
   return 1;
 }
 
+/* LABEL, or the one of the same steps in front of a loop. */
+static uint32_t way_to(const Items *g, uint32_t label) {
+  return g->early[label] ? g->early[label] : label;
+}
+
 static void put_jump(Items *g, uint32_t label, uint32_t i) {
   if (!is_next(g, label, i)) {
-    item(g, K_JUMP, 0, 0, 0)[MI_TO] = label;
+    item(g, K_JUMP, 0, 0, 0)[MI_TO] = way_to(g, label);
   }
 }
 
@@ -301,7 +309,7 @@ static void put_test(Items *g, const MachineStep *p, uint32_t to, unsigned detai
   put_pad(g);
   uint32_t *made = item(g, K_BRANCH, p->type, 0, detail);
   made[MI_KIND] |= flags << MI_FLAG_SHIFT;
-  made[MI_TO] = to;
+  made[MI_TO] = way_to(g, to);
   made[MI_X] = place_of(g, p->x);
   made[MI_Y] = place_of(g, p->y);
   made[MI_VALUE] = (uint32_t)p->value;
@@ -351,7 +359,7 @@ static void put_words(Items *g) {
     uint32_t first = g->table_item[n] = (uint32_t)g->out->count;
     for (uint32_t k = 0; k < table.count; k++) {
       uint32_t *made = item(g, K_WORD, 0, 0, 0);
-      made[MI_TO] = end_of(g, g->w->table_labels[table.first + k]);
+      made[MI_TO] = way_to(g, end_of(g, g->w->table_labels[table.first + k]));
       made[MI_X] = first;
       if (g->w->fixed) {
         made[MI_KIND] |= FLAG_ABSOLUTE << MI_FLAG_SHIFT;
@@ -580,10 +588,100 @@ static void put_step(Items *g, const MachineStep *p, uint32_t i) {
   }
 }
 
+/* ---------- the ends of loops ---------- */
+
+/* `if (x) continue;` jumps to the last steps of a loop, which jump back to its start.
+ * This finds such steps for a second copy in front of the start: one jump instead of
+ * two. A loop that is entered by its test needs no other jump for that. */
+static void find_ends(Items *g) {
+  enum { MOST = 3 };
+
+  const MachineStep *steps = g->w->steps;
+  uint32_t labels = g->w->label_count;
+  /* The last step that jumps forward to each label */
+  uint32_t *from = NEW(g->w->memory, uint32_t, labels + (size_t)1);
+  for (uint32_t i = 0; i < g->w->step_count; i++) {
+    if (steps[i].kind == K_JUMP || steps[i].kind == K_BRANCH) {
+      uint32_t to[2] = {end_of(g, steps[i].target), 0};
+      to[1] = steps[i].kind == K_BRANCH ? end_of(g, steps[i].other) : to[0];
+      for (int n = 0; n < 2; n++) {
+        if (g->label_step[to[n]] > i && !is_next(g, to[n], i)) {
+          from[to[n]] = i;
+        }
+      }
+    }
+  }
+  for (uint32_t i = 0; i < g->w->step_count; i++) {
+    if (steps[i].kind != K_BRANCH) {
+      continue;
+    }
+    uint32_t yes = g->label_step[end_of(g, steps[i].target)];
+    uint32_t no = g->label_step[end_of(g, steps[i].other)];
+    uint32_t start = yes < no ? yes : no, first = 0, count = 0;
+    if (start >= i || (yes < i && no < i)) {
+      continue;
+    }
+    for (uint32_t k = i; k-- > start + 1;) {
+      const MachineStep *p = steps + k;
+      if (p->kind == S_LABEL) {
+        first = from[p->target] > start ? k : first;
+      } else if (p->kind != K_NOTHING &&
+                 (!goes_on(p) || p->kind >= K_JUMP || count++ == MOST)) {
+        break;
+      }
+    }
+    while (start &&
+           (steps[start - 1].kind == S_LABEL || steps[start - 1].kind == K_NOTHING)) {
+      start--;
+    }
+    if (!first || !start || g->end_first[start]) {
+      continue;
+    }
+    g->end_first[start] = first;
+    g->end_last[start] = i;
+    for (uint32_t k = first; k < i; k++) {
+      if (steps[k].kind == S_LABEL) {
+        g->early[steps[k].target] = ++labels;
+      }
+    }
+  }
+}
+
+/* The end of the loop that starts at step I, in front of it. REACHED: something runs
+ * into the loop from above. */
+static void put_end(Items *g, uint32_t i, int reached) {
+  const MachineStep *steps = g->w->steps;
+  uint32_t last = g->end_last[i];
+  if (reached) {
+    uint32_t start = end_of(g, steps[last].target);
+    start = g->label_step[start] < last ? start : end_of(g, steps[last].other);
+    item(g, K_JUMP, 0, 0, 0)[MI_TO] = start;
+  }
+  for (uint32_t k = g->end_first[i]; k < last; k++) {
+    if (steps[k].kind == S_LABEL) {
+      g->label_item[g->early[steps[k].target]] = (uint32_t)g->out->count;
+    } else {
+      put_step(g, steps + k, i);
+    }
+  }
+  put_branch(g, steps + last, i - 1);
+}
+
+/* Whether the jump or branch at step I leaves out a jump to what comes next. */
+static int runs_on(const Items *g, uint32_t i) {
+  const MachineStep *p = g->w->steps + i;
+  return ((p->kind == K_JUMP || p->kind == K_BRANCH) &&
+          is_next(g, end_of(g, p->target), i)) ||
+         (p->kind == K_BRANCH && is_next(g, end_of(g, p->other), i));
+}
+
 void machine_items(const MachineWork *w, MachineItems *out) {
   Items g = {.w = w, .out = out, .first = out->count};
   g.label_step = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
-  g.label_item = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
+  g.label_item = NEW(w->memory, uint32_t, 2 * w->label_count + (size_t)1);
+  g.early = NEW(w->memory, uint32_t, w->label_count + (size_t)1);
+  g.end_first = NEW(w->memory, uint32_t, w->step_count + (size_t)1);
+  g.end_last = NEW(w->memory, uint32_t, w->step_count + (size_t)1);
   g.table_item = NEW(w->memory, uint32_t, w->tables_count + (size_t)1);
   g.entry = w->frame + 8;
   g.frame = w->allocates ? RBP : RSP;
@@ -608,17 +706,25 @@ void machine_items(const MachineWork *w, MachineItems *out) {
   for (size_t k = 0; k < w->table_count; k++) {
     g.used[end_of(&g, w->table_labels[k])] = 1;
   }
+  if (w->level > 1) {
+    find_ends(&g);
+  }
   uint32_t *made = item(&g, K_HEAD, 0, 0, 0);
   made[MI_X] = w->saved;
   made[MI_VALUE] = w->frame;
-  int reached = 1;
+  int reached = 1, above = 0;
   for (uint32_t i = 0; i < w->step_count; i++) {
     const MachineStep *p = w->steps + i;
+    if (g.end_first[i]) {
+      put_end(&g, i, reached || above);
+      reached = 1;
+    }
     if (p->kind == S_LABEL) {
       reached |= g.used[p->target];
     }
     if (reached || p->kind == S_LABEL) {
       put_step(&g, p, i);
+      above = reached && !goes_on(p) ? runs_on(&g, i) : above;
       reached = reached && goes_on(p);
     }
   }

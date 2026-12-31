@@ -7,6 +7,8 @@
 machine/ranges.c takes the sign extension of a counter away and moves the number in p[i + 1]
 into the address, if it finds that the counter is never negative and the sum never wraps. A
 limit that is wrong by one, or a sum that is used after its counter went on, shows it here.
+machine/items.c puts a second copy of the end of a loop in front of it. So there are also turns
+that end early, and tests directly in front of a loop.
 Every function gets pairs of numbers, among them the least and the greatest, and prints its
 own line for each. -fwrapv defines the overflow. GCC -O0 is the reference.
 """
@@ -76,7 +78,7 @@ class RandomCounters:
                                     f"buffer[(long)({text}) & 4095]", f"(unsigned long)(long)({text}) >> 32"])
         self.put(depth, f"s = s * 31 + (unsigned long)({whole});")
 
-    def statement(self, counter, names, depth, may_continue, deeper):
+    def statement(self, counter, names, depth, deeper):
         pick = self.random
         kind = pick.randrange(20)
         if kind < 5 and deeper:
@@ -84,7 +86,7 @@ class RandomCounters:
         elif kind < 8:
             self.put(depth, f"if ({counter} {pick.choice(TESTS)} {self.value(names)}) {{")
             self.use(names, depth + 1)
-            if may_continue and self.one_in(3):
+            if self.one_in(3):
                 self.put(depth + 1, "continue;")
             self.put(depth, "}")
         elif kind < 10:
@@ -108,13 +110,20 @@ class RandomCounters:
             test = f"(unsigned){counter} < (unsigned){bound}"
         kind = pick.choice(["for", "for", "for", "while", "do"])
         self.put(depth, f"int {counter} = {self.value(names)}, {turns} = 0;")
+        before, only_if = f"if ({counter} {pick.choice(TESTS)} {self.value([*names, 'x', 'y'])})", self.one_in(3)
+        if only_if:
+            self.put(depth, f"{before} {{")
+        elif self.one_in(8):
+            self.put(depth, f"{before} return s;")
         self.put(depth, {"for": f"for (; {test}; {step}) {{", "while": f"while ({test}) {{", "do": "do {"}[kind])
         self.put(depth + 1, f"if (++{turns} > {pick.choice([3, 9, 20])}) break;")
         for _ in range(pick.randrange(1, 4)):
-            self.statement(counter, [*names, counter], depth + 1, kind == "for", deeper)
+            self.statement(counter, [*names, counter], depth + 1, deeper)
         if kind != "for":
             self.put(depth + 1, f"{step};")
         self.put(depth, f"}} while ({test});" if kind == "do" else "}")
+        if only_if:
+            self.put(depth, "}")
         self.use([*names, counter], depth)
 
     def function(self, number):
