@@ -10,6 +10,7 @@
 typedef struct ScriptCache {
   Source source;
   const char *compiler_root;
+  const char *file; /* Where the image stays. */
   char *inputs;
   size_t length;
   const struct Language *language;

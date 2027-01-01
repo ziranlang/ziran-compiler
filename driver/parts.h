@@ -21,6 +21,11 @@ const char *driver_parts(Driver *, const char *path, const char *target);
  * build folder of the project: then nothing of the program stays. Without OUTPUT it is
  * NULL only for a program from the standard input. */
 const char *driver_program_parts(Driver *, const char *output, const char *target);
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE)
+/* The place for what launches of a source or image find out: files with this name and
+ * another ending (see zx_kept_place). NULL when INPUT belongs to no module. */
+const char *driver_run_place(Driver *, const char *input);
+#endif
 /* The object file for a C source. Those generated in SCRATCH go to folder PROGRAM. */
 const char *driver_part_object(Driver *, const char *source, const char *target,
                                const char *scratch, const char *program);

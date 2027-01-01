@@ -250,7 +250,7 @@ static int stamp_headers(Driver *d, ZxSha256 *sum, const char *root, time_t *new
   return complete;
 }
 
-/* The key under which host_abi's answer is kept, or 0 when it cannot be. A file from
+/* The stamp beside which host_abi's answer stays, or 0 when it cannot. A file from
  * the last seconds can change again without another time, so it is read each time. */
 static int host_abi_stamp(Driver *d, const char *installed, char digest[65]) {
   static const char version[] = "ziran-host-abi-1";
@@ -280,20 +280,50 @@ static int host_abi_stamp(Driver *d, const char *installed, char digest[65]) {
   zx_sha256_finish(sum, digest);
   return newest + 2 < time(NULL);
 }
+
+/* The file with the last answer: the stamp, then the key. Packages of a project make
+ * their own. */
+static const char *host_abi_file(Driver *d, const char *installed) {
+  const char *build = installed && d->project_root
+                          ? driver_path(d, d->project_root, "build")
+                          : driver_sdk_build(d);
+  const char *parts = package_parts(&d->arena, build, driver_parts_target(d));
+  return parts ? driver_path(d, parts, "host-abi") : NULL;
+}
+
+static int read_host_abi(const char *path, const char *stamp, char known[129]) {
+  FILE *file = path ? host_fopen(path, "rb") : NULL;
+  size_t length = file ? fread(known, 1, 129, file) : 0;
+  if (file) {
+    fclose(file);
+  }
+  return length == 128 && !memcmp(known, stamp, 64);
+}
+
+static void write_host_abi(Driver *d, const char *path, const char *stamp,
+                           const char *digest) {
+  char *folder = source_text(&d->arena, path, strlen(path));
+  host_parent(folder);
+  /* The next build removes what a killed one leaves under such a name. */
+  char *staged = package_path(&d->arena, folder, ".staged-XXXXXX");
+  FILE *file = host_temp_file(staged);
+  if (file) {
+    int failed = fprintf(file, "%s%s", stamp, digest) < 0;
+    if (fclose(file) || failed || host_rename(staged, path)) {
+      host_unlink(staged);
+    }
+  }
+}
 #endif
 
 static char *host_abi(Driver *d, const char *installed) {
 #if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
-  char stamp[65];
-  int kept = host_abi_stamp(d, installed, stamp);
-  size_t size;
-  unsigned char *known = kept ? zx_digest_index(stamp, 64, &size) : NULL;
-  if (known && size == 64) {
-    char *digest = source_text(&d->arena, (const char *)known, 64);
-    free(known);
-    return digest;
+  char stamp[65], known[129];
+  const char *file =
+      host_abi_stamp(d, installed, stamp) ? host_abi_file(d, installed) : NULL;
+  if (read_host_abi(file, stamp, known)) {
+    return source_text(&d->arena, known + 64, 64);
   }
-  free(known);
 #endif
   ZxValue key = zx_array(d->runtime, NULL, 0);
 #ifdef _WIN32
@@ -328,8 +358,8 @@ static char *host_abi(Driver *d, const char *installed) {
 #if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
   /* Only when no header changed while they were read. */
   char after[65];
-  if (kept && host_abi_stamp(d, installed, after) && !strcmp(stamp, after)) {
-    zx_digest_record_index(stamp, (const unsigned char *)digest, 64);
+  if (file && host_abi_stamp(d, installed, after) && !strcmp(stamp, after)) {
+    write_host_abi(d, file, stamp, digest);
   }
 #endif
   return digest;
@@ -890,23 +920,6 @@ static ProviderLibrary *build_providers(Driver *d, const HostProviders *provider
   return libraries;
 }
 
-static const char *cache_directory(Driver *d) {
-  char *base = host_cache_home();
-  if (!base) {
-    zx_error("cannot locate the native module cache");
-  }
-  const char *directory = driver_path(d, base, "ziran/native");
-  free(base);
-  driver_directory(directory);
-  if (host_mkdir(directory, 0700) && errno != EEXIST) {
-    zx_error("cannot create native module cache %s", directory);
-  }
-  if (!host_private_directory(directory)) {
-    zx_error("native module cache has invalid ownership or permissions: %s", directory);
-  }
-  return directory;
-}
-
 #ifndef _WIN32
 static int memory_file(const char *name, const void *data, size_t length) {
   unsigned flags = 0;
@@ -1056,7 +1069,6 @@ static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image,
     free(compiler);
     return zx_void();
   }
-  char name[80];
   /* Saved images may already have been hashed for provider discovery. */
   if (!digest[0]) {
     zx_sha256_hex((const char *)image.data, image.length, digest);
@@ -1067,11 +1079,8 @@ static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image,
   hot_code_file(d, key, runner);
   hot_code_file(d, key, compiler);
   hot_code_file(d, key, clang);
-  snprintf(name, sizeof name, "aot-%s.so", key_digest(d, key));
-  ZxValue keys[] = {zx_utf8(r, "digest"), zx_utf8(r, "library"),
-                    zx_utf8(r, "compiler")};
-  ZxValue values[] = {zx_utf8(r, digest),
-                      zx_utf8(r, driver_path(d, cache_directory(d), name)),
+  ZxValue keys[] = {zx_utf8(r, "digest"), zx_utf8(r, "key"), zx_utf8(r, "compiler")};
+  ZxValue values[] = {zx_utf8(r, digest), zx_utf8(r, key_digest(d, key)),
                       zx_utf8(r, compiler)};
   free(clang);
   free(compiler);
@@ -1080,14 +1089,19 @@ static ZxValue hot_code(Driver *d, const char *runner, CompilerImage image,
 #endif
 
 static void pass_descriptors(Driver *d, int image_fd, const char *digest,
-                             ZxValue modules, ZxValue hot) {
+                             const char *place, ZxValue modules, ZxValue hot) {
   ZxRuntime *r = d->runtime;
-  ZxValue keys[] = {zx_utf8(r, "root"), zx_utf8(r, "libraries"), zx_utf8(r, "imageFd"),
-                    zx_utf8(r, "imageDigest"), zx_utf8(r, "hotCode")};
-  ZxValue values[] = {zx_utf8(r, d->app_root ? d->app_root : "."), modules,
-                      zx_number(image_fd), zx_utf8(r, digest), hot};
+  ZxValue keys[] = {zx_utf8(r, "root"),    zx_utf8(r, "libraries"),
+                    zx_utf8(r, "imageFd"), zx_utf8(r, "imageDigest"),
+                    zx_utf8(r, "kept"),    zx_utf8(r, "hotCode")};
+  ZxValue values[] = {zx_utf8(r, d->app_root ? d->app_root : "."),
+                      modules,
+                      zx_number(image_fd),
+                      zx_utf8(r, digest),
+                      place ? zx_utf8(r, place) : zx_null(),
+                      hot};
   ZxValue config =
-      compiler_json_write(r, zx_object(r, keys, values, hot.type == ZX_VOID ? 4 : 5),
+      compiler_json_write(r, zx_object(r, keys, values, hot.type == ZX_VOID ? 5 : 6),
                           "compiler driver/run_image.c");
   size_t length;
   char *bytes = zx_to_utf8_bytes(r, config, &length);
@@ -1356,11 +1370,12 @@ static const char *write_launch(Driver *d, const char *directory, const char *ro
   return file;
 }
 
-_Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage image,
-                                int image_fd, char digest[65], char **args,
-                                HostLock *package_lock) {
+_Noreturn void driver_run_image(Driver *d, const char *input, const char *place,
+                                CompilerImage image, int image_fd, char digest[65],
+                                char **args, HostLock *package_lock) {
   (void)image_fd;
   (void)digest;
+  (void)place;
   int discover = 1;
   HostProviders providers = {0};
   const char *runner = prepare_runner(d, &discover, &providers);
@@ -1405,7 +1420,7 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
 #ifdef __linux__
   hot = hot_code(d, runner, image, digest);
 #endif
-  pass_descriptors(d, image_fd, digest, modules, hot);
+  pass_descriptors(d, image_fd, digest, place, modules, hot);
   driver_argument(d, input);
 #endif
   for (size_t i = 0; args[i]; i++) {

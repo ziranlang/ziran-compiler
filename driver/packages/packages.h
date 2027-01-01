@@ -35,6 +35,16 @@ char *package_find_root(Arena *arena, const char *directory);
 void package_use_sdk_imports(void);
 char *package_import_root(Frontend *);
 char *package_project_cache(Arena *arena, const char *root);
+/* The build folder of the SDK. */
+char *package_sdk_build(Arena *arena, const char *sdk);
+/* The folder of the module that owns PATH, and its build folder in BUILD. PROGRAM is
+   NULL or the folder of a program, which is a module even when nothing else says so.
+   NULL for a file that belongs to no module. SDK can be NULL, too. */
+char *package_module(Arena *arena, const char *sdk, const char *program,
+                     const char *path, char **build);
+/* The folder parts/TARGET in BUILD, made when it is missing, or NULL with errno. Nobody
+   else may be able to put files into a build folder. */
+char *package_parts(Arena *arena, const char *build, const char *target);
 const char *package_toml_table(const char *text, const char *name, const char **body,
                                const char **end);
 HostLock *package_guard(const char *root, int exclusive);

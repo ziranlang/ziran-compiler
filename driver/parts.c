@@ -1,7 +1,9 @@
 #define _GNU_SOURCE
 #include "parts.h"
 #include "packages/packages.h"
+#include "../../platform/image.h"
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,64 +33,26 @@ static char *flat(Driver *d, const char *path) {
 }
 
 const char *driver_sdk_build(Driver *d) {
-  const char *build = driver_environment(d, "BUILD_DIR");
-  return driver_path(d, d->root, build && *build ? build : "build");
+  return package_sdk_build(&d->arena, d->root);
 }
 
 int driver_in_sdk(const Driver *d, const char *path) {
   return below(path, d->root) != NULL;
 }
 
-/* The folder of the module that owns PATH, and its build folder in BUILD. */
+/* The folder of the module that owns PATH, and its build folder in BUILD. A single
+ * program with its own C sources is its own module. */
 static const char *module_folder(Driver *d, const char *path, const char **build) {
-  static const char *const marks[] = {PACKAGE_ROOT_MANIFEST, PACKAGE_MANIFEST, ".git",
-                                      "../../" PACKAGE_STAMP};
-  const char *in_sdk = below(path, d->root);
-  if (in_sdk && !strncmp(in_sdk, "modules/", 8) && strchr(in_sdk + 8, '/')) {
-    size_t length = (size_t)(strchr(in_sdk + 8, '/') - path);
-    const char *module = source_text(&d->arena, path, length);
-    /* Another build folder of the SDK holds the parts of its modules too. */
-    const char *own = driver_path(d, d->root, "build"), *other = driver_sdk_build(d);
-    *build = !strcmp(own, other) ? driver_path(d, module, "build")
-                                 : driver_path(d, other, module + strlen(d->root) + 1);
-    return module;
-  }
-  if (in_sdk) {
-    *build = driver_sdk_build(d);
-    return d->root;
-  }
-  char *folder = source_text(&d->arena, path, strlen(path));
-  while (host_parent(folder)) {
-    for (size_t i = 0; i < sizeof marks / sizeof *marks; i++) {
-      if (host_exists(driver_path(d, folder, marks[i]))) {
-        *build = driver_path(d, folder, "build");
-        return folder;
-      }
-    }
-  }
-  /* A single program with its own C sources is its own module. */
-  if (d->project_root && below(path, d->project_root)) {
-    *build = driver_path(d, d->project_root, "build");
-    return d->project_root;
-  }
-  return NULL;
+  char *own = NULL;
+  const char *module = package_module(&d->arena, d->root, d->project_root, path, &own);
+  *build = own;
+  return module;
 }
 
 static const char *parts_folder(Driver *d, const char *build, const char *target) {
-  const char *parts = driver_path(d, driver_path(d, build, "parts"), target);
-  if (host_exists(parts)) {
-    return parts;
-  }
-  if (host_mkdirs(parts)) {
-    zx_error("cannot create build folder %s: %s", parts, strerror(errno));
-  }
-  /* Git must not see it in a project that doesn't say so itself. */
-  const char *ignore = driver_path(d, build, ".gitignore");
-  if (!host_exists(ignore)) {
-    FILE *file = host_fopen(ignore, "wb");
-    if (!file || fputs("*\n", file) < 0 || fclose(file)) {
-      zx_error("cannot write into build folder %s", build);
-    }
+  const char *parts = package_parts(&d->arena, build, target);
+  if (!parts) {
+    zx_error("cannot write into build folder %s: %s", build, strerror(errno));
   }
   return parts;
 }
@@ -119,16 +83,17 @@ static void remove_old_programs(Driver *d, const char *parts) {
   }
 }
 
-static const char *program_folder(Driver *d, const char *build, const char *target) {
-  const char *name = below(d->entry, d->project_root);
-  const char *parts = parts_folder(d, build, target);
-  const char *directory = driver_path(d, parts, flat(d, name ? name : d->entry));
+/* The folder for program SOURCE of MODULE in PARTS. */
+static const char *program_folder(Driver *d, const char *parts, const char *module,
+                                  const char *source) {
+  const char *name = below(source, module);
+  const char *directory = driver_path(d, parts, flat(d, name ? name : source));
   const char *entry = driver_path(d, directory, "entry");
   if (!host_exists(entry)) {
     remove_old_programs(d, parts);
     driver_directory(entry);
     FILE *file = host_fopen(entry, "wb");
-    if (!file || fputs(d->entry, file) < 0 || fclose(file)) {
+    if (!file || fputs(source, file) < 0 || fclose(file)) {
       zx_error("cannot write into build folder %s", directory);
     }
   }
@@ -145,12 +110,57 @@ const char *driver_program_parts(Driver *d, const char *output, const char *targ
     return NULL;
   }
   const char *build = project_build(d);
-  return !output || below(output, build) ? program_folder(d, build, target) : NULL;
+  return !output || below(output, build)
+             ? program_folder(d, parts_folder(d, build, target), d->project_root,
+                              d->entry)
+             : NULL;
 }
+
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE)
+const char *driver_run_place(Driver *d, const char *input) {
+  size_t length = strlen(input);
+  char *path = strcmp(input, "-") ? host_realpath(input) : NULL;
+  if (!path) {
+    return NULL;
+  }
+  char *source = source_text(&d->arena, path, strlen(path)), *build;
+  free(path);
+  if (length > 3 && !strcmp(input + length - 3, ".zx")) {
+    char place[PATH_MAX];
+    return below(source, driver_sdk_build(d)) ||
+                   zx_kept_image_place(source, place, sizeof place)
+               ? source
+               : NULL;
+  }
+  const char *module = package_module(&d->arena, d->root, NULL, source, &build);
+  if (!module) {
+    char *folder = source_text(&d->arena, source, strlen(source));
+    if (!host_parent(folder)) {
+      return NULL;
+    }
+    module = folder;
+    build = package_path(&d->arena, folder, "build");
+    const char *parts = driver_path(d, build, "parts/run");
+    if (!host_exists(parts)) {
+      /* A single file gets a build folder only when a launch has something to keep. */
+      return !host_exists(build) || host_private_directory(build)
+                 ? driver_path(
+                       d, parts,
+                       driver_path(d, flat(d, source + strlen(folder) + 1), "program"))
+                 : NULL;
+    }
+  }
+  /* A program starts also where nothing can be kept. */
+  const char *parts = package_parts(&d->arena, build, "run");
+  return parts ? driver_path(d, program_folder(d, parts, module, source), "program")
+               : NULL;
+}
+#endif
 
 #if defined(__linux__) && !defined(ZX_PORTABLE)
 void driver_list_parts(Driver *d, const char *target, FILE *sources) {
-  const char *program = program_folder(d, project_build(d), target);
+  const char *program = program_folder(d, parts_folder(d, project_build(d), target),
+                                       d->project_root, d->entry);
   printf("%s\n", program);
   char *line = NULL;
   size_t size = 0;

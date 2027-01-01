@@ -258,6 +258,81 @@ char *package_project_cache(Arena *arena, const char *root) {
   return package_path(arena, projects, digest);
 }
 
+/* The part of PATH below DIRECTORY, or NULL. */
+static const char *below(const char *path, const char *directory) {
+  size_t length = strlen(directory);
+  return !strncmp(path, directory, length) && path[length] == '/' ? path + length + 1
+                                                                  : NULL;
+}
+
+char *package_sdk_build(Arena *arena, const char *sdk) {
+  const char *build = getenv("BUILD_DIR");
+  return package_path(arena, sdk, build && *build ? build : "build");
+}
+
+char *package_module(Arena *arena, const char *sdk, const char *program,
+                     const char *path, char **build) {
+  static const char *const marks[] = {PACKAGE_ROOT_MANIFEST, PACKAGE_MANIFEST, ".git",
+                                      "../../" PACKAGE_STAMP};
+  const char *in_sdk = sdk && *sdk ? below(path, sdk) : NULL;
+  if (in_sdk && !strncmp(in_sdk, "modules/", 8) && strchr(in_sdk + 8, '/')) {
+    size_t length = (size_t)(strchr(in_sdk + 8, '/') - path);
+    char *module = source_text(arena, path, length);
+    /* Another build folder of the SDK holds the parts of its modules too. */
+    const char *own = package_path(arena, sdk, "build"),
+               *other = package_sdk_build(arena, sdk);
+    *build = !strcmp(own, other) ? package_path(arena, module, "build")
+                                 : package_path(arena, other, module + strlen(sdk) + 1);
+    return module;
+  }
+  if (in_sdk) {
+    *build = package_sdk_build(arena, sdk);
+    return source_text(arena, sdk, strlen(sdk));
+  }
+  char *folder = source_text(arena, path, strlen(path));
+  while (host_parent(folder)) {
+    for (size_t i = 0; i < sizeof marks / sizeof *marks; i++) {
+      if (host_exists(package_path(arena, folder, marks[i]))) {
+        *build = package_path(arena, folder, "build");
+        return folder;
+      }
+    }
+  }
+  if (program && below(path, program)) {
+    *build = package_path(arena, program, "build");
+    return source_text(arena, program, strlen(program));
+  }
+  return NULL;
+}
+
+char *package_parts(Arena *arena, const char *build, const char *target) {
+  char *parts = package_path(arena, package_path(arena, build, "parts"), target);
+  int made = !host_exists(parts);
+  if (made && host_mkdirs(parts)) {
+    return NULL;
+  }
+  if (!host_private_directory(build)) {
+    errno = EPERM;
+    return NULL;
+  }
+  if (!made) {
+    return parts;
+  }
+  /* Git must not see it in a project that doesn't say so itself. */
+  const char *ignore = package_path(arena, build, ".gitignore");
+  if (!host_exists(ignore)) {
+    FILE *file = host_fopen(ignore, "wb");
+    if (!file) {
+      return NULL;
+    }
+    int failed = fputs("*\n", file) < 0;
+    if (fclose(file) || failed) {
+      return NULL;
+    }
+  }
+  return parts;
+}
+
 HostLock *package_guard(const char *root, int exclusive) {
   HostLock *lock = host_lock(root, 1, exclusive);
   if (!lock) {

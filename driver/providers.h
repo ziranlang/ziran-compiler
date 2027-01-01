@@ -35,7 +35,7 @@ void driver_package_flags(Driver *, char *);
 /* Also gives the SHA-256 of the image in hexadecimal. */
 int driver_snapshot(const char *, CompilerImage *, char digest[65]);
 #endif
-_Noreturn void driver_run_image(Driver *, const char *, CompilerImage, int, char[65],
-                                char **, HostLock *);
+_Noreturn void driver_run_image(Driver *, const char *, const char *place,
+                                CompilerImage, int, char[65], char **, HostLock *);
 
 #endif

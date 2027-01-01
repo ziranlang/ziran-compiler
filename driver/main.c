@@ -85,7 +85,7 @@ static void record_providers(const ZxProgram *program, const char digest[65]) {
       }
     }
   }
-  zx_digest_record_index(digest, index, size);
+  zx_kept_write("scan", digest, index, size);
   free(index);
 }
 #endif
@@ -169,8 +169,7 @@ static void record_references(const ZxProgram *program, const char digest[65]) {
     }
   }
   if (list.words) {
-    zx_digest_record_index(digest, (const unsigned char *)list.words,
-                           list.length * sizeof *list.words);
+    zx_kept_write("references", digest, list.words, list.length * sizeof *list.words);
     free(list.words);
   }
 }
@@ -196,11 +195,11 @@ static const uint32_t *read_name(ZxRuntime *runtime, const uint32_t *words,
 }
 
 /* Makes a program that has only the references of the image: a function and a module
- * for each. zx_digest_index has checked that this executable wrote the list. */
+ * for each. zx_kept_read has checked that this executable wrote the list. */
 static int load_references(ZxRuntime *runtime, const char digest[65]) {
   size_t size;
-  uint32_t *words = (uint32_t *)(void *)zx_digest_index(
-      digest, REFERENCE_WORDS * sizeof(uint32_t), &size);
+  uint32_t *words = (uint32_t *)(void *)zx_kept_read(
+      "references", digest, REFERENCE_WORDS * sizeof(uint32_t), &size);
   if (!words) {
     return 0;
   }
@@ -234,13 +233,6 @@ static int load_references(ZxRuntime *runtime, const char digest[65]) {
   return 1;
 }
 
-/* The key of a fact that is kept about the image with IMAGE_DIGEST. */
-static void image_key(const char *fact, const char image_digest[65], char digest[65]) {
-  ZxSha256 sum = zx_sha256_begin();
-  zx_sha256_update(&sum, fact, strlen(fact));
-  zx_sha256_update(&sum, image_digest, 64);
-  zx_sha256_finish(sum, digest);
-}
 #endif
 
 /* Only a full decode by this executable can authorize selective discovery.
@@ -250,19 +242,17 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
                          char image_digest[65]) {
   (void)image_digest;
 #if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
-  if (image.length >= 256 * 1024) {
-    char digest[65], references[65];
+  if (image.length >= ZX_KEPT_IMAGE) {
     /* driver_snapshot has hashed the bytes that it copied and sealed. */
     if (!image_digest[0]) {
       zx_sha256_hex((const char *)image.data, image.length, image_digest);
     }
-    image_key("ziran-provider-references-1:", image_digest, references);
-    if (load_references(runtime, references)) {
+    if (load_references(runtime, image_digest)) {
       return;
     }
-    image_key("ziran-provider-scan-3:", image_digest, digest);
     size_t size;
-    unsigned char *index = zx_digest_index(digest, image.length / 8 + 1, &size);
+    unsigned char *index =
+        zx_kept_read("scan", image_digest, image.length / 8 + 1, &size);
     if (index) {
       zx_load_indexed_providers(runtime, image.data, image.length);
       uint32_t count = runtime->program.function_count;
@@ -272,12 +262,12 @@ static void load_for_run(ZxRuntime *runtime, CompilerImage image,
         }
       }
       free(index);
-      record_references(&runtime->program, references);
+      record_references(&runtime->program, image_digest);
       return;
     }
     zx_load_static(runtime, image.data, image.length);
-    record_providers(&runtime->program, digest);
-    record_references(&runtime->program, references);
+    record_providers(&runtime->program, image_digest);
+    record_references(&runtime->program, image_digest);
     return;
   }
 #endif
@@ -842,6 +832,13 @@ int main(int argc, char **argv) {
   CompilerImage image = {0};
   int image_fd = -1;
   char run_digest[65] = {0};
+  const char *place = NULL;
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(ZX_PORTABLE)
+  if (!strcmp(command, "run")) {
+    place = driver_run_place(&d, input);
+    zx_kept_place(place);
+  }
+#endif
   const Language *entry_language =
       source_input && !strcmp(command, "run") ? language_of(input) : NULL;
   ScriptCache script = {.compiler_root = d.root, .language = entry_language};
@@ -849,8 +846,12 @@ int main(int argc, char **argv) {
 #ifdef __linux__
   /* Cache direct runs of self-contained scripts. The linker must
      see the exact bytes used for the key, even during concurrent edits. */
-  if (entry_language && entry_language->read_script && !overlay && !sdk_from &&
+  if (place && entry_language && entry_language->read_script && !overlay && !sdk_from &&
       !d.sdk_lock) {
+    size_t size = strlen(place) + sizeof ".zx";
+    char *file = source_alloc(&d.arena, size);
+    snprintf(file, size, "%s.zx", place);
+    script.file = file;
     char *path = host_realpath(input);
     if (path && language_of(path) == entry_language) {
       snapshot.path = source_text(&d.arena, path, strlen(path));
@@ -941,8 +942,8 @@ int main(int argc, char **argv) {
         entry_language->write_script(&script, image);
       }
     }
-    driver_run_image(&d, input, image, image_fd, run_digest, argv + program_first,
-                     package_fd);
+    driver_run_image(&d, input, place, image, image_fd, run_digest,
+                     argv + program_first, package_fd);
   } else if (!strcmp(command, "package")) {
     driver_package_host(&d, input, output, image);
   } else if (aot) {
