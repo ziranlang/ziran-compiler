@@ -12,7 +12,7 @@ PROGRAMS = ROOT / 'src/compiler/frontends/java/tests/programs'
 
 def outputs(command, env=None):
     done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
-    return done.stdout, done.stderr
+    return done.stdout, done.stderr, done.returncode
 
 
 def check(source, compiler, runner, work):
