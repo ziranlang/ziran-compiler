@@ -358,18 +358,50 @@ const char *driver_project(Driver *d, const char *directory) {
  * only directories this process successfully created, never an output path. */
 typedef struct BuildScratch {
   struct BuildScratch *next;
+#ifdef _WIN32
+  /* Windows cannot delete this file in the folder while it is open. */
+  FILE *held;
+#else
   /* Open descriptor with a shared lock. Direct child processes inherit it. */
   int held;
+#endif
   char path[];
 } BuildScratch;
 
 static BuildScratch *build_scratch;
 static int scratch_cleanup_registered;
 
-/* Each build works in its own folder and holds a lock on it. */
+/* Each build works in its own folder and holds a lock on it. Wine and Linux do not see
+ * the locks of each other, so each has its own place. */
 #define SCRATCH_PREFIX "build-"
+#ifdef _WIN32
+#define SCRATCH_PLACE "work-windows"
+#define SCRATCH_HELD "held"
 
-#ifndef _WIN32
+/* Remove what stopped builds left behind. */
+static void remove_stale_scratch(Driver *d, const char *directory) {
+  char **names;
+  int count = host_list(directory, &names);
+  for (int i = 0; i < count; i++) {
+    if (!strncmp(names[i], SCRATCH_PREFIX, sizeof SCRATCH_PREFIX - 1)) {
+      const char *path = driver_path(d, directory, names[i]);
+      const char *held = driver_path(d, path, SCRATCH_HELD);
+      /* A new folder without its file is empty, and its build then takes another. */
+      if (!host_exists(held)) {
+        host_rmdir(path);
+      } else if (!host_unlink(held)) {
+        host_remove_tree(path);
+      }
+    }
+    free(names[i]);
+  }
+  if (count >= 0) {
+    free(names);
+  }
+}
+#else
+#define SCRATCH_PLACE "work"
+
 static int same_directory(int fd, const char *path) {
   struct stat held, named;
   return !fstat(fd, &held) && !lstat(path, &named) && held.st_dev == named.st_dev &&
@@ -402,76 +434,91 @@ static void remove_stale_scratch(Driver *d, const char *directory) {
 }
 #endif
 
-/* Returns the descriptor which holds the folder, or -1 when another build
- * removed it before the lock was taken. */
-static int hold_scratch(const char *path) {
+/* Hold the folder. Returns 0 when another build removed it before. */
+static int hold_scratch(BuildScratch *scratch) {
 #ifdef _WIN32
-  (void)path;
-  return 0;
+  size_t size = strlen(scratch->path) + sizeof "/" SCRATCH_HELD;
+  char *file = malloc(size);
+  if (!file) {
+    zx_error("out of memory");
+  }
+  snprintf(file, size, "%s/" SCRATCH_HELD, scratch->path);
+  scratch->held = host_fopen(file, "wb");
+  int error = errno;
+  free(file);
+  if (!scratch->held && error != ENOENT) {
+    zx_error("cannot hold build folder %s: %s", scratch->path, strerror(error));
+  }
+  return scratch->held != NULL;
 #else
-  int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  int fd = open(scratch->path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   if (fd < 0) {
     if (errno == ENOENT) {
-      return -1;
+      return 0;
     }
-    zx_error("cannot open build folder %s: %s", path, strerror(errno));
+    zx_error("cannot open build folder %s: %s", scratch->path, strerror(errno));
   }
   int locked;
   while ((locked = flock(fd, LOCK_SH)) && errno == EINTR) {
   }
   if (locked) {
-    zx_error("cannot lock build folder %s: %s", path, strerror(errno));
+    zx_error("cannot lock build folder %s: %s", scratch->path, strerror(errno));
   }
-  if (!same_directory(fd, path)) {
+  if (!same_directory(fd, scratch->path)) {
     close(fd);
-    return -1;
+    return 0;
   }
-  return fd;
+  scratch->held = fd;
+  return 1;
 #endif
 }
 
-static void release_scratch(BuildScratch *scratch) {
-#ifndef _WIN32
+/* Remove the folder and let go of it. */
+static int remove_scratch(BuildScratch *scratch) {
+#ifdef _WIN32
+  fclose(scratch->held);
+  int failed = host_remove_tree(scratch->path);
+#else
+  int failed = host_remove_tree(scratch->path);
+  int error = errno;
   close(scratch->held);
+  errno = error;
 #endif
-  free(scratch);
+  return failed;
 }
 
 static void remove_build_scratch(void) {
   while (build_scratch) {
     BuildScratch *scratch = build_scratch;
     build_scratch = scratch->next;
-    if (host_remove_tree(scratch->path)) {
+    if (remove_scratch(scratch)) {
       fprintf(stderr, "cannot remove build path %s: %s\n", scratch->path,
               strerror(errno));
     }
-    release_scratch(scratch);
+    free(scratch);
   }
 }
 
 void driver_remove_build(const char *path) {
-  if (host_remove_tree(path)) {
+  BuildScratch **link = &build_scratch;
+  while (*link && strcmp((*link)->path, path)) {
+    link = &(*link)->next;
+  }
+  BuildScratch *scratch = *link;
+  if (scratch) {
+    *link = scratch->next;
+  }
+  if (scratch ? remove_scratch(scratch) : host_remove_tree(path)) {
     zx_error("cannot remove build path %s: %s", path, strerror(errno));
   }
-  BuildScratch **link = &build_scratch;
-  while (*link) {
-    BuildScratch *scratch = *link;
-    if (!strcmp(scratch->path, path)) {
-      *link = scratch->next;
-      release_scratch(scratch);
-      break;
-    }
-    link = &scratch->next;
-  }
+  free(scratch);
 }
 
 char *driver_build_scratch(Driver *d) {
-  const char *directory = driver_path(d, driver_sdk_build(d), "work");
+  const char *directory = driver_path(d, driver_sdk_build(d), SCRATCH_PLACE);
   char *scratch = driver_path(d, directory, SCRATCH_PREFIX "XXXXXX");
   driver_directory(scratch);
-#ifndef _WIN32
   remove_stale_scratch(d, directory);
-#endif
   if (!scratch_cleanup_registered) {
     if (atexit(remove_build_scratch)) {
       zx_error("cannot register build cleanup");
@@ -489,8 +536,8 @@ char *driver_build_scratch(Driver *d) {
       free(owned);
       zx_error("cannot create build folder %s: %s", scratch, strerror(errno));
     }
-  } while ((owned->held = hold_scratch(scratch)) < 0);
-  strcpy(owned->path, scratch);
+    strcpy(owned->path, scratch);
+  } while (!hold_scratch(owned));
   owned->next = build_scratch;
   build_scratch = owned;
   return scratch;

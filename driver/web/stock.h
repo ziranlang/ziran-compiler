@@ -357,6 +357,10 @@ static int web_typed(Driver *d, const char *scratch, ZxRuntime *image, const cha
   const char *cache = web_result(d, WEB_TYPED);
   const char *bytes = web_cached(d, cache, key, &size);
   unsigned char *generated = NULL;
+  if (members != 1) {
+    /* They stay for the next change, also when this build does not read them. */
+    web_results_used |= WEB_TYPED_BODIES;
+  }
   if (!bytes) {
     if (members == 1) {
       generated = zx_wasm_typed_group(image, ids, count, &size);
@@ -373,7 +377,7 @@ static int web_typed(Driver *d, const char *scratch, ZxRuntime *image, const cha
         zx_sha256_update(&hash, root, strlen(root));
       }
       zx_sha256_finish(hash, family);
-      const char *slot = web_result(d, WEB_TYPED_BODIES);
+      const char *slot = web_file(d, web_results[WEB_TYPED_BODIES >> 1]);
       ZxWasmTypedCache state = {.limit = WEB_CACHE_LIMIT - 128};
       state.previous =
           (const unsigned char *)web_cached(d, slot, family, &state.previous_size);
