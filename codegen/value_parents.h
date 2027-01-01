@@ -449,6 +449,20 @@ static int can_occur(const Link *f, const ParentUse *use, const ValueParent *par
   }
 }
 
+/* Whether a script of a page or worker that names no such class can get a value of KIND
+ * from outside, as with a message, and uses what the parent or its base has. */
+static int arrives(Link *f, const ParentUse *use, const ValueParent *parent,
+                   unsigned kind, const unsigned char *wanted) {
+  int weak = parent->source == NAMED && kind > SET_PARENT && kind < 64;
+  if (!use->script || weak || parent->source == ANY_CODE || parent->source == SYMBOLS ||
+      parent->source == SHARED || parent->source == ITEMS) {
+    return 0;
+  }
+  return (parent->base != RECORDS && wanted[parent->base]) ||
+         names_one(f, use, parent->names, AS_VALUE | AS_METHOD) ||
+         names_method(f, use, kind);
+}
+
 /* Whether code asks for methods that the parent of KIND has. */
 static int asked_part(const ParentUse *use, unsigned kind, int occurs) {
   for (size_t i = 0; occurs && i < sizeof value_parts / sizeof *value_parts; i++) {
@@ -632,6 +646,7 @@ static void demand_parents(Link *link) {
           all || use->asked[kind] ||
           (library_tests && parent->builtin && use->builtins[parent->builtin]) ||
           asked_part(use, kind, can_occur(link, use, parent)) ||
+          arrives(link, use, parent, kind, wanted) ||
           ((!link->only_asked_parents || parent->source == BYTES) &&
            can_occur(link, use, parent) &&
            (wanted[parent->base] || use->reflects || computed(link, kind) ||
