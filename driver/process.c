@@ -386,10 +386,10 @@ static void remove_stale_scratch(Driver *d, const char *directory) {
     if (!strncmp(names[i], SCRATCH_PREFIX, sizeof SCRATCH_PREFIX - 1)) {
       const char *path = driver_path(d, directory, names[i]);
       const char *held = driver_path(d, path, SCRATCH_HELD);
-      /* A new folder without its file is empty, and its build then takes another. */
-      if (!host_exists(held)) {
-        host_rmdir(path);
-      } else if (!host_unlink(held)) {
+      /* A folder without its file is new and empty, and its build then takes another,
+       * or it is the rest of one that could not be removed. */
+      if (!host_unlink(held) ||
+          (errno == ENOENT && host_rmdir(path) && !host_exists(held))) {
         host_remove_tree(path);
       }
     }
@@ -473,25 +473,16 @@ static int hold_scratch(BuildScratch *scratch) {
 #endif
 }
 
-/* Remove the folder and let go of it. */
-static int remove_scratch(BuildScratch *scratch) {
-#ifdef _WIN32
-  fclose(scratch->held);
-  int failed = host_remove_tree(scratch->path);
-#else
-  int failed = host_remove_tree(scratch->path);
-  int error = errno;
-  close(scratch->held);
-  errno = error;
-#endif
-  return failed;
-}
-
+/* When the compiler ends, also after an error. Its locks end with it. */
 static void remove_build_scratch(void) {
+#ifdef _WIN32
+  /* An error can leave a file in the folder open, which Windows then keeps. */
+  _fcloseall();
+#endif
   while (build_scratch) {
     BuildScratch *scratch = build_scratch;
     build_scratch = scratch->next;
-    if (remove_scratch(scratch)) {
+    if (host_remove_tree(scratch->path)) {
       fprintf(stderr, "cannot remove build path %s: %s\n", scratch->path,
               strerror(errno));
     }
@@ -505,13 +496,21 @@ void driver_remove_build(const char *path) {
     link = &(*link)->next;
   }
   BuildScratch *scratch = *link;
+#ifdef _WIN32
   if (scratch) {
-    *link = scratch->next;
+    fclose(scratch->held);
   }
-  if (scratch ? remove_scratch(scratch) : host_remove_tree(path)) {
+#endif
+  if (host_remove_tree(path)) {
     zx_error("cannot remove build path %s: %s", path, strerror(errno));
   }
-  free(scratch);
+  if (scratch) {
+    *link = scratch->next;
+#ifndef _WIN32
+    close(scratch->held);
+#endif
+    free(scratch);
+  }
 }
 
 char *driver_build_scratch(Driver *d) {
