@@ -1396,12 +1396,18 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     if (union_member(from, to, depth, path)) {
       return 1;
     }
+    if (from->kind == ZX_BOOLEAN && !from->syntax) {
+      /* A union can have the two values of boolean apart. */
+      Type yes = {.kind = TYPE_LITERAL, .element = from, .name = "true"};
+      Type no = {.kind = TYPE_LITERAL, .element = from, .name = "false"};
+      return union_member(&yes, to, depth, path) && union_member(&no, to, depth, path);
+    }
     if (from->kind == ZX_OBJECT || (from->kind == ZX_ARRAY && from->syntax &&
                                     from->syntax->kind == N_TYPE_TUPLE)) {
       return discriminated_union(from, to, depth, path);
     }
     return from->syntax && from->syntax->kind == N_TYPE_PARAMETER && from->element &&
-           from->element->kind == TYPE_UNION &&
+           (from->element->kind == TYPE_UNION || from->element->kind == ZX_BOOLEAN) &&
            assignable(from->element, to, depth + 1, path);
   }
   if (from->syntax && from->syntax->kind == N_TYPE_PARAMETER) {

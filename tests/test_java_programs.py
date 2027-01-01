@@ -20,8 +20,9 @@ def check(source, compiler, runner, work):
     name = source.stem
     env = dict(os.environ, ZIRAN_ROOT=str(ROOT))
     image = work / f'{name}.zx'
-    subprocess.run([compiler, 'build', source, '-o', image], env=env, check=True,
-                   stdout=subprocess.DEVNULL, timeout=120)
+    built = outputs([compiler, 'build', source, '-o', image], env)
+    if built[2]:
+        return f'{name} does not compile:\n{built[1]}'
     words = ARGUMENTS.get(name, [])
     wanted = outputs(['java', '-cp', work, name, *words])
     found = outputs([runner, image, *words], env)
@@ -41,7 +42,7 @@ def main():
         work = Path(directory)
         subprocess.run(['javac', '-nowarn', '-Xlint:none', '-d', work, *sources], check=True,
                        stderr=subprocess.DEVNULL)
-        with ThreadPoolExecutor(2) as pool:
+        with ThreadPoolExecutor(4) as pool:
             failed = list(filter(None, pool.map(
                 lambda p: check(p, given.compiler, given.runner, work), sources)))
     if failed:
