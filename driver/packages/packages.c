@@ -797,10 +797,13 @@ char *package_image_path(ZxRuntime *r, Arena *arena, const char *directory,
   return path;
 }
 
-static char *image_directory(Arena *arena, const char *lock, const char *name) {
+char *package_modules(Arena *arena, const char *lock) {
+  return package_path(arena, package_lock_root(arena, lock), "modules");
+}
+
+char *package_directory(Arena *arena, const char *lock, const char *name) {
   package_slug(name);
-  return package_path(
-      arena, package_path(arena, package_lock_root(arena, lock), "modules"), name);
+  return package_path(arena, package_modules(arena, lock), name);
 }
 
 /* A single-file package image keeps the published entry's module IDs: the
@@ -838,26 +841,7 @@ const char *package_image_origin(Frontend *f, const char *image) {
   if (!relative || !package_subpath(relative)) {
     return NULL;
   }
-  return package_path(arena, image_directory(arena, lock, package), relative);
-}
-
-char *package_snapshot_directory(Arena *arena, const char *root, const char *stamp) {
-  return package_path(
-      arena, package_path(arena, package_project_cache(arena, root), "packages"),
-      stamp);
-}
-
-char *package_snapshot_root(Arena *arena, const char *lock) {
-  size_t length;
-  const char *bytes = package_read(arena, lock, &length);
-  char stamp[65];
-  package_install_stamp(arena, bytes, length, stamp);
-  return package_snapshot_directory(arena, package_lock_root(arena, lock), stamp);
-}
-
-char *package_directory(Arena *arena, const char *lock, const char *name) {
-  package_slug(name);
-  return package_path(arena, package_snapshot_root(arena, lock), name);
+  return package_path(arena, package_directory(arena, lock, package), relative);
 }
 
 /* The installed-tree stamp: the lock digest under the current modules/ layout,
@@ -963,7 +947,7 @@ char *package_link_path(ZxRuntime *r, Arena *arena, const char *root, ZxValue li
 }
 
 static void verify_files(ZxRuntime *r, Arena *arena, ZxValue record,
-                         const char *directory, const char *images) {
+                         const char *directory) {
   ZxValue files = package_field(r, record, "files");
   if (files.type != ZX_OBJECT) {
     zx_error("invalid package file list: %s", directory);
@@ -973,10 +957,7 @@ static void verify_files(ZxRuntime *r, Arena *arena, ZxValue record,
     if (!package_subpath(name)) {
       zx_error("invalid package path: %s", name);
     }
-    const char *extension = strrchr(name, '.');
-    const char *path = extension && !strcmp(extension, ".zx")
-                           ? package_image_path(r, arena, images, record, name)
-                           : package_path(arena, directory, name);
+    const char *path = package_image_path(r, arena, directory, record, name);
     char *resolved = host_realpath(path);
     if (!resolved || strcmp(resolved, path)) {
       zx_error("missing or invalid package file: %s; run ziran install", path);
@@ -1126,7 +1107,7 @@ void package_check(ZxRuntime *r, Arena *arena, const char *root, int announce) {
                                ? PACKAGE_ROOT_MANIFEST
                                : "manifest.json";
     package_verify(package_path(arena, directory, manifest), manifest_digest);
-    verify_files(r, arena, record, directory, image_directory(arena, lock, name));
+    verify_files(r, arena, record, directory);
   }
 }
 
@@ -1243,12 +1224,17 @@ ZxValue package_globals(Frontend *f) {
   return package_field(f->runtime, f->package_snapshot, "globals");
 }
 
-/* Installed and linked packages lie outside the project folder and name
-   their own imports. */
+/* Installed and linked packages name their own imports. */
 int package_project_source(Frontend *f, const char *path) {
   const char *root = package_import_root(f);
   size_t length = root ? strlen(root) : 0;
-  return root && !strncmp(path, root, length) && path[length] == '/';
+  if (!root || strncmp(path, root, length) || path[length] != '/') {
+    return 0;
+  }
+  const char *modules = package_path(&f->arena, root, "modules");
+  length = strlen(modules);
+  return strncmp(path, modules, length) || path[length] != '/' ||
+         !package_exists(package_path(&f->arena, modules, PACKAGE_STAMP));
 }
 
 /* Index the sibling checkouts of every dependency in `directory`'s manifest,
@@ -1467,10 +1453,11 @@ static char *resolve_import(Frontend *f, const char *import, PackageImport kind,
              ZX_STRING)) {
       zx_error("package resource is not published: %s", import);
     }
-    char *path = !link && suffix && !strcmp(suffix, ".zx")
-                     ? package_image_path(r, arena, image_directory(arena, lock, name),
-                                          record, entry)
-                     : package_path(arena, directory, entry);
+    char *path =
+        !link && suffix && !strcmp(suffix, ".zx")
+            ? package_image_path(r, arena, package_directory(arena, lock, name), record,
+                                 entry)
+            : package_path(arena, directory, entry);
     if (!link) {
       package_verify(
           path, package_string(
@@ -1532,9 +1519,10 @@ static char *resolve_import(Frontend *f, const char *import, PackageImport kind,
   if (!package_subpath(file)) {
     zx_error("invalid package entry path: %s", file);
   }
-  char *path = source ? package_path(arena, directory, file)
-                      : package_image_path(r, arena, image_directory(arena, lock, name),
-                                           record, file);
+  char *path = source
+                   ? package_path(arena, directory, file)
+                   : package_image_path(r, arena, package_directory(arena, lock, name),
+                                        record, file);
   if (!link) {
     ZxValue files = package_field(r, record, "files");
     package_verify(

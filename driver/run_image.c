@@ -167,7 +167,7 @@ static const char *installed_packages(Driver *d) {
   if (!d->sdk_lock) {
     return NULL;
   }
-  const char *root = package_snapshot_root(&d->arena, d->sdk_lock);
+  const char *root = package_modules(&d->arena, d->sdk_lock);
   HostFileInfo status;
   if (host_stat(root, 0, &status)) {
     if (errno == ENOENT) {

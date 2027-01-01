@@ -18,44 +18,35 @@
 typedef struct {
   Arena arena;
   ZxRuntime runtime;
-  const char *root, *registry, *stage, *transfer, *modules, *previous;
-  const char *links, *previous_links;
+  const char *root, *registry, *modules, *stage;
   FILE *headers;
-  HostLock *guard;
+  HostLock *guard, *installing;
   ZxValue records, local_links, latest_indexes, sources, requests, configured_links;
-  int moved, saved, moved_links, saved_links;
+  ZxValue previous; /* The packages of the lock that modules/ was installed from. */
 } Project;
+
+/* An install collects its downloads in modules/.install. READY holds the new stamp and
+   appears there when they are complete. From then on the install is finished with what
+   is on the disk, by this command or, after a kill, by the next one. */
+#define INSTALL_STAGE ".install"
+#define INSTALL_READY "ready"
 
 static Project project;
 
 static void cleanup(void) {
-  if ((project.moved_links && host_unlink(project.links)) ||
-      (project.saved_links && host_rename(project.previous_links, project.links))) {
-    fprintf(stderr, "ziran: cannot roll back %s: %s\n", project.links, strerror(errno));
-    return;
-  }
-  if (project.moved &&
-      host_rename(project.modules,
-                  package_path(&project.arena, project.transfer, "failed"))) {
-    fprintf(stderr, "ziran: failed to roll back %s: %s\n", project.modules,
-            strerror(errno));
-    return;
-  }
-  if (project.saved && host_rename(project.previous, project.modules)) {
-    fprintf(stderr, "ziran: previous installation is at %s\n", project.previous);
-    return;
-  }
-  if (project.transfer && project.transfer != project.stage &&
-      host_remove_tree(project.transfer)) {
-    fprintf(stderr, "ziran: cannot remove install transaction %s\n", project.transfer);
-  }
-  if (project.stage && host_remove_tree(project.stage)) {
+  if (project.stage &&
+      !package_exists(package_path(&project.arena, project.stage, INSTALL_READY)) &&
+      host_remove_tree(project.stage)) {
     fprintf(stderr, "ziran: cannot remove staging directory %s\n", project.stage);
+  }
+  if (project.modules) {
+    host_rmdir(project.modules); /* Only when nothing was installed. */
   }
   if (project.headers) {
     fclose(project.headers);
   }
   host_unlock(project.guard);
+  host_unlock(project.installing);
   zx_dispose(&project.runtime);
   source_free(&project.arena);
 }
@@ -125,37 +116,6 @@ static void run(char *const argv[], FILE *input, const char *output,
   if (result.status) {
     zx_error("%s failed: %s", argv[0], label);
   }
-}
-
-static void copy_transaction_file(Project *p, const char *name) {
-  if (host_copy_tree(stage_path(p, name), package_path(&p->arena, p->transfer, name))) {
-    zx_error("cannot copy package transaction %s: %s", name, strerror(errno));
-  }
-}
-
-/* Final replacement must stay on the same volume as the checkout. */
-static void prepare_transaction(Project *p) {
-  if (host_same_mount(p->root, p->stage)) {
-    p->transfer = p->stage;
-    return;
-  }
-  char *parent = source_text(&p->arena, p->root, strlen(p->root));
-  const char *writable = NULL;
-  while (host_parent(parent) && host_same_mount(p->root, parent)) {
-    if (host_writable_directory(parent)) {
-      writable = parent;
-      break;
-    }
-  }
-  if (!writable) {
-    zx_error("cannot stage package replacement on the project filesystem");
-  }
-  char *path = package_path(&p->arena, writable, ".ziran-commit.XXXXXX");
-  if (host_temp_dir(path)) {
-    zx_error("cannot prepare the package install transaction in %s: %s", writable,
-             strerror(errno));
-  }
-  p->transfer = path;
 }
 
 static void registry_setup(Project *p) {
@@ -775,6 +735,64 @@ static const char *resolve_pinned_build(Project *p, const char *name,
   return version;
 }
 
+static int file_matches(const char *path, const char *sha256) {
+  size_t length;
+  const char *bytes = host_map_regular(path, &length);
+  if (!bytes) {
+    return 0;
+  }
+  char actual[65];
+  zx_sha256_hex(bytes, length, actual);
+  host_unmap(bytes, length);
+  return !strcmp(actual, sha256);
+}
+
+/* Whether modules/ already holds every file of RECORD. */
+static int installed(Project *p, const char *name, ZxValue record) {
+  const char *directory = package_path(&p->arena, p->modules, name);
+  ZxValue files = get(p, record, "files");
+  const char *manifest = get(p, record, "source").type == ZX_STRING
+                             ? PACKAGE_ROOT_MANIFEST
+                             : "manifest.json";
+  if (files.type != ZX_OBJECT ||
+      !file_matches(package_path(&p->arena, directory, manifest),
+                    member(p, record, "manifest_sha256"))) {
+    return 0;
+  }
+  for (size_t i = 0; i < files.heap->length; i++) {
+    const char *file = text(p, files.heap->keys[i], "filename");
+    if (!package_subpath(file) ||
+        !file_matches(
+            package_image_path(&p->runtime, &p->arena, directory, record, file),
+            text(p, files.heap->items[i], "sha256"))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* The installed record of NAME when it is this VERSION. A publication never changes, so
+   the package stays as it is, with what was built in its folder. */
+static ZxValue unchanged(Project *p, const char *name, const char *version,
+                         const char *digest) {
+  ZxValue record = get(p, p->previous, name);
+  if (record.type != ZX_OBJECT || package_local_record(&p->runtime, record)) {
+    return zx_void();
+  }
+  ZxValue build = get(p, record, "build");
+  const char *plus = strchr(version, '+');
+  size_t length = plus ? (size_t)(plus - version) : strlen(version);
+  const char *commit = member(p, record, "commit");
+  if (strlen(commit) != length || memcmp(commit, version, length) ||
+      (plus ? build.type != ZX_STRING || strcmp(text(p, build, "build"), plus + 1)
+            : build.type != ZX_VOID) ||
+      !equal(p, get(p, record, "source"), get(p, p->sources, name)) ||
+      (digest && strcmp(digest, member(p, record, "manifest_sha256")))) {
+    return zx_void();
+  }
+  return installed(p, name, record) ? record : zx_void();
+}
+
 static void resolve(Project *p, const char *name, const char *selector,
                     const char *parent) {
   package_slug(name);
@@ -840,7 +858,11 @@ static void resolve(Project *p, const char *name, const char *selector,
     }
     return;
   }
-  ZxValue record = install_package(p, name, commit, track_latest ? digest : NULL);
+  const char *expected = track_latest ? digest : NULL;
+  ZxValue record = unchanged(p, name, commit, expected);
+  if (record.type == ZX_VOID) {
+    record = install_package(p, name, commit, expected);
+  }
   set(p, p->records, name, record);
   ZxValue dependencies = get(p, record, "dependencies");
   for (size_t i = 0; i < dependencies.heap->length; i++) {
@@ -892,87 +914,140 @@ static char *write_json(Project *p, const char *path, ZxValue value) {
   return output;
 }
 
-/* Only executable images are installed in the app. Platform build inputs and
-   type metadata stay in the managed, lock-addressed project cache. */
-static void cache_package_inputs(Project *p, const char *stamp) {
-  const char *cache = package_snapshot_directory(&p->arena, p->root, stamp);
-  /* Native providers hash this lock's public headers. A graph of only linked
-     packages caches none, but its snapshot must still exist, empty. */
-  make_directories(cache);
+/* A package with one image keeps it as OWNER/NAME.zx, next to its folder OWNER/NAME. */
+static void name_images(Project *p) {
   for (size_t i = 0; i < p->records.heap->length; i++) {
     ZxValue record = p->records.heap->items[i];
-    if (package_local_record(&p->runtime, record)) {
-      continue;
-    }
     const char *name = text(p, p->records.heap->keys[i], "package name");
-    const char *source = package_path(&p->arena, stage_path(p, "next"), name);
-    const char *destination = package_path(&p->arena, cache, name);
-    make_directories(destination);
-    if (get(p, record, "source").type != ZX_STRING) {
-      replace(package_path(&p->arena, source, "manifest.json"),
-              package_path(&p->arena, destination, "manifest.json"));
+    const char *directory = package_path(&p->arena, stage_path(p, "next"), name);
+    if (package_local_record(&p->runtime, record) || !package_exists(directory)) {
+      continue;
     }
     ZxValue files = get(p, record, "files");
     for (size_t j = 0; j < files.heap->length; j++) {
       const char *file = text(p, files.heap->keys[j], "filename");
-      const char *extension = strrchr(file, '.');
-      if (extension && !strcmp(extension, ".zx")) {
-        const char *from = package_path(&p->arena, source, file);
-        const char *to =
-            package_image_path(&p->runtime, &p->arena, source, record, file);
-        if (strcmp(from, to)) {
-          replace(from, to);
-        }
-        continue;
+      const char *from = package_path(&p->arena, directory, file);
+      const char *to =
+          package_image_path(&p->runtime, &p->arena, directory, record, file);
+      if (strcmp(from, to)) {
+        replace(from, to);
       }
-      const char *target = package_path(&p->arena, destination, file);
-      const char *slash = strrchr(target, '/');
-      make_directories(source_text(&p->arena, target, (size_t)(slash - target)));
-      replace(package_path(&p->arena, source, file), target);
     }
   }
-  if (host_prune_empty(stage_path(p, "next"))) {
-    zx_error("cannot clean empty package folders: %s", strerror(errno));
-  }
-  /* A host-only dependency set still needs an install destination. */
-  make_directory(stage_path(p, "next"));
 }
 
-static void install_tree(Project *p, const char *stamp, const char *lock, int update,
-                         const char *new_links) {
-  const char *next = package_path(&p->arena, p->transfer, "next");
-  write_file(package_path(&p->arena, next, PACKAGE_STAMP), stamp, 64);
-  p->modules = package_path(&p->arena, p->root, "modules");
-  p->previous = package_path(&p->arena, p->transfer, "previous");
-  if (package_exists(p->modules)) {
-    HostFileInfo status;
-    const char *marker = package_path(&p->arena, p->modules, PACKAGE_STAMP);
-    if (host_stat(p->modules, 0, &status) || status.kind != HOST_DIRECTORY ||
-        !package_exists(marker)) {
-      zx_error("%s contains files outside Ziran package management; move it before "
-               "installing",
-               p->modules);
+/* Keep only what the lock names: OWNER/NAME and OWNER/NAME.zx of its packages. */
+static void remove_unlocked(ZxRuntime *r, Arena *arena, const char *modules,
+                            ZxValue packages) {
+  char **owners;
+  int count = host_list(modules, &owners);
+  if (count < 0) {
+    zx_error("cannot read %s: %s", modules, strerror(errno));
+  }
+  for (int i = 0; i < count; i++) {
+    const char *directory = package_path(arena, modules, owners[i]);
+    char **names;
+    int found = owners[i][0] == '.' ? 0 : host_list(directory, &names);
+    int kept = 0;
+    for (int j = 0; j < found; j++) {
+      const char *name = package_path(arena, owners[i],
+                                      source_text(arena, names[j], strlen(names[j])));
+      ZxValue record = package_field(r, packages, name);
+      size_t length = strlen(name);
+      if (record.type != ZX_OBJECT && length > 3 && !strcmp(name + length - 3, ".zx")) {
+        const char *package = source_text(arena, name, length - 3);
+        record = package_field(r, packages, package);
+        ZxValue files = package_field(r, record, "files");
+        int single = 0;
+        for (size_t k = 0; files.type == ZX_OBJECT && k < files.heap->length; k++) {
+          const char *file = package_string(r, arena, files.heap->keys[k], "filename");
+          single |= !strcmp(package_image_path(r, arena, package, record, file), name);
+        }
+        if (!single) {
+          record = zx_void();
+        }
+      }
+      if (record.type == ZX_OBJECT && !package_local_record(r, record)) {
+        kept = 1;
+      } else if (host_remove_tree(package_path(arena, modules, name))) {
+        zx_error("cannot remove %s/%s: %s", modules, name, strerror(errno));
+      }
+      free(names[j]);
     }
-    replace(p->modules, p->previous);
-    p->saved = 1;
-  }
-  replace(next, p->modules);
-  p->moved = 1;
-  if (new_links) {
-    p->links = package_path(&p->arena, p->root, PACKAGE_LINKS);
-    p->previous_links = package_path(&p->arena, p->transfer, "previous-links");
-    if (package_exists(p->links)) {
-      replace(p->links, p->previous_links);
-      p->saved_links = 1;
+    if (found > 0) {
+      free(names);
     }
-    replace(new_links, p->links);
-    p->moved_links = 1;
+    if (owners[i][0] != '.' && !kept && host_rmdir(directory) && errno != ENOTDIR &&
+        errno != ENOTEMPTY) {
+      zx_error("cannot remove %s: %s", directory, strerror(errno));
+    }
+    free(owners[i]);
   }
-  if (update) {
-    replace(package_path(&p->arena, p->transfer, PACKAGE_LOCK), lock);
+  free(owners);
+}
+
+/* Put the collected packages in place. Every step can be repeated, so a stopped
+   install continues here. The caller holds the project's exclusive guard. */
+static void finish_install(ZxRuntime *r, Arena *arena, const char *root) {
+  const char *modules = package_path(arena, root, "modules");
+  const char *stage = package_path(arena, modules, INSTALL_STAGE);
+  const char *ready = package_path(arena, stage, INSTALL_READY);
+  const char *next = package_path(arena, stage, "next");
+  const char *lock = package_path(arena, root, PACKAGE_LOCK);
+  const char *stamp = package_path(arena, modules, PACKAGE_STAMP);
+  size_t length;
+  const char *digest = package_read(arena, ready, &length);
+  if (host_unlink(stamp) && errno != ENOENT) {
+    zx_error("cannot replace %s: %s", modules, strerror(errno));
   }
-  p->moved = p->saved = 0;
-  p->moved_links = p->saved_links = 0;
+  char **owners;
+  int count = package_exists(next) ? host_list(next, &owners) : 0;
+  for (int i = 0; i < count; i++) {
+    const char *from = package_path(arena, next, owners[i]);
+    const char *to = package_path(arena, modules, owners[i]);
+    char **names;
+    int found = host_list(from, &names);
+    make_directory(to);
+    for (int j = 0; j < found; j++) {
+      const char *target = package_path(arena, to, names[j]);
+      if (host_remove_tree(target)) {
+        zx_error("cannot replace %s: %s", target, strerror(errno));
+      }
+      replace(package_path(arena, from, names[j]), target);
+      free(names[j]);
+    }
+    if (found > 0) {
+      free(names);
+    }
+    free(owners[i]);
+  }
+  if (count > 0) {
+    free(owners);
+  }
+  static const char *const files[] = {PACKAGE_LINKS, PACKAGE_LOCK};
+  for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+    const char *file = package_path(arena, stage, files[i]);
+    if (package_exists(file)) {
+      replace(file, package_path(arena, root, files[i]));
+    }
+  }
+  remove_unlocked(r, arena, modules, package_lock(r, arena, lock));
+  const char *written = package_path(arena, stage, PACKAGE_STAMP);
+  write_file(written, digest, length);
+  replace(written, stamp);
+  if (host_unlink(ready) || host_remove_tree(stage)) {
+    zx_error("cannot remove %s: %s", stage, strerror(errno));
+  }
+}
+
+/* Versions before this layout kept a full copy of the packages for every lock. The
+   exclusive guard keeps an older Ziran from reading them meanwhile. */
+static void remove_old_copies(Project *p) {
+  const char *copies =
+      package_path(&p->arena, package_project_cache(&p->arena, p->root), "packages");
+  if (package_exists(copies) && host_remove_tree(copies)) {
+    zx_error("cannot remove %s: %s", copies, strerror(errno));
+  }
 }
 
 static const char *write_links(Project *p, ZxValue links);
@@ -999,14 +1074,15 @@ static void sync_project(Project *p, int update, ZxValue new_links,
   size_t previous_length = 0;
   const char *previous_lock =
       package_exists(lock) ? package_read(&p->arena, lock, &previous_length) : NULL;
+  p->previous = previous_lock
+                    ? get(p, package_json(&p->runtime, &p->arena, lock), "packages")
+                    : zx_void();
   ZxValue old_links = package_links(&p->runtime, &p->arena, p->root);
   ZxValue links = new_local ? new_links : old_links;
   p->configured_links = links;
   p->local_links = object(p);
   if (update && links.heap->length) {
-    ZxValue prior = previous_lock
-                        ? get(p, package_json(&p->runtime, &p->arena, lock), "packages")
-                        : zx_void();
+    ZxValue prior = p->previous;
     ZxValue latest_selector = zx_utf8(&p->runtime, "latest");
     for (size_t i = 0; i < links.heap->length; i++) {
       const char *name = text(p, links.heap->keys[i], "linked package");
@@ -1061,8 +1137,11 @@ static void sync_project(Project *p, int update, ZxValue new_links,
         lock_version = source_alloc(&p->arena, 82);
         snprintf((char *)lock_version, 82, "%s+%s", commit, build_text);
       }
-      ZxValue record = install_package(p, name, lock_version,
-                                       member(p, expected, "manifest_sha256"));
+      ZxValue record = expected;
+      if (!installed(p, name, expected)) {
+        record = install_package(p, name, lock_version,
+                                 member(p, expected, "manifest_sha256"));
+      }
       if (!equal(p, record, expected)) {
         zx_error(
             "locked metadata differs from published package %s@%s; run ziran update",
@@ -1093,16 +1172,8 @@ static void sync_project(Project *p, int update, ZxValue new_links,
   }
   char stamp[65];
   package_install_stamp(&p->arena, lock_bytes, length, stamp);
-  cache_package_inputs(p, stamp);
-  prepare_transaction(p);
-  if (p->transfer != p->stage) {
-    copy_transaction_file(p, "next");
-    if (update) {
-      copy_transaction_file(p, PACKAGE_LOCK);
-    }
-  }
-  /* Publish the new snapshot only after the downloads and their checks finish.
-     Keep the guard through rollback if any of the renames fail. */
+  name_images(p);
+  /* Replace packages only after the downloads and their checks finish. */
   if (!new_local) {
     p->guard = package_guard(p->root, 1);
   }
@@ -1126,7 +1197,14 @@ static void sync_project(Project *p, int update, ZxValue new_links,
                name);
     }
   }
-  install_tree(p, stamp, lock, update, new_local ? write_links(p, links) : NULL);
+  if (new_local) {
+    write_links(p, links);
+  }
+  const char *ready = stage_path(p, INSTALL_READY ".new");
+  write_file(ready, stamp, 64);
+  replace(ready, stage_path(p, INSTALL_READY));
+  finish_install(&p->runtime, &p->arena, p->root);
+  remove_old_copies(p);
   for (size_t i = 0; i < p->records.heap->length; i++) {
     if (package_local_record(&p->runtime, p->records.heap->items[i])) {
       continue;
@@ -1154,7 +1232,7 @@ static const char *write_links(Project *p, ZxValue links) {
   if (!links.heap->length && !*end && start == current) {
     return NULL;
   }
-  const char *path = package_path(&p->arena, p->transfer, PACKAGE_LINKS);
+  const char *path = stage_path(p, PACKAGE_LINKS);
   FILE *output = host_fopen(path, "wb");
   if (!output) {
     zx_error("cannot write %s: %s", path, strerror(errno));
@@ -1262,7 +1340,6 @@ static void link_package(Project *p, const char *name, const char *directory) {
       return;
     }
   }
-  prepare_transaction(p);
   const char *temp = write_links(p, result);
   const char *dest = package_path(&p->arena, p->root, PACKAGE_LINKS);
   if (temp) {
@@ -1271,6 +1348,47 @@ static void link_package(Project *p, const char *name, const char *directory) {
     zx_error("cannot remove %s: %s", dest, strerror(errno));
   }
   printf("%s %s in %s\n", directory ? "Linked" : "Unlinked", name, p->root);
+}
+
+/* Installs of one project follow each other. */
+static void begin_install(Project *p) {
+  const char *modules = package_path(&p->arena, p->root, "modules");
+  do {
+    host_unlock(p->installing);
+    make_directory(modules);
+    p->installing = host_lock(modules, 1, 1);
+    if (!p->installing && errno != ENOENT) {
+      zx_error("cannot lock %s: %s", modules, strerror(errno));
+    }
+    /* The command that held the lock removes a folder that it left empty. */
+  } while (!p->installing || !package_exists(modules));
+  char **names;
+  int count = host_list(modules, &names), other = 0;
+  if (count < 0) {
+    zx_error("cannot read %s: %s", modules, strerror(errno));
+  }
+  for (int i = 0; i < count; i++) {
+    other |= !!strcmp(names[i], INSTALL_STAGE);
+    free(names[i]);
+  }
+  free(names);
+  const char *stage = package_path(&p->arena, modules, INSTALL_STAGE);
+  if (package_exists(package_path(&p->arena, stage, INSTALL_READY))) {
+    HostLock *guard = package_guard(p->root, 1);
+    finish_install(&p->runtime, &p->arena, p->root);
+    host_unlock(guard);
+  }
+  if (other && !package_exists(package_path(&p->arena, modules, PACKAGE_STAMP))) {
+    zx_error("%s contains files outside Ziran package management; move it before "
+             "installing",
+             modules);
+  }
+  p->modules = modules;
+  if (host_remove_tree(stage)) {
+    zx_error("cannot remove %s: %s", stage, strerror(errno));
+  }
+  make_directory(stage);
+  p->stage = stage;
 }
 
 int package_command(int argc, char **argv) {
@@ -1292,14 +1410,7 @@ int package_command(int argc, char **argv) {
   if (!p->root || !package_exists(package_path(&p->arena, p->root, PACKAGE_MANIFEST))) {
     zx_error("no [dependencies] table found in a project %s", PACKAGE_MANIFEST);
   }
-  const char *cache =
-      package_path(&p->arena, package_project_cache(&p->arena, p->root), "packages");
-  make_directories(cache);
-  char *stage = package_path(&p->arena, cache, "download.XXXXXX");
-  if (host_temp_dir(stage)) {
-    zx_error("cannot stage packages in %s: %s", cache, strerror(errno));
-  }
-  p->stage = stage;
+  begin_install(p);
   if (link || unlinking) {
     p->guard = package_guard(p->root, 1);
     link_package(p, argv[2], link ? argv[3] : NULL);

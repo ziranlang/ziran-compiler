@@ -66,9 +66,10 @@ ZxValue package_lock(ZxRuntime *runtime, Arena *arena, const char *path);
 char *package_lock_root(Arena *arena, const char *lock);
 const char *package_provider_name(Arena *arena, const char *package,
                                   const char *descriptor);
-char *package_snapshot_root(Arena *arena, const char *lock);
+/* The project's modules/ folder holds each locked package once: its images and next to
+   them the manifest, declarations, assets and host sources. */
+char *package_modules(Arena *arena, const char *lock);
 char *package_directory(Arena *arena, const char *lock, const char *name);
-char *package_snapshot_directory(Arena *arena, const char *root, const char *stamp);
 char *package_image_path(ZxRuntime *, Arena *, const char *directory, ZxValue record,
                          const char *file);
 void package_install_stamp(Arena *arena, const char *lock, size_t length,

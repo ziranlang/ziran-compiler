@@ -930,7 +930,7 @@ static int services(Driver *d, const char *target, const char *output,
   if (names.heap->length && d->sdk_lock) {
     /* The installed modules/ tree contains ZX images. Provider headers such as
        "ziran/host/services.h" live in the snapshot for this exact lock. */
-    const char *root = package_snapshot_root(&d->arena, d->sdk_lock);
+    const char *root = package_modules(&d->arena, d->sdk_lock);
     ZxValue modules = zx_utf8(d->runtime, root);
     zx_array_push(d->runtime, includes, modules);
   }

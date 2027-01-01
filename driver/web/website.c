@@ -1,4 +1,5 @@
 #include "../json.h"
+#include "../packages/packages.h"
 /* Discover local documents, media and scripts before linking. JavaScript
  * enters the regular module graph. The site index connects public URLs to
  * resources and parser-ordered script tags to executable ZX entry points. */
@@ -350,6 +351,10 @@ static void import_pattern(Frontend *f, SourceModule *m, Scope *scope, Node *arg
 }
 
 static void discover_imports(Frontend *f, ImportPattern *pattern, const char *dir) {
+  /* Installed packages are no files of the website. */
+  if (package_exists(package_path(&f->arena, dir, PACKAGE_STAMP))) {
+    return;
+  }
   char **entries;
   int count = host_list(dir, &entries);
   if (count < 0) {
