@@ -8,6 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 PROGRAMS = ROOT / 'src/compiler/frontends/java/tests/programs'
+ARGUMENTS = {'Arguments': ['12', 'two words', 'é']}
 
 
 def outputs(command, env=None):
@@ -21,8 +22,9 @@ def check(source, compiler, runner, work):
     image = work / f'{name}.zx'
     subprocess.run([compiler, 'build', source, '-o', image], env=env, check=True,
                    stdout=subprocess.DEVNULL, timeout=120)
-    wanted = outputs(['java', '-cp', work, name])
-    found = outputs([runner, image], env)
+    words = ARGUMENTS.get(name, [])
+    wanted = outputs(['java', '-cp', work, name, *words])
+    found = outputs([runner, image, *words], env)
     if not wanted[0] or found != wanted:
         return f'{name}:\nJDK   {wanted}\nZiran {found}'
 
