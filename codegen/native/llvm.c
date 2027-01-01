@@ -6,6 +6,7 @@
 #include "../../../zx/i32.h"
 #include "../../../zx/typed.h"
 #include "../../../zx/ops01.h"
+#include "../typed_calls.h"
 #include "../../../zx/sha256.h"
 #include <inttypes.h>
 #include <math.h>
@@ -3677,33 +3678,6 @@ static const char *typed_ir(uint32_t type) {
   }
 }
 
-/* The portable type of parameter I of F, or of its result when I is its arity. Zero
- * for a value that is not a number or a boolean, and for no result. */
-static uint32_t scalar_type(const ZxFunction *f, uint32_t i) {
-  if (f->signature) {
-    return zx01_scalar(f->signature[i]) ? f->signature[i] : 0;
-  }
-  unsigned char tag = i < f->arity ? f->parameters[i] : f->result;
-  return tag == (unsigned char)ZX_NUMBER    ? ZX01_F64
-         : tag == (unsigned char)ZX_BOOLEAN ? ZX01_BOOL
-                                            : 0;
-}
-
-/* Whether a typed body can call F through the runtime, which boxes the arguments. */
-static int scalar_target(const ZxFunction *f, uint32_t count) {
-  if (count != f->arity || f->captures || f->result == ZX_RESULT_ASYNC ||
-      f->result == ZX_RESULT_PACK ||
-      (!scalar_type(f, f->arity) && f->result != (unsigned char)ZX_VOID)) {
-    return 0;
-  }
-  for (uint32_t i = 0; i < f->arity; i++) {
-    if (!scalar_type(f, i)) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
 /* Whether a typed body can read and write a module's global. */
 static int typed_global(const ZxProgram *p, uint32_t module, uint32_t slot) {
   const ZxModule *m = &p->modules[module];
@@ -3732,11 +3706,14 @@ static int typed_operation(const ZxProgram *p, const ZxFunction *f, uint32_t pc)
   case ZX_OP_LINE:
   case ZX_OP_CLEAR:
   case ZX_OP_UNDEFINED:
+  case ZX_OP_NATIVE: /* These three only with the types of typed_calls.h. */
+  case ZX_OP_CALL:
+  case ZX_OP_TYPED_UNBOX:
     return 1;
   case ZX_OP_ARITH:
     return op->args[1] <= 4 || (op->args[1] >= 6 && op->args[1] <= 11);
-  case ZX_OP_TYPED_LOAD:
-    return op->args[1] != ZX_LOAD_VALUE;
+  case ZX_OP_TYPED_LOAD: /* A function value as well. */
+    return 1;
   case ZX_OP_TYPED_STORE:
     return op->args[0] != ZX_STORE_VALUE;
   case ZX_OP_TYPED_MEMORY:
@@ -3769,6 +3746,7 @@ static unsigned char *typed_functions(const ZxProgram *p,
   }
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *f = p->functions + i;
+    host_types(p, p->functions + i);
     typed[i] = f->types && f->arity <= 64 && (!selected || selected[i]);
     for (uint32_t pc = 0; typed[i] && pc < f->length; pc++) {
       typed[i] = (unsigned char)typed_operation(p, f, pc);
@@ -3935,7 +3913,7 @@ static int typed_leaf(const TypedEmitter *t) {
   int frames = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     const ZxInstruction *op = f->code + pc;
-    if (op->op == ZX_OP_DIRECT) {
+    if (op->op == ZX_OP_DIRECT || op->op == ZX_OP_CALL) {
       return 0;
     }
     if (op->op == ZX_OP_TYPED_MEMORY && op->args[1] == ZX_MEMORY_ENTER) {
@@ -4053,37 +4031,38 @@ static void typed_trap(TypedEmitter *t, uint32_t condition, uint32_t code) {
                code, t->line, id, t->pc, code);
 }
 
-/* Call a function without a typed body. The runtime gives this one a frame, boxes
- * the arguments and unboxes the result. All of them cross as 64-bit words. */
-static void typed_bridge(TypedEmitter *t, const uint32_t *a) {
-  const ZxFunction *callee = t->p->functions + a[1];
-  uint32_t words[64], result = scalar_type(callee, callee->arity);
-  for (uint32_t k = 0; k < callee->arity; k++) {
-    uint32_t type = scalar_type(callee, k), v = typed_load(t, a[k + 2], type);
-    if (type == ZX01_F32 || type == ZX01_F64) {
-      uint32_t bits = typed_temp(t);
-      typed_printf(t->out, "  %%t%u = bitcast %s %%t%u to %s\n", bits, typed_ir(type),
-                   v, type == ZX01_F32 ? "i32" : "i64");
-      v = bits;
-    }
-    if (type != ZX01_I64 && type != ZX01_F64) {
-      uint32_t wide = typed_temp(t);
-      typed_printf(t->out, "  %%t%u = zext %s %%t%u to i64\n", wide,
-                   type == ZX01_BOOL ? "i1" : "i32", v);
-      v = wide;
-    }
-    words[k] = v;
+/* The value of a register as the 64-bit word that crosses to the runtime. */
+static uint32_t typed_word_of(TypedEmitter *t, uint32_t reg, uint32_t type) {
+  uint32_t v = typed_load(t, reg, type);
+  if (type == ZX01_F32 || type == ZX01_F64) {
+    uint32_t bits = typed_temp(t);
+    typed_printf(t->out, "  %%t%u = bitcast %s %%t%u to %s\n", bits, typed_ir(type), v,
+                 type == ZX01_F32 ? "i32" : "i64");
+    v = bits;
   }
-  char caller[32], target[32];
+  if (type != ZX01_I64 && type != ZX01_F64) {
+    uint32_t wide = typed_temp(t);
+    typed_printf(t->out, "  %%t%u = zext %s %%t%u to i64\n", wide,
+                 type == ZX01_BOOL ? "i1" : "i32", v);
+    v = wide;
+  }
+  return v;
+}
+
+/* Call TARGET through the runtime, which gives this function a frame, boxes the
+ * arguments and unboxes the result. */
+static void typed_bridge_call(TypedEmitter *t, const char *target,
+                              const uint32_t *words, uint32_t count, uint32_t result,
+                              uint32_t to) {
+  char caller[32];
   typed_identity(t->out, t->calls, t->id, typed_temp(t), caller);
-  typed_identity(t->out, t->calls, a[1], typed_temp(t), target);
   uint32_t v = typed_temp(t);
   typed_printf(
       t->out,
       "  %%t%u = call i64 (ptr, i32, i32, i32, ...) @zx_ir_typed_call(ptr %%mem, "
       "i32 %s, i32 %s, i32 %u",
       v, target, caller, t->line);
-  for (uint32_t k = 0; k < callee->arity; k++) {
+  for (uint32_t k = 0; k < count; k++) {
     typed_printf(t->out, ", i64 %%t%u", words[k]);
   }
   typed_puts(t->out, ")\n");
@@ -4102,7 +4081,70 @@ static void typed_bridge(TypedEmitter *t, const uint32_t *a) {
                  result == ZX01_F32 ? "i32" : "i64", v, typed_ir(result));
     v = number;
   }
-  typed_store(t, a[0], result, v);
+  typed_store(t, to, result, v);
+}
+
+/* Call a function without a typed body. */
+static void typed_bridge(TypedEmitter *t, const uint32_t *a) {
+  const ZxFunction *callee = t->p->functions + a[1];
+  uint32_t words[64];
+  for (uint32_t k = 0; k < callee->arity; k++) {
+    words[k] = typed_word_of(t, a[k + 2], scalar_type(callee, k));
+  }
+  char target[32];
+  typed_identity(t->out, t->calls, a[1], typed_temp(t), target);
+  typed_bridge_call(t, target, words, callee->arity, scalar_type(callee, callee->arity),
+                    a[0]);
+}
+
+/* Call a native function by its name, or the function value at an address. */
+static void typed_host_call(TypedEmitter *t) {
+  const ZxInstruction *op = t->f->code + t->pc;
+  const uint32_t *a = op->args;
+  uint32_t call = host_call(t->f, t->pc), words[1 + ZX_HOST_ARGUMENTS];
+  words[0] = typed_word_of(t, a[1], ZX01_I32);
+  for (uint32_t k = 2; k < op->count; k++) {
+    words[k - 1] = typed_word_of(t, a[k], host_argument_type(call, k - 2));
+  }
+  char target[32];
+  snprintf(target, sizeof target, "%u", call);
+  typed_bridge_call(t, target, words, op->count - 1, host_wanted_type(call & 3), a[0]);
+}
+
+/* The number of the name of a native function. Those of a separately compiled unit are
+ * in a table of its bindings, see typed_names. */
+static void typed_native_name(TypedEmitter *t, const uint32_t *a) {
+  if (!t->calls || !t->calls->unit_bindings) {
+    typed_constant(t, a[0], ZX01_I32, a[1]);
+    return;
+  }
+  uint32_t v = typed_temp(t), at = 0;
+  for (uint32_t pc = 0; pc < t->pc; pc++) {
+    at += t->f->code[pc].op == ZX_OP_NATIVE;
+  }
+  typed_printf(t->out,
+               "  %%t%u = load i32, ptr getelementptr (i32, ptr @natives%u, i32 %u)\n",
+               v, t->id, at);
+  typed_store(t, a[0], ZX01_I32, v);
+}
+
+static void typed_names(FILE *out, const ZxFunction *f, uint32_t id,
+                        const NativeCalls *calls) {
+  uint32_t count = 0;
+  for (uint32_t pc = 0; pc < f->length; pc++) {
+    count += f->code[pc].op == ZX_OP_NATIVE;
+  }
+  if (!count || !calls || !calls->unit_bindings) {
+    return;
+  }
+  fprintf(out, "@natives%u = external hidden constant [%u x i32]\n", id, count);
+  fprintf(calls->unit_bindings, "@natives%u = hidden constant [%u x i32] [", id, count);
+  for (uint32_t pc = 0, k = 0; pc < f->length; pc++) {
+    if (f->code[pc].op == ZX_OP_NATIVE) {
+      fprintf(calls->unit_bindings, "%si32 %u", k++ ? "," : "", f->code[pc].args[1]);
+    }
+  }
+  fputs("]\n", calls->unit_bindings);
 }
 
 /* Integer division traps on zero. The minimum value divided by minus one
@@ -4879,6 +4921,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
   if (!label || !slots) {
     zx_error("out of memory");
   }
+  int calls_host = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
     const ZxInstruction *op = f->code + pc;
     if (op->op == ZX_OP_JUMP || op->op == ZX_OP_BRANCH) {
@@ -4888,6 +4931,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     if (op->op == ZX_OP_RETURN) {
       label[pc + 1] = 1;
     }
+    calls_host |= op->op == ZX_OP_CALL;
   }
   int regions = plan && plan->end;
   size_t *boundaries = calloc((size_t)f->length + 1, sizeof *boundaries);
@@ -4920,7 +4964,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
     zx_error("out of memory");
   }
   t.block = 1;
-  TypedLoops *loops = plan ? NULL : typed_loops(f, id, calls);
+  TypedLoops *loops = plan || calls_host ? NULL : typed_loops(f, id, calls);
   int terminated = 0;
   uint32_t region_start = 0;
   for (uint32_t pc = 0; pc < f->length; pc++) {
@@ -4964,6 +5008,15 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       break;
     case ZX_OP_CLEAR:
     case ZX_OP_UNDEFINED:
+      break;
+    case ZX_OP_NATIVE:
+      typed_native_name(&t, a);
+      break;
+    case ZX_OP_CALL:
+      typed_host_call(&t);
+      break;
+    case ZX_OP_TYPED_UNBOX:
+      typed_store(&t, a[0], a[1], typed_load(&t, a[2], a[1]));
       break;
     case ZX_OP_NUMBER: {
       uint64_t bits = (uint64_t)a[1] | ((uint64_t)a[2] << 32);
@@ -5123,6 +5176,11 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
       break;
     }
     case ZX_OP_TYPED_LOAD:
+      if (a[1] == ZX_LOAD_VALUE) {
+        /* A function: the call that follows reads it at this address. */
+        typed_store(&t, a[0], ZX01_I32, typed_load(&t, a[2], ZX01_I32));
+        break;
+      }
       typed_store(&t, a[0], zx01_load_type(a[1]),
                   typed_load_memory(&t, a[1], typed_load(&t, a[2], ZX01_I32)));
       break;
@@ -5348,6 +5406,7 @@ static void typed_body_planned(FILE *out, const ZxProgram *p, const ZxFunction *
 
 static void typed_body(FILE *out, const ZxProgram *p, const ZxFunction *f, uint32_t id,
                        const NativeCalls *calls) {
+  typed_names(out, f, id, calls);
   typed_body_planned(out, p, f, id, calls, NULL);
 }
 

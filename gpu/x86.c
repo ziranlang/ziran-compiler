@@ -4,6 +4,7 @@
 #include "../../zx/heap.h"
 #include "../../zx/ops01.h"
 #include "../../zx/typed.h"
+#include "../codegen/typed_calls.h"
 #include "shaders/x86_layout.glsl"
 #include <stdlib.h>
 #include <string.h>
@@ -91,33 +92,6 @@ uint32_t x86_wide_data(X86Plan *plan, uint64_t bits) {
 
 /* ---------- what has machine code ---------- */
 
-/* The portable type of parameter I of F, or of its result when I is its arity. Zero for
- * a value that is not a number or a boolean, and for no result. */
-static uint32_t scalar_type(const ZxFunction *f, uint32_t i) {
-  if (f->signature) {
-    return zx01_scalar(f->signature[i]) ? f->signature[i] : 0;
-  }
-  unsigned char tag = i < f->arity ? f->parameters[i] : f->result;
-  return tag == (unsigned char)ZX_NUMBER    ? ZX01_F64
-         : tag == (unsigned char)ZX_BOOLEAN ? ZX01_BOOL
-                                            : 0;
-}
-
-/* Whether the runtime can call F with plain numbers. */
-static int takes_numbers(const ZxFunction *f, uint32_t count) {
-  if (count != f->arity || f->captures || f->result == ZX_RESULT_ASYNC ||
-      f->result == ZX_RESULT_PACK ||
-      (!scalar_type(f, f->arity) && f->result != (unsigned char)ZX_VOID)) {
-    return 0;
-  }
-  for (uint32_t i = 0; i < f->arity; i++) {
-    if (!scalar_type(f, i)) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
 static int numeric_global(const ZxProgram *p, uint32_t module, uint32_t slot) {
   const ZxModule *m = &p->modules[module];
   return m->types && m->types[slot] != ZX01_BOOL && zx01_scalar(m->types[slot]);
@@ -146,13 +120,16 @@ static int is_numeric(const ZxProgram *p, const ZxFunction *f, uint32_t pc) {
   case ZX_OP_LINE:
   case ZX_OP_CLEAR:
   case ZX_OP_UNDEFINED:
+  case ZX_OP_NATIVE: /* These three only with the types of typed_calls.h. */
+  case ZX_OP_CALL:
+  case ZX_OP_TYPED_UNBOX:
     return 1;
   case ZX_OP_UNARY:
     return a[1] <= 2;
   case ZX_OP_ARITH:
     return a[1] <= 4 || (a[1] >= 6 && a[1] <= 11);
   case ZX_OP_TYPED_LOAD:
-    return a[1] < ZX_LOAD_VALUE;
+    return a[1] <= ZX_LOAD_VALUE;
   case ZX_OP_TYPED_STORE:
     return a[0] < ZX_STORE_VALUE;
   case ZX_OP_TYPED_MEMORY: {
@@ -169,7 +146,7 @@ static int is_numeric(const ZxProgram *p, const ZxFunction *f, uint32_t pc) {
   }
   case ZX_OP_DIRECT:
     return p->functions[a[1]].types ||
-           takes_numbers(p->functions + a[1], op->count - 2);
+           scalar_target(p->functions + a[1], op->count - 2);
   case ZX_OP_GLOBAL_GET:
     return numeric_global(p, a[1], a[2]);
   case ZX_OP_GLOBAL_SET:
@@ -269,6 +246,26 @@ static void call(X86Plan *plan, const uint32_t *a) {
   function[FUNCTION_CALLS] |= compiled;
 }
 
+/* A native function by the number of its name, or the function value at an address. */
+static void call_host(X86Plan *plan, const ZxFunction *f, uint32_t pc) {
+  const ZxInstruction *op = f->code + pc;
+  const uint32_t *a = op->args;
+  uint32_t count = op->count - 1, rest = count > 2 ? count - 2 : 0;
+  uint32_t asks = host_call(f, pc), result = host_wanted_type(asks & 3);
+  for (uint32_t k = 0; k < count; k++) {
+    uint32_t type = k ? host_argument_type(asks, k - 1) : ZX01_I32;
+    uint32_t *words = operation(plan, KIND_PASS, 0, type, 0, NO_REGISTER, X, a[k + 1],
+                                k < 2 ? rest + k : k - 2, 0);
+    words[ITEM_DATA] = 1;
+  }
+  operation(plan, KIND_BRIDGE, 0, 0, result, result ? a[0] : NO_REGISTER, CALLS, 0,
+            count, asks);
+  uint32_t *function = plan->functions.words + plan->functions.count - FUNCTION_WORDS;
+  if (function[FUNCTION_OUT] < count) {
+    function[FUNCTION_OUT] = count;
+  }
+}
+
 static void numeric_operation(X86Plan *plan, const ZxFunction *f, uint32_t pc) {
   const ZxInstruction *op = f->code + pc;
   const uint32_t *a = op->args;
@@ -366,7 +363,21 @@ static void numeric_operation(X86Plan *plan, const ZxFunction *f, uint32_t pc) {
     operation(plan, KIND_GLOBAL_SET, 0, plan->program->modules[a[0]].types[a[1]], 0,
               NO_REGISTER, X, a[2], a[0], a[1]);
     break;
+  case ZX_OP_TYPED_UNBOX:
+    operation(plan, KIND_MOVE, 0, a[1], a[1], a[0], X, a[2], 0, 0);
+    break;
+  case ZX_OP_NATIVE:
+    constant(plan, a[0], ZX01_I32, a[1]);
+    break;
+  case ZX_OP_CALL:
+    call_host(plan, f, pc);
+    break;
   case ZX_OP_TYPED_LOAD:
+    if (a[1] == ZX_LOAD_VALUE) {
+      /* A function: the call that follows reads it at this address. */
+      operation(plan, KIND_MOVE, 0, ZX01_I32, ZX01_I32, a[0], X, a[2], 0, 0);
+      break;
+    }
     operation(plan, KIND_LOAD, a[1], ZX01_I32, zx01_load_type(a[1]), a[0], X, a[2], 0,
               0);
     break;
@@ -474,6 +485,7 @@ X86Plan *x86_plan(const ZxProgram *p, const unsigned char *selected) {
       skip(plan, reason);
     } else {
       plan->heads[id] = ++count;
+      host_types(p, p->functions + id);
       plan->dynamic[id] = !all_numbers(p, p->functions + id);
     }
   }
