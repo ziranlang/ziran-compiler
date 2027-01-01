@@ -4576,10 +4576,11 @@ imports:
     }
     int prototypes = frontend_script_kind(m->source.path) ||
                      (m->language && m->language->prototype_methods);
-    if (m->required_libraries[LIBRARY_PRIMITIVE] &&
-        !(m->language && m->language->nonnull_primitives)) {
-      m->prototypes |=
-          1u << PROTOTYPE_WRAPPER | 1u << PROTOTYPE_SYMBOL | 1u << PROTOTYPE_BIG;
+    if (m->required_libraries[LIBRARY_PRIMITIVE]) {
+      m->prototypes |= 1u << PROTOTYPE_WRAPPER;
+      if (!(m->language && m->language->nonnull_primitives)) {
+        m->prototypes |= 1u << PROTOTYPE_SYMBOL | 1u << PROTOTYPE_BIG;
+      }
     }
     if (m->escapes_object_statics) {
       require_javascript_library(f, m, builtins, &m->javascript_object_statics,

@@ -1289,6 +1289,14 @@ static int may_be_wrapped(Type *type) {
          named_object(type, "Symbol") || named_object(type, "BigInt");
 }
 
+/* A language whose primitive values are never objects has only the big integers of its
+ * own helper text, which carry their type. */
+static int primitive_methods(Function *f, Type *type) {
+  return f->module->language && f->module->language->nonnull_primitives
+             ? type && type->kind == TYPE_BIGINT
+             : may_be_wrapped(type);
+}
+
 static int may_be_object(Type *type) {
   int kind = frontend_kind(type);
   return kind == ZX_OBJECT || kind >= TYPE_ANY;
@@ -1371,7 +1379,7 @@ static void note_prototype_member(Function *f, Node *receiver, const char *name)
     if (may_be_function(type)) {
       demand_prototype(f, PROTOTYPE_FUNCTION);
     }
-    if (may_be_wrapped(type) && language_reflects_prototypes(f->module)) {
+    if (primitive_methods(f, type) && language_reflects_prototypes(f->module)) {
       demand_prototype(f, PROTOTYPE_WRAPPER);
     }
     return;
@@ -1398,7 +1406,7 @@ static void note_prototype_member(Function *f, Node *receiver, const char *name)
   }
   if ((!strcmp(name, "toString") || !strcmp(name, "valueOf") ||
        !strcmp(name, "description")) &&
-      may_be_wrapped(type) && may_be_wrapper_kind(f, receiver)) {
+      primitive_methods(f, type) && may_be_wrapper_kind(f, receiver)) {
     demand_prototype(f, PROTOTYPE_WRAPPER);
   }
 }
