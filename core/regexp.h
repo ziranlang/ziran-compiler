@@ -47,7 +47,11 @@ static const struct {
                     {"replaceAll", REGEXP_REPLACE | REGEXP_HOST},
                     {"search", REGEXP_SEARCH},
                     {"split", REGEXP_SPLIT},
-                    {"constructor", REGEXP_CONSTRUCTOR | REGEXP_TRANSLATOR}};
+                    {"constructor", REGEXP_CONSTRUCTOR | REGEXP_TRANSLATOR},
+                    /* The host reads the patterns that these copy. */
+                    {"postMessage", REGEXP_SOURCE | REGEXP_FLAGS},
+                    {"pushState", REGEXP_SOURCE | REGEXP_FLAGS},
+                    {"replaceState", REGEXP_SOURCE | REGEXP_FLAGS}};
 
 static const struct {
   const char *name;
