@@ -1,6 +1,6 @@
 {
   "repository": "https://git.waozi.xyz/ziran/ziran.git",
-  "revision": "06ce0e45c3f66835b7ff60d59117729cf9632a23",
+  "revision": "d933699a40aa9ab9922c00df1a73064d7906fcf3",
   "modules": {
     "asm": "4b0ecb7c5ca546a3320a28954f56f3c092323620",
     "bytes": "53b19cf7122cda334845e3905585fac5a3cb2de4",
@@ -12,14 +12,14 @@
     "lua": "6f6f8acc8a02c4460df7a7cb60fd6752e60d3798",
     "math": "fba162ecd0707995c06c8222fba235f1b01bcfc9",
     "pcre2": "a509e648d9aee8e7403d56b2b090d4c129fb7642",
-    "process": "f78e218902ac5201cd9f7d0dfe7f0b226073ea33",
-    "python": "74e913e77e3d3af08629e1fdf8624311b6a7aef6",
-    "python-codecs": "6aba7f379852bae1c5c90666a1c879c6ea845242",
-    "python-itertools": "109f1b396592b93e211b763d4eee6e355f0b1bd3",
-    "python-pathlib": "8448a7e196654a10ce24c31270e3124d975a1f46",
-    "python-re": "b7d18634c2d82f1c2d48b8c44ca216dc37f639c6",
-    "python-string": "248f1f9eedd212d984e002ef9380bd872810632e",
-    "python-struct": "0709b792bf9294757ed14b4294da138c1a45c2a1",
+    "process": "6daf5e79fb17cda9abac8de975d37f365641acd3",
+    "python": "8f657dcaf10e5a9c91027f6801aa589569a1e166",
+    "python-codecs": "202cdede1b9a85f212a3fc7c845c44a28849375a",
+    "python-itertools": "1fc376b845ed607ed440753431db688893a15694",
+    "python-pathlib": "0a3e98292bbabdf73ea8a83a6f632a5456229c4a",
+    "python-re": "222362a172327c3324ca42b79743f8ee46d6eaf3",
+    "python-string": "305c7b804c7191c35bd26ef7ca5d25e069bb191b",
+    "python-struct": "928bd0c80650d0c424d7706ea6c42cabc5e79d65",
     "records": "839e56cdab09b8004961338baee0644d11e2d66d",
     "tasks": "745f7c7cb6795289fa8a39b3ba8aaf36cb401d08",
     "text": "b4b18e681b5e3b39352627aade4daae32b15e997",
@@ -35,10 +35,10 @@
   },
   "runtime": {
     "repository": "https://git.waozi.xyz/ziran/zx-runtime.git",
-    "revision": "bc2f610ed78834ab2d37bfb3951428da810f1c44"
+    "revision": "88843d64fc5f7d6668341b9b109bac76866abdc8"
   },
   "runner": {
     "repository": "https://git.waozi.xyz/ziran/zx-runner.git",
-    "revision": "dc9722d40267853169e0e1267a1b509ee89c6699"
+    "revision": "c42535a77e6e6ad41c1639ceba08d1588a5b3ede"
   }
 }
