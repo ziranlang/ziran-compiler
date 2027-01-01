@@ -383,10 +383,12 @@ typedef struct {
   uint32_t value;
 } MemberName;
 
+_Static_assert(N_TYPE_KEYOF < 512, "node kinds must fit the signed 10-bit field");
+
 struct Node {
   /* Keep the discriminant and small state in one word. Source offsets and
    * identifiers below retain their full width. */
-  signed int kind : 11;
+  signed int kind : 10;
   unsigned direct_ready : 2, neutral_output : 1, has_tests : 1;
   /* Array patterns: PATTERN_INDEX when every checked source is an array. */
   unsigned pattern_source : 3;
