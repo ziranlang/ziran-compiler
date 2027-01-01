@@ -404,11 +404,60 @@ static Type *applied_argument(Type *type, Node *parameter) {
   return binding ? binding->type : NULL;
 }
 
+/* The pairs of types that one search for a parameter has looked into. */
+typedef struct {
+  struct TriedPair {
+    const Type *source, *target;
+    unsigned depth;
+  } *pairs;
+
+  size_t count, capacity;
+} TriedPairs;
+
+static struct TriedPair *tried_slot(const TriedPairs *t, const Type *source,
+                                    const Type *target) {
+  size_t at = (((uintptr_t)source >> 4) * 2654435761u ^ (uintptr_t)target >> 4) &
+              (t->capacity - 1);
+  while (t->pairs[at].source &&
+         (t->pairs[at].source != source || t->pairs[at].target != target)) {
+    at = (at + 1) & (t->capacity - 1);
+  }
+  return t->pairs + at;
+}
+
+/* Whether the pair was looked into with at least as much depth left. Notes it. */
+static int already_tried(TriedPairs *t, const Type *source, const Type *target,
+                         unsigned depth) {
+  if (t->count * 2 >= t->capacity) {
+    TriedPairs grown = {.count = t->count,
+                        .capacity = t->capacity ? t->capacity * 4 : 32};
+    grown.pairs = calloc(grown.capacity, sizeof *grown.pairs);
+    if (!grown.pairs) {
+      zx_error("out of memory");
+    }
+    for (size_t i = 0; i < t->capacity; i++) {
+      if (t->pairs[i].source) {
+        *tried_slot(&grown, t->pairs[i].source, t->pairs[i].target) = t->pairs[i];
+      }
+    }
+    free(t->pairs);
+    *t = grown;
+  }
+  struct TriedPair *pair = tried_slot(t, source, target);
+  if (pair->source && pair->depth <= depth) {
+    return 1;
+  }
+  t->count += !pair->source;
+  *pair = (struct TriedPair){source, target, depth};
+  return 0;
+}
+
 /* Infer from corresponding positions in a callback or input shape. A type
  * parameter belongs to its declaring signature, even when another generic
- * callback uses the same spelling. Never follow a recursive shape twice. */
+ * callback uses the same spelling. Never follow the same shapes twice: they
+ * may be reached on very many ways. */
 static Type *parameter_match(Type *source, Type *target, Node *parameter,
-                             const TypePair *seen, unsigned depth) {
+                             TriedPairs *tried, unsigned depth) {
   if (!source || !target || depth > 32) {
     return NULL;
   }
@@ -419,12 +468,14 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
       (source->syntax && source->syntax->kind == N_TYPE_PARAMETER)) {
     return NULL;
   }
-  for (const TypePair *p = seen; p; p = p->parent) {
-    if (p->from == source && p->to == target) {
-      return NULL;
-    }
+  if (source->kind != TYPE_UNION && source->kind != ZX_FUNCTION &&
+      source->kind != ZX_ARRAY && source->kind != TYPE_PROMISE &&
+      source->kind != ZX_OBJECT) {
+    return NULL;
   }
-  TypePair pair = {source, target, seen, NULL};
+  if (already_tried(tried, source, target, depth)) {
+    return NULL;
+  }
   if (source->kind == TYPE_UNION) {
     /* Relate corresponding named alternatives, including protocol types.
      * The alternatives need not have been written in the same order. */
@@ -434,7 +485,7 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
       for (int j = 0; j < 2; j++) {
         if (left[i]->kind == ZX_OBJECT && left[i]->name && right[j]->name &&
             !strcmp(left[i]->name, right[j]->name)) {
-          Type *match = parameter_match(left[i], right[j], parameter, &pair, depth + 1);
+          Type *match = parameter_match(left[i], right[j], parameter, tried, depth + 1);
           if (match) {
             return match;
           }
@@ -446,15 +497,15 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
   if (source->kind == ZX_FUNCTION) {
     for (size_t i = 0; i < source->arity && i < target->arity; ++i) {
       Type *match = parameter_match(source->parameters[i], target->parameters[i],
-                                    parameter, &pair, depth + 1);
+                                    parameter, tried, depth + 1);
       if (match) {
         return match;
       }
     }
-    return parameter_match(source->result, target->result, parameter, &pair, depth + 1);
+    return parameter_match(source->result, target->result, parameter, tried, depth + 1);
   }
   if (source->kind == ZX_ARRAY || source->kind == TYPE_PROMISE) {
-    return parameter_match(source->element, target->element, parameter, &pair,
+    return parameter_match(source->element, target->element, parameter, tried,
                            depth + 1);
   }
   if (source->kind == ZX_OBJECT) {
@@ -465,7 +516,7 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
       for (Node *p = owner->type_parameters; p; p = p->next) {
         Type *match =
             parameter_match(applied_argument(source, p), applied_argument(target, p),
-                            parameter, &pair, depth + 1);
+                            parameter, tried, depth + 1);
         if (match) {
           return match;
         }
@@ -474,7 +525,7 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
     if (source->result && target->result && source->name && target->name &&
         !strcmp(source->name, target->name)) {
       Type *match =
-          parameter_match(source->result, target->result, parameter, &pair, depth + 1);
+          parameter_match(source->result, target->result, parameter, tried, depth + 1);
       if (match) {
         return match;
       }
@@ -483,7 +534,7 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
       for (Symbol *other = target->properties; other; other = other->next) {
         if (!strcmp(field->name, other->name)) {
           Type *match =
-              parameter_match(field->type, other->type, parameter, &pair, depth + 1);
+              parameter_match(field->type, other->type, parameter, tried, depth + 1);
           if (match) {
             return match;
           }
@@ -493,6 +544,13 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
     }
   }
   return NULL;
+}
+
+static Type *find_parameter(Type *source, Type *target, Node *parameter) {
+  TriedPairs tried = {0};
+  Type *match = parameter_match(source, target, parameter, &tried, 0);
+  free(tried.pairs);
+  return match;
 }
 
 /* Comparing <T>(x: T) => T with a concrete signature binds T from the
@@ -511,8 +569,8 @@ static Type *contextual_parameter(const TypePair *path, Type *type) {
         if (fn->parameters[i]->syntax == type->syntax) {
           return target->parameters[i];
         }
-        Type *match = parameter_match(fn->parameters[i], target->parameters[i],
-                                      type->syntax, NULL, 0);
+        Type *match =
+            find_parameter(fn->parameters[i], target->parameters[i], type->syntax);
         if (match) {
           if (type->syntax->annotation && match != type &&
               !assignable(match, type->element, 0, path->parent)) {
@@ -524,8 +582,7 @@ static Type *contextual_parameter(const TypePair *path, Type *type) {
       /* Parameters that appear only in the output can be inferred from the
        * expected result, unless its value will be discarded. */
       if (target->result && target->result->kind != ZX_VOID) {
-        Type *match =
-            parameter_match(fn->result, target->result, type->syntax, NULL, 0);
+        Type *match = find_parameter(fn->result, target->result, type->syntax);
         if (match && (!type->syntax->annotation ||
                       assignable(match, type->element, 0, path->parent))) {
           return match;

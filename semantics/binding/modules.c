@@ -599,6 +599,9 @@ typedef struct ResolvedImport {
   ImportDomain domain;
 } ResolvedImport;
 
+/* SourceModule.state of a C file that was only read for its types. */
+enum { MODULE_WAITING = 3 };
+
 typedef struct ModuleEntry {
   SourceModule module;
   Symbol *pending_default;
@@ -609,7 +612,10 @@ typedef struct ModuleEntry {
   uint32_t reserved;
   struct LibraryRecord *library;
   DeclarationBytes saved_declarations;
-  Node *declarations; /* Explicit C declarations, parsed once at discovery. */
+  Node *declarations;     /* Explicit C declarations, parsed once at discovery. */
+  SourceModule *types;    /* What declared_module() gives. */
+  CImportCall *c_imports; /* The imports of a C file that is not complete yet. */
+  struct ModuleEntry *next_waiting;
   struct ModuleEntry *next, *next_source;
 } ModuleEntry;
 
@@ -635,6 +641,12 @@ typedef struct AmbientModule {
 } AmbientModule;
 
 typedef struct ImportCache {
+  struct ModuleEntry *typed; /* The C file whose types are about to be loaded. */
+  /* C files that were only read for their types, and how many others are not complete.
+   * The next module to load is for the types of a C file when TYPES_ONLY is set. */
+  struct ModuleEntry *waiting;
+  unsigned incomplete;
+  int types_only;
   ProjectFile *roots, *js_roots;
   Node *quoted_modules;
   AmbientModule *ambient;
@@ -1936,6 +1948,20 @@ static Symbol *type_export(SourceModule *m, const char *name) {
     }
   }
   return s;
+}
+
+static SourceModule *declared_module(Frontend *, SourceModule *);
+
+/* Whether M has the types that a C file declares. */
+static int declares_c_types(const SourceModule *m) {
+  return ends(m->path, "#types");
+}
+
+/* Where to look for a type of M. A C file that is still being read has its types in a
+ * module of their own. */
+static SourceModule *types_module(Frontend *f, SourceModule *m) {
+  SourceModule *types = m->c99 && m->state != 2 ? declared_module(f, m) : NULL;
+  return types ? types : m;
 }
 
 /* The value side of a class or an export type clause is visible to typeof,
@@ -3416,21 +3442,259 @@ static SourceModule *load_module(Frontend *f, const char *path, Scope *builtins,
   return load_sources(f, path, builtins, runtime, inline_source, NULL, 0, NULL, NULL);
 }
 
+/* The module with the types that the C file M declares, or NULL. An import that leads
+ * back to M can ask for them before M is complete. */
+static SourceModule *declared_module(Frontend *f, SourceModule *m) {
+  ModuleEntry *entry = (ModuleEntry *)m;
+  C99 *c = m->c99;
+  if (entry->types || !c) {
+    return entry->types;
+  }
+  const char *types_text = c->type_source;
+#ifdef ZIRAN_WITHOUT_TYPESCRIPT
+  if (types_text) {
+    source_error(&m->source, 0,
+                 "zxv_type_source requires TypeScript declarations; "
+                 "this compiler has no TypeScript support");
+  }
+#endif
+  if (c->declared_public || types_text) {
+    char *id = source_alloc(&f->arena, strlen(m->path) + sizeof "#types");
+    sprintf(id, "%s#types", m->path);
+    SourceModule *input = source_alloc(&f->arena, sizeof *input);
+    Source *source = &input->source;
+    *source = (Source){id, types_text ? types_text : "",
+                       types_text ? strlen(types_text) : 0, &f->arena};
+#ifndef ZIRAN_WITHOUT_TYPESCRIPT
+    if (types_text) {
+      /* Only a user's explicit zxv_type_source needs the source grammar. */
+      parse_module(f, input);
+      entry->declarations = input->tree;
+    }
+#endif
+    Node *tree =
+        c->declared_public ? declared_types(f, m, c, source) : entry->declarations;
+    if (tree) {
+#ifndef ZIRAN_COMPILER_ZX
+      if (record_path(f, m, "ZIRAN_PRELINK_WRITE")) {
+        declaration_write(&entry->saved_declarations, tree, 0);
+      }
+#endif
+      f->import_cache->typed = entry;
+      load_sources(f, id, f->builtins, 0, source->text, NULL, 0, NULL, tree);
+    }
+  }
+  return entry->types;
+}
+
+/* The rest of a C file after its text: its imports, the check of the types that it
+ * declares and its exports. A file that was only read for its types comes here when no
+ * other C file is incomplete, so that files can name each other's types. */
+static SourceModule *complete_c_module(Frontend *f, SourceModule *m, const char **files,
+                                       size_t count) {
+  ModuleEntry *entry = (ModuleEntry *)m;
+  ImportCache *cache = f->import_cache;
+  Scope *builtins = f->builtins;
+  C99 *c = m->c99;
+  m->state = 1;
+  cache->incomplete++;
+#ifdef BATCH_C_IMPORTS
+  if (entry->c_imports && c99_text_reader && !getenv("ZIRAN_PRELINK_READ")) {
+    batch_imports(f, m, entry->c_imports);
+    entry->c_imports = NULL;
+  }
+#endif
+  for (CImportCall *item = entry->c_imports; item; item = item->next) {
+    item->call->import = frontend_import(f, m, item->name);
+  }
+  if (m->required_libraries[LIBRARY_JSON] &&
+      !(f->console_without_json && ends(m->path, "/javascript/console.c"))) {
+    require_javascript_library(f, m, builtins, &m->javascript_json, "javascript/json");
+  }
+  if (m->required_libraries[LIBRARY_REGEXP]) {
+    require_javascript_library(f, m, builtins, &m->javascript_regexp,
+                               "javascript/regexp");
+  }
+  SourceModule *types = declared_module(f, m);
+  if (types) {
+    for (Node *n = types->tree->items; n; n = n->next) {
+      /* An ambient `declare function` parses as a variables binding whose
+         annotation carries the signature. */
+      if (n->kind != N_TYPE && n->kind != N_INTERFACE &&
+          !(n->kind == N_IMPORT && (n->flags & F_TYPE_ONLY)) &&
+          !(n->kind == N_VARIABLES && (n->flags & F_AMBIENT)) &&
+          !((n->kind == N_EMPTY || n->kind == N_BLOCK) && (n->flags & F_NAMESPACE)) &&
+          !(c->declared_public && n->kind == N_EXPORT)) {
+        source_error(n->source, n->start, "expected type declarations only");
+      }
+    }
+    /* The synthetic module never joins the runtime, so the normal check
+       pass skips it. Check it here: only then do the declared signatures
+       carry types and can override a C export's inferred public type. */
+    frontend_check(f, types);
+    m->scope->parent = types->scope;
+    for (Symbol *s = types->scope->symbols; s; s = s->next) {
+      if (s->is_type && !strcmp(s->name, "_kw_default")) {
+        s->declaration->flags |= F_EXPORT;
+        frontend_declare(f, m->scope, "default", s->declaration, 1)->alias = s;
+      } else if (s->is_type && (s->declaration->flags & (F_EXPORT | F_NAMESPACE))) {
+        frontend_declare(f, m->scope, s->name, s->declaration, 1)->alias = s;
+      }
+    }
+  }
+  for (CExport *binding = c->exports; binding; binding = binding->next) {
+    Node *n = source_node(&m->source, N_NAME, 0);
+    n->text = binding->name;
+    n->flags = F_EXPORT;
+    /* C publishes its types through inference from the exported C
+       declaration; a written `declare function` narrows the inference. */
+    CExpr *value = binding->call->args->next;
+    SourceModule *imported = NULL;
+    int takes_arguments = 0, host_op = 0;
+    Type *t = NULL;
+    if (value && value->kind == CX_CALL && value->a->kind == CX_NAME) {
+      const char *op = value->a->text;
+      if (!strcmp(op, "__zxv_bind") || !strcmp(op, "__zxv_bind_method")) {
+        takes_arguments = 1;
+        value = value->args;
+      } else if (!strcmp(op, "__zxv_callback")) {
+        /* A callback exports the C declaration it wraps. */
+        value = value->args;
+        while (value && value->kind != CX_NAME) {
+          value = value->next;
+        }
+      } else if (!strcmp(op, "__zxv_native")) {
+        /* A native operation is a host dispatch target: no C body exists
+           to infer from, so the public type stays opaque. */
+        host_op = 1;
+      } else if (!strcmp(op, "__zxv_import")) {
+        /* A re-export carries the imported sibling export's inferred
+           type; the parse already loaded the sibling module. */
+        imported = value->import;
+        value = value->args && value->args->next ? value->args->next : NULL;
+      } else {
+        /* The value constructors of the module ABI build a known
+           runtime shape; every other call infers from its callee. */
+        t = exported_constructor_type(f, c, op, value->args);
+        if (t) {
+          value = NULL;
+        }
+      }
+    }
+    if (!host_op && !t && imported) {
+      /* A re-export takes the sibling export's inferred type; the
+         second argument names it as a literal. */
+      Symbol *s = value ? frontend_find(imported->scope, value->text, 0) : NULL;
+      if (!s) {
+        source_error(&m->source, 0,
+                     "cannot infer a public type for C export %s: %s is "
+                     "not an export of %s",
+                     binding->name, value ? value->text : "(missing)", imported->path);
+      }
+      t = s->type;
+      value = NULL;
+    }
+    if (!host_op && !t && value) {
+      t = exported_expr_type(f, c, value);
+    }
+    if (host_op) {
+      t = frontend_primitive(f, TYPE_UNKNOWN);
+    }
+    if (types) {
+      /* A written `declare function` or `declare const` overrides the
+         inferred public type, matching the descriptor the image records
+         for the export. */
+      const char *name =
+          strcmp(binding->name, "default") ? binding->name : "_kw_default";
+      Symbol *declared = frontend_find(types->scope, name, 0);
+      if (declared && declared->scope != types->scope) {
+        declared = NULL; /* A built-in of the same name, such as Array. */
+      }
+      if (!declared && types->scope->queries) {
+        declared = frontend_find(types->scope->queries, name, 0);
+      }
+      if (declared && declared->type) {
+        t = declared->type;
+      }
+    }
+    if (!t) {
+      source_error(&m->source, 0,
+                   "cannot infer a public type for C export %s; export a "
+                   "function or a variable",
+                   binding->name);
+    }
+    /* A bound C callback observes the supplied argument array. Keep this
+       property local to the export, even for a shared signature alias. */
+    if (takes_arguments) {
+      Type *bound = source_alloc(&f->arena, sizeof *bound);
+      *bound = *t;
+      bound->takes_arguments = 1;
+      t = bound;
+    }
+    Symbol *s = frontend_declare(f, m->scope, n->text, n, 0);
+    s->module = m;
+    s->type = t;
+  }
+  /* Keep each translation unit's macros, typedefs and static symbols private.
+   * Register the other units before the entry so their globals initialize first.
+   * The normal C link index resolves cross-unit calls after discovery. */
+  for (size_t i = 0; i < count; i++) {
+    char *unit = host_realpath(files[i]);
+    if (!unit || !ends(unit, ".c")) {
+      zx_error("cannot resolve C source: %s", files[i]);
+    }
+    if (!strcmp(unit, m->path)) {
+      zx_error("repeated C entry source: %s", files[i]);
+    }
+    load_sources(f, unit, builtins, 1, NULL, NULL, 0, files[i], NULL);
+    free(unit);
+  }
+  append_module(f, m);
+  for (CFn *fn = c->functions; fn; fn = fn->next) {
+    if (!fn->defined || fn->is_static) {
+      continue;
+    }
+    Node *n = source_node(&m->source, N_NAME, 0);
+    n->text = fn->name;
+    n->flags = F_EXPORT;
+    Symbol *s = frontend_declare(f, m->scope, fn->name, n, 0);
+    s->slot = 0;
+    s->module = m;
+    s->type = c99_host_type(f, fn->type);
+  }
+  m->state = 2;
+  cache->incomplete--;
+  while (!cache->incomplete && cache->waiting) {
+    ModuleEntry *next = cache->waiting;
+    cache->waiting = next->next_waiting;
+    if (next->module.state == MODULE_WAITING) {
+      complete_c_module(f, &next->module, NULL, 0);
+    }
+  }
+  return m;
+}
+
 static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins,
                                   int runtime, const char *inline_source,
                                   const char **files, size_t count, const char *c_input,
                                   Node *declarations) {
   SourceModule *m = NULL;
+  int types_only = f->import_cache->types_only;
+  f->import_cache->types_only = 0;
   const Language *language = language_of(path);
   int file_only = language && language->file_only && language->file_only(f);
   ModuleEntry **bucket = module_bucket(f, path);
   for (ModuleEntry *e = *bucket; e; e = e->next) {
     m = &e->module;
     if (m->file_only == file_only && !strcmp(m->path, path)) {
+      if (m->state == MODULE_WAITING) {
+        return types_only ? m : complete_c_module(f, m, NULL, 0);
+      }
       if (m->state == 1) {
-        if (!runtime || (m->tree && (frontend_javascript(m) ||
-                                     (f->arena.diagnostic_root &&
-                                      frontend_script_kind(path) == SCRIPT_TYPED)))) {
+        if (types_only || !runtime ||
+            (m->tree && (frontend_javascript(m) ||
+                         (f->arena.diagnostic_root &&
+                          frontend_script_kind(path) == SCRIPT_TYPED)))) {
           return m;
         }
         source_error(&m->source, 0, "cyclic module initialization is unsupported");
@@ -3457,6 +3721,10 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
   m->path = source_text(&f->arena, path, strlen(path));
   m->index = -1;
   m->state = 1;
+  if (declarations && f->import_cache->typed) {
+    f->import_cache->typed->types = m;
+    f->import_cache->typed = NULL;
+  }
   m->file_only = file_only;
   m->source = (Source){m->path, NULL, 0, &f->arena};
   /* C resolves its own names. Populate the shared parent on the first
@@ -3580,221 +3848,31 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
     compiler_profile_leave(&phase);
     compiler_profile_count("c99.tokens.preprocessed", c->count);
     compiler_profile_enter(&phase, "c99.parse", m->path);
-#ifdef BATCH_C_IMPORTS
+    /* The imports come after the text, so that a file that one of them leads to can
+     * name the types of this one. */
     CImportCall *calls = NULL;
-    if (c99_text_reader && !getenv("ZIRAN_PRELINK_READ")) {
-      c->import_tail = &calls;
-    }
-#endif
+    c->import_tail = &calls;
     c99_parse(c);
-#ifdef BATCH_C_IMPORTS
     c->import_tail = NULL;
-    if (calls) {
-      batch_imports(f, m, calls);
-    }
-#endif
+    m->c99 = c;
     compiler_profile_leave(&phase);
     compiler_profile_count("c99.modules.parsed", 1);
-    if (!count && !m->next && (m->tree = c99_print_program(c))) {
+    if (!calls && !count && !m->next && (m->tree = c99_print_program(c))) {
       /* The simple stdio lowering produces a script importing ziran.print. */
       if (!builtins->symbols) {
         declare_core(f, builtins);
       }
+      m->c99 = NULL;
       goto parsed;
     }
-    m->c99 = c;
-    if (m->required_libraries[LIBRARY_JSON] &&
-        !(f->console_without_json && ends(m->path, "/javascript/console.c"))) {
-      require_javascript_library(f, m, builtins, &m->javascript_json,
-                                 "javascript/json");
+    entry->c_imports = calls;
+    if (types_only) {
+      m->state = MODULE_WAITING;
+      entry->next_waiting = f->import_cache->waiting;
+      f->import_cache->waiting = entry;
+      return m;
     }
-    if (m->required_libraries[LIBRARY_REGEXP]) {
-      require_javascript_library(f, m, builtins, &m->javascript_regexp,
-                                 "javascript/regexp");
-    }
-    SourceModule *types = NULL;
-    const char *types_text = c->type_source;
-#ifdef ZIRAN_WITHOUT_TYPESCRIPT
-    if (types_text) {
-      source_error(&m->source, 0,
-                   "zxv_type_source requires TypeScript declarations; "
-                   "this compiler has no TypeScript support");
-    }
-#endif
-    if (c->declared_public || types_text) {
-      char *id = source_alloc(&f->arena, strlen(m->path) + sizeof "#types");
-      sprintf(id, "%s#types", m->path);
-      SourceModule *input = source_alloc(&f->arena, sizeof *input);
-      Source *source = &input->source;
-      *source = (Source){id, types_text ? types_text : "",
-                         types_text ? strlen(types_text) : 0, &f->arena};
-#ifndef ZIRAN_WITHOUT_TYPESCRIPT
-      if (types_text) {
-        /* Only a user's explicit zxv_type_source needs the source grammar. */
-        parse_module(f, input);
-        entry->declarations = input->tree;
-      }
-#endif
-      Node *tree =
-          c->declared_public ? declared_types(f, m, c, source) : entry->declarations;
-      if (tree) {
-#ifndef ZIRAN_COMPILER_ZX
-        if (record_path(f, m, "ZIRAN_PRELINK_WRITE")) {
-          declaration_write(&entry->saved_declarations, tree, 0);
-        }
-#endif
-        types = load_sources(f, id, builtins, 0, source->text, NULL, 0, NULL, tree);
-      }
-    }
-    if (types) {
-      for (Node *n = types->tree->items; n; n = n->next) {
-        /* An ambient `declare function` parses as a variables binding whose
-           annotation carries the signature. */
-        if (n->kind != N_TYPE && n->kind != N_INTERFACE &&
-            !(n->kind == N_IMPORT && (n->flags & F_TYPE_ONLY)) &&
-            !(n->kind == N_VARIABLES && (n->flags & F_AMBIENT)) &&
-            !((n->kind == N_EMPTY || n->kind == N_BLOCK) && (n->flags & F_NAMESPACE)) &&
-            !(c->declared_public && n->kind == N_EXPORT)) {
-          source_error(n->source, n->start, "expected type declarations only");
-        }
-      }
-      /* The synthetic module never joins the runtime, so the normal check
-         pass skips it. Check it here: only then do the declared signatures
-         carry types and can override a C export's inferred public type. */
-      frontend_check(f, types);
-      m->scope->parent = types->scope;
-      for (Symbol *s = types->scope->symbols; s; s = s->next) {
-        if (s->is_type && !strcmp(s->name, "_kw_default")) {
-          s->declaration->flags |= F_EXPORT;
-          frontend_declare(f, m->scope, "default", s->declaration, 1)->alias = s;
-        } else if (s->is_type && (s->declaration->flags & (F_EXPORT | F_NAMESPACE))) {
-          frontend_declare(f, m->scope, s->name, s->declaration, 1)->alias = s;
-        }
-      }
-    }
-    for (CExport *binding = c->exports; binding; binding = binding->next) {
-      Node *n = source_node(&m->source, N_NAME, 0);
-      n->text = binding->name;
-      n->flags = F_EXPORT;
-      /* C publishes its types through inference from the exported C
-         declaration; a written `declare function` narrows the inference. */
-      CExpr *value = binding->call->args->next;
-      SourceModule *imported = NULL;
-      int takes_arguments = 0, host_op = 0;
-      Type *t = NULL;
-      if (value && value->kind == CX_CALL && value->a->kind == CX_NAME) {
-        const char *op = value->a->text;
-        if (!strcmp(op, "__zxv_bind") || !strcmp(op, "__zxv_bind_method")) {
-          takes_arguments = 1;
-          value = value->args;
-        } else if (!strcmp(op, "__zxv_callback")) {
-          /* A callback exports the C declaration it wraps. */
-          value = value->args;
-          while (value && value->kind != CX_NAME) {
-            value = value->next;
-          }
-        } else if (!strcmp(op, "__zxv_native")) {
-          /* A native operation is a host dispatch target: no C body exists
-             to infer from, so the public type stays opaque. */
-          host_op = 1;
-        } else if (!strcmp(op, "__zxv_import")) {
-          /* A re-export carries the imported sibling export's inferred
-             type; the parse already loaded the sibling module. */
-          imported = value->import;
-          value = value->args && value->args->next ? value->args->next : NULL;
-        } else {
-          /* The value constructors of the module ABI build a known
-             runtime shape; every other call infers from its callee. */
-          t = exported_constructor_type(f, c, op, value->args);
-          if (t) {
-            value = NULL;
-          }
-        }
-      }
-      if (!host_op && !t && imported) {
-        /* A re-export takes the sibling export's inferred type; the
-           second argument names it as a literal. */
-        Symbol *s = value ? frontend_find(imported->scope, value->text, 0) : NULL;
-        if (!s) {
-          source_error(&m->source, 0,
-                       "cannot infer a public type for C export %s: %s is "
-                       "not an export of %s",
-                       binding->name, value ? value->text : "(missing)",
-                       imported->path);
-        }
-        t = s->type;
-        value = NULL;
-      }
-      if (!host_op && !t && value) {
-        t = exported_expr_type(f, c, value);
-      }
-      if (host_op) {
-        t = frontend_primitive(f, TYPE_UNKNOWN);
-      }
-      if (types) {
-        /* A written `declare function` or `declare const` overrides the
-           inferred public type, matching the descriptor the image records
-           for the export. */
-        const char *name =
-            strcmp(binding->name, "default") ? binding->name : "_kw_default";
-        Symbol *declared = frontend_find(types->scope, name, 0);
-        if (declared && declared->scope != types->scope) {
-          declared = NULL; /* A built-in of the same name, such as Array. */
-        }
-        if (!declared && types->scope->queries) {
-          declared = frontend_find(types->scope->queries, name, 0);
-        }
-        if (declared && declared->type) {
-          t = declared->type;
-        }
-      }
-      if (!t) {
-        source_error(&m->source, 0,
-                     "cannot infer a public type for C export %s; export a "
-                     "function or a variable",
-                     binding->name);
-      }
-      /* A bound C callback observes the supplied argument array. Keep this
-         property local to the export, even for a shared signature alias. */
-      if (takes_arguments) {
-        Type *bound = source_alloc(&f->arena, sizeof *bound);
-        *bound = *t;
-        bound->takes_arguments = 1;
-        t = bound;
-      }
-      Symbol *s = frontend_declare(f, m->scope, n->text, n, 0);
-      s->module = m;
-      s->type = t;
-    }
-    /* Keep each translation unit's macros, typedefs and static symbols private.
-     * Register the other units before the entry so their globals initialize first.
-     * The normal C link index resolves cross-unit calls after discovery. */
-    for (size_t i = 0; i < count; i++) {
-      char *unit = host_realpath(files[i]);
-      if (!unit || !ends(unit, ".c")) {
-        zx_error("cannot resolve C source: %s", files[i]);
-      }
-      if (!strcmp(unit, m->path)) {
-        zx_error("repeated C entry source: %s", files[i]);
-      }
-      load_sources(f, unit, builtins, 1, NULL, NULL, 0, files[i], NULL);
-      free(unit);
-    }
-    append_module(f, m);
-    for (CFn *fn = c->functions; fn; fn = fn->next) {
-      if (!fn->defined || fn->is_static) {
-        continue;
-      }
-      Node *n = source_node(&m->source, N_NAME, 0);
-      n->text = fn->name;
-      n->flags = F_EXPORT;
-      Symbol *s = frontend_declare(f, m->scope, fn->name, n, 0);
-      s->slot = 0;
-      s->module = m;
-      s->type = c99_host_type(f, fn->type);
-    }
-    m->state = 2;
-    return m;
+    return complete_c_module(f, m, files, count);
   }
   if (inline_source) {
     m->source.length = strlen(inline_source);
@@ -4001,6 +4079,7 @@ imports:
         }
         int lazy = (n->flags & F_ASYNC) && !(n->flags & F_IMPORT_DEFER);
         f->loads_dynamic += lazy;
+        f->import_cache->types_only = declares_c_types(m) && (n->flags & F_TYPE_ONLY);
         SourceModule *dependency =
             load_module(f, target, builtins, runtime && values, NULL);
         f->loads_dynamic -= lazy;
@@ -4111,7 +4190,7 @@ imports:
               continue;
             }
           }
-          Symbol *original = is_type ? type_export(dependency, b->text)
+          Symbol *original = is_type ? type_export(types_module(f, dependency), b->text)
                                      : module_export(dependency, b->text, 0);
           /* A merged class and function default has a callable value as well
            * as the class instance type. The producer reports the bad merge. */

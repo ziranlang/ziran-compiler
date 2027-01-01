@@ -181,6 +181,24 @@ def main():
     check(cyclic_a, {'src/b.ts': cyclic_b}, 'cyclic module initialization',
           entry='src/a.ts', noEmit=False)
     check(cyclic_a, {'src/b.ts': 'import Item from "./a"; new Item();'}, 'TS1192:', entry='src/a.ts')
+    c_file = ('#include <ziran_value.h>\nstatic void zx_module_init(void) {{ {load}'
+              'zxv_type_source("{types}"); zxv_export("{name}", zxv_object()); }}\n').format
+    tree = c_file(load='', name='Tree', types='import type { Leaf } from \\"./leaf.c\\"; export interface '
+                  'Tree { leaves(): Leaf[]; } export declare const Tree: { new(): Tree };')
+    leaf = c_file(load='', name='Leaf', types='import type { Tree } from \\"./tree.c\\"; export interface '
+                  'Leaf { tree(): Tree; size: number; } export declare const Leaf: { new(): Leaf };')
+    each = {'tree.c': tree, 'leaf.c': leaf}
+    for first, second in (('Tree', 'Leaf'), ('Leaf', 'Tree')):
+        imports = ''.join(f'import {{{n}}} from "./{n.lower()}.c"; ' for n in (first, second))
+        check(imports + 'const n: number = new Tree().leaves()[0]!.tree().leaves()[0]!.size;', each)
+        check(imports + 'const s: string = new Leaf().tree().leaves()[0]!.size;', each, ['TS2322:'])
+    check('import {Leaf} from "./leaf.c"; const t = new Leaf().tree(); const n: number = t;',
+          each, ['TS2322:'])
+    load = 'zxv_import("./{}.c", "{}"); '.format
+    check('import {Tree} from "./tree.c"; new Tree();',
+          {'tree.c': tree.replace('{ zxv', '{ ' + load('leaf', 'Leaf') + 'zxv'),
+           'leaf.c': leaf.replace('{ zxv', '{ ' + load('tree', 'Tree') + 'zxv')},
+          'cyclic module initialization')
     duplicate = 'export default class C {} export default function run() {}'
     check(duplicate, error='TS2323:')
     check('import run from "./lib"; run();', {'lib.ts': duplicate})

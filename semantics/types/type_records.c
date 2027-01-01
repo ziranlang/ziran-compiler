@@ -753,7 +753,11 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
     for (size_t i = 0; i < depth; i++) {
       if (seen[i]->scope && seen[i]->scope->owner == application) {
         r->cuts++;
-        return application_record(r, f, t, application, seen, depth);
+        size_t cuts = r->cuts, cycles = r->named_cycles;
+        uint32_t written = application_record(r, f, t, application, seen, depth);
+        r->named_cycles += r->p->descriptors[written] == ZX_TYPE_APPLICATION &&
+                           r->cuts - cuts == r->named_cycles - cycles;
+        return written;
       }
     }
   }
@@ -763,7 +767,7 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
     for (Symbol *property = t->properties; property; property = property->next) {
       if (seen_contains(seen, depth, property->type)) {
         r->cuts++;
-        r->named_cycles += seen_contains(seen, depth, t);
+        r->named_cycles += seen_contains(seen, depth, t) || decl->flags & F_EXPORT;
         return named(r, f, named_of(r->module, decl));
       }
     }
@@ -956,13 +960,49 @@ static void know(TypeRecorder *r, Type *t, uint32_t offset) {
   r->known_offsets[at] = offset;
 }
 
+/* The generic declaration that T applies, or NULL. */
+static Node *applied_declaration(const Type *t) {
+  Node *owner = t->kind == ZX_OBJECT && t->scope ? t->scope->owner : NULL;
+  return owner && owner->symbol && owner->type_parameters &&
+                 (owner->kind == N_INTERFACE || owner->kind == N_TYPE)
+             ? owner
+             : NULL;
+}
+
+/* Whether T cannot stand for the parameters of a signature around it: a plain type, an
+ * exported declaration without parameters, or a generic one applied to such types. */
+static int closed_type(const Type *t, size_t depth) {
+  if (!t || depth == TYPE_GENERICS) {
+    return 0;
+  }
+  if (t->kind < ZX_OBJECT) {
+    return 1;
+  }
+  Node *decl = t->kind == ZX_OBJECT ? naming_declaration(t) : NULL;
+  if (decl) {
+    return (decl->flags & F_EXPORT) != 0;
+  }
+  Node *owner = applied_declaration(t);
+  if (!owner || !(owner->flags & F_EXPORT)) {
+    return 0;
+  }
+  for (Node *p = owner->type_parameters; p; p = p->next) {
+    Symbol *argument = frontend_find(t->scope, p->text, 1);
+    if (!argument || !closed_type(argument->type, depth + 1)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
                          size_t depth) {
   /* Inside a generic signature a type may stand for its parameters. */
-  int lasting = t && t->kind >= ZX_OBJECT;
+  int lasting = t && t->kind >= ZX_OBJECT, open = 0;
   for (ParameterScope *s = r->parameters; s; s = s->parent) {
-    lasting &= !s->parameters;
+    open |= s->parameters != NULL;
   }
+  lasting = lasting && (!open || closed_type(t, 0));
   if (lasting && r->known_capacity) {
     size_t at = known_slot(r, t);
     if (r->known_types[at]) {
@@ -975,12 +1015,12 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
   }
   size_t cuts = r->cuts, cycles = r->named_cycles;
   uint32_t offset = describe_type(r, f, t, seen, depth);
-  /* A complete named object may contain references back to another named
-   * object on the active path. Each such object has a definition in the
-   * same table. Reuse this shape when another method mentions it. Never
-   * memoize the back-reference itself, an incomplete expansion, a generic
-   * application or a result cut short by the depth bound. */
-  int complete = lasting && t->kind == ZX_OBJECT && naming_declaration(t) &&
+  /* A complete named object or generic application may contain references back to
+   * another one on the active path. Each of them has a definition in the same table.
+   * Reuse this shape when another method mentions it. Never memoize the back-reference
+   * itself, an incomplete expansion or a result cut short by the depth bound. */
+  int complete = lasting && t->kind == ZX_OBJECT &&
+                 (naming_declaration(t) || applied_declaration(t)) &&
                  r->p->descriptors[offset] == ZX_TYPE_OBJECT &&
                  r->cuts - cuts == r->named_cycles - cycles;
   if (lasting && (cuts == r->cuts || complete)) {
@@ -4035,6 +4075,7 @@ TypeViews *type_records_bind(Frontend *f, ZxRuntime *runtime, Scope *type_export
           Node *node =
               source_node(source, tag == ZX_TYPE_ALIAS ? N_TYPE : N_INTERFACE, 0);
           node->text = text;
+          node->flags = F_EXPORT;
           if (tag == ZX_TYPE_ALIAS) {
             /* The alias registers a placeholder so NAMED edges to the name
                resolve; it takes its target's shape once the table is read. */
