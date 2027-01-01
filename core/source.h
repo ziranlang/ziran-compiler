@@ -894,8 +894,6 @@ struct Frontend {
   /* Whether a package can give Python a dictionary, and whether some Python module was
    * read as if none could. The linked program decides, see frontend_gives_maps. */
   int python_maps, python_without_maps;
-  /* Which Java files refer to each other, found when the first one is read. */
-  struct JavaFile *java_files;
 
   /* The kind that each class with a parent in the image's table has, by its shape. */
   struct ClassKind {

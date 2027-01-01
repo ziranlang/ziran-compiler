@@ -2295,6 +2295,20 @@ static void import_globals(Frontend *f, SourceModule *m) {
   }
 }
 
+/* Whether a class of a declaration names a binding in the types of its members, or in
+ * a value that gives a member its type. */
+static int names_class_members(Node *declaration, const char *name) {
+  for (Node *b = declaration->kind == N_VARIABLES ? declaration->items : NULL; b;
+       b = b->next) {
+    Node *class = b->b ? parse_class_factory(b->b) : NULL;
+    if (class && (names_binding(class->annotation, name) ||
+                  names_binding(class->type_parameters, name))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* A declaration-only visit follows references in signatures, not provider
    imports used by executable bodies. Promotion to a value revisits all edges. */
 static int declaration_import(Node *tree, Node *request) {
@@ -2318,6 +2332,8 @@ static int declaration_import(Node *tree, Node *request) {
             return 1;
           }
         }
+      } else if (names_class_members(n, name)) {
+        return 1;
       } else if ((n->flags & F_EXPORT) &&
                  (n->kind == N_FUNCTION || n->kind == N_VARIABLES)) {
         if (type_mentions(n->annotation, name)) {

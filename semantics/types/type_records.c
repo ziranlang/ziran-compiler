@@ -55,7 +55,8 @@ struct TypeRecorder {
   Type **known_types; /* open addressing, a power of two */
   uint32_t *known_offsets;
   size_t known_count, known_capacity;
-  size_t cuts, named_cycles, steps;
+  size_t steps;
+  size_t lowest; /* The outermost active type that a record omits without its name. */
 };
 
 static void *grow(void *data, size_t count, size_t width) {
@@ -263,13 +264,17 @@ static uint32_t generic_record(TypeRecorder *r, const uint32_t *parameters,
   return intern_at(r, mark);
 }
 
-static int seen_contains(Type **seen, size_t depth, Type *t) {
-  for (size_t i = 0; i < depth; i++) {
-    if (seen[i] == t) {
-      return 1;
-    }
+/* The place of T among the DEPTH active types, or DEPTH. */
+static size_t seen_place(Type **seen, size_t depth, const Type *t) {
+  size_t i = 0;
+  while (i < depth && seen[i] != t) {
+    i++;
   }
-  return 0;
+  return i;
+}
+
+static void omit(TypeRecorder *r, size_t place) {
+  r->lowest = place < r->lowest ? place : r->lowest;
 }
 
 static uint32_t describe(TypeRecorder *, Frontend *, Type *, Type **seen, size_t depth);
@@ -699,6 +704,14 @@ static uint32_t language_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
 }
 
 /* A generic declaration of the library by name, with the arguments T has. */
+/* Whether OWNER is a generic interface, a generic alias or the instance type of a
+ * generic class, which has no symbol of its own. */
+static int generic_declaration(const Node *owner) {
+  return owner && owner->type_parameters &&
+         (owner->kind == N_INTERFACE || owner->kind == N_TYPE) &&
+         (owner->symbol || owner->flags & F_TEMPLATE);
+}
+
 static uint32_t application_record(TypeRecorder *r, Frontend *f, Type *t, Node *decl,
                                    Type **seen, size_t depth) {
   const char *name = named_of(r->module, decl);
@@ -747,16 +760,17 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
   Node *decl = naming_declaration(t);
   Node *application = t->scope ? t->scope->owner : NULL;
   /* An application of a generic declaration is written out once. Inside itself it
-   * keeps only its name, or a list of lists would never end. */
-  if (application && application->symbol && application->type_parameters &&
-      (application->kind == N_INTERFACE || application->kind == N_TYPE)) {
+   * keeps only its name, or a list of lists would never end. So does an exported one
+   * inside another: classes that name each other would be written in every order. */
+  if (generic_declaration(application)) {
     for (size_t i = 0; i < depth; i++) {
-      if (seen[i]->scope && seen[i]->scope->owner == application) {
-        r->cuts++;
-        size_t cuts = r->cuts, cycles = r->named_cycles;
+      Node *around = seen[i]->scope ? seen[i]->scope->owner : NULL;
+      if (around == application ||
+          (application->flags & F_EXPORT && generic_declaration(around))) {
         uint32_t written = application_record(r, f, t, application, seen, depth);
-        r->named_cycles += r->p->descriptors[written] == ZX_TYPE_APPLICATION &&
-                           r->cuts - cuts == r->named_cycles - cycles;
+        if (r->p->descriptors[written] != ZX_TYPE_APPLICATION) {
+          omit(r, i);
+        }
         return written;
       }
     }
@@ -765,23 +779,24 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
    * value; anything else keeps the honest unknown. */
   if (depth && t->kind == ZX_OBJECT && decl) {
     for (Symbol *property = t->properties; property; property = property->next) {
-      if (seen_contains(seen, depth, property->type)) {
-        r->cuts++;
-        r->named_cycles += seen_contains(seen, depth, t) || decl->flags & F_EXPORT;
+      size_t place = seen_place(seen, depth, property->type);
+      if (place < depth) {
+        if (seen_place(seen, depth, t) == depth && !(decl->flags & F_EXPORT)) {
+          omit(r, place);
+        }
         return named(r, f, named_of(r->module, decl));
       }
     }
   }
-  if (seen_contains(seen, depth, t)) {
-    r->cuts++;
-    if (decl) {
-      r->named_cycles += t->kind == ZX_OBJECT;
-      return named(r, f, named_of(r->module, decl));
+  size_t active = seen_place(seen, depth, t);
+  if (active < depth) {
+    if (!decl || t->kind != ZX_OBJECT) {
+      omit(r, active);
     }
-    return scalar(r, ZX_TYPE_UNKNOWN);
+    return decl ? named(r, f, named_of(r->module, decl)) : scalar(r, ZX_TYPE_UNKNOWN);
   }
   if (depth == TYPE_RECORD_MAX_DEPTH) {
-    r->cuts++;
+    omit(r, 0);
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
   seen[depth++] = t;
@@ -963,10 +978,31 @@ static void know(TypeRecorder *r, Type *t, uint32_t offset) {
 /* The generic declaration that T applies, or NULL. */
 static Node *applied_declaration(const Type *t) {
   Node *owner = t->kind == ZX_OBJECT && t->scope ? t->scope->owner : NULL;
-  return owner && owner->symbol && owner->type_parameters &&
-                 (owner->kind == N_INTERFACE || owner->kind == N_TYPE)
-             ? owner
-             : NULL;
+  return generic_declaration(owner) ? owner : NULL;
+}
+
+/* Whether a declaration around SCOPE has type parameters that its types can name. */
+static int inside_generic(const Scope *scope) {
+  for (; scope; scope = scope->parent) {
+    if (scope->owner && scope->owner->type_parameters) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* An interface or a class without type parameters, with none around it. Substitution
+ * cannot change it, and its members can lead through all types of a library. */
+static int plain_declaration(const Type *t) {
+  const Node *decl = t->kind == ZX_OBJECT ? t->syntax : NULL;
+  if (!decl || !decl->symbol || decl->type_parameters ||
+      (decl->kind != N_INTERFACE &&
+       (decl->kind != N_TYPE_OBJECT || !(decl->flags & F_CLASS)))) {
+    return 0;
+  }
+  const Node *named = decl->symbol->declaration;
+  const Node *body = named && named->kind == N_BIND ? named->b : named;
+  return body && !body->type_parameters && !inside_generic(decl->symbol->scope);
 }
 
 /* Whether T cannot stand for the parameters of a signature around it: a plain type, an
@@ -976,6 +1012,9 @@ static int closed_type(const Type *t, size_t depth) {
     return 0;
   }
   if (t->kind < ZX_OBJECT) {
+    return 1;
+  }
+  if (plain_declaration(t)) {
     return 1;
   }
   Node *decl = t->kind == ZX_OBJECT ? naming_declaration(t) : NULL;
@@ -1013,19 +1052,19 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
     zx_error("the exported types of %s are too entangled to write down",
              r->module && r->module->path ? r->module->path : "this module");
   }
-  size_t cuts = r->cuts, cycles = r->named_cycles;
-  uint32_t offset = describe_type(r, f, t, seen, depth);
-  /* A complete named object or generic application may contain references back to
-   * another one on the active path. Each of them has a definition in the same table.
-   * Reuse this shape when another method mentions it. Never memoize the back-reference
-   * itself, an incomplete expansion or a result cut short by the depth bound. */
-  int complete = lasting && t->kind == ZX_OBJECT &&
-                 (naming_declaration(t) || applied_declaration(t)) &&
-                 r->p->descriptors[offset] == ZX_TYPE_OBJECT &&
-                 r->cuts - cuts == r->named_cycles - cycles;
-  if (lasting && (cuts == r->cuts || complete)) {
+  size_t outer = r->lowest;
+  r->lowest = SIZE_MAX;
+  uint32_t offset = describe_type(r, f, t, seen, depth),
+           tag = r->p->descriptors[offset];
+  /* A record that omits nothing of the types around it is the same everywhere. A mere
+   * reference back to T by its name is not its record. */
+  int reference =
+      (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_APPLICATION) &&
+      (naming_declaration(t) || generic_declaration(t->scope ? t->scope->owner : NULL));
+  if (lasting && r->lowest >= depth && !reference) {
     know(r, t, offset);
   }
+  omit(r, outer);
   return offset;
 }
 
@@ -1035,6 +1074,7 @@ TypeRecorder *type_records_start(ZxRuntime *runtime) {
     zx_error("out of memory");
   }
   r->runtime = runtime;
+  r->lowest = SIZE_MAX;
   r->p = &runtime->program;
   r->count_base = r->p->descriptor_count;
   r->first_word = r->p->descriptor_words;

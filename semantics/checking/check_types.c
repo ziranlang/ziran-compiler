@@ -379,7 +379,7 @@ static int signature_parameter(Type *fn, Type *type) {
 
 /* Deferred recursive edges carry the application syntax instead of a
  * materialized scope. Read their actual arguments, not the enclosing ones. */
-static Node *application_declaration(Type *type) {
+Node *frontend_applied_declaration(const Type *type) {
   Node *owner = type->scope ? type->scope->owner : NULL;
   if (owner && owner->kind == N_TYPE_NAME && owner->symbol) {
     owner = owner->symbol->declaration;
@@ -390,7 +390,7 @@ static Node *application_declaration(Type *type) {
              : NULL;
 }
 
-static Type *applied_argument(Type *type, Node *parameter) {
+Type *frontend_applied_argument(const Type *type, const Node *parameter) {
   Node *owner = type->scope->owner;
   if (owner->kind == N_TYPE_NAME) {
     Node *arg = owner->items;
@@ -511,12 +511,12 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
   if (source->kind == ZX_OBJECT) {
     /* Match the applied arguments before descending into methods of a
      * recursive interface. A nested method can introduce its own binder. */
-    Node *owner = application_declaration(source);
-    if (owner && owner == application_declaration(target)) {
+    Node *owner = frontend_applied_declaration(source);
+    if (owner && owner == frontend_applied_declaration(target)) {
       for (Node *p = owner->type_parameters; p; p = p->next) {
-        Type *match =
-            parameter_match(applied_argument(source, p), applied_argument(target, p),
-                            parameter, tried, depth + 1);
+        Type *match = parameter_match(frontend_applied_argument(source, p),
+                                      frontend_applied_argument(target, p), parameter,
+                                      tried, depth + 1);
         if (match) {
           return match;
         }
@@ -609,13 +609,13 @@ static int aligned_application(Type *a, Type *b, const TypePair *path, unsigned 
     return a->element == b->element ||
            aligned_application(a->element, b->element, path, depth + 1);
   }
-  Node *decl = application_declaration(a);
-  if (!decl || decl != application_declaration(b)) {
+  Node *decl = frontend_applied_declaration(a);
+  if (!decl || decl != frontend_applied_declaration(b)) {
     return 0;
   }
   for (Node *p = decl->type_parameters; p; p = p->next) {
-    if (!aligned_application(applied_argument(a, p), applied_argument(b, p), path,
-                             depth + 1)) {
+    if (!aligned_application(frontend_applied_argument(a, p),
+                             frontend_applied_argument(b, p), path, depth + 1)) {
       return 0;
     }
   }
@@ -1138,8 +1138,8 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
   }
   /* Explicit variance relates applications of the very same declaration.
    * Unannotated parameters still need the ordinary structural comparison. */
-  Node *generic = from->scope && to->scope ? application_declaration(from) : NULL;
-  if (generic && generic == application_declaration(to)) {
+  Node *generic = from->scope && to->scope ? frontend_applied_declaration(from) : NULL;
+  if (generic && generic == frontend_applied_declaration(to)) {
     int complete = 1;
     for (Node *p = generic->type_parameters; p; p = p->next) {
       unsigned variance = p->flags & (F_VARIANCE_IN | F_VARIANCE_OUT);
@@ -1147,7 +1147,8 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
         complete = 0;
         continue;
       }
-      Type *a = applied_argument(from, p), *b = applied_argument(to, p);
+      Type *a = frontend_applied_argument(from, p),
+           *b = frontend_applied_argument(to, p);
       if (!a || !b) {
         complete = 0;
         continue;

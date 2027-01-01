@@ -105,8 +105,8 @@ int frontend_console_call(Node *call) {
  * function prototypes. Lowering keeps each installer only where a computed
  * key may name one of its methods; reflection keeps all of them. */
 static void reach_prototype_methods(SourceModule *m, int reflects) {
-  m->required_libraries[LIBRARY_PRIMITIVE] = m->required_libraries[LIBRARY_FUNCTION] =
-      1;
+  m->required_libraries[LIBRARY_PRIMITIVE] = 1;
+  m->required_libraries[LIBRARY_FUNCTION] |= 1;
   m->reflects_prototypes |= reflects;
 }
 
@@ -1732,7 +1732,8 @@ static void declare_instance(Frontend *f, Scope *scope, Node *n, Node *b) {
     return;
   }
   Symbol *known = frontend_find(scope, b->a->text, 1);
-  if (known && known->scope == scope && known->declaration->kind == N_TYPE &&
+  /* An interface with the name of the class shares its shape once they are merged. */
+  if (known && known->scope == scope &&
       known->declaration->annotation == factory->annotation) {
     return;
   }
