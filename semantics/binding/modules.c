@@ -4485,7 +4485,10 @@ imports:
     if (prototypes) {
       m->prototypes |= 1u << PROTOTYPE_OBJECT;
     }
-    if (m->required_libraries[LIBRARY_FUNCTION] && prototypes) {
+    /* The Java frontend calls the bodies of interface methods with a receiver. */
+    if (m->required_libraries[LIBRARY_FUNCTION] &&
+        (prototypes || (m->language && m->language->nonnull_primitives &&
+                        m->required_libraries[LIBRARY_FUNCTION] & FUNCTION_RECEIVER))) {
       m->prototypes |= 1u << PROTOTYPE_FUNCTION;
     }
     if (m->required_libraries[LIBRARY_ARRAY_ASYNC]) {

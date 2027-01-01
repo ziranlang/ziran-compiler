@@ -35,4 +35,7 @@ enum LibraryRequirement {
   LIBRARY_COUNT
 };
 
+/* Part of LIBRARY_FUNCTION: a function is called with a receiver of its own. */
+enum { FUNCTION_RECEIVER = 2 };
+
 #endif

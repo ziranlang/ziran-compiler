@@ -281,7 +281,8 @@ static void require_object_key(SourceModule *m, const char *name, const Node *ke
   }
   if (name && (!strcmp(name, "call") || !strcmp(name, "apply") ||
                !strcmp(name, "bind") || !strcmp(name, "toString"))) {
-    m->required_libraries[LIBRARY_FUNCTION] = 1;
+    m->required_libraries[LIBRARY_FUNCTION] |=
+        !strcmp(name, "call") || !strcmp(name, "bind") ? 1 | FUNCTION_RECEIVER : 1;
   }
   if (name) {
     m->required_libraries[LIBRARY_OBJECT] |= object_part(name) << OBJECT_NAMED;
