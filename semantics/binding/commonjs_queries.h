@@ -123,8 +123,8 @@ static SourceModule *commonjs_dependency(Frontend *f, SourceModule *m, Node *at,
   return dep->state == 2 && dep->scope->queries ? dep : NULL;
 }
 
-#include "require_types.h"
 #include "commonjs_exports.h"
+#include "require_types.h"
 
 static void check_commonjs_member(Frontend *f, SourceModule *m, Node *access) {
   Node *base = access->a;

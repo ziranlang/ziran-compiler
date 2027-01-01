@@ -48,6 +48,12 @@ def main():
     checked('module.exports.Item = class {}; new Item();', error=['TS2304:'])
     checked('class Item {} module.exports.Item = Item; new Item();')
     checked('// @ts-nocheck\nmodule.exports.Item = class {}; new Item();')
+    use_class = 'const {Item} = require("./lib");\n/** @param {Item} x */\nfunction f(x) { x.run(); }'
+    checked(use_class, {'lib.js': 'class Item { run() {} } exports.Item = Item;'})
+    checked(use_class.replace('{Item} =', '{Task: Item} ='),
+            {'lib.js': 'module.exports.Task = class Task { run() {} };'})
+    checked(use_class, {'lib.js': 'exports.Item = 1;'}, ['TS2749:'])
+    checked(use_class, {'lib.js': 'exports.Item = class {}; exports.Item = 1;'}, ['TS2749:'])
     print('CommonJS export shape checks passed')
 
 
