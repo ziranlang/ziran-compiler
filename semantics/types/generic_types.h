@@ -2056,7 +2056,12 @@ static int overload_accepts(Frontend *f, Scope *scope, Node *call, Type *signatu
     }
   }
   size_t index = 0;
-  for (Node *arg = call->items; arg; arg = arg->next, index++) {
+  for (Node *given = call->items; given; given = given->next, index++) {
+    /* An assignment has the type of the value on its right side. */
+    Node *arg = given;
+    while (arg->kind == N_BINARY && !arg->type && !strcmp(arg->text, "=")) {
+      arg = arg->b;
+    }
     Type *parameter = index < signature->arity ? signature->parameters[index]
                       : signature->rest ? signature->parameters[signature->arity - 1]
                                         : NULL;

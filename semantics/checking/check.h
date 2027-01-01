@@ -85,6 +85,8 @@ struct Check {
   Scope *skip_constructor_reads; /* Unevaluated query or separately checked field
                                     initializer. */
   Node *array_target;            /* Receiver of a write or length access. */
+  Node *receiver;                /* The receiver of a call, whose type is known. */
+  Type *receiver_type;
   Node *tuple_parameters;
   Type *tuple_context;
   Type *result, *expected_result, *yield_context, *context_only;

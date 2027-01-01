@@ -4852,14 +4852,17 @@ static Type *call(Check *c, Node *n, Type *context) {
       return result;
     }
   }
+  Type *checked = NULL;
   if (n->a->kind == N_GET) {
     Node *member = n->a;
     Node *saved = c->array_target;
-    if (!strcmp(member->text, "push") || !strcmp(member->text, "unshift")) {
+    int grows = !strcmp(member->text, "push") || !strcmp(member->text, "unshift");
+    if (grows) {
       c->array_target = member->a;
     }
     Type *receiver = check_part(c, member->a, NULL);
     c->array_target = saved;
+    checked = grows ? NULL : receiver;
     if (member->flags & F_OPTIONAL) {
       receiver = strip_nullish(f, receiver);
     } else if (nullish_parts(receiver)) {
@@ -5051,7 +5054,11 @@ static Type *call(Check *c, Node *n, Type *context) {
       invocation.exits.entry = c->flow;
       c->invocation = &invocation;
     }
+    /* A chain of calls would otherwise check its first receiver twice for each call. */
+    c->receiver = checked ? n->a->a : NULL;
+    c->receiver_type = checked;
     target = check_part(c, n->a, callee);
+    c->receiver = NULL;
     c->invocation = outer;
     if (invocation.exits.reached) {
       c->flow = invocation.exits.flow;
@@ -7469,7 +7476,7 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
     if (!strcmp(n->text, "length")) {
       c->array_target = n->a;
     }
-    Type *object = check_part(c, n->a, NULL);
+    Type *object = c->receiver == n->a ? c->receiver_type : check_part(c, n->a, NULL);
     c->array_target = saved;
     narrow_optional_chain(c, n);
     /* Synthetic lookups added while lowering a class have no source member. */

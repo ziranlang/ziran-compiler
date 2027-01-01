@@ -58,6 +58,23 @@ export function main() {
 }
 '''
 
+# An argument that assigns has the type of its value, and the time to check a chain of
+# calls grows with its length.
+CALLS = '''
+class A { a = 1; } class B { b = 2; }
+class Api { over(x: A): string; over(x: B): boolean; over(x: any): any { return x instanceof A ? "A" : true; } }
+class Text {
+  all = ""; longer?: Text;
+  append(x: string): this; append(x: boolean): this; append(x: any): this { this.all += x; return this; }
+}
+export function main() {
+  const api = new Api(), text = new Text(), b = new B(); let a: A | null = null;
+  const name: string = api.over(a = new A());
+  text%s;
+  console.log(name, a.a, text.append("!").longer?.append("?").all, text.all.length);
+}
+''' % ('.append(api.over(b))' * 60)
+
 
 def run(files, output):
     with tempfile.TemporaryDirectory() as directory:
@@ -79,6 +96,7 @@ def main():
     run(TYPES_FIRST, '7\n')
     run({'main.ts': WRITTEN_UNKNOWN}, 'null 2 x\n')
     run({'main.ts': OVERLOADED_THIS}, '2 4\n')
+    run({'main.ts': CALLS}, 'A 1 undefined 241\n')
     print('Class and interface value checks passed')
 
 
