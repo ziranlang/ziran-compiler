@@ -82,6 +82,7 @@ static void record_diagnostic(Source *s, size_t at, size_t end, int syntax,
    * Recoverable diagnostics belong to the file that owns the source span. */
   if (s->arena->diagnostic_root && s->path &&
       strcmp(s->arena->diagnostic_root, s->path)) {
+    s->arena->dependency_diagnostics = 1;
     return;
   }
   /* Comment directives suppress semantic diagnostics on the following

@@ -356,10 +356,11 @@ int main(void) {
     zx_error("an output path is required (-o IMAGE)");
   }
   ZxRuntime runtime = {0};
+  int flags = check ? LINK_CHECK : 0;
   if (n || d) {
-    compiler_source_files(&runtime, input, root, NULL, 0, units, n, defines);
+    compiler_source_files(&runtime, input, root, NULL, flags, units, n, defines);
   } else {
-    compiler_source(&runtime, input, root, NULL, NULL, 0, NULL);
+    compiler_source(&runtime, input, root, NULL, NULL, flags, NULL);
   }
   CompilerProfile phase;
   if (!check) {

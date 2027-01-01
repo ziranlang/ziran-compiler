@@ -69,6 +69,7 @@ typedef struct {
   SourcePosition *positions;
   struct SourceDiagnostic *diagnostics;
   size_t diagnostic_count;
+  int check_project, dependency_diagnostics;
   const char *diagnostic_root; /* Explicit noEmit source checked independently. */
   /* TypeScript project options. */
   int check_js, no_implicit_this, no_implicit_any, strict_null_checks;
@@ -958,7 +959,7 @@ char *compiler_read_bytes(const char *, size_t *length);
 FILE *frontend_open(Frontend *, const char *path);
 char *frontend_read_source(Frontend *, const char *path, size_t *length);
 
-enum { LINK_EXTERNAL_PACKAGES = 1, LINK_MODULE_LINES = 2 };
+enum { LINK_EXTERNAL_PACKAGES = 1, LINK_MODULE_LINES = 2, LINK_CHECK = 4 };
 
 struct ScriptCache;
 void compiler_source_files(ZxRuntime *, const char *, const char *, SourceOverlay *,

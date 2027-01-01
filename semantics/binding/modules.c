@@ -1010,7 +1010,11 @@ static char *resolve_request(Frontend *f, SourceModule *from, Node *node,
   int dynamic =
       (node->flags & F_ASYNC) && (!node->items || (node->flags & F_IMPORT_DEFER));
   int typed = frontend_script_kind(from->path) == SCRIPT_TYPED;
-  int substitute = source && !(node->flags & F_ASYNC) &&
+  /* A typed noEmit project checks the source behind a dynamic .js request
+   * just as it does for a static import. Runtime requests still need the
+   * exact target. */
+  int substitute = source &&
+                   (!(node->flags & F_ASYNC) || (typed && f->arena.check_project)) &&
                    (typed || (f->arena.check_js && frontend_javascript(from) &&
                               frontend_script_kind(from->source.path)));
   ImportDomain domain = substitute ? TYPED_FILE_IMPORT : FILE_IMPORT;
@@ -5240,6 +5244,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   f.import_cache = source_alloc(&f.arena, sizeof *f.import_cache);
 #ifndef ZIRAN_WITHOUT_TYPESCRIPT
   typescript_options(&f, resolved);
+  f.arena.check_project = (flags & LINK_CHECK) && f.arena.diagnostic_root;
 #endif
   package_source_roots(&f);
   package_library_entry(&f, resolved);
@@ -5265,6 +5270,17 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   check_trees(&f, input);
 #endif
   source_finish_diagnostics(&f.arena);
+  /* A noEmit project checks each explicit root separately. Lowering a sibling
+   * with its own diagnostics would turn its unresolved names into codegen
+   * errors attributed to this root. Build and run still require the graph. */
+  if (f.arena.check_project && f.arena.dependency_diagnostics) {
+    compiler_profile_leave(&phase);
+    languages_wait(&f.arena);
+    free(pool.slots);
+    c99_free_headers(&f);
+    source_free(&f.arena);
+    return 1;
+  }
   f.late_modules = (int)runtime->program.module_count;
 #ifndef ZIRAN_WITHOUT_TREE
   resolve_tree_libraries(&f, input);

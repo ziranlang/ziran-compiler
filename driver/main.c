@@ -860,6 +860,7 @@ int main(int argc, char **argv) {
     /* Cached scripts use the same frame information as saved images. */
     int flags =
         (external_packages ? LINK_EXTERNAL_PACKAGES : 0) |
+        (!strcmp(command, "check") ? LINK_CHECK : 0) |
         (!strcmp(command, "run") && !(entry_language && entry_language->read_script)
              ? LINK_MODULE_LINES
              : 0);
