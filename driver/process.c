@@ -121,13 +121,6 @@ static ZiranProcessResult command(Driver *d, int capture, const char *const *env
   return result;
 }
 
-int driver_cache_status(Driver *d) {
-  const char *env[] = {d->cache_lease_env, NULL};
-  ZiranProcessResult result = command(d, 0, d->cache_lease_env ? env : NULL);
-  free(result.output);
-  return result.status;
-}
-
 int driver_run_status(Driver *d) {
   ZiranProcessResult result = command(d, 0, NULL);
   free(result.output);

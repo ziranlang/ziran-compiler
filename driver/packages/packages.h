@@ -34,7 +34,6 @@ int package_exists(const char *path);
 char *package_find_root(Arena *arena, const char *directory);
 void package_use_sdk_imports(void);
 char *package_import_root(Frontend *);
-char *package_project_cache(Arena *arena, const char *root);
 /* The build folder of the SDK. */
 char *package_sdk_build(Arena *arena, const char *sdk);
 /* The folder of the module that owns PATH, and its build folder in BUILD. PROGRAM is

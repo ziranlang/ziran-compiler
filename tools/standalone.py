@@ -70,11 +70,11 @@ def write_registry(stage, manifests):
     (stage / "register.c").write_text("\n".join(lines) + "\n")
 
 
-def build_runner(stage, output, cache, helper, flags, core, env, languages=FRONTENDS):
+def build_runner(stage, output, cache, flags, core, env, languages=FRONTENDS):
     """Use the SDK's POSIX loader and its direct-image provider contracts."""
     def build(name, options, sources, libraries):
         target = output / name
-        run([str(helper), "python3", "tools/compiler-cache.py", str(cache / name),
+        run(["python3", "tools/compiler-cache.py", str(cache / name),
              str(target), *flags, *options, "--", *sources, "--link", *libraries],
             cwd=stage, env=env)
         return target
@@ -176,8 +176,7 @@ def staged_sources(sdk, runtime=None, spec=None, committed=False, frontends=None
         ["git", "-C", str(sdk), "remote", "get-url", "origin"], text=True).strip()
     if origin != lock["repository"]:
         raise ValueError("SDK origin differs from sdk.lock.json")
-    cache = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
-    cache = cache / "ziran-compiler"
+    cache = ROOT / "build/standalone"
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="sources-", dir=cache) as temporary:
         stage = Path(temporary)
@@ -337,8 +336,6 @@ def main():
         sources += [f"src/ui/html/{name}.c" for name in HTML]
         cc = os.environ.get("CC", "cc")
         flags = [cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-DZIRAN_NATIVE", "-Isrc"]
-        helper = stage / "cache-retain"
-        run([cc, "-std=c99", "-O2", "-o", str(helper), "src/compiler/tools/cache-retain.c"], cwd=stage)
         executable = output / "ziran-compile"
         env = dict(os.environ, MAKEFLAGS=f"-j{args.jobs}")
 
@@ -350,7 +347,7 @@ def main():
             archives = [str(output / selected[name].ARCHIVE) for name in tools.link_order(selected)]
             # The cache keeps one set of flags per archive. Separate the two links.
             archive_cache = cache / ("compiler" if target == executable else "record-producer")
-            run([str(helper), "python3", "tools/compiler-cache.py", str(archive_cache),
+            run(["python3", "tools/compiler-cache.py", str(archive_cache),
                  str(target), *flags, *flags_for_selection, "--", *units, "--link",
                  *archives, "-lm"], cwd=stage, env=env)
             target.chmod(0o755)
@@ -382,7 +379,7 @@ def main():
         if args.check:
             validator = build_validator(spec_stage, output)
             # Build an independent saved-image consumer from the same pinned SDK.
-            runner = build_runner(stage, output, cache, helper,
+            runner = build_runner(stage, output, cache,
                                   [flag for flag in flags if flag != "-DZIRAN_NATIVE"], core, env, languages)
             result["runner_sha256"] = {
                 name: hashlib.sha256((output / name).read_bytes()).hexdigest()

@@ -175,10 +175,9 @@ def check_publish(compiler, fixture, work, env):
 def check_gpu(image, options, work, env):
     """Run the same compiler image as GPU-generated native machine code."""
     native = work / 'compiler-native'
-    # Force a fresh native build so a cached executable cannot satisfy this check.
+    # Nothing of a program stays when its output lies outside a build folder.
     result = subprocess.run([HOST, 'build', image, '--target', 'native', '--gpu', '-o', native],
-                            cwd=ROOT, env=dict(env, XDG_CACHE_HOME=str(work / 'cache')),
-                            stderr=subprocess.PIPE, text=True)
+                            cwd=ROOT, env=env, stderr=subprocess.PIPE, text=True)
     print(result.stderr, end='', file=sys.stderr)
     result.check_returncode()
     if not re.search(r'^gpu: machine code for [1-9][0-9]* of ', result.stderr, re.M):

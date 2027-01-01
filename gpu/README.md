@@ -48,7 +48,7 @@ python3 src/compiler/tools/gpu-shaders.py --check  # name what is out of date, w
 ```
 
 The first run builds [glslang](https://github.com/KhronosGroup/glslang) 16.2.0 at a fixed
-commit into `~/.cache/ziran/glslang`, which needs Git, CMake and a C++ compiler. Each header
+commit into `build/tools/glslang` of the SDK, which needs Git, CMake and a C++ compiler. Each header
 records a hash of its sources, the compiler's commit and its options. `--check --compile`
 compiles everything again and compares the bytes.
 

@@ -24,8 +24,8 @@ The SDK revision supplies the exact `src/platform` and `src/ui` gitlinks.
 The spec checkout defaults to `SDK/spec/zx-spec`; use `--spec PATH` to select
 another checkout of that same repository. The runner lives at `SDK/zx-runner`. The runtime defaults to `SDK/zx-runtime`;
 use `--runtime PATH` for another checkout of that repository. All dependency objects must already
-be available locally. Builds export those exact commits into temporary cache
-storage and overlay this compiler's sources, replacing the SDK compiler sources.
+be available locally. Builds export those exact commits into `build/standalone`
+and overlay this compiler's sources, replacing the SDK compiler sources.
 They never fetch, clone, select older dependencies on failure, or mutate the SDK.
 Default builds use working compiler files; `--committed` builds this repository's
 HEAD while preserving unrelated active edits; `--revision COMMIT` builds
@@ -112,7 +112,7 @@ The source hierarchy follows compiler stages:
 - [driver](driver/): commands, builds, [packages](driver/packages/), [web](driver/web/) and [inspection](driver/inspect/).
 - [gpu](gpu/): the parts of a build that can run on a GPU, for `ziran build --gpu`.
 - [tests](tests/): compiler checks. Run `python3 -B -m unittest discover -s tests` for the selection unit tests.
-- [tools](tools/): standalone build, cache retention and Android crypto tooling.
+- [tools](tools/): standalone build and Android crypto tooling.
 
 [tools/sources.list](tools/sources.list) is the ordered production compiler source manifest used by the standalone build and SDK consumers.
 

@@ -826,7 +826,7 @@ static void native_compile(Driver *d, const char *scratch, const char *parts,
   driver_argument(d, "--native");
   driver_argument(d, parts);
   driver_argument(d, plan);
-  int status = driver_cache_status(d);
+  int status = driver_run_status(d);
   if (status) {
     zx_error("%s exited with status %d", d->args[0], status);
   }
@@ -878,7 +878,7 @@ static void native_llvm_compile(Driver *d, const char *scratch, const char *part
   driver_argument(d, assembly ? "--llvm-assembly" : "--llvm-units");
   driver_argument(d, driver_path(d, parts, "units"));
   driver_argument(d, plan);
-  int status = driver_cache_status(d);
+  int status = driver_run_status(d);
   if (status) {
     zx_error("%s exited with status %d", d->args[0], status);
   }

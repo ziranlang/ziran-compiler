@@ -24,6 +24,7 @@ driver/inspect/lua_view.c
 driver/inspect/python_view.c
 driver/packages/packages.c
 driver/packages/package_update.c
+driver/packages/old_cache.c
 core/strings.c
 core/profile.c
 core/diagnostics.c

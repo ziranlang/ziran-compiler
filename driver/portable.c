@@ -169,27 +169,6 @@ size_t host_root_length(const char *path) {
   return path[0] == '/';
 }
 
-char *host_cache_home(void) {
-  const char *base = getenv("XDG_CACHE_HOME");
-  if (base && host_absolute(base)) {
-    return strdup(base);
-  }
-  const char *home = getenv("HOME");
-  if (!home || !host_absolute(home)) {
-    return NULL;
-  }
-  size_t length = strlen(home);
-  if (length > SIZE_MAX - sizeof "/.cache") {
-    return NULL;
-  }
-  char *path = malloc(length + sizeof "/.cache");
-  if (path) {
-    memcpy(path, home, length);
-    memcpy(path + length, "/.cache", sizeof "/.cache");
-  }
-  return path;
-}
-
 void host_normalize(char *path) {
   (void)path; /* The process service already uses slash-separated paths. */
 }

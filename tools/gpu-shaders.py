@@ -43,17 +43,17 @@ def run(command, **options):
 
 
 def shader_compiler():
-    """Return the pinned glslang, building it when the cache has none."""
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ziran/glslang"
-    binary = cache / COMMIT / "glslang"
-    if not binary.is_file():
+    """Return the pinned glslang, building it when build/tools of the SDK has another."""
+    folder = ROOT.parents[1] / "build/tools/glslang"
+    binary, note = folder / "glslang", folder / "glslang.from"
+    if not binary.is_file() or not note.is_file() or note.read_text() != COMMIT:
         for tool in ("git", "cmake"):
             if not shutil.which(tool):
                 sys.exit(f"building the shader compiler needs {tool}")
-        cache.mkdir(parents=True, exist_ok=True)
-        print(f"building glslang {VERSION} into {binary.parent}", file=sys.stderr)
-        with tempfile.TemporaryDirectory(dir=cache, prefix="build-") as folder:
-            source, objects = Path(folder) / "source", Path(folder) / "objects"
+        folder.mkdir(parents=True, exist_ok=True)
+        print(f"building glslang {VERSION} into {folder}", file=sys.stderr)
+        with tempfile.TemporaryDirectory(dir=folder, prefix="build-") as work:
+            source, objects = Path(work) / "source", Path(work) / "objects"
             run(["git", "init", "-q", source])
             # Git verifies that the files are those of the commit.
             run(["git", "-C", source, "fetch", "-q", "--depth", "1", REPOSITORY, COMMIT])
@@ -63,10 +63,9 @@ def shader_compiler():
                  "-DBUILD_EXTERNAL=OFF"])
             run(["cmake", "--build", objects, "--target", "glslang-standalone",
                  "--parallel", str(min(8, os.cpu_count() or 1))])
-            binary.parent.mkdir(exist_ok=True)
-            built = binary.with_suffix(f".{os.getpid()}")
-            shutil.copy2(objects / "StandAlone/glslang", built)
-            os.replace(built, binary)
+            note.unlink(missing_ok=True)
+            os.replace(objects / "StandAlone/glslang", binary)
+            note.write_text(COMMIT)
     if f"Glslang Version: 11:{VERSION}" not in run([binary, "--version"]):
         sys.exit(f"{binary} is not glslang {VERSION}; delete it and run this again")
     return binary

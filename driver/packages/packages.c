@@ -246,18 +246,6 @@ char *package_import_root(Frontend *f) {
   return sdk_imports ? NULL : package_find_root(&f->arena, f->entry_dir);
 }
 
-char *package_project_cache(Arena *arena, const char *root) {
-  char *base = host_cache_home();
-  if (!base) {
-    zx_error("cannot determine the user cache directory");
-  }
-  char digest[65];
-  zx_sha256_hex(root, strlen(root), digest);
-  char *projects = package_path(arena, base, "ziran/projects");
-  free(base);
-  return package_path(arena, projects, digest);
-}
-
 /* The part of PATH below DIRECTORY, or NULL. */
 static const char *below(const char *path, const char *directory) {
   size_t length = strlen(directory);
@@ -267,7 +255,11 @@ static const char *below(const char *path, const char *directory) {
 
 char *package_sdk_build(Arena *arena, const char *sdk) {
   const char *build = getenv("BUILD_DIR");
-  return package_path(arena, sdk, build && *build ? build : "build");
+  if (!build || !*build) {
+    build = "build";
+  }
+  return host_absolute(build) ? source_text(arena, build, strlen(build))
+                              : package_path(arena, sdk, build);
 }
 
 char *package_module(Arena *arena, const char *sdk, const char *program,

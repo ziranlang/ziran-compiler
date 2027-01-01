@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "../json.h"
+#include "old_cache.h"
 #include "packages.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -1040,16 +1041,6 @@ static void finish_install(ZxRuntime *r, Arena *arena, const char *root) {
   }
 }
 
-/* Versions before this layout kept a full copy of the packages for every lock. The
-   exclusive guard keeps an older Ziran from reading them meanwhile. */
-static void remove_old_copies(Project *p) {
-  const char *copies =
-      package_path(&p->arena, package_project_cache(&p->arena, p->root), "packages");
-  if (package_exists(copies) && host_remove_tree(copies)) {
-    zx_error("cannot remove %s: %s", copies, strerror(errno));
-  }
-}
-
 static const char *write_links(Project *p, ZxValue links);
 
 static void sync_project(Project *p, int update, ZxValue new_links,
@@ -1204,7 +1195,8 @@ static void sync_project(Project *p, int update, ZxValue new_links,
   write_file(ready, stamp, 64);
   replace(ready, stage_path(p, INSTALL_READY));
   finish_install(&p->runtime, &p->arena, p->root);
-  remove_old_copies(p);
+  /* An older Ziran kept its copies there. The guard keeps it from reading them now. */
+  old_cache_remove_project(&p->arena, p->root);
   for (size_t i = 0; i < p->records.heap->length; i++) {
     if (package_local_record(&p->runtime, p->records.heap->items[i])) {
       continue;
@@ -1416,6 +1408,9 @@ int package_command(int argc, char **argv) {
     link_package(p, argv[2], link ? argv[3] : NULL);
   } else {
     sync_project(p, !strcmp(command, "update"), zx_void(), NULL);
+    host_unlock(p->guard);
+    p->guard = NULL;
+    old_cache_clean(&p->arena);
   }
   return 0;
 }

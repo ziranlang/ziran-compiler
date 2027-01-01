@@ -14,10 +14,10 @@
 #include "checkout.h"
 #include "../../zx/sha256.h"
 #include "../../zx/host_bindings.h"
-#include "cache_retention.h"
 #endif
 #include "../core/path.h"
 #include "../core/source.h"
+#include "packages/old_cache.h"
 #include "packages/packages.h"
 #include "../../platform/files.h"
 #include "../../platform/streams.h"
@@ -461,7 +461,6 @@ int main(int argc, char **argv) {
   driver_prepare_memory();
   compiler_profile_count("commands", 1);
 #ifndef ZX_PORTABLE
-  cache_begin();
   if (argc == 2 && !strcmp(argv[1], "--checkout-current")) {
     return checkout_current(1) ? 0 : 1;
   }
@@ -539,11 +538,7 @@ int main(int argc, char **argv) {
     Driver cleanup = {0};
     HostLock *guard = package_guard(project, 1);
     driver_remove_build(driver_path(&cleanup, project, "build"));
-    const char *cache = package_project_cache(&cleanup.arena, project);
-    driver_remove_build(driver_path(&cleanup, cache, "build"));
-    driver_remove_build(driver_path(&cleanup, cache, "web-artifacts"));
-    driver_remove_build(driver_path(&cleanup, cache, "compiler"));
-    driver_remove_build(driver_path(&cleanup, cache, "zx2c"));
+    old_cache_remove_project(&cleanup.arena, project);
     host_unlock(guard);
     source_free(&cleanup.arena);
     free(project);
@@ -574,15 +569,6 @@ int main(int argc, char **argv) {
   ZxImageLayout layout = {0}, *details = NULL;
   ZxRuntime runtime = {0};
   Driver d = {.runtime = &runtime};
-#if !defined(_WIN32) && !defined(ZX_PORTABLE)
-  /* The compiler already owns the shared lease. Pass its inherited descriptor
-     only to cache jobs, so a normal application never sees our lease setting. */
-  char lease_env[64];
-  if (cache_lease >= 0) {
-    snprintf(lease_env, sizeof lease_env, "ZIRAN_CACHE_LEASE_FD=%d", cache_lease);
-    d.cache_lease_env = lease_env;
-  }
-#endif
   const char **extra_files = NULL;
   size_t extra_count = 0, define_count = 0;
   const char **defines = NULL;
