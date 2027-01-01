@@ -189,6 +189,10 @@ int main(void) {
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         subprocess.run([self.folder / "a.out"], check=True)
 
+    def test_real_texts(self):
+        """The text of a real number gives the double and the float next to it."""
+        self.like_the_host("real_texts.c")
+
     def test_function_results(self):
         """A function that returns another one sees its own parameters and lengths."""
         self.like_the_host("function_results.c")

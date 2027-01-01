@@ -368,6 +368,15 @@ static int contained_alternatives(Type *left, Type *right, const ArgumentPair *p
   }
 }
 
+/* A module that is read for its types first and for its values later declares each of
+ * its classes in two scopes. Both declarations have the one shape of the class. */
+static int same_declaration(const Node *left, const Node *right) {
+  return left == right ||
+         (left && right && (left->flags & F_TEMPLATE) && (right->flags & F_TEMPLATE) &&
+          left->annotation && left->annotation == right->annotation &&
+          left->type_parameters == right->type_parameters);
+}
+
 static int identical_argument(Type *left, Type *right, const ArgumentPair *path) {
   if (left == right) {
     return 1;
@@ -409,7 +418,7 @@ static int identical_argument(Type *left, Type *right, const ArgumentPair *path)
     return !a && !b;
   }
   Node *decl = frontend_applied_declaration(left);
-  if (!decl || frontend_applied_declaration(right) != decl) {
+  if (!decl || !same_declaration(decl, frontend_applied_declaration(right))) {
     if (left->kind == TYPE_UNION) {
       return contained_alternatives(left, right, &current) &&
              contained_alternatives(right, left, &current);
@@ -1074,8 +1083,8 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
     Node *arg = pattern->a->annotation;
     for (Node *formal = decl->type_parameters; input && formal && arg;
          formal = formal->next, arg = arg->next) {
-      Type *part = infer_argument_path(f, decl->scope, input->annotation,
-                                       formal->text, value, &current);
+      Type *part = infer_argument_path(f, decl->scope, input->annotation, formal->text,
+                                       value, &current);
       Type *candidate = infer_argument_path(f, scope, arg, param, part, &current);
       if (candidate) {
         return candidate;
