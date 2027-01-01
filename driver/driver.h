@@ -74,6 +74,7 @@ void driver_aot(Driver *, const char *output, CompilerImage);
 void driver_package_host(Driver *, const char *input, const char *output,
                          CompilerImage);
 void driver_native(Driver *, const char *target, const char *output, CompilerImage);
+const char *driver_app_id(Driver *);
 int driver_services(Driver *, const char *, const char *, int);
 char *driver_web_services(Driver *);
 char *driver_web_natives(Driver *, int *);

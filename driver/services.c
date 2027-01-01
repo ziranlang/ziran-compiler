@@ -861,6 +861,24 @@ static void write_components(Driver *d, ZxValue provider, const char *key,
   }
 }
 
+/* The app that the program is, or NULL. Another program of the project, such as a test
+ * or a second window, is not its app. An image does not tell its source. */
+const char *driver_app_id(Driver *d) {
+  const char *root = d->project_root ? d->project_root : d->app_root;
+  const char *id = root ? package_app_id(d->runtime, &d->arena, root) : NULL;
+  if (!id || !*id) {
+    return NULL;
+  }
+  int line;
+  const char *source = package_app_detail(d->runtime, &d->arena, root, "source", &line);
+  const char *ending = d->entry ? strrchr(d->entry, '.') : NULL;
+  if (source && ending && strcmp(ending, ".zx") && strcmp(ending, ".toml") &&
+      strcmp(driver_path(d, root, source), d->entry)) {
+    return NULL;
+  }
+  return id;
+}
+
 static int services(Driver *d, const char *target, const char *output,
                     int append_sources, HostProviders *providers) {
   ZxProgram *p = &d->runtime->program;
@@ -890,10 +908,8 @@ static int services(Driver *d, const char *target, const char *output,
     if (driver_patterns(d)) {
       fputs("#define ZIRAN_APP_PATTERNS 1\n", header);
     }
-    const char *root = d->project_root ? d->project_root : d->app_root;
-    const char *id =
-        p->view >= 0 && root ? package_app_id(d->runtime, &d->arena, root) : NULL;
-    if (id && *id && !strpbrk(id, "\"\\\n")) {
+    const char *id = p->view >= 0 ? driver_app_id(d) : NULL;
+    if (id && !strpbrk(id, "\"\\\n")) {
       fprintf(header, "#define ZIRAN_APP_ID \"%s\"\n", id);
     }
   }

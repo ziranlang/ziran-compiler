@@ -1375,8 +1375,8 @@ static const char *write_launch(Driver *d, const char *directory, const char *ro
  * this PID, and a program that the app starts has another one. */
 static void name_app(Driver *d) {
   const char *root = d->project_root ? d->project_root : d->app_root;
-  const char *id = root ? package_app_id(d->runtime, &d->arena, root) : NULL;
-  if (!id || !*id) {
+  const char *id = driver_app_id(d);
+  if (!id) {
     unsetenv("ZIRAN_RUN_APP");
     return;
   }
