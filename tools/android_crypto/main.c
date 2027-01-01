@@ -251,8 +251,8 @@ int main(int argc, char **argv) {
   if (!*jobs || *jobs == '0' || strspn(jobs, "0123456789") != strlen(jobs)) {
     crypto_fail("ZIRAN_BUILD_JOBS must be a positive integer");
   }
-  if (argc != 5) {
-    crypto_fail("usage: ziran-android-crypto ABI NDK SOURCES PACKAGES");
+  if (argc != 6) {
+    crypto_fail("usage: ziran-android-crypto ABI NDK SOURCES PACKAGES FOLDER");
   }
   const char *abi = argv[1], *target = NULL;
   if (!strcmp(abi, "arm64-v8a")) {
@@ -280,20 +280,11 @@ int main(int argc, char **argv) {
       setenv("PATH", path, 1) || setenv("ANDROID_NDK_ROOT", ndk, 1)) {
     crypto_fail("cannot configure Android toolchain");
   }
-  const char *cache_home = getenv("XDG_CACHE_HOME");
-  if (!cache_home || *cache_home != '/') {
-    const char *home = getenv("HOME");
-    if (!home || *home != '/') {
-      crypto_fail("HOME must be an absolute path");
-    }
-    cache_home = join(home, ".cache");
-  }
-  char *cache = join(cache_home, "ziran/android-openssl");
-  directory(cache);
-  char *lock_path = join(cache, "lock");
-  int lock = open(lock_path, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  /* Another build that needs the library waits here. */
+  char *cache = realpath(argv[5], NULL);
+  int lock = cache ? open(cache, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
   if (lock < 0 || flock(lock, LOCK_EX)) {
-    crypto_fail("cannot lock Android OpenSSL cache");
+    crypto_fail("cannot lock %s", argv[5]);
   }
   char *self = realpath("/proc/self/exe", NULL);
   if (!self) {
@@ -302,55 +293,32 @@ int main(int argc, char **argv) {
   char *recipe = CAPTURE("sha256sum", self);
   recipe[64] = 0;
   char *ndk_version = crypto_read(join(ndk, "source.properties"));
-  char *identity = join(cache, "identity.XXXXXX");
-  int identity_fd = mkstemp(identity);
-  FILE *identity_file = identity_fd < 0 ? NULL : fdopen(identity_fd, "w");
-  if (!identity_file) {
-    crypto_fail("cannot create profile identity");
-  }
-  fprintf(identity_file, "%s\n%s\n%s\n%s\n%u\n", recipe, ndk, ndk_version, abi,
-          features);
-  finish(identity_file);
-  char *key = CAPTURE("sha256sum", identity);
-  key[64] = 0;
-  unlink(identity);
-  char *name;
-  if (asprintf(&name, "openssl-" VERSION "-%s-%s", abi, key) < 0) {
+  char *identity, *name;
+  if (asprintf(&identity, "%s\n%s\n%s", recipe, ndk, ndk_version) < 0 ||
+      asprintf(&name, "%s-%u", abi, features) < 0) {
     crypto_fail("out of memory");
   }
   char *prefix = join(cache, name);
   char *complete = join(prefix, "complete");
-  if (!access(complete, F_OK)) {
+  if (!access(complete, F_OK) && !strcmp(crypto_read(complete), identity)) {
     puts(prefix);
     return 0;
   }
-  char *archive = join(cache, "openssl-" VERSION ".tar.gz");
-  if (access(archive, F_OK)) {
-    char *temporary = join(cache, "download.XXXXXX");
-    int download = mkstemp(temporary);
-    if (download < 0) {
-      crypto_fail("cannot create dependency download");
-    }
-    close(download);
-    RUN("curl", "-fSL", "-o", temporary,
+  char *work = join(cache, "unfinished");
+  RUN("rm", "-rf", "--", work);
+  directory(work);
+  char *archive = join(cache, "openssl.tar.gz");
+  if (access(archive, F_OK) || strncmp(CAPTURE("sha256sum", archive), DIGEST, 64)) {
+    char *download = join(work, "openssl.tar.gz");
+    RUN("curl", "-fSL", "-o", download,
         "https://github.com/openssl/openssl/releases/download/openssl-" VERSION
         "/openssl-" VERSION ".tar.gz");
-    char *digest = CAPTURE("sha256sum", temporary);
-    if (strncmp(digest, DIGEST, 64)) {
-      unlink(temporary);
+    if (strncmp(CAPTURE("sha256sum", download), DIGEST, 64)) {
       crypto_fail("OpenSSL archive SHA-256 mismatch");
     }
-    if (rename(temporary, archive)) {
+    if (rename(download, archive)) {
       crypto_fail("cannot store dependency archive");
     }
-  }
-  char *digest = CAPTURE("sha256sum", archive);
-  if (strncmp(digest, DIGEST, 64)) {
-    crypto_fail("OpenSSL archive SHA-256 mismatch");
-  }
-  char *work = join(cache, "build.XXXXXX");
-  if (!mkdtemp(work)) {
-    crypto_fail("cannot create dependency build directory");
   }
   char *source = join(work, "source"), *build = join(work, "build");
   char *output = join(work, "output");
@@ -389,9 +357,9 @@ int main(int argc, char **argv) {
   char *requirements = join(output, "requirements.h");
   RUN((char *)compiler, "-x", "c", "-fsyntax-only", "-I", include, requirements);
   FILE *marker = output_file(output, "complete");
-  fprintf(marker, "OpenSSL " VERSION "\nABI %s\nFeatures %u\nRecipe %s\n", abi,
-          features, recipe);
+  fputs(identity, marker);
   finish(marker);
+  RUN("rm", "-rf", "--", prefix);
   if (rename(output, prefix)) {
     crypto_fail("cannot publish dependency profile: %s", prefix);
   }

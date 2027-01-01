@@ -3,6 +3,7 @@
 #include "c_program.h"
 #include "json.h"
 #include "memory.h"
+#include "parts.h"
 #include "../core/profile.h"
 #include "../gpu/build.h"
 #include "../../platform/image.h"
@@ -526,6 +527,16 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
+#if defined(__linux__) && !defined(ZX_PORTABLE)
+  /* For tools/android-objects.py: --parts TARGET PROJECT ENTRY. */
+  if (!strcmp(argv[1], "--parts") && argc == 5) {
+    Driver parts = {.project_root = argv[3], .entry = argv[4]};
+    parts.root = root(&parts, argv[0]);
+    driver_list_parts(&parts, argv[2], stdin);
+    source_free(&parts.arena);
+    return 0;
+  }
+#endif
   if (!strcmp(argv[1], "clean")) {
     if (argc > 3) {
       zx_error("usage: ziran clean [DIRECTORY]");

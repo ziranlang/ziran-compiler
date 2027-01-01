@@ -119,16 +119,7 @@ static void remove_old_programs(Driver *d, const char *parts) {
   }
 }
 
-const char *driver_program_parts(Driver *d, const char *output, const char *target) {
-  if (!d->project_root || !d->entry) {
-    return NULL;
-  }
-  const char *build = !strcmp(d->project_root, d->root)
-                          ? driver_sdk_build(d)
-                          : driver_path(d, d->project_root, "build");
-  if (!below(output, build)) {
-    return NULL;
-  }
+static const char *program_folder(Driver *d, const char *build, const char *target) {
   const char *name = below(d->entry, d->project_root);
   const char *parts = parts_folder(d, build, target);
   const char *directory = driver_path(d, parts, flat(d, name ? name : d->entry));
@@ -143,6 +134,33 @@ const char *driver_program_parts(Driver *d, const char *output, const char *targ
   }
   return directory;
 }
+
+static const char *project_build(Driver *d) {
+  return !strcmp(d->project_root, d->root) ? driver_sdk_build(d)
+                                           : driver_path(d, d->project_root, "build");
+}
+
+const char *driver_program_parts(Driver *d, const char *output, const char *target) {
+  if (!d->project_root || !d->entry) {
+    return NULL;
+  }
+  const char *build = project_build(d);
+  return below(output, build) ? program_folder(d, build, target) : NULL;
+}
+
+#if defined(__linux__) && !defined(ZX_PORTABLE)
+void driver_list_parts(Driver *d, const char *target, FILE *sources) {
+  const char *program = program_folder(d, project_build(d), target);
+  printf("%s\n", program);
+  char *line = NULL;
+  size_t size = 0;
+  for (ssize_t length; (length = getline(&line, &size, sources)) > 0;) {
+    line[length - (line[length - 1] == '\n')] = '\0';
+    printf("%s\n", driver_part_object(d, line, target, program, program));
+  }
+  free(line);
+}
+#endif
 
 const char *driver_part_object(Driver *d, const char *source, const char *target,
                                const char *scratch, const char *program) {

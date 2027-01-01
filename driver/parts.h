@@ -23,6 +23,8 @@ const char *driver_program_parts(Driver *, const char *output, const char *targe
 /* The object file for a C source. Those generated in SCRATCH go to folder PROGRAM. */
 const char *driver_part_object(Driver *, const char *source, const char *target,
                                const char *scratch, const char *program);
+/* Print the folder of the program, then the object file for each line of SOURCES. */
+void driver_list_parts(Driver *, const char *target, FILE *sources);
 
 /* One build at a time changes a folder. */
 HostLock *driver_parts_lock(const char *directory);
