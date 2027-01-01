@@ -68,11 +68,15 @@ void *source_alloc(Arena *arena, size_t size) {
   return allocate(arena, size, 0);
 }
 
-char *source_text(Arena *arena, const char *text, size_t length) {
+char *source_text_buffer(Arena *arena, size_t length) {
   if (length == SIZE_MAX) {
     zx_error("source size overflow");
   }
-  char *p = allocate(arena, length + 1, 1);
+  return allocate(arena, length + 1, 1);
+}
+
+char *source_text(Arena *arena, const char *text, size_t length) {
+  char *p = source_text_buffer(arena, length);
   memcpy(p, text, length);
   return p;
 }

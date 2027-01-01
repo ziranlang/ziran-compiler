@@ -73,7 +73,9 @@ static int line_terminator(const char *, size_t);
  * undefined for the cooked chunk and the exact spelling in its raw array. */
 static char *unescape(Source *s, size_t from, size_t to, size_t *length, int tagged,
                       int octal) {
-  char *out = source_alloc(s->arena, (to - from) * 4 + 1);
+  /* Raw bytes copy one for one. Octal and hex escapes emit at most two
+   * UTF-8 bytes, and Unicode escapes consume at least five for at most four. */
+  char *out = source_text_buffer(s->arena, to - from);
   size_t n = 0;
   for (size_t i = from; i < to; i++) {
     unsigned char c = s->text[i];

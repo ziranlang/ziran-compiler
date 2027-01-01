@@ -76,6 +76,8 @@ typedef struct {
 } Arena;
 
 void *source_alloc(Arena *, size_t);
+/* Zeroed space for up to length bytes of text and a trailing NUL. */
+char *source_text_buffer(Arena *, size_t length);
 char *source_text(Arena *, const char *, size_t);
 void source_free(Arena *);
 

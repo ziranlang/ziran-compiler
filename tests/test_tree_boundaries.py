@@ -52,6 +52,10 @@ def check(work):
 
     build('script.js', '#!/bin/js\n<!-- ignored\n--> ignored\nconsole.log(42)\n', b'42\n')
     build('module.mjs', '#!/bin/js\nconsole.log(42)\n', b'42\n')
+    build('escapes.ts', r'''const \u0061 = "\xFF\u20ac\u{1f600}";
+console.log(`${a}é`, "a\0b".length, "", "tail");
+''', 'ÿ€😀é 3  tail\n'.encode())
+    build('bad-escape.ts', r'console.log("\xG0");', error='TS1125:')
     build('invalid.mjs', '<!-- ignored\nconsole.log(42)\n', error='TS1003:')
     build('invalid.jsx', '#!/bin/js\nconsole.log(42)\n', error='TS1127:')
     build('invalid.ts', 'type number = string;\n', error='TS2457:')
