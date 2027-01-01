@@ -2916,6 +2916,14 @@ static const char *lambda_name(Function *f, const char *name) {
   return marked;
 }
 
+/* A function expression can be constructed in typed code too. Arrows, methods and
+ * asynchronous functions cannot. */
+static int constructible(const Node *function) {
+  return (function->flags & F_CONSTRUCT) ||
+         ((function->flags & F_ORDINARY_FUNCTION) &&
+          !(function->flags & (F_ARROW | F_ASYNC | F_GENERATOR)));
+}
+
 /* The function of the class expression N, which can stand in a scope of its own. */
 static Node *class_function(Node *n) {
   if (n->kind == N_FUNCTION) {
@@ -2970,7 +2978,7 @@ static uint32_t bind_name(Function *f, Node *value, const char *name) {
   if (value->text) {
     return expression_value(f, value);
   }
-  if (value->flags & (F_CONSTRUCT | F_GENERATOR)) {
+  if (constructible(value) || (value->flags & F_GENERATOR)) {
     return closure(f, value, name);
   }
   return closure(f, value, lambda_name(f, name));
@@ -3340,9 +3348,12 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
                    ? TYPE_UNKNOWN
                : parameter->numeric_view ? ZX_OBJECT
                                          : signature_kind(parameter);
+    /* Java accepts null for every parameter that is not a primitive. */
+    int nullable = f->module->language && f->module->language->nonnull_primitives &&
+                   kind != ZX_NUMBER && kind != ZX_BOOLEAN;
     /* ZX_VOID denotes the absence of a result. An undefined argument
      * still occupies a parameter slot and is carried as a dynamic value. */
-    output(&child)->parameters[i] = kind == ZX_VOID ? TYPE_UNKNOWN : kind;
+    output(&child)->parameters[i] = kind == ZX_VOID || nullable ? TYPE_UNKNOWN : kind;
     uint32_t value = TEMP(&child, LOCAL_GET, i);
     if ((p->flags & F_REST) && !direct_rest) {
       /* The wrapper places the original argument list in its final slot.
@@ -5525,9 +5536,9 @@ static uint32_t expression_value(Function *f, Node *n) {
     /* Anonymous ordinary functions have an empty name and a prototype.
      * Arrows and concise methods use the non-constructible lambda form. */
     return closure(f, n,
-                   n->flags & F_CLASS       ? (n->text ? n->text : "")
-                   : n->flags & F_CONSTRUCT ? ""
-                                            : NULL);
+                   n->flags & F_CLASS ? (n->text ? n->text : "")
+                   : constructible(n) ? ""
+                                      : NULL);
   case N_ARRAY:
   case N_OBJECT: {
     if (n->kind == N_OBJECT && (n->flags & F_IMPORT_DEFER) && (n->flags & F_ASYNC) &&

@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- `new` works again in TypeScript on a function expression without a name, such as `new THREE.DirectionalLight()`. 0.14.0 and 0.14.1 stopped with “expected a constructor”.
 - `ziran --version` prints the version of the SDK.
 - Web workers and audio processors get typed arrays, `ArrayBuffer`, `Map` and `Set` with their methods when their own code does not name the class. They had no `length` or `get`. Errors, dates, regular expressions and big integers arrive as such in messages to workers, channels and ports.
 - Python programs in a project with a `ziran.toml` can import `os` and `pathlib` again without adding `ziran/process`. C programs that use files, `fork` or the environment need no declaration either.
