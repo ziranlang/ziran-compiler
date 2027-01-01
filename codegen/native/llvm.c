@@ -68,7 +68,8 @@ typedef struct {
   const struct UnlikelyWays *unlikely;
   FILE *unit_bindings;
   int leaf;
-  int narrow; /* Every register and constant number fits 16 bits. */
+  int narrow;        /* Every register and constant number fits 16 bits. */
+  int hidden_locals; /* Nothing in the program can look at a frame's locals. */
 } NativeCalls;
 
 /* The binding unit owns image-wide indices. ThinLTO folds these constants
@@ -3182,6 +3183,27 @@ static uint32_t slot_writer(const ZxProgram *p, uint32_t module) {
   return init;
 }
 
+/* Whether no code reads or writes the locals of a running function by name. Code
+ * that arrives later can only do so with the library that is then linked too. A
+ * body that is not decoded yet, or an image loaded while running, could. */
+static int hides_locals(const ZxProgram *p) {
+  for (uint32_t i = 0; i < p->function_count; i++) {
+    const ZxFunction *f = p->functions + i;
+    if (f->body || (f->length && !f->code)) {
+      return 0;
+    }
+    for (uint32_t k = 0; k < f->length; k++) {
+      const ZxInstruction *op = f->code + k;
+      if (op->op == ZX_OP_BUILTIN && (op->args[1] == ZX_BUILTIN_FRAME_LOCAL ||
+                                      op->args[1] == ZX_BUILTIN_SET_FRAME_LOCAL ||
+                                      op->args[1] == ZX_BUILTIN_DYNAMIC_IMPORT)) {
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
 /* Select candidate identities from module slots whose sole write publishes a
  * fresh capture-free closure, or copies a slot that does. Exported slots
  * qualify the same way, so calls that cross a module boundary through an
@@ -3199,6 +3221,7 @@ static NativeCalls native_calls(const ZxProgram *p, const unsigned char *selecte
     wide |= p->functions[i].captures > UINT16_MAX;
   }
   calls.narrow = !wide;
+  calls.hidden_locals = hides_locals(p);
   calls.bindings = calloc(p->module_count, sizeof *calls.bindings);
   calls.scalar = calloc(p->function_count, 1);
   calls.number_result = calloc(p->function_count, 1);

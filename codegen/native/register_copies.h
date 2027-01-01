@@ -547,7 +547,8 @@ static const ZxFunction *forward_registers(const ZxFunction *f, ForwardedCode *o
                                            const ZxFunction *home, int homes) {
   /* Reflection reads and writes the original frame slots across calls.
    * Those uses are invisible to instruction-only copy liveness. */
-  if (!f->length || !f->registers || f->debug_scope) {
+  int reflected = f->debug_scope && !(calls && calls->hidden_locals);
+  if (!f->length || !f->registers || reflected) {
     return f;
   }
   size_t words = 0;
