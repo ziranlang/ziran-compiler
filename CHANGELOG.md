@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Java programs use all of libGDX with its own types: inherited and nested members, callbacks, lambdas, diamonds and wildcard imports. Java enums take constructor arguments and members, `+=` on `int` and `float` rounds as on the JVM, floats print as Java prints them, and `new int[3][4]`, `outer.new Inner()` and `case` labels with constants work.
 - `new` works again in TypeScript on a function expression without a name, such as `new THREE.DirectionalLight()`. 0.14.0 and 0.14.1 stopped with “expected a constructor”.
 - `ziran --version` prints the version of the SDK.
 - Web workers and audio processors get typed arrays, `ArrayBuffer`, `Map` and `Set` with their methods when their own code does not name the class. They had no `length` or `get`. Errors, dates, regular expressions and big integers arrive as such in messages to workers, channels and ports.
