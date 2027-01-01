@@ -5781,7 +5781,8 @@ static Type *jsx(Check *c, Node *n) {
         class_instance = fn->result;
         props = jsx_class_props(c, n, fn, &primitive_props, &intersection);
       } else {
-        managed = frontend_jsx_interface(c->frontend, n, "JSX.LibraryManagedAttributes");
+        managed =
+            frontend_jsx_interface(c->frontend, n, "JSX.LibraryManagedAttributes");
         props = jsx_managed_props(c, n, managed, fn, fn->parameters[0]);
       }
       if (props && !frontend_jsx_components(c->frontend) &&
@@ -5790,7 +5791,8 @@ static Type *jsx(Check *c, Node *n) {
       }
     }
   }
-  Symbol *elements = tag ? frontend_jsx_interface(c->frontend, n, "JSX.IntrinsicElements") : NULL;
+  Symbol *elements =
+      tag ? frontend_jsx_interface(c->frontend, n, "JSX.IntrinsicElements") : NULL;
   int preserve = !renderer && c->frontend->arena.jsx_preserve;
   if (tag && preserve) {
     n->flags |= F_JSX_ELEMENT;
@@ -5956,8 +5958,8 @@ static Type *jsx(Check *c, Node *n) {
       Type *spread = jsx_spread_type(c->frontend, value);
       /* An unresolved expression recovers as any. Unlike an explicit any,
        * that error type cannot establish an array-valued spread child. */
-      int dynamic = spread->kind == TYPE_ANY &&
-                    before == n->source->arena->diagnostic_count;
+      int dynamic =
+          spread->kind == TYPE_ANY && before == n->source->arena->diagnostic_count;
       if (!dynamic && frontend_kind(spread) != ZX_ARRAY) {
         source_diagnostic(child->source, child->start,
                           "TS2609: JSX spread child must be an array type.");
@@ -7751,6 +7753,14 @@ static Type *check_part(Check *c, Node *n, Type *expected) {
   }
   case N_CALL:
     t = call(c, n, expected);
+    /* A computed import is checked as an ordinary call first, so the
+     * specifier has its flow-narrowed type and is evaluated only once. */
+    if (n->a->kind == N_NAME && !strcmp(n->a->text, "import") && n->items &&
+        n->items->type && !frontend_javascript_source(n->source) &&
+        !check_assignable(n->items->type, primitive(c, ZX_STRING), 0)) {
+      source_diagnostic(n->source, n->items->start,
+                        "TS7036: Dynamic import's specifier must be of type 'string'.");
+    }
     if ((n->flags & F_PRIVATE_RECEIVER) && n->items && n->items->type) {
       Type *receiver = n->items->type;
       if (receiver->kind == TYPE_UNKNOWN) {
