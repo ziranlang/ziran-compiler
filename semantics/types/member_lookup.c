@@ -104,6 +104,26 @@ static int receiver_returns(Node *node, unsigned depth) {
   return found;
 }
 
+/* The overloads from NEXT on, with RECEIVER in the place of each result `this`. */
+static Type *bound_overloads(Frontend *f, Type *next, Type *receiver) {
+  if (!next) {
+    return NULL;
+  }
+  Type *rest = bound_overloads(f, next->next, receiver);
+  Node *result =
+      next->syntax && next->syntax->kind == N_TYPE_FUNCTION ? next->syntax->a : NULL;
+  int own = next->result != receiver && result && result->kind == N_TYPE_NAME &&
+            !strcmp(result->text, "this");
+  if (!own && rest == next->next) {
+    return next;
+  }
+  Type *bound = frontend_primitive(f, ZX_FUNCTION);
+  *bound = *next;
+  bound->result = own ? receiver : bound->result;
+  bound->next = rest;
+  return bound;
+}
+
 Type *check_property(Frontend *f, Type *t, const char *name) {
   if (!t) {
     return NULL;
@@ -156,12 +176,16 @@ Type *check_property(Frontend *f, Type *t, const char *name) {
   for (Symbol *p = t->properties; p; p = p->next) {
     if (!strcmp(p->name, name)) {
       Type *value = frontend_expand_application(f, p->type);
-      if (value->kind == ZX_FUNCTION && value->result != receiver &&
-          receiver_method(p, 0)) {
-        Type *bound = frontend_primitive(f, ZX_FUNCTION);
-        *bound = *value;
-        bound->result = receiver;
-        value = bound;
+      if (value->kind == ZX_FUNCTION) {
+        int own = value->result != receiver && receiver_method(p, 0);
+        Type *rest = bound_overloads(f, value->next, receiver);
+        if (own || rest != value->next) {
+          Type *bound = frontend_primitive(f, ZX_FUNCTION);
+          *bound = *value;
+          bound->result = own ? receiver : bound->result;
+          bound->next = rest;
+          value = bound;
+        }
       }
       return p->optional ? check_union(f, value, frontend_undefined(f)) : value;
     }

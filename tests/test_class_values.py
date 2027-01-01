@@ -45,6 +45,19 @@ export function main() {
 }
 '''
 
+# Every signature that returns `this` gives the type of the object, not the base.
+OVERLOADED_THIS = '''
+interface Output { add(text: string): this; add(name: string, text: string): this; }
+interface Page extends Output { lines(): number; }
+class Base { put(x: string): this; put(x: string, y: string): this; put(...a: string[]): this { return this; } }
+class Child extends Base { size = 4; }
+export function main() {
+  let n = 0;
+  const page = { add: () => { n++; return page; }, lines: () => n } as any as Page;
+  console.log(page.add("a").add("b", "c").lines(), new Child().put("a", "b").size);
+}
+'''
+
 
 def run(files, output):
     with tempfile.TemporaryDirectory() as directory:
@@ -65,6 +78,7 @@ def main():
     run({'main.js': untyped}, 'a,block function 4 9 17\n')
     run(TYPES_FIRST, '7\n')
     run({'main.ts': WRITTEN_UNKNOWN}, 'null 2 x\n')
+    run({'main.ts': OVERLOADED_THIS}, '2 4\n')
     print('Class and interface value checks passed')
 
 
