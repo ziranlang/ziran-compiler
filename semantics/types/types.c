@@ -9153,7 +9153,8 @@ static Type *infer_part(Frontend *f, Scope *scope, Node *n) {
       return n->type = frontend_primitive(f, TYPE_ANY);
     }
     t = frontend_type(f, scope, n->annotation);
-    if (t->kind == TYPE_UNKNOWN && !t->syntax) {
+    if (t->kind == TYPE_UNKNOWN && !t->syntax &&
+        (!n->annotation->text || strcmp(n->annotation->text, "unknown"))) {
       t = frontend_infer(f, scope, n->a);
       if (n->annotation->text && !strcmp(n->annotation->text, "const")) {
         t = infer_constant(f, scope, n->a);

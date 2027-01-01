@@ -35,6 +35,16 @@ export function main() {
     'seq.ts': 'export interface Seq { x: number } class Impl { static size = 3; } '
               'export const Seq = Impl;'}
 
+# A value that is written as unknown gives no narrower type to a generic function.
+WRITTEN_UNKNOWN = '''function same<T>(value: T): T { return value; }
+function store<T>(list: object, value: T): T { return value; }
+export function main() {
+  const list: unknown[] = [1];
+  list[0] = store(list, null as unknown);
+  console.log(list[0], same(2 as unknown), same("x" as string | null));
+}
+'''
+
 
 def run(files, output):
     with tempfile.TemporaryDirectory() as directory:
@@ -54,6 +64,7 @@ def main():
     untyped = STATIC_ORDER.replace(': number', '').replace(': string[]', '')
     run({'main.js': untyped}, 'a,block function 4 9 17\n')
     run(TYPES_FIRST, '7\n')
+    run({'main.ts': WRITTEN_UNKNOWN}, 'null 2 x\n')
     print('Class and interface value checks passed')
 
 
