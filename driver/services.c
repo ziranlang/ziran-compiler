@@ -884,7 +884,9 @@ static int services(Driver *d, const char *target, const char *output,
   ZxProgram *p = &d->runtime->program;
   ZxValue names = service_names(d);
   int natives = driver_has_natives(d);
-  if (!names.heap->length && !natives && strcmp(target, "android")) {
+  const char *app = p->view >= 0 ? driver_app_id(d) : NULL;
+  int named = app && !strcmp(target, "native");
+  if (!names.heap->length && !natives && !named && strcmp(target, "android")) {
     return 0;
   }
   FILE *header = NULL;
@@ -908,9 +910,8 @@ static int services(Driver *d, const char *target, const char *output,
     if (driver_patterns(d)) {
       fputs("#define ZIRAN_APP_PATTERNS 1\n", header);
     }
-    const char *id = p->view >= 0 ? driver_app_id(d) : NULL;
-    if (id && !strpbrk(id, "\"\\\n")) {
-      fprintf(header, "#define ZIRAN_APP_ID \"%s\"\n", id);
+    if (app && !strpbrk(app, "\"\\\n")) {
+      fprintf(header, "#define ZIRAN_APP_ID \"%s\"\n", app);
     }
   }
   int has_c_service = 0;
