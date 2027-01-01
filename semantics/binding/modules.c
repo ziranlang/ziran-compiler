@@ -4096,6 +4096,9 @@ imports:
         if (ends(target, ".json")) {
           check_json_members(m, n, dependency);
         }
+        if (runtime && values && !n->items && dependency->c99) {
+          dependency->effect_target = 1;
+        }
         if (runtime && (n->flags & F_ASYNC)) {
           if (!n->items) {
             dependency->linked_target = 1;

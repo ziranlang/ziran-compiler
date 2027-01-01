@@ -715,6 +715,7 @@ struct SourceModule {
   // installs that closure, so pages can share imports without starting each other.
   int script, classic, inline_script;
   int dynamic_target, linked_target, deferred, eager;
+  int effect_target;   /* A C file that `import "x.c"` runs for its effect. */
   int waits;           /* It awaits at the top level, or imports a module that does. */
   uint32_t start_slot; /* The function that runs a waiting entry, plus one. */
   uint32_t namespace_slot, defer_slot;

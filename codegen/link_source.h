@@ -498,6 +498,12 @@ int frontend_link(Frontend *f, int flags) {
     m->callbacks = source_alloc(&f->arena, p->modules[i].export_count);
     analyze_init(&link, i, c_init);
   }
+  /* A C file has no effect of its own, unless a program imports it for one. */
+  for (SourceModule *source = f->modules; source; source = source->next) {
+    if (source->effect_target && source->index >= 0) {
+      link.modules[source->index].effect = 1;
+    }
+  }
   for (SourceModule *source = f->modules; source; source = source->next) {
     if (source->index < 0 || link.modules[source->index].target_slots) {
       continue;
