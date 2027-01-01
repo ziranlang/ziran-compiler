@@ -6571,10 +6571,11 @@ static uint32_t resource_import(Function *f, Node *n) {
     return undefined(f);
   }
   const char *file = n->a->text, *extension = strrchr(file, '.');
-  int text = (n->flags & F_IMPORT_TEXT) || (extension && !strcmp(extension, ".txt"));
+  int embedded = n->flags & F_IMPORT_RESOURCE;
+  int text = (n->flags & F_IMPORT_TEXT) ||
+             (!embedded && extension && !strcmp(extension, ".txt"));
   int css = !text && extension && !strcmp(extension, ".css");
-  const char *mime = text ? NULL : binary_resource_mime(file);
-  int resource = mime != NULL;
+  int resource = embedded || (!text && binary_resource_mime(file));
   if (!text && !css && !resource) {
     return undefined(f);
   }

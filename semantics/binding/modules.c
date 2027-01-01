@@ -362,14 +362,17 @@ FILE *frontend_open(Frontend *f, const char *path) {
 SourceAsset *frontend_asset(Frontend *f, Source *source, size_t start, const char *file,
                             int text, int css) {
   for (SourceAsset *asset = f->assets; asset; asset = asset->next) {
-    if (asset->stylesheet == css && !strcmp(asset->path, file)) {
+    if (asset->stylesheet == css && asset->text == text && !strcmp(asset->path, file)) {
       return css ? NULL : asset;
     }
   }
-  const char *mime = text ? NULL : binary_resource_mime(file);
+  const char *mime = text                 ? NULL
+                     : ends(file, ".txt") ? "text/plain"
+                                          : binary_resource_mime(file);
   SourceAsset *asset = source_alloc(&f->arena, sizeof *asset);
   asset->path = file;
   asset->stylesheet = css;
+  asset->text = text;
   asset->next = f->assets;
   f->assets = asset;
   FILE *in = frontend_open(f, file);
@@ -4027,13 +4030,17 @@ imports:
       if (!m->script && ends(name, ".css?inline")) {
         name = source_text(&f->arena, name, strlen(name) - strlen("?inline"));
         n->flags |= F_IMPORT_TEXT;
+      } else if (!m->script && ends(name, ".txt?resource")) {
+        name = source_text(&f->arena, name, strlen(name) - strlen("?resource"));
+        n->flags |= F_IMPORT_RESOURCE;
       } else if (!m->script && ends(name, "?no-inline")) {
         name = source_text(&f->arena, name, strlen(name) - strlen("?no-inline"));
         n->flags |= F_IMPORT_URL;
       }
-      int text = (n->flags & F_IMPORT_TEXT) || ends(name, ".txt");
+      int embedded = n->flags & F_IMPORT_RESOURCE;
+      int text = (n->flags & F_IMPORT_TEXT) || (!embedded && ends(name, ".txt"));
       int stylesheet = !text && ends(name, ".css");
-      int binary = binary_resource_mime(name) != NULL;
+      int binary = embedded || binary_resource_mime(name) != NULL;
       if (((n->flags & F_IMPORT_URL) && (!binary || text)) || (text && binary)) {
         source_error(n->source, n->start, "incompatible resource import %s", n->text);
       }

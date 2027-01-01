@@ -360,6 +360,7 @@ enum {
   /* A hidden this parameter used as an import specifier. */
   F_IMPORT_RECEIVER = 1 << 18,
   /* N_IMPORT uses these bits only for resource bindings. */
+  F_IMPORT_RESOURCE = 1 << 23,
   F_IMPORT_TEXT = 1 << 24,
   F_IMPORT_URL = 1 << 25,
   /* Reserved for frontend caches built against contract 2. */
@@ -803,7 +804,7 @@ typedef struct SourceAsset SourceAsset;
 struct SourceAsset {
   const char *path;
   uint32_t index;
-  int stylesheet;
+  int stylesheet, text;
   SourceAsset *next;
 };
 
