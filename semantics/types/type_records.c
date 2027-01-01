@@ -3190,6 +3190,19 @@ static void place_child(void *ctx, uint32_t *child) {
   *child = ((Compaction *)ctx)->places[*child] - 1;
 }
 
+/* Whether the use at AT means the library's generic type, and RECORD is a type of the
+   program that only has the same name. */
+static int library_application(const ZxProgram *p, uint32_t at, uint32_t record) {
+  if (p->descriptors[at] != ZX_TYPE_APPLICATION ||
+      (p->descriptors[record] & TYPE_RECORD_TAG_MASK) == ZX_TYPE_TEMPLATE) {
+    return 0;
+  }
+  char *name = zx_to_utf8(NULL, p->strings[p->descriptors[at + 1]]);
+  int builtin = type_views_builtin(name);
+  free(name);
+  return builtin;
+}
+
 /* Keeps what the records in the queue lead to, and marks the names without a record in
    MISSING. Returns how many uses they have. */
 static uint32_t keep_reached(Compaction *c, const uint32_t *names,
@@ -3203,7 +3216,9 @@ static uint32_t keep_reached(Compaction *c, const uint32_t *names,
     if (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_APPLICATION) {
       uint32_t record = names[p->descriptors[at + 1]];
       if (record--) {
-        keep_record(c, &record);
+        if (!library_application(p, at, record)) {
+          keep_record(c, &record);
+        }
       } else if (missing) {
         missing[p->descriptors[at + 1]] = 2;
         unknown++;
@@ -3869,8 +3884,8 @@ static Type *read_type(TypeViews *r, uint32_t at) {
     Node *use = read_node(r, N_TYPE_NAME);
     use->text = descriptor_text(r, p->descriptors[at + 1]);
     uint32_t record = r->records[p->descriptors[at + 1]];
-    if (!(record && p->descriptors[record - 1] == ZX_TYPE_TEMPLATE) &&
-        !type_views_builtin(use->text)) {
+    int template = record && p->descriptors[record - 1] == ZX_TYPE_TEMPLATE;
+    if (!template && !type_views_builtin(use->text)) {
       t = frontend_primitive(r->f, TYPE_ANY);
       break;
     }
@@ -3887,7 +3902,9 @@ static Type *read_type(TypeViews *r, uint32_t at) {
       *tail = read_item(r, item);
       tail = &(*tail)->next;
     }
-    t = read_syntax(r, use);
+    /* Without a template the name means the library's type, also when the program has a
+       type of that name. */
+    t = template ? read_syntax(r, use) : frontend_type(r->f, r->f->builtins, use);
     break;
   }
   case ZX_TYPE_SCALAR: {

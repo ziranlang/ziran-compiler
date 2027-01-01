@@ -372,6 +372,11 @@ char *driver_locked_host(Driver *d, ZxValue lock, const char *name, const char *
   return locked_host(d, lock, name, kind, identity, NULL);
 }
 
+int driver_c_source(const char *path) {
+  size_t length = strlen(path);
+  return length > 2 && !strcmp(path + length - 2, ".c");
+}
+
 static void c_service_sources(Driver *d, ZxValue c, const char *directory,
                               FILE *sources, int append_sources, ZxValue collected) {
   ZxValue list = get(d, c, "sources");
@@ -380,8 +385,7 @@ static void c_service_sources(Driver *d, ZxValue c, const char *directory,
   }
   for (size_t i = 0; i < list.heap->length; i++) {
     const char *source = text(d, list.heap->items[i]);
-    size_t length = strlen(source);
-    if (length <= 2 || strcmp(source + length - 2, ".c")) {
+    if (!driver_c_source(source)) {
       zx_error("C service source must end in .c: %s", source);
     }
     char *file = service_source(d, directory, source);

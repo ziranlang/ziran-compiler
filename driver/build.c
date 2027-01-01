@@ -782,8 +782,7 @@ static const char *native_main(Driver *d) {
 /* Where the object of an argument stays, or NULL when it isn't a C source. */
 static const char *native_object(Driver *d, const char *argument, const char *scratch,
                                  const char *parts) {
-  size_t length = strlen(argument);
-  if (length < 3 || *argument == '-' || strcmp(argument + length - 2, ".c")) {
+  if (*argument == '-' || !driver_c_source(argument)) {
     return NULL;
   }
   /* The entry is compiled for this program alone. */

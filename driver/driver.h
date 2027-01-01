@@ -76,6 +76,8 @@ void driver_package_host(Driver *, const char *input, const char *output,
 void driver_native(Driver *, const char *target, const char *output, CompilerImage);
 const char *driver_app_id(Driver *);
 int driver_services(Driver *, const char *, const char *, int);
+/* Whether a path names a C source file. */
+int driver_c_source(const char *path);
 char *driver_web_services(Driver *);
 char *driver_web_natives(Driver *, int *);
 void driver_web_files(Driver *, const char *directory, const char *name,
