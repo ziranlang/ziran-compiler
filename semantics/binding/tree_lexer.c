@@ -407,7 +407,7 @@ void lex_next(Lexer *l) {
   Source *s = l->source;
   const char *p = s->text;
   size_t n = s->length, i = l->at;
-  int line_break = 0, invalid_before = 0, ignore = 0;
+  int line_break = 0, invalid_before = 0, ignore = 0, directive = 0;
   size_t ignored_start = n;
   for (;;) {
     while (i < n && isspace((unsigned char)p[i])) {
@@ -446,10 +446,13 @@ void lex_next(Lexer *l) {
           ignore = 1;
         }
       }
-      if (l->js_mode && !l->at && p[start] == '/') {
+      if (!l->at && p[start] == '/') {
         int mode = check_directive(p + start + 2, p + i);
         if (mode) {
-          l->js_mode = mode > 0 ? JS_CHECKED : JS_UNCHECKED;
+          directive = mode;
+          if (l->js_mode) {
+            l->js_mode = mode > 0 ? JS_CHECKED : JS_UNCHECKED;
+          }
         }
       }
       continue;
@@ -480,6 +483,14 @@ void lex_next(Lexer *l) {
    * first. A later type check may report a different token on this line. */
   if (ignored_start == n) {
     ignored_start = i;
+  }
+  /* Keep the TypeScript grammar and declarations available to importers.
+   * The diagnostic filter skips only semantic errors, including at EOF. */
+  if (directive < 0 && s->path && frontend_script_kind(s->path) == SCRIPT_TYPED &&
+      !source_ignored_line(s, 0)) {
+    SourceIgnoredLine *file = source_alloc(s->arena, sizeof *file);
+    *file = (SourceIgnoredLine){0, n + 1, s->ignored_lines};
+    s->ignored_lines = file;
   }
   if (ignore && ignored_start < n &&
       (!s->ignored_lines || s->ignored_lines->start != ignored_start)) {

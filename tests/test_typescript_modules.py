@@ -21,7 +21,8 @@ def check(source, files=None, error=None, *, entry="main.ts", project=True, **op
                   'files': list(roots)}
         if project:
             (work / 'tsconfig.json').write_text(json.dumps(config))
-        result = subprocess.run([ROOT / 'build/ziran-compile', 'check', work / entry],
+        result = subprocess.run([os.environ.get('ZIRAN_TEST_COMPILER', ROOT / 'build/ziran-compile'),
+                                 'check', work / entry],
                                 cwd=work, env=dict(os.environ, ZIRAN_ROOT=str(ROOT)),
                                 capture_output=True, text=True, timeout=10)
         if error is None:
@@ -39,6 +40,14 @@ def check(source, files=None, error=None, *, entry="main.ts", project=True, **op
 
 
 def main():
+    bad_sum = 'const n: number = "x"; true + true;'
+    check('// @ts-nocheck\n' + bad_sum)
+    check('/* license */\n// @ts-check\n/// @ts-nocheck\n' + bad_sum)
+    check('// @ts-nocheck\n// @ts-check\n' + bad_sum, error='TS2322:')
+    check('const x = 1;\n// @ts-nocheck\n' + bad_sum, error='TS2322:')
+    check('// @ts-nocheck\nconst x = ;', error='TS1109:')
+    check('import {n} from "./lib"; const x: string = n;',
+          {'lib.ts': '// @ts-nocheck\nexport const n: number = "x";'}, 'TS2322:')
     check('import x from "absent";', error='TS2307:')
     check('export * from "absent";', error='TS2307:')
     check('import x from "absent";', error='invalid package name', noEmit=False)
