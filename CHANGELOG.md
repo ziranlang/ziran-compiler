@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- `ziran --version` prints the version of the SDK.
 - Web workers and audio processors get typed arrays, `ArrayBuffer`, `Map` and `Set` with their methods when their own code does not name the class. They had no `length` or `get`.
 - Python programs in a project with a `ziran.toml` can import `os` and `pathlib` again without adding `ziran/process`. C programs that use files, `fork` or the environment need no declaration either.
 - A loop test may contain `yield` or `await`: `while (yield x)`, `do … while (await x)` and `for (; await x;)`. Python’s `while` with `yield` or `await` compiles too. AOT libraries carry the frame size of every function, so entering one does not decode it.

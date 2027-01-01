@@ -355,7 +355,8 @@ static void usage(void) {
        "       ziran emit-native SOURCE|IMAGE.zx|- [-o FILE.ll]\n"
        "         [--functions-only] [--units -o DIRECTORY]\n"
        "       ziran inspect IMAGE.zx|- [--details] [--graph]\n"
-       "       ziran inspect-html DOCUMENT.html|-");
+       "       ziran inspect-html DOCUMENT.html|-\n"
+       "       ziran --version");
 }
 
 static const char *root(Driver *d, const char *executable) {
@@ -487,6 +488,15 @@ int main(int argc, char **argv) {
 #endif
   if (argc < 2 || !strcmp(argv[1], "--help")) {
     usage();
+    return 0;
+  }
+  if (!strcmp(argv[1], "--version")) {
+    Driver sdk = {0};
+    size_t length;
+    const char *version =
+        driver_read(&sdk, driver_path(&sdk, root(&sdk, argv[0]), "VERSION"), &length);
+    printf("ziran %.*s\n", (int)strcspn(version, "\r\n"), version);
+    source_free(&sdk.arena);
     return 0;
   }
   if (!strcmp(argv[1], "update") || !strcmp(argv[1], "install") ||
