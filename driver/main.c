@@ -789,6 +789,7 @@ int main(int argc, char **argv) {
       if (host_stat(path, 1, &status)) {
         zx_error("cannot read input: %s", sdk_input);
       }
+      d.entry = source_text(&d.arena, path, strlen(path));
       if (status.kind != HOST_DIRECTORY) {
         host_parent(path);
       }

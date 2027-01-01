@@ -1,5 +1,5 @@
 #define _GNU_SOURCE
-#include "driver.h"
+#include "parts.h"
 #include "../codegen/encode.h"
 #include "../core/profile.h"
 #include "packages/packages.h"
@@ -421,13 +421,13 @@ static int hold_scratch(const char *path) {
     if (errno == ENOENT) {
       return -1;
     }
-    zx_error("cannot open build cache %s: %s", path, strerror(errno));
+    zx_error("cannot open build folder %s: %s", path, strerror(errno));
   }
   int locked;
   while ((locked = flock(fd, LOCK_SH)) && errno == EINTR) {
   }
   if (locked) {
-    zx_error("cannot lock build cache %s: %s", path, strerror(errno));
+    zx_error("cannot lock build folder %s: %s", path, strerror(errno));
   }
   if (!same_directory(fd, path)) {
     close(fd);
@@ -473,9 +473,7 @@ void driver_remove_build(const char *path) {
 }
 
 char *driver_build_scratch(Driver *d) {
-  const char *project = d->project_root ? d->project_root : d->root;
-  const char *cache = package_project_cache(&d->arena, project);
-  const char *directory = driver_path(d, cache, "build");
+  const char *directory = driver_path(d, driver_sdk_build(d), "work");
   char *scratch = driver_path(d, directory, SCRATCH_PREFIX "XXXXXX");
   driver_directory(scratch);
 #ifndef _WIN32
@@ -496,7 +494,7 @@ char *driver_build_scratch(Driver *d) {
     strcpy(scratch + stem, "XXXXXX");
     if (host_temp_dir(scratch)) {
       free(owned);
-      zx_error("cannot create build cache %s: %s", scratch, strerror(errno));
+      zx_error("cannot create build folder %s: %s", scratch, strerror(errno));
     }
   } while ((owned->held = hold_scratch(scratch)) < 0);
   strcpy(owned->path, scratch);

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "json.h"
+#include "parts.h"
 #include "providers.h"
 #include "windows_program.h"
 #include "packages/packages.h"
@@ -27,10 +28,11 @@
 #define LIBRARY_SUFFIX ".so"
 #endif
 
+/* A built provider. The digest covers everything it is made from. */
 typedef struct {
   const char *path;
   const char *digest;
-} CachedLibrary;
+} ProviderLibrary;
 
 void driver_add_provider(HostProviders *providers, HostProvider provider) {
   if (providers->count == providers->capacity) {
@@ -280,8 +282,7 @@ static int host_abi_stamp(Driver *d, const char *installed, char digest[65]) {
 }
 #endif
 
-static char *host_abi(Driver *d) {
-  const char *installed = installed_packages(d);
+static char *host_abi(Driver *d, const char *installed) {
 #if defined(__linux__) && !defined(ZX_PORTABLE) && !defined(__ANDROID__)
   char stamp[65];
   int kept = host_abi_stamp(d, installed, stamp);
@@ -397,20 +398,6 @@ static char *package_flags(Driver *d, ZxValue names, int libraries) {
   return flags;
 }
 
-static int ready(const char *path) {
-  HostFileInfo status;
-  if (host_stat(path, 0, &status)) {
-    if (errno == ENOENT) {
-      return 0;
-    }
-    zx_error("cannot inspect native cache entry %s", path);
-  }
-  if (status.kind != HOST_FILE) {
-    zx_error("invalid native cache entry %s", path);
-  }
-  return status.size != 0;
-}
-
 #ifndef _WIN32
 static ZxValue arguments(Driver *command) {
   ZxValue args = zx_array(command->runtime, NULL, 0);
@@ -424,7 +411,7 @@ static ZxValue arguments(Driver *command) {
 #endif
 
 /* The SDK packs the provider key, little-endian length and native bytes for each
-   library. Check the whole archive once, and only on a user cache miss. */
+   library. Check the whole archive once, and only for a library that must be built. */
 typedef struct {
   const char *data;
   size_t length;
@@ -433,8 +420,7 @@ typedef struct {
 
 static void open_pack(Driver *d, NativePack *pack, const char *name) {
   pack->checked = 1;
-  const char *directory = driver_path(d, d->root, build_directory(d));
-  const char *file = driver_path(d, directory, name);
+  const char *file = driver_path(d, driver_sdk_build(d), name);
   if (driver_environment(d, "ZIRAN_PREPARE_NATIVE") || !package_exists(file)) {
     return;
   }
@@ -453,23 +439,13 @@ static void open_pack(Driver *d, NativePack *pack, const char *name) {
   }
 }
 
-static HostLock *lock_provider(Driver *d, const char *path) {
-  size_t length = strlen(path) - strlen(LIBRARY_SUFFIX);
-  char *name = source_alloc(&d->arena, length + sizeof ".lock");
-  memcpy(name, path, length);
-  strcpy(name + length, ".lock");
-  HostLock *lock = host_lock(name, 0, 1);
-  if (!lock) {
-    zx_error("cannot lock native library %s", path);
-  }
-  return lock;
-}
-
 static void install_provider(Driver *d, const char *path, const char *data,
-                             size_t length) {
-  /* Share the compiler cache's lock, and publish only a complete library. */
-  HostLock *lock = lock_provider(d, path);
-  if (!ready(path)) {
+                             size_t length, const char *digest) {
+  char *folder = source_text(&d->arena, path, strlen(path));
+  host_parent(folder);
+  const char *note = driver_part_note(d, path);
+  HostLock *lock = driver_parts_lock(folder);
+  if (!driver_part_current(d, path, note, digest)) {
     size_t size = strlen(path) + sizeof ".XXXXXX";
     char *temporary = source_alloc(&d->arena, size);
     snprintf(temporary, size, "%s.XXXXXX", path);
@@ -478,10 +454,11 @@ static void install_provider(Driver *d, const char *path, const char *data,
       zx_error("cannot stage native library %s", path);
     }
     int failed = fwrite(data, 1, length, output) != length;
-    if (fclose(output) || failed || host_rename(temporary, path)) {
+    if (fclose(output) || failed) {
       host_unlink(temporary);
       zx_error("cannot install native library %s", path);
     }
+    driver_part_replace(d, temporary, path, note, digest);
   }
   host_unlock(lock);
 }
@@ -502,7 +479,7 @@ static int restore_provider(Driver *d, NativePack *pack, const char *name,
       zx_error("invalid native SDK entry size");
     }
     if (!memcmp(entry, digest, 64)) {
-      install_provider(d, path, entry + 68, size);
+      install_provider(d, path, entry + 68, size, digest);
       return 1;
     }
     entry += 68 + size;
@@ -525,17 +502,35 @@ static int builtin_provider(Driver *d, const HostProvider *provider) {
   return 0;
 }
 
+/* Libraries that a program still used when a build replaced them. */
+static void remove_old_libraries(Driver *d, const char *folder) {
+  char **names;
+  int count = host_list(folder, &names);
+  for (int i = 0; i < count; i++) {
+    if (strstr(names[i], LIBRARY_SUFFIX ".old-")) {
+      host_unlink(driver_path(d, folder, names[i]));
+    }
+    free(names[i]);
+  }
+  if (count >= 0) {
+    free(names);
+  }
+}
+
 /* MinGW links the runner's exported runtime through its import library.
  * Stage with the final basename so dependent DLLs import that exact name. */
-static void build_dll(Driver *d, const char *path, Driver *compile, Driver *sources,
-                      Driver *link) {
-  HostLock *lock = lock_provider(d, path);
-  if (ready(path)) {
+static void build_dll(Driver *d, const char *path, const char *digest, Driver *compile,
+                      Driver *sources, Driver *link) {
+  char *folder = source_text(&d->arena, path, strlen(path));
+  host_parent(folder);
+  const char *note = driver_part_note(d, path);
+  HostLock *lock = driver_parts_lock(folder);
+  if (driver_part_current(d, path, note, digest)) {
     host_unlock(lock);
     return;
   }
-  const char *directory = driver_path(d, d->root, build_directory(d));
-  driver_argument(link, driver_path(d, directory, "libziran-run.a"));
+  remove_old_libraries(d, folder);
+  driver_argument(link, driver_path(d, driver_sdk_build(d), "libziran-run.a"));
   driver_argument(link, "-lbcrypt");
   ZxValue libraries = d->windows_libraries;
   for (size_t i = 0; libraries.type == ZX_ARRAY && i < libraries.heap->length; i++) {
@@ -551,24 +546,18 @@ static void build_dll(Driver *d, const char *path, Driver *compile, Driver *sour
   for (size_t i = 0; i < link->count; i++) {
     driver_argument(compile, link->args[i]);
   }
-  char *cache = source_text(&d->arena, path, strlen(path));
-  if (!host_parent(cache)) {
-    zx_error("invalid provider cache path %s", path);
-  }
-  char *scratch = driver_path(d, cache, "build-XXXXXX");
-  if (host_temp_dir(scratch)) {
-    zx_error("cannot stage Windows provider %s: %s", path, strerror(errno));
-  }
+  /* The name must be the final one, so stage in a folder on the same disk. */
+  const char *scratch = driver_path(d, folder, ".staged");
   const char *output = driver_path(d, scratch, strrchr(path, '/') + 1);
+  driver_directory(output);
   driver_argument(compile, "-o");
   driver_argument(compile, output);
   ZiranProcess process = {.argv = (const char *const *)compile->args};
   ZiranProcessResult result;
   int failed = ziran_process_run(&process, &result);
   int error = errno;
-  int installed = !failed && !result.status && !host_rename(output, path);
-  if (!installed && !failed && !result.status) {
-    error = errno;
+  if (!failed && !result.status) {
+    driver_part_replace(d, output, path, note, digest);
   }
   driver_remove_build(scratch);
   host_unlock(lock);
@@ -578,17 +567,66 @@ static void build_dll(Driver *d, const char *path, Driver *compile, Driver *sour
   if (result.status) {
     zx_error("Windows provider build exited with status %d", result.status);
   }
-  if (!installed) {
-    zx_error("cannot install Windows provider %s: %s", path, strerror(error));
-  }
 }
 #endif
 
-/* Only cache misses enter the build plan. Compile independent C files together
-   and link libraries in the dependency order established by the driver. */
+/* The path from folder FROM to folder TO. */
+static const char *relative_path(Driver *d, const char *from, const char *to) {
+  size_t shared = 0, i = 0;
+  while (from[i] && from[i] == to[i]) {
+    i++;
+    if ((!from[i] || from[i] == '/') && (!to[i] || to[i] == '/')) {
+      shared = i;
+    }
+  }
+  size_t ups = 0;
+  for (const char *p = from + shared; *p; p++) {
+    ups += *p == '/';
+  }
+  const char *rest = to + shared + (to[shared] == '/');
+  char *path = source_alloc(&d->arena, ups * 3 + strlen(rest) + 1), *out = path;
+  for (; ups; ups--) {
+    memcpy(out, "../", 3);
+    out += 3;
+  }
+  strcpy(out, rest);
+  return path;
+}
+
+/* Where the system finds the libraries that this provider needs: in its own folder when
+ * packaged, in the folders of their modules otherwise. */
+static const char *library_folders(Driver *d, const HostProviders *providers,
+                                   const ProviderLibrary *libraries, size_t index,
+                                   const char *folder) {
+  const char *flag = "-Wl,-rpath,$ORIGIN";
+  ZxValue names = providers->items[index].dependencies;
+  for (size_t i = 0; names.type == ZX_ARRAY && i < names.heap->length; i++) {
+    const char *path = libraries[dependency(d, providers, names.heap->items[i])].path;
+    if (!path) {
+      continue;
+    }
+    char *other = source_text(&d->arena, path, strlen(path));
+    host_parent(other);
+    if (strcmp(other, folder)) {
+      const char *way = relative_path(d, folder, other);
+      size_t size = strlen(flag) + strlen(way) + sizeof ":$ORIGIN/";
+      char *longer = source_alloc(&d->arena, size);
+      snprintf(longer, size, "%s:$ORIGIN/%s", flag, way);
+      if (!strstr(flag, longer + strlen(flag))) {
+        flag = longer;
+      }
+    }
+  }
+  return flag;
+}
+
+/* Only libraries that must be built enter the plan. Compile independent C files
+   together and link libraries in the dependency order established by the driver. */
 static void plan_library(Driver *d, const HostProviders *providers,
-                         const CachedLibrary *libraries, size_t index, const char *path,
-                         char *flags_from_packages, ZxValue plan) {
+                         const ProviderLibrary *libraries, size_t index,
+                         ProviderLibrary library, const char *folders,
+                         const char *installed, char *flags_from_packages,
+                         ZxValue plan) {
   const HostProvider *provider = &providers->items[index];
   Driver compile = {.runtime = d->runtime, .root = d->root, .windows = d->windows};
   driver_argument(&compile, provider_compiler(d));
@@ -612,7 +650,6 @@ static void plan_library(Driver *d, const HostProviders *providers,
 #ifdef _WIN32
   driver_windows_headers(&compile);
 #endif
-  const char *installed = installed_packages(d);
   if (installed) {
     driver_argument(&compile, "-I");
     driver_argument(&compile, installed);
@@ -662,20 +699,23 @@ static void plan_library(Driver *d, const HostProviders *providers,
   driver_search_paths(d, &compile, &link);
 #ifdef _WIN32
   (void)plan;
-  build_dll(d, path, &compile, &sources, &link);
+  (void)folders;
+  build_dll(d, library.path, library.digest, &compile, &sources, &link);
   free(compile.args);
   free(sources.args);
   free(link.args);
 #else
-  const char *name = strrchr(path, '/') + 1;
-  char soname[128];
-  snprintf(soname, sizeof soname, "-Wl,-soname,%s", name);
+  const char *name = strrchr(library.path, '/') + 1;
+  size_t size = strlen(name) + sizeof "-Wl,-soname,";
+  char *soname = source_alloc(&d->arena, size);
+  snprintf(soname, size, "-Wl,-soname,%s", name);
   driver_argument(&link, soname);
-  driver_argument(&link, "-Wl,-rpath,$ORIGIN");
+  driver_argument(&link, folders);
   driver_argument(&link, "-lm");
-  ZxValue job[] = {zx_utf8(d->runtime, path), arguments(&compile), arguments(&sources),
-                   arguments(&link)};
-  append(d->runtime, plan, zx_array(d->runtime, job, 4));
+  ZxValue job[] = {zx_utf8(d->runtime, library.path), arguments(&compile),
+                   arguments(&sources), arguments(&link),
+                   zx_utf8(d->runtime, library.digest)};
+  append(d->runtime, plan, zx_array(d->runtime, job, 5));
 #endif
   source_free(&compile.arena);
   source_free(&sources.arena);
@@ -695,11 +735,9 @@ static void build_libraries(Driver *d, ZxValue plan) {
       &length);
   write_bytes(file, bytes, length);
   free(bytes);
-  const char *cache = package_project_cache(&d->arena, d->root);
   driver_argument(d, "python3");
   driver_argument(d, driver_path(d, d->root, "tools/compiler-cache.py"));
   driver_argument(d, "--providers");
-  driver_argument(d, driver_path(d, cache, "compiler/providers"));
   driver_argument(d, file);
   int status = driver_cache_status(d);
   driver_remove_build(scratch);
@@ -710,18 +748,50 @@ static void build_libraries(Driver *d, ZxValue plan) {
 
 #endif
 
-static CachedLibrary cache_provider(Driver *d, const HostProviders *providers,
-                                    const CachedLibrary *libraries, size_t index,
-                                    const char *directory, const char *abi,
-                                    NativePack *pack, ZxValue plan) {
+/* One fixed file name for each provider. A service can have the name of a module. */
+static const char *library_path(Driver *d, const HostProvider *provider) {
+  const char *descriptor = driver_path(
+      d, provider->directory, provider->native ? "native.json" : "service.json");
+  const char *folder = driver_parts(d, descriptor, driver_parts_target(d));
+  if (!folder) {
+    zx_error("native provider %s belongs to no project: %s", provider->name,
+             provider->directory);
+  }
+  size_t size = strlen(provider->name) + sizeof "-service" LIBRARY_SUFFIX;
+  char *name = source_alloc(&d->arena, size);
+  snprintf(name, size, "%s%s" LIBRARY_SUFFIX, provider->name,
+           provider->native ? "" : "-service");
+  for (char *p = name; *p; p++) {
+    if (strchr("/\\:*?\"<>|$", *p)) {
+      *p = '-';
+    }
+  }
+  return driver_path(d, folder, name);
+}
+
+/* What every provider depends on: those of the SDK, and those of an app, which can also
+ * include the headers of its installed packages. */
+typedef struct {
+  const char *installed;
+  char *sdk, *app;
+} HostAbi;
+
+static ProviderLibrary build_provider(Driver *d, const HostProviders *providers,
+                                      const ProviderLibrary *libraries, size_t index,
+                                      HostAbi *abi, NativePack *pack, ZxValue plan) {
   const HostProvider *provider = &providers->items[index];
 #ifdef _WIN32
   if (builtin_provider(d, provider)) {
-    return (CachedLibrary){NULL, provider->entry};
+    return (ProviderLibrary){NULL, provider->entry};
   }
 #endif
   ZxValue key = zx_array(d->runtime, NULL, 0);
-  key_text(d, key, abi);
+  const char *installed = driver_in_sdk(d, provider->directory) ? NULL : abi->installed;
+  char **base = installed ? &abi->app : &abi->sdk;
+  if (!*base) {
+    *base = host_abi(d, installed);
+  }
+  key_text(d, key, *base);
   key_text(d, key, provider->name);
   key_text(d, key, provider->entry);
   append(d->runtime, key, provider->packages);
@@ -779,37 +849,39 @@ static CachedLibrary cache_provider(Driver *d, const HostProviders *providers,
     size_t dep = dependency(d, providers, dependencies.heap->items[i]);
     key_text(d, key, libraries[dep].digest);
   }
-  char *digest = key_digest(d, key);
-  char output[80];
-  snprintf(output, sizeof output, "%s" LIBRARY_SUFFIX, digest);
-  const char *path = driver_path(d, directory, output);
-  if (!ready(path) && !restore_provider(d, pack, "ziran-compiler.pack", digest, path) &&
-      !restore_provider(d, pack + 1, "ziran-native.pack", digest, path)) {
-    plan_library(d, providers, libraries, index, path, flags_from_packages, plan);
+  const char *path = library_path(d, provider);
+  char *folder = source_text(&d->arena, path, strlen(path));
+  host_parent(folder);
+  const char *folders = library_folders(d, providers, libraries, index, folder);
+  key_text(d, key, folders);
+  ProviderLibrary library = {path, key_digest(d, key)};
+  if (!driver_part_current(d, path, driver_part_note(d, path), library.digest) &&
+      !restore_provider(d, pack, "ziran-compiler.pack", library.digest, path) &&
+      !restore_provider(d, pack + 1, "ziran-native.pack", library.digest, path)) {
+    plan_library(d, providers, libraries, index, library, folders, installed,
+                 flags_from_packages, plan);
   }
-  return (CachedLibrary){path, digest};
+  return library;
 }
 
 /* Native modules are collected in dependency order. Build them before services
    that link against them, while preserving the runner's registration order. */
-static CachedLibrary *cache_providers(Driver *d, const HostProviders *providers,
-                                      const char *directory, const char *abi) {
-  CachedLibrary *libraries = calloc(providers->count, sizeof *libraries);
+static ProviderLibrary *build_providers(Driver *d, const HostProviders *providers) {
+  ProviderLibrary *libraries = calloc(providers->count, sizeof *libraries);
   if (!libraries) {
-    zx_error("cannot prepare native cache");
+    zx_error("out of memory");
   }
   NativePack packs[2] = {0};
+  HostAbi abi = {.installed = installed_packages(d)};
   ZxValue plan = zx_array(d->runtime, NULL, 0);
   for (size_t i = 0; i < providers->count; i++) {
     if (providers->items[i].native) {
-      libraries[i] =
-          cache_provider(d, providers, libraries, i, directory, abi, packs, plan);
+      libraries[i] = build_provider(d, providers, libraries, i, &abi, packs, plan);
     }
   }
   for (size_t i = 0; i < providers->count; i++) {
     if (!providers->items[i].native) {
-      libraries[i] =
-          cache_provider(d, providers, libraries, i, directory, abi, packs, plan);
+      libraries[i] = build_provider(d, providers, libraries, i, &abi, packs, plan);
     }
   }
 #ifndef _WIN32
@@ -1184,8 +1256,8 @@ static ZxValue prepare_providers(Driver *d, const char *output, int discover,
     return modules;
   }
 #endif
-  const char *directory = cache_directory(d), *abi = host_abi(d);
-  CachedLibrary *libraries = cache_providers(d, &providers, directory, abi);
+  ProviderLibrary *libraries = build_providers(d, &providers);
+  int preparing = output && driver_environment(d, "ZIRAN_PREPARE_NATIVE");
   ZxValue keys[] = {zx_utf8(r, "path"),  zx_utf8(r, "name"),
                     zx_utf8(r, "entry"), zx_utf8(r, "stringService"),
                     zx_utf8(r, "ui"),    zx_utf8(r, "html")};
@@ -1196,7 +1268,15 @@ static ZxValue prepare_providers(Driver *d, const char *output, int discover,
       continue;
     }
     if (output) {
-      const char *relative = driver_path(d, "providers", strrchr(path, '/') + 1);
+      /* The archives of the SDK name a library by its digest. */
+      const char *name = strrchr(path, '/') + 1;
+      if (preparing) {
+        size_t size = strlen(libraries[i].digest) + sizeof LIBRARY_SUFFIX;
+        char *digest = source_alloc(&d->arena, size);
+        snprintf(digest, size, "%s" LIBRARY_SUFFIX, libraries[i].digest);
+        name = digest;
+      }
+      const char *relative = driver_path(d, "providers", name);
       if (package_copy(d, path, driver_path(d, output, relative), 0)) {
         zx_error("cannot package native provider %s: %s", path, strerror(errno));
       }
@@ -1214,6 +1294,37 @@ static ZxValue prepare_providers(Driver *d, const char *output, int discover,
   free(providers.items);
   return modules;
 }
+
+#ifdef _WIN32
+/* Windows finds the libraries that another one needs through PATH. */
+static const char *library_search(Driver *d, ZxValue modules) {
+  const char *search = driver_environment(d, "PATH");
+  char *setting = source_text(&d->arena, "PATH=", 5);
+  for (size_t i = 0; i <= modules.heap->length; i++) {
+    const char *folder = search ? search : "";
+    if (i < modules.heap->length) {
+      ZxValue path =
+          zx_get(d->runtime, modules.heap->items[i], zx_utf8(d->runtime, "path"));
+      if (path.type != ZX_STRING) {
+        continue;
+      }
+      char *parent = zx_to_utf8(d->runtime, path);
+      folder =
+          host_parent(parent) ? source_text(&d->arena, parent, strlen(parent)) : "";
+      free(parent);
+      if (strstr(setting, folder)) {
+        continue;
+      }
+    }
+    size_t size = strlen(setting) + strlen(folder) + 2;
+    char *longer = source_alloc(&d->arena, size);
+    snprintf(longer, size, "%s%s%s", setting, folder,
+             i < modules.heap->length ? ";" : "");
+    setting = longer;
+  }
+  return setting;
+}
+#endif
 
 static const char *image_filename(Driver *d, const char *input) {
   char *path = source_text(&d->arena, input, strlen(input));
@@ -1276,7 +1387,7 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
   size_t size = sizeof(ZIRAN_RUN_CONFIG "=") + strlen(config);
   char *setting = source_alloc(&d->arena, size);
   snprintf(setting, size, ZIRAN_RUN_CONFIG "=%s", config);
-  const char *environment[] = {setting, NULL};
+  const char *environment[] = {setting, library_search(d, modules), NULL};
   driver_argument(d, runner);
   driver_argument(d, file);
 #else
@@ -1320,7 +1431,7 @@ _Noreturn void driver_run_image(Driver *d, const char *input, CompilerImage imag
 
 #ifdef __linux__
 #include "../gpu/x86.h"
-#include "aot_cache.h"
+#include "aot_library.h"
 #endif
 
 void driver_aot(Driver *d, const char *output, CompilerImage image) {

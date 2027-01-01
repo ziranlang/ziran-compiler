@@ -18,7 +18,7 @@ def main():
         compiler = ROOT / 'build/ziran-compile'
 
         def build(cached):
-            out = folder / ('edited.so' if cached else 'clean.so')
+            out = folder / ('build/edited.so' if cached else 'clean.so')
             result = subprocess.run([compiler, 'build', image, '--target', 'aot', '--gpu', '-o', out],
                                     cwd=ROOT, env=dict(env, ZIRAN_ZX01_AOT_CACHE=str(int(cached))),
                                     check=True, capture_output=True, text=True)
@@ -41,8 +41,8 @@ def main():
                 assert not match, log
             print(expression, match[0] if match else 'fresh', 'matched uncached library')
             if i == 2:
-                cache, = (folder / 'ziran/native').glob('aot-*.code')
-                cache.write_bytes(b'invalid record')
+                kept, = (folder / 'build/parts/linux').glob('*/library.code')
+                kept.write_bytes(b'invalid record')
 
 
 if __name__ == '__main__':

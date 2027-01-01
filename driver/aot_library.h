@@ -1,8 +1,9 @@
-#ifndef ZIRAN_COMPILER_AOT_CACHE_H
-#define ZIRAN_COMPILER_AOT_CACHE_H
+#ifndef ZIRAN_COMPILER_AOT_LIBRARY_H
+#define ZIRAN_COMPILER_AOT_LIBRARY_H
 
-/* Linux ZX01 sidecars share the private native cache and its per-key locks.
- * Never put host instructions, profile data or cache paths in the image. */
+/* A library of machine code stays in its place while a note in the parts of the program
+ * says that nothing it was made from has changed.
+ * Never put host instructions, profile data or local paths in the image. */
 static int aot_checksum(const char *path, char digest[65]) {
   FILE *file = host_fopen(path, "rb");
   if (!file) {
@@ -31,8 +32,10 @@ static void aot_key_file(Driver *d, ZxValue key, const char *path, const char *n
   key_text(d, key, digest);
 }
 
-static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch,
-                                  const char *digest, const char **bodies) {
+/* Stands for everything the library is made from, or NULL when that isn't known. The
+ * machine code of a GPU build can also come from the previous one that SHAPE names. */
+static const char *aot_key(Driver *d, Driver *cc, const char *scratch,
+                           const char *digest, char shape[65]) {
   const char *setting = driver_environment(d, "ZIRAN_ZX01_AOT_CACHE");
   if (setting && !strcmp(setting, "0")) {
     return NULL;
@@ -58,16 +61,11 @@ static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch,
     }
     key_text(d, key, "ziran-compile");
     key_text(d, key, compiler_id);
-    if (bodies) {
-      /* One previous generation per compiler and program shape. Only the
-       * per-function checks in x86_gpu.c can authorize reusing code. */
-      char shape[100], hash[65], filename[80];
-      snprintf(shape, sizeof shape, "%s:%u:%u", compiler_id,
-               d->runtime->program.module_count, d->runtime->program.function_count);
-      zx_sha256_hex(shape, strlen(shape), hash);
-      snprintf(filename, sizeof filename, "aot-%s.code", hash);
-      *bodies = driver_path(d, cache_directory(d), filename);
-    }
+    /* Only the per-function checks in x86_gpu.c can authorize reusing code. */
+    char text[100];
+    snprintf(text, sizeof text, "%s:%u:%u", compiler_id,
+             d->runtime->program.module_count, d->runtime->program.function_count);
+    zx_sha256_hex(text, strlen(text), shape);
   } else {
     key_text(d, key, "zx-llvm-aot-2");
   }
@@ -127,25 +125,7 @@ static const char *aot_cache_path(Driver *d, Driver *cc, const char *scratch,
       key_text(d, key, arg);
     }
   }
-  char name[80];
-  snprintf(name, sizeof name, "aot-%s.so", key_digest(d, key));
-  return driver_path(d, cache_directory(d), name);
-}
-
-static int aot_valid(const char *path, const char *receipt) {
-  HostFileInfo st;
-  if (host_stat(path, 0, &st) || st.kind != HOST_FILE || !st.size ||
-      host_stat(receipt, 0, &st) || st.kind != HOST_FILE || st.size != 64) {
-    return 0;
-  }
-  FILE *file = host_fopen(receipt, "rb");
-  if (!file) {
-    return 0;
-  }
-  char expected[64], actual[65];
-  size_t n = fread(expected, 1, sizeof expected, file);
-  return !fclose(file) && n == sizeof expected && aot_checksum(path, actual) &&
-         !memcmp(expected, actual, sizeof expected);
+  return key_digest(d, key);
 }
 
 static char *aot_stage(Driver *d, const char *path) {
@@ -161,77 +141,60 @@ static char *aot_stage(Driver *d, const char *path) {
 
 static int aot_compile(Driver *d, Driver *cc, const char *scratch, const char *output,
                        CompilerImage image, const char *input, const char *digest) {
-  const char *bodies = NULL;
-  const char *path = aot_cache_path(d, cc, scratch, digest, &bodies);
-  char *receipt = NULL;
-  HostLock *lock = NULL;
-  if (path) {
-    size_t size = strlen(path) + sizeof ".sha256";
-    receipt = source_alloc(&d->arena, size);
-    snprintf(receipt, size, "%s.sha256", path);
-    lock = lock_provider(d, path);
-  }
-  int hit = path && aot_valid(path, receipt);
+  const char *parts = driver_program_parts(d, output, "linux");
+  char shape[65] = "";
+  HostLock *lock = parts ? driver_parts_lock(parts) : NULL;
+  const char *key = parts ? aot_key(d, cc, scratch, digest, shape) : NULL;
+  const char *note = parts ? driver_path(d, parts, "library.from") : NULL;
+  int hit = key && driver_part_current(d, output, note, key);
 #ifdef ZIRAN_GPU
   if (d->gpu && !hit) {
+    const char *bodies = key ? driver_path(d, parts, "library.code") : NULL;
+    const char *from = key ? driver_part_note(d, bodies) : NULL;
+    if (key && !driver_part_current(d, bodies, from, shape)) {
+      host_unlink(bodies);
+    }
     x86_native(d->gpu, &d->runtime->program, image, NULL, input, bodies);
+    if (key && host_exists(bodies)) {
+      driver_part_record(d, bodies, from, shape);
+    }
   }
 #else
   (void)image;
   (void)input;
 #endif
-  if (!path) {
-    driver_argument(cc, "-o");
-    driver_argument(cc, output);
-    return driver_run_status(cc);
-  }
-  char *temporary = NULL;
+  char *staged = NULL;
   int status = 0;
   if (!hit) {
-    temporary = aot_stage(d, path);
+    staged = aot_stage(d, output);
     size_t count = cc->count;
     driver_argument(cc, "-o");
-    driver_argument(cc, temporary);
+    driver_argument(cc, staged);
     status = driver_run_status(cc);
     cc->count = count;
   }
-  /* Inputs may change while compiling or waiting for a concurrent builder.
-   * Verify both newly built libraries and cache hits before publication. */
-  const char *now = aot_cache_path(d, cc, scratch, digest, NULL);
+  /* Inputs may change while compiling or waiting for another build. */
+  const char *now = key && !status ? aot_key(d, cc, scratch, digest, shape) : NULL;
   cc->count = 0;
-  if (!status && (!now || strcmp(now, path))) {
-    if (temporary) {
-      host_unlink(temporary);
+  if (now && strcmp(now, key)) {
+    if (staged) {
+      host_unlink(staged);
     }
-    host_unlock(lock);
-    zx_error("AOT inputs changed while preparing program.so, run the build again");
+    zx_error("AOT inputs changed while preparing %s, run the build again", output);
   }
-  if (temporary) {
-    char digest[65];
-    if (status || !aot_checksum(temporary, digest) || host_rename(temporary, path)) {
-      host_unlink(temporary);
-      host_unlock(lock);
-      return status ? status : 1;
-    }
-    char *next = aot_stage(d, receipt);
-    FILE *file = host_fopen(next, "wb");
-    int failed = !file || fwrite(digest, 1, 64, file) != 64;
-    if ((file && fclose(file)) || failed || host_rename(next, receipt)) {
-      host_unlink(next);
-      host_unlock(lock);
-      return 1;
-    }
+  if (status) {
+    host_unlink(staged);
+  } else if (staged && key) {
+    driver_part_replace(d, staged, output, note, key);
+  } else if (staged && host_rename(staged, output)) {
+    host_unlink(staged);
+    zx_error("cannot replace %s: %s", output, strerror(errno));
   }
   if (hit && d->gpu) {
     fprintf(stderr, "gpu: reused AOT machine code for %u functions\n",
             d->runtime->program.function_count);
   }
-  char *copy = aot_stage(d, output);
-  int failed = host_copy(path, copy, 1) || host_rename(copy, output);
-  if (failed) {
-    host_unlink(copy);
-  }
   host_unlock(lock);
-  return failed;
+  return status;
 }
 #endif

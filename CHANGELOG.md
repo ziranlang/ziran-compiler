@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- Native builds keep compiled parts in the `build/` folder of the module that they belong to, one version each. Programs with the same C sources share them.
 - Java programs use all of libGDX with its own types: inherited and nested members, callbacks, lambdas, diamonds and wildcard imports. Java enums take constructor arguments and members, `+=` on `int` and `float` rounds as on the JVM, floats print as Java prints them, and `new int[3][4]`, `outer.new Inner()` and `case` labels with constants work.
 - `new` works again in TypeScript on a function expression without a name, such as `new THREE.DirectionalLight()`. 0.14.0 and 0.14.1 stopped with “expected a constructor”.
 - `ziran --version` prints the version of the SDK.

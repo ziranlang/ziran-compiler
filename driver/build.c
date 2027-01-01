@@ -3,6 +3,7 @@
 #include "../gpu/x86.h"
 #include "providers.h"
 #include "windows_details.h"
+#include "parts.h"
 #include "windows_objects.h"
 #include "windows_program.h"
 #include "../core/frontend.h"
@@ -734,20 +735,32 @@ void driver_ui_libraries(Driver *d, Driver *link) {
 }
 
 #ifndef _WIN32
-static void native_compile(Driver *d, const char *scratch, const char *header) {
+static void native_compile(Driver *d, const char *scratch, const char *parts,
+                           const char *header) {
+  const char *target = driver_parts_target(d);
+  const char *main = driver_path(d, d->root, "src/zx/compiled_main.c");
   ZxValue arguments = zx_array(d->runtime, NULL, 0);
+  ZxValue objects = zx_object(d->runtime, NULL, NULL, 0);
   for (size_t i = 0; i < d->count; i++) {
-    ZxValue arg = zx_utf8(d->runtime, d->args[i]);
-    zx_array_push(d->runtime, arguments, arg);
+    const char *arg = d->args[i];
+    size_t length = strlen(arg);
+    zx_array_push(d->runtime, arguments, zx_utf8(d->runtime, arg));
+    if (length > 2 && arg[0] != '-' && !strcmp(arg + length - 2, ".c")) {
+      /* The entry is compiled for this program alone. */
+      const char *object = strcmp(arg, main)
+                               ? driver_part_object(d, arg, target, scratch, parts)
+                               : driver_path(d, parts, "compiled_main.o");
+      zx_set(d->runtime, objects, zx_utf8(d->runtime, arg),
+             zx_utf8(d->runtime, object));
+    }
   }
-  ZxValue entry =
-      zx_utf8(d->runtime, driver_path(d, d->root, "src/zx/compiled_main.c"));
+  ZxValue entry = zx_utf8(d->runtime, main);
   ZxValue fields[] = {arguments, zx_utf8(d->runtime, header),
-                      zx_array(d->runtime, &entry, 1)};
+                      zx_array(d->runtime, &entry, 1), objects};
   size_t length;
   char *json =
       zx_to_utf8_bytes(d->runtime,
-                       compiler_json_write(d->runtime, zx_array(d->runtime, fields, 3),
+                       compiler_json_write(d->runtime, zx_array(d->runtime, fields, 4),
                                            "compiler driver/build.c"),
                        &length);
   const char *plan = driver_path(d, scratch, "native.json");
@@ -757,11 +770,10 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
   }
   free(json);
   d->count = 0;
-  const char *cache = package_project_cache(&d->arena, d->root);
   driver_argument(d, "python3");
   driver_argument(d, driver_path(d, d->root, "tools/compiler-cache.py"));
   driver_argument(d, "--native");
-  driver_argument(d, driver_path(d, cache, "compiler/native"));
+  driver_argument(d, parts);
   driver_argument(d, plan);
   int status = driver_cache_status(d);
   if (status) {
@@ -775,8 +787,8 @@ static void native_compile(Driver *d, const char *scratch, const char *header) {
 #define LLVM_INLINE_LIMIT "-inline-threshold=1000"
 
 #ifndef _WIN32
-static void native_llvm_compile(Driver *d, const char *scratch, const char *object,
-                                CompilerImage image, int assembly) {
+static void native_llvm_compile(Driver *d, const char *scratch, const char *parts,
+                                const char *object, CompilerImage image, int assembly) {
   /* AArch64 has FRINT instructions. Preserve native LLVM lowering for
    * host builds and use standalone rounding for the other explicit targets. */
   int inline_rounding = assembly && d->assembly_target &&
@@ -810,11 +822,10 @@ static void native_llvm_compile(Driver *d, const char *scratch, const char *obje
     zx_error("cannot write native LLVM build plan %s", plan);
   }
   free(json);
-  const char *cache = package_project_cache(&d->arena, d->root);
   driver_argument(d, "python3");
   driver_argument(d, driver_path(d, d->root, "tools/compiler-cache.py"));
   driver_argument(d, assembly ? "--llvm-assembly" : "--llvm-units");
-  driver_argument(d, driver_path(d, cache, "compiler/native/llvm"));
+  driver_argument(d, driver_path(d, parts, "units"));
   driver_argument(d, plan);
   int status = driver_cache_status(d);
   if (status) {
@@ -865,14 +876,19 @@ void driver_native(Driver *d, const char *target, const char *output,
 #endif
   ZxProgram *p = &d->runtime->program;
   driver_directory(output);
-  /* Never a fixed folder: the tools of a stopped build could still write into
-   * it. Unchanged modules are reused from the compiler cache by content. */
+  /* Never a fixed folder: the tools of a stopped build could still write into it. */
   const char *scratch = driver_build_scratch(d);
+  /* What stays of the program for the next build, unless it is built elsewhere. */
+  const char *parts = strcmp(target, "asm")
+                          ? driver_program_parts(d, output, driver_parts_target(d))
+                          : NULL;
+  /* Not the scratch folder itself, whose lock this process holds. */
+  parts = parts ? parts : driver_path(d, scratch, "parts");
   const char *object = driver_path(d, scratch, "app.o");
   const char *details = d->windows ? driver_windows_details(d, output, scratch) : NULL;
 #ifndef _WIN32
   if (!strcmp(target, "asm")) {
-    native_llvm_compile(d, scratch, output, image, 1);
+    native_llvm_compile(d, scratch, parts, output, image, 1);
     return;
   }
   if (!d->windows) {
@@ -881,7 +897,7 @@ void driver_native(Driver *d, const char *target, const char *output,
       x86_native(d->gpu, p, image, d->app_root ? d->app_root : "", object, NULL);
     } else
 #endif
-      native_llvm_compile(d, scratch, object, image, 0);
+      native_llvm_compile(d, scratch, parts, object, image, 0);
   } else
 #endif
   {
@@ -1152,14 +1168,14 @@ void driver_native(Driver *d, const char *target, const char *output,
   windows_objects_build(&build);
   d->count = 0;
 #else
-  native_compile(d, scratch, services);
+  native_compile(d, scratch, parts, services);
 #endif
   if (d->windows) {
     char *directory = source_text(&d->arena, output, strlen(output));
     host_parent(directory);
     driver_windows_dlls(d, executable, directory);
   }
-  /* Link in the build cache, then publish through the UTF-8 host interface.
+  /* Link in the build folder, then publish through the UTF-8 host interface.
    * External linkers need not understand the destination's path encoding,
    * and a failed link must leave the previous executable intact. */
   char *temporary = suffix(d, output, ".XXXXXX");

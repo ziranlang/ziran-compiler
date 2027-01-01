@@ -29,8 +29,10 @@ def compile_gpu(*args, explicit=True, cached=False, **settings):
 
 def main():
     with tempfile.TemporaryDirectory(prefix='gpu-aot-') as work:
-        package = Path(work) / 'app'
-        source = ROOT / 'tests/benchmarks/gpu/hello.c'
+        package = Path(work) / 'build/app'
+        (Path(work) / 'ziran.toml').write_text('name = "gpu-aot"\n')
+        source = Path(work) / 'hello.c'
+        source.write_bytes((ROOT / 'tests/benchmarks/gpu/hello.c').read_bytes())
         os.environ['XDG_CONFIG_HOME'] = work
         os.environ['XDG_CACHE_HOME'] = work + '/cache'
         os.environ['ZIRAN_ZX01_AOT_CACHE'] = '1'
@@ -45,8 +47,7 @@ def main():
         build = ['build', image, '--target', 'aot', '-o', library]
         for mode in ('package', 'build', 'repeat'):
             if mode != 'package':
-                library.unlink()
-                compile_gpu(*build, explicit=mode == 'repeat', cached=True)
+                compile_gpu(*build, explicit=mode == 'repeat', cached=mode == 'repeat')
             assert image.read_bytes() == original
             profile = package / f"{mode}.profile"
             run = subprocess.run(['./ziran-run', '--config', 'launch.json', image.name],
@@ -55,10 +56,10 @@ def main():
             assert profile.read_text().splitlines()[1] == hashlib.sha256(original).hexdigest()
             assert run.stdout == '1083855598\n', run.stdout
             print(mode, 'passed')
-        entry, = (Path(work) / 'cache/ziran/native').glob('aot-*.so')
-        entry.write_bytes(b'broken')
+        whole = library.read_bytes()
+        library.write_bytes(b'broken')
         compile_gpu(*build)
-        assert entry.read_bytes() == library.read_bytes()
+        assert library.read_bytes() == whole
         library.unlink()
         compile_gpu(*build, ZIRAN_ZX01_PROFILE='unsupported')
         assert not library.exists()

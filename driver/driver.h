@@ -14,8 +14,8 @@ typedef struct {
   ZxRuntime *runtime;
   const char *root, *sdk_lock;
   const char *cache_lease_env;
-  /* The entry's folder; native builds tell the assets service about it. */
-  const char *app_root;
+  /* The entry, and its folder; native builds tell the assets service about it. */
+  const char *entry, *app_root;
   const char *project_root;
   struct NativeDescriptor *native_descriptors;
   CompilerImage web_image;

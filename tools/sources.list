@@ -5,6 +5,7 @@ codegen/native/native_profile.c
 codegen/native/native_io.c
 codegen/native/native_features.c
 driver/process.c
+driver/parts.c
 driver/run_image.c
 driver/services.c
 driver/compiled_functions.c
