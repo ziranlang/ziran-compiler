@@ -46,6 +46,13 @@ typedef struct DeferredApplication {
   Scope *scope;
 } DeferredApplication;
 
+/* The scope of such an edge, whose owner is the N_TYPE_NAME that applies the type. A
+ * comparison of two types has no frontend, but can need the members of the edge. */
+typedef struct {
+  Scope scope;
+  Frontend *frontend;
+} DeferredScope;
+
 /* A child reached through a parent member can extend the still incomplete
  * parent. Copy inherited members once the parent shape is complete. */
 typedef struct PendingBase {
@@ -701,13 +708,13 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
       }
       return p->result;
     }
-    /* A method can return this class with a fresh type variable at each
+    /* A method can return this class or interface with a fresh type variable at each
      * site. Materializing all permutations of these sites grows factorially.
      * Retain the arguments on a deferred edge instead. A finite permutation
      * of the enclosing parameters (Pair<B,A>) still gets its own members. */
     int fresh = 0;
-    if (decl->kind == N_TYPE && decl->annotation &&
-        (decl->annotation->flags & F_CLASS)) {
+    if (decl->kind == N_INTERFACE || (decl->kind == N_TYPE && decl->annotation &&
+                                      (decl->annotation->flags & F_CLASS))) {
       for (Scope *at = scope; at && at != p->scope; at = at->parent) {
         Node *owner = at->owner;
         if (owner && owner->type_parameters &&
@@ -742,7 +749,9 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
      * every step. A finite access only needs to expand the steps it reads. */
     DeferredApplication *edge = source_alloc(&f->arena, sizeof *edge);
     use->symbol = s;
-    edge->scope = frontend_scope(f, scope, use);
+    DeferredScope *own = source_alloc(&f->arena, sizeof *own);
+    *own = (DeferredScope){.scope = *frontend_scope(f, scope, use), .frontend = f};
+    edge->scope = &own->scope;
     edge->type = frontend_primitive(f, TYPE_UNKNOWN);
     edge->type->scope = edge->scope;
     edge->next = growing->deferred;
@@ -814,6 +823,20 @@ Type *frontend_expand_application(Frontend *f, Type *type) {
         frontend_instantiate_alias(f, type->scope->parent, use->symbol, use);
     *type = *expanded;
   }
+  return type;
+}
+
+Type *frontend_expanded(Type *type) {
+  Node *use = type->scope ? type->scope->owner : NULL;
+  if (!use || use->kind != N_TYPE_NAME) {
+    return type;
+  }
+  /* This is no step of an expansion that may be in progress. */
+  Frontend *f = ((DeferredScope *)type->scope)->frontend;
+  GenericExpansion *outer = f->expansions;
+  f->expansions = NULL;
+  frontend_expand_application(f, type);
+  f->expansions = outer;
   return type;
 }
 
@@ -1513,6 +1536,10 @@ static Type *infer_argument_path(Frontend *f, Scope *scope, Node *pattern,
           if (value->scope && value->scope->owner == declaration) {
             return frontend_find(value->scope, formal->text, 1)->type;
           }
+          Type *stated = check_stated_argument(value, declaration, formal);
+          if (stated) {
+            return stated;
+          }
           Type *candidate = infer_argument_path(
               f, alias->scope, declaration->annotation, formal->text, value, &current);
           if (candidate) {
@@ -1855,6 +1882,69 @@ static int plain_declaration(const Type *t) {
   return body && !body->type_parameters && !inside_generic(decl->symbol->scope);
 }
 
+/* Whether TYPE names the type parameter PARAMETER, also inside its arguments. */
+static int names_parameter(const Type *type, const Node *parameter, unsigned depth) {
+  if (!type || depth > 8) {
+    return 0;
+  }
+  if (type->syntax && type->syntax->kind == N_TYPE_PARAMETER) {
+    return type->syntax == parameter;
+  }
+  Node *decl = type->scope ? frontend_applied_declaration(type) : NULL;
+  for (Node *p = decl ? decl->type_parameters : NULL; p; p = p->next) {
+    if (names_parameter(frontend_applied_argument(type, p), parameter, depth + 1)) {
+      return 1;
+    }
+  }
+  if (type->kind == ZX_FUNCTION) {
+    for (size_t i = 0; i < type->arity; i++) {
+      if (names_parameter(type->parameters[i], parameter, depth + 1)) {
+        return 1;
+      }
+    }
+  }
+  return (type->kind == TYPE_UNION || type->kind == ZX_ARRAY ||
+          type->kind == ZX_FUNCTION) &&
+         (names_parameter(type->element, parameter, depth + 1) ||
+          names_parameter(type->result, parameter, depth + 1));
+}
+
+/* A method then<U> that returns Future<U> has U itself as the argument of the class in
+ * the members of its result. Give the method other parameters there, or the two are
+ * one. Returns the scope for the parts of the signature, whose syntax is then
+ * SIGNATURE. */
+static Scope *rename_parameters(Frontend *f, Scope *local, Node *decl,
+                                Node **signature) {
+  if (!decl || (decl->kind != N_FUNCTION && decl->kind != N_TYPE_FUNCTION)) {
+    return local;
+  }
+  int taken = 0;
+  for (Node *p = decl->type_parameters; p; p = p->next) {
+    for (const Scope *at = local; at && at != decl->scope && !taken; at = at->parent) {
+      for (Symbol *arg = at->symbols; arg && !taken; arg = arg->next) {
+        taken = arg->is_type && arg->declaration && arg->declaration != p &&
+                arg->declaration->kind == N_TYPE_PARAMETER &&
+                names_parameter(arg->type, p, 0);
+      }
+    }
+  }
+  if (!taken) {
+    return local;
+  }
+  Node *copy = source_alloc(&f->arena, sizeof *copy);
+  *copy = **signature;
+  copy->scope = frontend_scope(f, (*signature)->scope, copy);
+  copy->type_parameters = copy_type_syntax(f, decl->type_parameters);
+  frontend_declare_type_parameters(f, copy->scope, copy);
+  Scope *renamed = frontend_scope(f, local, copy);
+  for (Node *p = decl->type_parameters; p; p = p->next) {
+    frontend_declare(f, renamed, p->text, p, 1)->type =
+        frontend_find(copy->scope, p->text, 1)->type;
+  }
+  *signature = copy;
+  return renamed;
+}
+
 static Type *substitute_result(Frontend *f, Scope *local, Type *result, unsigned depth,
                                ResultBinding **bindings) {
   if (!result || depth > 64) {
@@ -1963,6 +2053,8 @@ static Type *substitute_result(Frontend *f, Scope *local, Type *result, unsigned
   int changed = 0;
   if (result->kind == ZX_FUNCTION) {
     copy->syntax = capture_signature(f, local, result->syntax);
+    Type *next = substitute_result(f, local, result->next, depth + 1, bindings);
+    local = rename_parameters(f, local, result->syntax, &copy->syntax);
     for (size_t i = 0; i < result->arity; i++) {
       Type *parameter =
           substitute_result(f, local, result->parameters[i], depth + 1, bindings);
@@ -1999,7 +2091,7 @@ static Type *substitute_result(Frontend *f, Scope *local, Type *result, unsigned
     copy->receiver = substitute_result(f, local, result->receiver, depth + 1, bindings);
     copy->predicate =
         substitute_result(f, local, result->predicate, depth + 1, bindings);
-    copy->next = substitute_result(f, local, result->next, depth + 1, bindings);
+    copy->next = next;
     changed = copy->syntax != result->syntax ||
               copy->parameters != result->parameters ||
               copy->result != result->result || copy->receiver != result->receiver ||
@@ -2480,7 +2572,12 @@ static Type *contextual_argument(Frontend *f, Type *fn, Node *param, Type *conte
         (context->element->kind == ZX_VOID || context->result->kind == ZX_VOID)) {
       context = check_without(f, context, ZX_VOID);
     }
-    return infer_argument(f, decl->scope, annotation, param->text, context);
+    Type *found = infer_argument(f, decl->scope, annotation, param->text, context);
+    /* The place can ask for an interface of the result: Stage<number> for Future<U>. */
+    Type *result = fn->result ? frontend_expanded(fn->result) : NULL;
+    return found || !result || result->kind != ZX_OBJECT || context->kind != ZX_OBJECT
+               ? found
+               : check_parameter_match(result, frontend_expanded(context), param);
   }
   Type *result = fn->result;
   if (result && result->kind == ZX_FUNCTION && context->kind == ZX_FUNCTION) {

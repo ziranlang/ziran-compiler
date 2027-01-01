@@ -251,7 +251,7 @@ enum {
   F_THUNK = 64,
   /* N_JSX with a declared intrinsic or a string-valued tag. */
   F_JSX_ELEMENT = 1 << 20,
-  F_CHECKED = 128,
+  F_CHECKED = 128, /* On a heritage clause: the declaration conforms to it. */
   F_ASSERTS = 256,
   F_ASYNC = 512,
   /* N_TRY generated for a using scope. Its catch always rethrows at disposal. */

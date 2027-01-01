@@ -6138,6 +6138,8 @@ static void inherit_interface(Frontend *f, Scope *scope, Node *decl, Type *type,
     source_diagnostic(decl->source, decl->name_start,
                       "TS2430: Interface '%s' incorrectly extends '%s'.", decl->text,
                       clause->text ? clause->text : "base type");
+  } else if (checking) {
+    clause->flags |= F_CHECKED;
   }
 }
 

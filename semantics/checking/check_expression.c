@@ -2762,14 +2762,17 @@ static Type *function(Check *c, Node *n, Type *expected) {
   if ((n->flags & F_CLASS) && n->annotation && n->annotation->kind == N_TYPE_OBJECT) {
     Node *shape = n->annotation;
     if (shape->c && shape->c->type) {
-      check_overrides(c->frontend, t->result, shape->c->type, n);
+      if (!check_overrides(c->frontend, t->result, shape->c->type, n)) {
+        shape->c->flags |= F_CHECKED;
+      }
       check_static_overrides(c, shape, n->b);
     }
     for (Node *implementation = shape->d; implementation;
          implementation = implementation->next) {
       Type *target = frontend_type(c->frontend, n->scope, implementation);
-      if (!check_assignable(n->type->result, target, 0) &&
-          !check_overrides(c->frontend, t->result, target, NULL)) {
+      if (check_assignable(n->type->result, target, 0)) {
+        implementation->flags |= F_CHECKED;
+      } else if (!check_overrides(c->frontend, t->result, target, NULL)) {
         if (check_disjoint_weak_type(n->type->result, target)) {
           source_diagnostic(
               n->source, shape->name_start,
@@ -4268,6 +4271,26 @@ static unsigned instance_errors(Check *c, Node *n, Type *value, Type *rhs) {
   return errors;
 }
 
+/* Whether ARG is a callback without parameter types whose result can decide a type
+ * parameter of the function TARGET. The parameters of a generic callback <S>(x: S) => T
+ * have types of its own, which the result of the call cannot name. */
+static int infers_from_callback(const Node *call, const Type *target, const Node *arg,
+                                const Type *expected) {
+  if (call->a->annotation || arg->kind != N_FUNCTION || arg->annotation ||
+      arg->type_parameters || target->kind != ZX_FUNCTION ||
+      !(target->next || (target->syntax && target->syntax->type_parameters)) ||
+      !expected || expected->kind != ZX_FUNCTION ||
+      (expected->syntax && expected->syntax->type_parameters)) {
+    return 0;
+  }
+  for (const Node *p = arg->items; p; p = p->next) {
+    if (!p->annotation && !p->b) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static Type *call(Check *c, Node *n, Type *context) {
   if (n->flags & F_MEMBER_DECORATOR) {
     check_member_decorator(c, n);
@@ -5446,6 +5469,19 @@ static Type *call(Check *c, Node *n, Type *context) {
     }
     i++;
     size_t before = f->arena.diagnostic_count;
+    /* The body of (x) => x.size was first read without the type of x. Only the place of
+     * the call, and no such guess, says what the callback is expected to return. */
+    Type *guess = infers_from_callback(n, target, a, expected) && a->type
+                      ? a->type->result
+                      : NULL;
+    if (guess && !invalid_arguments && !target->next) {
+      a->type->result = primitive(c, TYPE_UNKNOWN);
+      Type *open = frontend_instantiate_call(f, c->scope, n, target, context);
+      a->type->result = guess;
+      if (open->kind == ZX_FUNCTION && open->arity == fn->arity) {
+        expected = call_parameter_at(open, i - 1, expanded + open_count);
+      }
+    }
     /* Later arguments still need context for callback parameters and
      * independent expression errors. Only the first incompatible argument
      * is compared against the signature. */
@@ -5480,6 +5516,16 @@ static Type *call(Check *c, Node *n, Type *context) {
       last_checked = NULL;
     }
     c->context_only = prior;
+    /* What it returns is known now, and decides type parameters for the result and for
+     * later arguments. */
+    if (guess && !invalid_arguments && value->kind == ZX_FUNCTION &&
+        value->result != guess) {
+      Type *again = frontend_instantiate_call(f, c->scope, n, target, context);
+      if (again->kind == ZX_FUNCTION && again->arity == fn->arity) {
+        fn = again;
+        expected = call_parameter_at(fn, i - 1, expanded + open_count);
+      }
+    }
     /* Report one incompatibility per call. A more specific error inside a
      * contextual object or array already identifies the offending value. */
     if (!invalid_arguments && expected && !check_assignable(value, expected, 0)) {

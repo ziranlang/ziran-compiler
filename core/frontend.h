@@ -108,6 +108,8 @@ void frontend_declare_type_parameters(Frontend *, Scope *, Node *);
 Type *frontend_type(Frontend *, Scope *, Node *);
 Node *frontend_copy_type_syntax(Arena *, Node *);
 Type *frontend_expand_application(Frontend *, Type *);
+/* The same for a comparison of types, which has no frontend. */
+Type *frontend_expanded(Type *);
 int frontend_same_application(Type *, Type *);
 Node *frontend_applied_declaration(const Type *);
 Type *frontend_applied_argument(const Type *, const Node *);

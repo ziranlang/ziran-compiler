@@ -135,6 +135,12 @@ int check_receiver_value(Node *);
 int check_derives_from(Node *, Node *);
 Type *frontend_parameter_tuple(Frontend *, Node *, Type *, size_t);
 int check_assignable(Type *, Type *, unsigned);
+/* What the type parameter PARAMETER of the first type is in the second one, or NULL. */
+Type *check_parameter_match(Type *, Type *, Node *parameter);
+/* What PARAMETER of DECLARATION is in the type, which extends or implements it, or
+ * NULL. */
+Type *check_stated_argument(const Type *, const Node *declaration,
+                            const Node *parameter);
 int check_template_shape(Node *pattern, const char *text, const char *parameter,
                          const char **capture, size_t *length);
 int check_numeric_index(Type *);

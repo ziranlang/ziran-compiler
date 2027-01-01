@@ -404,6 +404,83 @@ Type *frontend_applied_argument(const Type *type, const Node *parameter) {
   return binding ? binding->type : NULL;
 }
 
+enum { STATED_LIMIT = 6 };
+
+/* The arguments of an application, in the order of the parameters of DECL. */
+typedef struct {
+  Node *decl;
+  Type *arguments[STATED_LIMIT];
+} StatedType;
+
+static int stated_type(const Type *type, StatedType *stated) {
+  size_t i = 0;
+  stated->decl = type->scope ? frontend_applied_declaration(type) : NULL;
+  for (Node *p = stated->decl ? stated->decl->type_parameters : NULL; p; p = p->next) {
+    if (i == STATED_LIMIT) {
+      return 0;
+    }
+    stated->arguments[i++] = frontend_applied_argument(type, p);
+  }
+  return stated->decl != NULL;
+}
+
+/* Find TARGET among the types that the declaration of FROM extends or implements, or,
+ * with CHECKED, among those that its own check found correct. FROM then has the
+ * arguments of that type. An argument that is more than a parameter of the declaration
+ * is NULL. */
+static int stated_supertype(StatedType *from, const Node *target, int checked,
+                            unsigned depth) {
+  Node *decl = from->decl, *body = decl->annotation;
+  int class = body && body->kind == N_TYPE_OBJECT && (body->flags & F_CLASS);
+  Node *lists[] = {class                       ? body->d
+                   : decl->kind == N_INTERFACE ? decl->a
+                                               : NULL,
+                   class ? body->c : NULL};
+  for (int i = 0; i < 2 && depth < 32; i++) {
+    for (Node *clause = lists[i]; clause; clause = i ? NULL : clause->next) {
+      StatedType base;
+      if ((checked && !(clause->flags & F_CHECKED)) || !clause->type ||
+          !stated_type(clause->type, &base)) {
+        continue;
+      }
+      size_t k = 0;
+      for (Node *p = base.decl->type_parameters; p; p = p->next, k++) {
+        Type *argument = base.arguments[k];
+        size_t own = 0;
+        Node *q = decl->type_parameters;
+        while (q && (!argument || argument->syntax != q)) {
+          q = q->next;
+          own++;
+        }
+        base.arguments[k] =
+            q ? from->arguments[own]
+            : argument && !argument->syntax && !argument->scope &&
+                    (argument->kind <= ZX_STRING || argument->kind == TYPE_ANY)
+                ? argument
+                : NULL;
+      }
+      if (base.decl == target || stated_supertype(&base, target, checked, depth + 1)) {
+        *from = base;
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+Type *check_stated_argument(const Type *type, const Node *declaration,
+                            const Node *parameter) {
+  StatedType stated;
+  if (!stated_type(type, &stated) || !stated_supertype(&stated, declaration, 0, 0)) {
+    return NULL;
+  }
+  size_t i = 0;
+  for (Node *p = declaration->type_parameters; p && p != parameter; p = p->next) {
+    i++;
+  }
+  return stated.arguments[i];
+}
+
 /* The pairs of types that one search for a parameter has looked into. */
 typedef struct {
   struct TriedPair {
@@ -455,16 +532,23 @@ static int already_tried(TriedPairs *t, const Type *source, const Type *target,
 /* Infer from corresponding positions in a callback or input shape. A type
  * parameter belongs to its declaring signature, even when another generic
  * callback uses the same spelling. Never follow the same shapes twice: they
- * may be reached on very many ways. */
+ * may be reached on very many ways. OPEN are the declarations that are being
+ * followed, whose other applications inside them show nothing more. */
+typedef struct OpenPair {
+  const Node *source, *target;
+  const struct OpenPair *outer;
+} OpenPair;
+
 static Type *parameter_match(Type *source, Type *target, Node *parameter,
-                             TriedPairs *tried, unsigned depth) {
+                             TriedPairs *tried, const OpenPair *open, unsigned depth) {
   if (!source || !target || depth > 32) {
     return NULL;
   }
   if (source->syntax == parameter) {
     return target;
   }
-  if (source->kind != target->kind ||
+  /* A type says nothing about a parameter of itself. */
+  if (source == target || source->kind != target->kind ||
       (source->syntax && source->syntax->kind == N_TYPE_PARAMETER)) {
     return NULL;
   }
@@ -485,10 +569,16 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
       for (int j = 0; j < 2; j++) {
         if (left[i]->kind == ZX_OBJECT && left[i]->name && right[j]->name &&
             !strcmp(left[i]->name, right[j]->name)) {
-          Type *match = parameter_match(left[i], right[j], parameter, tried, depth + 1);
+          Type *match =
+              parameter_match(left[i], right[j], parameter, tried, open, depth + 1);
           if (match) {
             return match;
           }
+        }
+        /* U | null against V | null. */
+        if (left[i]->syntax == parameter && left[1 - i]->kind == right[1 - j]->kind &&
+            (left[1 - i]->kind == ZX_NULL || left[1 - i]->kind == ZX_VOID)) {
+          return right[j];
         }
       }
     }
@@ -497,44 +587,67 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
   if (source->kind == ZX_FUNCTION) {
     for (size_t i = 0; i < source->arity && i < target->arity; ++i) {
       Type *match = parameter_match(source->parameters[i], target->parameters[i],
-                                    parameter, tried, depth + 1);
+                                    parameter, tried, open, depth + 1);
       if (match) {
         return match;
       }
     }
-    return parameter_match(source->result, target->result, parameter, tried, depth + 1);
+    return parameter_match(source->result, target->result, parameter, tried, open,
+                           depth + 1);
   }
   if (source->kind == ZX_ARRAY || source->kind == TYPE_PROMISE) {
-    return parameter_match(source->element, target->element, parameter, tried,
+    return parameter_match(source->element, target->element, parameter, tried, open,
                            depth + 1);
   }
   if (source->kind == ZX_OBJECT) {
-    /* Match the applied arguments before descending into methods of a
-     * recursive interface. A nested method can introduce its own binder. */
+    /* Two applications of one declaration differ in their arguments only. Its methods
+     * have parameters of their own, which say nothing about PARAMETER. */
     Node *owner = frontend_applied_declaration(source);
     if (owner && owner == frontend_applied_declaration(target)) {
       for (Node *p = owner->type_parameters; p; p = p->next) {
         Type *match = parameter_match(frontend_applied_argument(source, p),
                                       frontend_applied_argument(target, p), parameter,
-                                      tried, depth + 1);
+                                      tried, open, depth + 1);
         if (match) {
           return match;
         }
       }
+      return NULL;
     }
     if (source->result && target->result && source->name && target->name &&
         !strcmp(source->name, target->name)) {
-      Type *match =
-          parameter_match(source->result, target->result, parameter, tried, depth + 1);
+      Type *match = parameter_match(source->result, target->result, parameter, tried,
+                                    open, depth + 1);
       if (match) {
         return match;
       }
     }
+    StatedType stated, wanted;
+    if (owner && stated_type(source, &stated) && stated_type(target, &wanted) &&
+        (stated_supertype(&stated, wanted.decl, 0, 0) ||
+         stated_supertype(&wanted, stated.decl, 0, 0))) {
+      Type *match = NULL;
+      size_t i = 0;
+      for (Node *p = wanted.decl->type_parameters; p && !match; p = p->next, i++) {
+        match = parameter_match(stated.arguments[i], wanted.arguments[i], parameter,
+                                tried, open, depth + 1);
+      }
+      return match;
+    }
+    OpenPair pair = {owner, owner ? frontend_applied_declaration(target) : NULL, open};
+    if (pair.target) {
+      for (; open; open = open->outer) {
+        if (open->source == pair.source && open->target == pair.target) {
+          return NULL;
+        }
+      }
+      open = &pair;
+    }
     for (Symbol *field = source->properties; field; field = field->next) {
       for (Symbol *other = target->properties; other; other = other->next) {
         if (!strcmp(field->name, other->name)) {
-          Type *match =
-              parameter_match(field->type, other->type, parameter, tried, depth + 1);
+          Type *match = parameter_match(field->type, other->type, parameter, tried,
+                                        open, depth + 1);
           if (match) {
             return match;
           }
@@ -546,9 +659,9 @@ static Type *parameter_match(Type *source, Type *target, Node *parameter,
   return NULL;
 }
 
-static Type *find_parameter(Type *source, Type *target, Node *parameter) {
+Type *check_parameter_match(Type *source, Type *target, Node *parameter) {
   TriedPairs tried = {0};
-  Type *match = parameter_match(source, target, parameter, &tried, 0);
+  Type *match = parameter_match(source, target, parameter, &tried, NULL, 0);
   free(tried.pairs);
   return match;
 }
@@ -569,8 +682,8 @@ static Type *contextual_parameter(const TypePair *path, Type *type) {
         if (fn->parameters[i]->syntax == type->syntax) {
           return target->parameters[i];
         }
-        Type *match =
-            find_parameter(fn->parameters[i], target->parameters[i], type->syntax);
+        Type *match = check_parameter_match(fn->parameters[i], target->parameters[i],
+                                            type->syntax);
         if (match) {
           if (type->syntax->annotation && match != type &&
               !assignable(match, type->element, 0, path->parent)) {
@@ -582,7 +695,7 @@ static Type *contextual_parameter(const TypePair *path, Type *type) {
       /* Parameters that appear only in the output can be inferred from the
        * expected result, unless its value will be discarded. */
       if (target->result && target->result->kind != ZX_VOID) {
-        Type *match = find_parameter(fn->result, target->result, type->syntax);
+        Type *match = check_parameter_match(fn->result, target->result, type->syntax);
         if (match && (!type->syntax->annotation ||
                       assignable(match, type->element, 0, path->parent))) {
           return match;
@@ -620,6 +733,94 @@ static int aligned_application(Type *a, Type *b, const TypePair *path, unsigned 
     }
   }
   return 1;
+}
+
+/* Whether two type arguments are the same one under the method bindings of PATH. */
+static int same_argument(const TypePair *path, Type *a, Type *b) {
+  return a && b &&
+         (erased_parameter(path, a) || erased_parameter(path, b) ||
+          aligned_application(a, b, path, 0));
+}
+
+/* Whether what holds for the type argument SEEN also holds for TYPE. A parameter
+ * without a bound stands for every type. */
+static int covers_argument(const TypePair *path, Type *seen, Type *type) {
+  if (!seen || !type || erased_parameter(path, seen)) {
+    return seen && type;
+  }
+  Type *general = contextual_parameter(path, seen);
+  return (general->syntax && general->syntax->kind == N_TYPE_PARAMETER &&
+          !general->syntax->annotation) ||
+         same_argument(path, seen, type);
+}
+
+/* How deep applications are nested in the type arguments of TYPE. */
+static unsigned argument_depth(const Type *type, unsigned limit) {
+  Node *decl = type && type->scope ? frontend_applied_declaration(type) : NULL;
+  unsigned deepest = 0;
+  for (Node *p = decl && limit ? decl->type_parameters : NULL; p; p = p->next) {
+    unsigned depth = argument_depth(frontend_applied_argument(type, p), limit - 1);
+    deepest = depth > deepest ? depth : deepest;
+  }
+  return decl ? deepest + 1 : 0;
+}
+
+/* Whether the declaration of FROM states that it conforms to TO with these arguments.
+ */
+static int stated_application(Type *from, Type *to, const TypePair *path) {
+  StatedType source, target;
+  if (!stated_type(from, &source) || !stated_type(to, &target) ||
+      !stated_supertype(&source, target.decl, 1, 0)) {
+    return 0;
+  }
+  size_t i = 0;
+  for (Node *p = target.decl->type_parameters; p; p = p->next, i++) {
+    Type *a = source.arguments[i], *b = target.arguments[i];
+    if (!a || !b ||
+        (a->kind != TYPE_ANY && b->kind != TYPE_ANY && !same_argument(path, a, b))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* Each generic method of a class brings its own type arguments, so Future<U> and
+ * Stage<U> of such a method are never the pair that is being compared. That pair covers
+ * them when the same arguments agree on both sides. Arguments that never become simpler
+ * have no end and count as accepted after a few steps, as in TypeScript. */
+static int covered_application(Type *from, Type *to, const TypePair *path) {
+  Node *source = frontend_applied_declaration(from);
+  Node *target = source ? frontend_applied_declaration(to) : NULL;
+  unsigned steps = 0, deep = 0;
+  for (const TypePair *seen = target ? path : NULL; seen; seen = seen->parent) {
+    if (seen->from->kind != ZX_OBJECT || seen->to->kind != ZX_OBJECT ||
+        frontend_applied_declaration(seen->from) != source ||
+        frontend_applied_declaration(seen->to) != target) {
+      continue;
+    }
+    int covered = 1;
+    for (Node *p = source->type_parameters; p && covered; p = p->next) {
+      Type *known = frontend_applied_argument(seen->from, p);
+      Type *given = frontend_applied_argument(from, p);
+      covered = covers_argument(path, known, given);
+      for (Node *q = target->type_parameters; q && covered; q = q->next) {
+        covered = !same_argument(path, known, frontend_applied_argument(seen->to, q)) ||
+                  same_argument(path, given, frontend_applied_argument(to, q));
+      }
+    }
+    for (Node *q = target->type_parameters; q && covered; q = q->next) {
+      covered = covers_argument(path, frontend_applied_argument(seen->to, q),
+                                frontend_applied_argument(to, q));
+    }
+    deep = deep ? deep : argument_depth(from, 16);
+    unsigned outer = argument_depth(seen->from, 16);
+    steps += outer <= deep;
+    deep = outer < deep ? outer : deep;
+    if (covered || steps >= 3) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 /* An all-optional shape without index signatures is a weak type. A
@@ -1143,12 +1344,16 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
     int complete = 1;
     for (Node *p = generic->type_parameters; p; p = p->next) {
       unsigned variance = p->flags & (F_VARIANCE_IN | F_VARIANCE_OUT);
-      if (!variance) {
-        complete = 0;
-        continue;
-      }
       Type *a = frontend_applied_argument(from, p),
            *b = frontend_applied_argument(to, p);
+      if (a && b && (a->kind == TYPE_ANY || b->kind == TYPE_ANY)) {
+        /* It fits in both directions, wherever the members have it. */
+        continue;
+      }
+      if (!variance) {
+        complete &= path && same_argument(path, a, b);
+        continue;
+      }
       if (!a || !b) {
         complete = 0;
         continue;
@@ -1652,6 +1857,12 @@ static int assignable(Type *from, Type *to, unsigned depth, const TypePair *path
         return 1;
       }
     }
+    if (stated_application(from, to, path) ||
+        (path && covered_application(from, to, path))) {
+      return 1;
+    }
+    from = frontend_expanded(from);
+    to = frontend_expanded(to);
     TypePair pair = {from, to, path, NULL};
     path = &pair;
     for (int i = 0; i < 2; i++) {
