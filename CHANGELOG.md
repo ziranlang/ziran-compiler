@@ -1,5 +1,6 @@
 # Changelog
 ## [Unreleased]
+- `ziran run` and native builds tell the window which app they are, so it has the name and icon of the project.
 - Native builds keep compiled parts in the `build/` folder of the module that they belong to, one version each. Programs with the same C sources share them.
 - Java programs use the classes of libGDX with their own types. The language covers more: several constructors, interface methods with a body, fields that hide one of the base class, boxed numbers in collections and lambdas, exact `long`, own exception classes and several `catch` clauses. Enums take constructor arguments and members, `+=` rounds as on the JVM, floats print as in Java, and `new int[3][4]`, `outer.new Inner()` and `case` labels with constants work. The collections of `java.util` take any element type and work as in the JDK, and files may refer to each other in any order. `getClass()` gives one object per class, exceptions keep their causes and types, `Thread.sleep` lets other threads go on, `import java.io.*` names the classes of the JDK too, `Enum` works as a type with `Enum.valueOf`, an array of a base class takes different subclasses, and `System.out` has `print`, `printf` and `flush`.
 - `import "./file.c"` runs a C file whose names the program does not use, as with a TypeScript file. The compiler keeps its temporary files in `TMPDIR`.

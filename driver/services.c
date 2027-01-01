@@ -890,6 +890,12 @@ static int services(Driver *d, const char *target, const char *output,
     if (driver_patterns(d)) {
       fputs("#define ZIRAN_APP_PATTERNS 1\n", header);
     }
+    const char *root = d->project_root ? d->project_root : d->app_root;
+    const char *id =
+        p->view >= 0 && root ? package_app_id(d->runtime, &d->arena, root) : NULL;
+    if (id && *id && !strpbrk(id, "\"\\\n")) {
+      fprintf(header, "#define ZIRAN_APP_ID \"%s\"\n", id);
+    }
   }
   int has_c_service = 0;
   /* The model provider constructs shared scene geometry even when the caller
