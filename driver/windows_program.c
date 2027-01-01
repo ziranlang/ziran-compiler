@@ -2,6 +2,7 @@
    libraries it links with, and the DLLs that must lie beside its executable. */
 #define _GNU_SOURCE
 #include "windows_program.h"
+#include "parts.h"
 #include "packages/packages.h"
 #include "../../platform/files.h"
 #include "../../zx/sha256.h"
@@ -13,9 +14,7 @@
 static const char pins_file[] = "tools/windows/libraries.txt";
 
 static const char *build_file(Driver *d, const char *name) {
-  const char *build = driver_environment(d, "BUILD_DIR");
-  const char *directory = driver_path(d, d->root, build && *build ? build : "build");
-  return driver_path(d, directory, name);
+  return driver_path(d, driver_sdk_build(d), name);
 }
 
 static _Noreturn void missing_library(Driver *d, const char *path) {
@@ -32,29 +31,15 @@ void driver_windows_headers(Driver *d) {
 }
 
 #ifdef _WIN32
-/* The Makefile's WINDOWS_TOOLCHAIN: an absolute XDG_CACHE_HOME, else the .cache
-   folder in the user's profile, then ziran/windows-toolchain. */
-static const char *toolchain_file(Driver *d, const char *name) {
-  const char *cache = driver_environment(d, "XDG_CACHE_HOME");
-  if (!cache || !host_absolute(cache)) {
-    char *home = host_home();
-    if (!home) {
-      return NULL;
-    }
-    cache = driver_path(d, home, ".cache");
-    free(home);
-  }
-  return driver_path(d, driver_path(d, cache, "ziran/windows-toolchain"), name);
-}
-
 const char *driver_windows_tool(Driver *d, const char *variable, const char *tool,
                                 const char *fallback) {
   const char *configured = driver_environment(d, variable);
   if (configured && *configured) {
     return configured;
   }
-  const char *path = toolchain_file(d, tool);
-  return path && host_readable(path) ? path : fallback;
+  /* tests/windows/toolchain.py puts them there. */
+  const char *path = driver_path(d, build_file(d, "tools/windows"), tool);
+  return host_readable(path) ? path : fallback;
 }
 #endif
 

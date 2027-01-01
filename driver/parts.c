@@ -152,8 +152,9 @@ const char *driver_run_place(Driver *d, const char *input) {
   }
   /* A program starts also where nothing can be kept. */
   const char *parts = package_parts(&d->arena, build, "run");
-  return parts ? driver_path(d, program_folder(d, parts, module, source), "program")
-               : NULL;
+  return parts && host_writable_directory(parts)
+             ? driver_path(d, program_folder(d, parts, module, source), "program")
+             : NULL;
 }
 #endif
 
