@@ -5048,6 +5048,55 @@ static void attach_settings(Frontend *f) {
                  extensions, "\"sqlite\"");
 }
 
+/* A package compiled from source is not the entry, yet its exports are still the public
+   API a consumer binds against: record them the same way, or the built image loses the
+   package's types on the way in. Binary imports already carry merged descriptors and
+   are skipped. Only what the entry names reaches the image: the FIRST time every module
+   gives the signatures that it declares, and the exports called like a MISSING type.
+   Later the exports with such a name are enough, or without MISSING all that are left.
+   Returns how many records this wrote. */
+static int module_types(Frontend *f, TypeRecorder *records,
+                        const unsigned char *missing, int first) {
+  ZxProgram *p = &f->runtime->program;
+  int wrote = 0;
+  for (SourceModule *sm = f->modules; sm; sm = sm->next) {
+    if (sm == f->entry || sm->index < 0 ||
+        (!sm->tree && !language_direct(sm) && !sm->c99)) {
+      continue;
+    }
+    ZxModule *zm = &p->modules[sm->index];
+    int wanted = first || !missing;
+    for (uint32_t i = 0; i < zm->export_count && !wanted; i++) {
+      wanted = zm->exports[i].descriptor == UINT32_MAX && missing[zm->exports[i].name];
+    }
+    if (!wanted) {
+      continue;
+    }
+    type_records_module(records);
+    if (((ModuleEntry *)sm)->declarations) {
+      type_records_tree(records, f, sm, ((ModuleEntry *)sm)->declarations);
+    }
+    if (sm->c99 && ((C99 *)sm->c99)->declared_public) {
+      type_records_c99(records, f, sm, sm->c99);
+    }
+    for (uint32_t i = 0; i < zm->export_count; i++) {
+      ZxExport *e = &zm->exports[i];
+      char *name = zx_to_utf8(f->runtime, p->strings[e->name]);
+      Symbol *s = frontend_find(sm->scope, name, 0);
+      if (s && (first || e->descriptor == UINT32_MAX)) {
+        Type *t = frontend_symbol_type(f, s);
+        e->descriptor = type_records_signature(records, name);
+        if (e->descriptor == UINT32_MAX && (missing ? missing[e->name] : !first)) {
+          e->descriptor = type_records_export(records, f, sm, t, s->declaration);
+        }
+        wrote += e->descriptor != UINT32_MAX;
+      }
+      free(name);
+    }
+  }
+  return wrote;
+}
+
 /* Compiles INPUT into RUNTIME, or returns 0 when a package can give Python dictionaries
  * and PYTHON_MAPS says that none does. */
 static int compile_source(ZxRuntime *runtime, const char *input,
@@ -5230,39 +5279,17 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   } else if (f.entry->tree && p->entry < 0 && p->view < 0) {
     types = type_records_types(records, &f, f.entry, &type_count);
   }
-  /* A package compiled from source is not the entry, yet its exports are
-     still the public API a consumer binds against: record them the same
-     way, or the built image loses the package's types on the way in.
-     Binary imports already carry merged descriptors and are skipped. Only what
-     the entry names reaches the image. */
-  int closed = type_records_closed(p, types, type_count);
-  for (SourceModule *sm = f.modules; sm; sm = sm->next) {
-    if (sm == f.entry || sm->index < 0 ||
-        (!sm->tree && !language_direct(sm) && !sm->c99)) {
-      continue;
-    }
-    ZxModule *zm = &p->modules[sm->index];
-    type_records_module(records);
-    if (((ModuleEntry *)sm)->declarations) {
-      type_records_tree(records, &f, sm, ((ModuleEntry *)sm)->declarations);
-    }
-    if (sm->c99 && ((C99 *)sm->c99)->declared_public) {
-      type_records_c99(records, &f, sm, sm->c99);
-    }
-    for (uint32_t i = 0; i < zm->export_count; i++) {
-      ZxExport *e = &zm->exports[i];
-      char *name = zx_to_utf8(runtime, p->strings[e->name]);
-      Symbol *s = frontend_find(sm->scope, name, 0);
-      if (s) {
-        Type *t = frontend_symbol_type(&f, s);
-        uint32_t declared = type_records_signature(records, name);
-        e->descriptor = declared != UINT32_MAX || closed
-                            ? declared
-                            : type_records_export(records, &f, sm, t, s->declaration);
-      }
-      free(name);
-    }
+  unsigned char *missing = type_records_missing(p, types, type_count);
+  int wrote = module_types(&f, records, missing, 1);
+  while (missing && wrote) {
+    free(missing);
+    missing = type_records_missing(p, types, type_count);
+    wrote = missing && module_types(&f, records, missing, 0);
   }
+  if (missing && memchr(missing, 2, p->string_count)) {
+    module_types(&f, records, NULL, 0);
+  }
+  free(missing);
   if (getenv("ZIRAN_DUMP_TYPES")) {
     type_records_dump(runtime, stderr);
   }

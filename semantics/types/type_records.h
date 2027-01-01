@@ -35,9 +35,10 @@ uint32_t *type_records_types(TypeRecorder *, Frontend *, SourceModule *,
 void type_records_publish(TypeRecorder *, const uint32_t *types, uint32_t count);
 uint32_t type_records_public(ZxProgram *);
 
-/* Whether the root's exports and its COUNT named TYPES lead to every type that they
- * name, so that no other module has to give its own. */
-int type_records_closed(ZxProgram *, uint32_t *types, uint32_t count);
+/* Marks each string that the root's exports and its COUNT named TYPES use as the name
+ * of a type without a record: 1 when the language has a type of that name, else 2.
+ * NULL when every type has one. Freed by the caller. */
+unsigned char *type_records_missing(ZxProgram *, uint32_t *types, uint32_t count);
 
 /* Drops every record that the root's exports do not lead to. The COUNT named TYPES
  * are the root's own; with KEEP they stay and TYPES gets their new places. */

@@ -3110,10 +3110,12 @@ static void place_child(void *ctx, uint32_t *child) {
   *child = ((Compaction *)ctx)->places[*child] - 1;
 }
 
-/* Keeps what the records in the queue lead to. Returns how many names have none. */
-static uint32_t keep_reached(Compaction *c, const uint32_t *names) {
+/* Keeps what the records in the queue lead to, and marks the names without a record in
+   MISSING. Returns how many uses they have. */
+static uint32_t keep_reached(Compaction *c, const uint32_t *names,
+                             unsigned char *missing) {
   ZxProgram *p = c->p;
-  uint32_t missing = 0;
+  uint32_t unknown = 0;
   while (c->count) {
     uint32_t at = c->queue[--c->count];
     uint32_t tag = p->descriptors[at] & TYPE_RECORD_TAG_MASK;
@@ -3122,19 +3124,19 @@ static uint32_t keep_reached(Compaction *c, const uint32_t *names) {
       uint32_t record = names[p->descriptors[at + 1]];
       if (record--) {
         keep_record(c, &record);
-      } else {
-        missing++;
+      } else if (missing) {
+        missing[p->descriptors[at + 1]] = 2;
+        unknown++;
       }
     }
   }
-  return missing;
+  return unknown;
 }
 
-/* Whether the root's exports and its COUNT named TYPES lead to every type that they
-   name. The other modules then have nothing to add to the image. */
-int type_records_closed(ZxProgram *p, uint32_t *types, uint32_t count) {
+unsigned char *type_records_missing(ZxProgram *p, uint32_t *types, uint32_t count) {
   Compaction c = {.p = p, .places = calloc(p->descriptor_words + 1, sizeof *c.places)};
-  if (!c.places) {
+  unsigned char *missing = calloc(p->string_count + 1, 1);
+  if (!c.places || !missing) {
     zx_error("out of memory");
   }
   const ZxModule *root = &p->modules[p->root];
@@ -3148,11 +3150,22 @@ int type_records_closed(ZxProgram *p, uint32_t *types, uint32_t count) {
     keep_record(&c, &types[i]);
   }
   uint32_t *names = type_views_names(p, types, count);
-  uint32_t missing = keep_reached(&c, names);
+  uint32_t unknown = keep_reached(&c, names, missing);
   free(names);
   free(c.places);
   free(c.queue);
-  return !missing;
+  if (!unknown) {
+    free(missing);
+    return NULL;
+  }
+  for (uint32_t i = 0; i < p->string_count; i++) {
+    if (missing[i]) {
+      char *name = zx_to_utf8(NULL, p->strings[i]);
+      missing[i] = type_views_builtin(name) ? 1 : 2;
+      free(name);
+    }
+  }
+  return missing;
 }
 
 /* An image explains the values it exports itself. The types of modules within it
@@ -3183,7 +3196,7 @@ void type_records_compact(ZxProgram *p, uint32_t *types, uint32_t count, int kee
   if (listed != UINT32_MAX) {
     keep_record(&c, &listed);
   }
-  keep_reached(&c, names);
+  keep_reached(&c, names, NULL);
   /* Children come first, so one pass in table order moves every record. */
   uint32_t words = 0;
   p->descriptor_count = 0;
