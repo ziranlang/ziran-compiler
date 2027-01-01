@@ -1556,11 +1556,44 @@ static void package_desktop(Driver *d, const char *output, const char *image) {
 }
 #endif
 
+/* Remove the libraries of an earlier package in OUTPUT that this one does not use. */
+static void remove_unused(Driver *d, const char *output, ZxValue libraries,
+                          const char *data, const char *html) {
+  const char *folder = driver_path(d, output, "providers");
+  char **names;
+  int count = host_list(folder, &names);
+  for (int i = 0; i < count; i++) {
+    ZxValue path = zx_utf8(d->runtime, driver_path(d, "providers", names[i]));
+    size_t j = 0;
+    while (j < libraries.heap->length &&
+           !zx_same_value(zx_get(d->runtime, libraries.heap->items[j],
+                                 zx_utf8(d->runtime, "path")),
+                          path)) {
+      j++;
+    }
+    const char *file = driver_path(d, folder, names[i]);
+    if (j == libraries.heap->length && host_unlink(file)) {
+      zx_error("cannot remove old library %s: %s", file, strerror(errno));
+    }
+    free(names[i]);
+  }
+  if (count >= 0) {
+    free(names);
+  }
+  if (!data) {
+    host_unlink(driver_path(d, output, "zx-data.so"));
+  }
+  if (!html) {
+    host_unlink(driver_path(d, output, "zx-html.so"));
+  }
+}
+
 void driver_package_host(Driver *d, const char *input, const char *output,
                          CompilerImage image) {
   int discover = 0;
   HostProviders providers = {0};
   const char *runner = prepare_runner(d, &discover, &providers);
+  int again = host_readable(driver_path(d, output, "launch.json"));
   if (host_mkdirs(driver_path(d, output, "providers"))) {
     zx_error("cannot create package directory %s: %s", output, strerror(errno));
   }
@@ -1569,14 +1602,15 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   if (package_copy(d, runner, copy, 1)) {
     zx_error("cannot package runner %s: %s", runner, strerror(errno));
   }
+  const char *data = NULL, *html = NULL;
 #ifdef _WIN32
   driver_windows_dlls(d, runner, output);
 #else
-  const char *data = prepare_data(d, &discover);
+  data = prepare_data(d, &discover);
   if (data && package_copy(d, data, driver_path(d, output, "zx-data.so"), 0)) {
     zx_error("cannot package data provider %s: %s", data, strerror(errno));
   }
-  const char *html = prepare_html(d, &discover, providers.html);
+  html = prepare_html(d, &discover, providers.html);
   if (html && package_copy(d, html, driver_path(d, output, "zx-html.so"), 0)) {
     zx_error("cannot package the HTML document %s: %s", html, strerror(errno));
   }
@@ -1598,5 +1632,8 @@ void driver_package_host(Driver *d, const char *input, const char *output,
   check_host_file(d, data, output);
   check_host_file(d, html, output);
 #endif
+  if (again) {
+    remove_unused(d, output, libraries, data, html);
+  }
   puts(output);
 }
