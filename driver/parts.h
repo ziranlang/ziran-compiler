@@ -18,7 +18,8 @@ const char *driver_parts_target(const Driver *);
  * for a file that belongs to no module. */
 const char *driver_parts(Driver *, const char *path, const char *target);
 /* The folder for the parts of the program itself, or NULL when OUTPUT lies outside the
- * build folder of the project: then nothing of the program stays. */
+ * build folder of the project: then nothing of the program stays. Without OUTPUT it is
+ * NULL only for a program from the standard input. */
 const char *driver_program_parts(Driver *, const char *output, const char *target);
 /* The object file for a C source. Those generated in SCRATCH go to folder PROGRAM. */
 const char *driver_part_object(Driver *, const char *source, const char *target,

@@ -78,7 +78,7 @@ static size_t web_position(ZxValue value, size_t limit) {
 }
 
 static void publish_web(Driver *d, const char *output, const char *folder,
-                        const char *record, const EditorHost *host) {
+                        const EditorHost *host, const char *record, const char *key) {
   ZxRuntime *r = d->runtime;
   const char *slash = strrchr(output, '/');
   if (!slash || !slash[1]) {
@@ -138,21 +138,11 @@ static void publish_web(Driver *d, const char *output, const char *folder,
     }
     zx_array_push(r, manifest, zx_utf8(r, files[i].name));
   }
-  char key[65];
-  zx_sha256_hex(output, strlen(output), key);
-  const char *project = d->project_root ? d->project_root : d->root;
-  const char *cache = package_project_cache(&d->arena, project);
-  const char *owned =
-      driver_path(d, driver_path(d, cache, "web-artifacts"), suffix(d, key, ".json"));
-  ZxValue previous =
-      package_exists(owned) ? package_json(r, &d->arena, owned) : zx_array(r, NULL, 0);
-  if (previous.type != ZX_ARRAY) {
-    zx_error("invalid web artifact record: %s", owned);
-  }
+  ZxValue previous = web_written(d, "outputs.json", output);
   FILE *stamps = NULL;
-  if (record) {
+  if (host->rows) {
     stamps = host_tmpfile();
-    if (!stamps || host->length < 4 ||
+    if (!stamps || fprintf(stamps, "%s\n", key) < 0 || host->length < 4 ||
         memcmp(host->rows + host->length - 4, "end\n", 4) ||
         fwrite(host->rows, 1, host->length - 4, stamps) != host->length - 4) {
       zx_error("cannot start preview record %s", record);
@@ -201,7 +191,7 @@ static void publish_web(Driver *d, const char *output, const char *folder,
     size_t n = strlen(stem);
     if (strncmp(old, stem, n) || (old[n] != '-' && old[n] != '.') ||
         strpbrk(old, "/\\")) {
-      zx_error("invalid web artifact record: %s", owned);
+      zx_error("invalid web output record: %s", output);
     }
     size_t j = 0;
     while (j < count && strcmp(old, files[j].name)) {
@@ -211,13 +201,10 @@ static void publish_web(Driver *d, const char *output, const char *folder,
       zx_error("cannot remove obsolete web artifact %s", old);
     }
   }
-  size_t length;
-  char *json =
-      zx_to_utf8_bytes(r, compiler_json_write(r, manifest, "web artifacts"), &length);
-  write_preview_record(d, owned, json, length);
-  free(json);
+  web_record_written(d, "outputs.json", output, manifest);
   if (stamps) {
     char *text = NULL;
+    size_t length;
     if (fputs("end\n", stamps) == EOF || host_stream_finish(stamps, &text, &length)) {
       zx_error("cannot finish preview record %s", record);
     }

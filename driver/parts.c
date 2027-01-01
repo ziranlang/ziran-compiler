@@ -145,7 +145,7 @@ const char *driver_program_parts(Driver *d, const char *output, const char *targ
     return NULL;
   }
   const char *build = project_build(d);
-  return below(output, build) ? program_folder(d, build, target) : NULL;
+  return !output || below(output, build) ? program_folder(d, build, target) : NULL;
 }
 
 #if defined(__linux__) && !defined(ZX_PORTABLE)

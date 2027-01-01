@@ -112,8 +112,8 @@ static size_t web_site_scripts(Driver *d, WebRoute *files, ZxValue entries,
   return count;
 }
 
-static void web_write_site(Driver *d, const char *output, const char *record,
-                           ZxValue manifest, WasmReader runtime) {
+static void web_write_site(Driver *d, const char *output, ZxValue manifest,
+                           WasmReader runtime) {
   ZxRuntime *r = d->runtime;
   const ZxProgram *p = &r->program;
   ZxValue routes = package_field(r, manifest, "files");
@@ -127,15 +127,7 @@ static void web_write_site(Driver *d, const char *output, const char *record,
   }
   const char *directory = source_text(&d->arena, output, slash + 1 - output);
   const char *entry = suffix(d, slash + 1, ".html");
-  ZxValue previous = zx_array(r, NULL, 0);
-  if (package_exists(record)) {
-    size_t length;
-    const char *data = driver_read(d, record, &length);
-    previous = compiler_json_read(r, zx_utf8_bytes(r, data, length), record);
-    if (previous.type != ZX_ARRAY) {
-      zx_error("invalid website record %s", record);
-    }
-  }
+  ZxValue previous = web_written(d, "sites.json", output);
   size_t count = routes.heap->length, old_count = previous.heap->length;
   ZxValue entries = package_field(r, manifest, "scripts");
   size_t capacity = count + 1 + (runtime.at ? entries.heap->length + 1 : 0);
@@ -219,8 +211,6 @@ static void web_write_site(Driver *d, const char *output, const char *record,
     ZxValue fields[] = {zx_utf8(r, name), zx_utf8(r, hash)};
     zx_set(r, next, zx_number(next.heap->length), zx_array(r, fields, 2));
   }
-  size_t length;
-  char *json = zx_to_utf8_bytes(r, compiler_json_write(r, next, record), &length);
   if (changed) {
     driver_publish(writes, changed);
   }
@@ -229,8 +219,7 @@ static void web_write_site(Driver *d, const char *output, const char *record,
       zx_error("cannot remove website output %s", remove[i]);
     }
   }
-  driver_publish(&(DriverOutput){record, json, length}, 1);
-  free(json);
+  web_record_written(d, "sites.json", output, next);
 }
 
 /* The SDK supplies both sides of a quoted string. Only the base64 alphabet
@@ -270,8 +259,7 @@ static const char *web_site_key(Driver *d, const ZxResource *index,
   return suffix(d, "website-", digest);
 }
 
-static int web_site(Driver *d, const char *output, const char *record,
-                    const char *scratch) {
+static int web_site(Driver *d, const char *output, const char *scratch) {
   const char *ahead = driver_environment(d, "ZIRAN_WEB_AOT");
   if (ahead && !strcmp(ahead, "1")) {
     zx_error("WebAssembly AOT requires an application image, received a website");
@@ -326,7 +314,7 @@ static int web_site(Driver *d, const char *output, const char *record,
   if (source) {
     return 0;
   }
-  web_write_site(d, output, record, manifest, runtime);
+  web_write_site(d, output, manifest, runtime);
   free(body.bytes);
   return 1;
 }

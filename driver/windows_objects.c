@@ -1,16 +1,16 @@
 /* The C sources of a Windows program, compiled once and then kept.
  *
- * On Linux tools/compiler-cache.py does this. The key, the files and their locks follow
- * the same rules here, but a build on Windows needs no Python. Linux preprocesses every
- * source on every build to find out what it reads. Starting a program takes much longer
- * on Windows, so GCC lists the headers when it compiles a source, and later builds
- * compare those files.
+ * On Linux tools/compiler-cache.py does this. The objects, their places and locks
+ * follow the same rules here, but a build on Windows needs no Python. Linux
+ * preprocesses every source on every build to find out what it reads. Starting a
+ * program takes much longer on Windows, so GCC lists the headers when it reads a
+ * source, and later builds compare those files.
  *
- * The cache holds, each written under another name first:
- *   SOURCE.inputs  the files that GCC read, and the places where it found none
- *   KEY.o          the object, whose key covers SOURCE and the contents of its inputs
- *   KEY.sha256     the checksum of that object, which also tells when it was last used
- *   HASH.h         the header of a build, under a name that only its text decides */
+ * An object lies in the build folder of the module that owns its source. A new one
+ * replaces it. The note beside it, NAME.o.from, holds
+ *   KEY TEXT SIZE TIME   the keys of the inputs and of the preprocessed text, the
+ * object SOURCE +FILE, -FILE         the files that GCC read, and the places where it
+ * found none Programs pass different flags. Then KEY differs, but mostly not TEXT. */
 #ifdef _WIN32
 #define _GNU_SOURCE
 #ifndef _WIN32_WINNT
@@ -29,9 +29,6 @@
 #include <string.h>
 #include <windows.h>
 
-#define CACHE_HIGH ((uint64_t)1 << 30)
-#define CACHE_LOW (CACHE_HIGH / 4 * 3)
-#define MINUTE_NS ((int64_t)60 * 1000000000)
 /* GCC needs up to 245 MB for one source of Ziran. */
 #define JOB_MEMORY ((uint64_t)512 << 20)
 #define FREE_MEMORY ((uint64_t)1 << 30)
@@ -63,20 +60,25 @@ typedef struct File {
 typedef struct {
   const char *source;
   size_t position;
+  /* Its name in the folder of this build, without and with that folder. */
+  const char *number, *place;
   uint64_t size;
   int uses_header, reused, status;
-  /* What to link: a name in the cache, or the path of an object that isn't kept. */
-  char *object;
-  char *messages, *problem;
+  /* Where the object stays. */
+  const char *object;
+  Text messages;
+  char *problem;
 } Unit;
 
 typedef struct {
   const WindowsBuild *plan;
   const char *header;
-  /* The flags for GCC without the header. */
-  const char **flags;
-  size_t flag_count;
-  char configuration[65];
+  /* The flags for GCC without the header, and those that matter for preprocessed text.
+   */
+  const char **flags, **code_flags;
+  size_t flag_count, code_flag_count;
+  /* The compiler, and the compiler with the folders for headers. */
+  char tools[65], configuration[65];
   const char **folders;
   size_t folder_count, quote_count;
   int64_t started;
@@ -501,18 +503,19 @@ static int run_gcc(Build *b, const char *const *argv, const char *directory,
   return result.status;
 }
 
-/* GCC with the flags of this build and REST. */
-static int run_with_flags(Build *b, const char *const *rest, size_t count,
-                          const char *errors, char **output) {
-  const char **argv = calloc(b->flag_count + count + 2, sizeof *argv);
+/* GCC with FLAGS and REST. */
+static int run_with_flags(Build *b, const char *const *flags, size_t flag_count,
+                          const char *const *rest, size_t count, const char *errors,
+                          char **output) {
+  const char **argv = calloc(flag_count + count + 2, sizeof *argv);
   if (!argv) {
     zx_error("out of memory");
   }
   argv[0] = b->plan->arguments[0];
-  if (b->flag_count) {
-    memcpy(argv + 1, b->flags, b->flag_count * sizeof *argv);
+  if (flag_count) {
+    memcpy(argv + 1, flags, flag_count * sizeof *argv);
   }
-  memcpy(argv + 1 + b->flag_count, rest, count * sizeof *argv);
+  memcpy(argv + 1 + flag_count, rest, count * sizeof *argv);
   int status = run_gcc(b, argv, b->plan->scratch, errors, output);
   free(argv);
   return status;
@@ -524,71 +527,90 @@ static char *cannot(Build *b, const char *what, const char *path) {
                 joined(b, ": ", strerror(error), ""));
 }
 
-/* Compile into the folder of this build. Returns the rule with the files GCC read. */
-static char *compile(Build *b, Unit *unit, const char *number) {
-  const char *place = joined(b, b->plan->scratch, "/", number);
-  const char *object = joined(b, number, ".o", ""), *list = joined(b, number, ".d", "");
-  /* The header comes last, and only for the source that needs it. */
-  const char *const rest[] = {"-MD",        "-MF", list,   "-MT",      "unit",   "-c",
-                              unit->source, "-o",  object, "-include", b->header};
-  size_t count = sizeof rest / sizeof *rest - (unit->uses_header && b->header ? 0 : 2);
-  unit->status = run_with_flags(b, rest, count, place, NULL);
+/* One step of GCC for UNIT, whose messages are kept. Returns 0 when it failed. */
+static int step(Build *b, Unit *unit, const char *const *flags, size_t flag_count,
+                const char *const *rest, size_t count) {
+  const char *errors = joined(b, unit->place, ".err", "");
+  unit->status = run_with_flags(b, flags, flag_count, rest, count, errors, NULL);
   if (unit->status < 0) {
     unit->problem = cannot(b, "start", b->plan->arguments[0]);
   }
-  unit->messages = read_file(place, NULL);
-  if (unit->status) {
+  char *messages = read_file(errors, NULL);
+  append(&unit->messages, messages ? messages : "", messages ? strlen(messages) : 0);
+  free(messages);
+  return !unit->status;
+}
+
+/* Preprocess into the folder of this build. Returns the rule with the files GCC read,
+ * and the key of the text. */
+static char *preprocess(Build *b, Unit *unit, char key[65]) {
+  const char *number = unit->number;
+  const char *text = joined(b, number, ".i", ""), *list = joined(b, number, ".d", "");
+  /* Comments can allow a case to fall through. The header comes last, and only for the
+   * source that needs it. */
+  const char *const rest[] = {"-E", "-CC", "-MD",      "-MF",
+                              list, "-MT", "unit",     unit->source,
+                              "-o", text,  "-include", b->header};
+  size_t count = sizeof rest / sizeof *rest - (unit->uses_header && b->header ? 0 : 2);
+  if (!step(b, unit, b->flags, b->flag_count, rest, count)) {
     return NULL;
   }
-  list = joined(b, place, ".d", "");
-  char *rule = read_file(list, NULL);
-  if (!rule) {
-    unit->problem = cannot(b, "read", list);
+  size_t length;
+  char *rule = read_file(joined(b, unit->place, ".d", ""), NULL);
+  char *bytes = read_file(joined(b, unit->place, ".i", ""), &length);
+  if (!rule || !bytes) {
+    unit->problem = cannot(b, "read what GCC wrote into", b->plan->scratch);
+    free(rule);
+    free(bytes);
+    return NULL;
   }
+  ZxSha256 hash = zx_sha256_begin();
+  hash_text(&hash, b->tools);
+  for (size_t i = 0; i < b->code_flag_count; i++) {
+    hash_text(&hash, b->code_flags[i]);
+  }
+  zx_sha256_update(&hash, bytes, length);
+  zx_sha256_finish(hash, key);
+  free(bytes);
   return rule;
 }
 
-/* Whether the cache has the object of KEY and nothing damaged it. */
-static int usable(Build *b, const char *key, int64_t *used) {
-  const char *place = joined(b, b->plan->cache, "/", key);
-  const char *receipt = joined(b, place, ".sha256", "");
-  size_t length;
+static int object_state(const char *object, char state[64]) {
   HostFileInfo info;
-  char *expected = read_file(receipt, NULL);
-  char *bytes = expected ? read_file(joined(b, place, ".o", ""), &length) : NULL;
-  int valid = 0;
-  if (bytes) {
-    char digest[65];
-    zx_sha256_hex(bytes, length, digest);
-    valid = !strcmp(digest, expected) && !host_stat(receipt, 1, &info);
-    *used = info.changed_ns;
+  if (host_stat(object, 1, &info) || info.kind != HOST_FILE || !info.size) {
+    return 0;
   }
-  free(bytes);
-  free(expected);
-  return valid;
+  snprintf(state, 64, "%llu %lld", (unsigned long long)info.size,
+           (long long)info.changed_ns);
+  return 1;
 }
 
-/* Keep a new object under its key. Without BUILT only the receipt gets a new date, so
- * that nothing removes its object as old. */
-static int store(Build *b, const char *key, const char *built, const char *temporary) {
-  const char *place = joined(b, b->plan->cache, "/", key);
-  const char *object = joined(b, place, ".o", "");
-  size_t length;
-  char *bytes = read_file(built ? built : object, &length);
-  if (!bytes) {
+/* Write the note for the object in its place. INPUTS is NULL when a file changed while
+ * GCC ran: then only the text can tell whether the object is still right. */
+static int write_note(Build *b, const Unit *unit, const char *base, const char *text,
+                      char *inputs) {
+  char key[65] = "-", state[64];
+  if (!object_state(unit->object, state)) {
     return -1;
   }
-  char digest[65];
-  zx_sha256_hex(bytes, length, digest);
-  free(bytes);
-  if (built && move_file(built, object)) {
-    return -1;
+  if (inputs && !object_key(b, base, inputs, key)) {
+    strcpy(key, "-");
   }
-  return write_file(joined(b, place, ".sha256", ""), digest, 64, temporary);
+  Text note = {0};
+  const char *const parts[] = {
+      key, " ", text, " ", state, "\n", unit->source, "\n", inputs ? inputs : ""};
+  for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+    append(&note, parts[i], strlen(parts[i]));
+  }
+  const char *path = joined(b, unit->object, ".from", "");
+  int failed = write_file(path, note.text, note.length, joined(b, path, ".new", ""));
+  free(note.text);
+  return failed;
 }
 
+/* Put the object for the linker at PLACE.o in the folder of this build. */
 static void build_unit(Build *b, Unit *unit) {
-  char base[65], key[65], number[32];
+  char base[65], key[65], text[65], state[64];
   ZxSha256 hash = zx_sha256_begin();
   hash_text(&hash, b->configuration);
   for (size_t i = 0; i < b->flag_count; i++) {
@@ -597,46 +619,87 @@ static void build_unit(Build *b, Unit *unit) {
   hash_text(&hash, unit->uses_header && b->header ? b->header : "");
   hash_text(&hash, unit->source);
   zx_sha256_finish(hash, base);
-  const char *source = joined(b, b->plan->cache, "/", base);
-  const char *lock_path = joined(b, source, ".lock", "");
-  const char *list = joined(b, source, ".inputs", "");
-  /* Another build that compiles the same source finishes it for both. */
-  HostLock *lock = host_lock(lock_path, 0, 1);
-  if (!lock) {
-    unit->problem = cannot(b, "lock", lock_path);
-    return;
+  const char *built = joined(b, unit->place, ".o", "");
+  char *note = read_file(joined(b, unit->object, ".from", ""), NULL);
+  /* The note is for this object when it tells the same size and time. */
+  char *line = note ? strchr(note, '\n') : NULL;
+  char *inputs = line ? strchr(line + 1, '\n') : NULL;
+  char *old_text = inputs ? strchr(note, ' ') : NULL;
+  char *old_state = old_text ? strchr(old_text + 1, ' ') : NULL;
+  int whole = 0;
+  if (old_state && old_state < line && object_state(unit->object, state)) {
+    *line = *inputs++ = *old_text++ = *old_state++ = 0;
+    whole = !strcmp(old_state, state);
   }
-  snprintf(number, sizeof number, "%zu", unit->position);
-  const char *place = joined(b, b->plan->scratch, "/", number);
-  const char *temporary = joined(b, place, ".new", "");
-  int64_t used = 0;
+  unit->reused = whole && object_key(b, base, inputs, key) && !strcmp(note, key);
   int failed = 0;
-  char *inputs = read_file(list, NULL);
-  unit->reused = inputs && object_key(b, base, inputs, key) && usable(b, key, &used);
-  if (unit->reused) {
-    unit->object = joined(b, key, ".o", "");
-    failed = now_ns() - used > 30 * MINUTE_NS &&
-             (store(b, key, NULL, temporary) ||
-              write_file(list, inputs, strlen(inputs), temporary));
-  } else {
-    char *rule = compile(b, unit, number);
-    free(inputs);
-    inputs = rule ? list_inputs(b, rule) : NULL;
-    free(rule);
-    unit->object = joined(b, place, ".o", "");
-    if (inputs && object_key(b, base, inputs, key)) {
-      /* The list comes last: a build that stops before it leaves nothing that looks
-       * complete. */
-      failed = (!usable(b, key, &used) && store(b, key, unit->object, temporary)) ||
-               write_file(list, inputs, strlen(inputs), temporary);
-      unit->object = joined(b, key, ".o", "");
+  if (!unit->reused) {
+    char *rule = preprocess(b, unit, text);
+    if (!rule) {
+      free(note);
+      return;
     }
+    unit->reused = whole && !strcmp(old_text, text);
+    if (!unit->reused) {
+      const char *const rest[] = {"-c",         "-x",
+                                  "cpp-output", joined(b, unit->number, ".i", ""),
+                                  "-o",         joined(b, unit->number, ".o", "")};
+      const char *staged = joined(b, unit->object, ".new", "");
+      if (!step(b, unit, b->code_flags, b->code_flag_count, rest,
+                sizeof rest / sizeof *rest)) {
+        free(rule);
+        free(note);
+        return;
+      }
+      failed = host_copy(built, staged, 0) || move_file(staged, unit->object);
+    }
+    char *list = list_inputs(b, rule);
+    failed = failed || write_note(b, unit, base, text, list);
+    free(list);
+    free(rule);
+  }
+  /* Link a copy. Another build may replace the object, and the linker doesn't know the
+   * script of every folder. */
+  if (unit->reused && !failed) {
+    failed = host_copy(unit->object, built, 0);
   }
   if (failed) {
-    unit->problem = cannot(b, "store an object in", b->plan->cache);
+    unit->problem = cannot(b, "keep the object", unit->object);
   }
-  host_unlock(lock);
-  free(inputs);
+  free(note);
+}
+
+/* Remove the objects in FOLDER whose sources are gone. */
+static void remove_orphans(Build *b, const char *folder) {
+  static const char suffix[] = ".o.from";
+  char **names;
+  int count = host_list(folder, &names);
+  for (int i = 0; i < count; i++) {
+    size_t length = strlen(names[i]);
+    if (length >= sizeof suffix &&
+        !strcmp(names[i] + length - sizeof suffix + 1, suffix)) {
+      char *path = joined(b, folder, "/", names[i]), *note = read_file(path, NULL);
+      char *source = note ? strchr(note, '\n') : NULL,
+           *end = source ? strchr(source + 1, '\n') : NULL;
+      if (end) {
+        *end = 0;
+        path[strlen(path) - strlen(".from")] = 0;
+        int used = 0;
+        for (size_t j = 0; j < b->unit_count; j++) {
+          used |= !strcmp(b->units[j].object, path);
+        }
+        if (!used && !host_exists(source + 1)) {
+          host_unlink(path);
+          host_unlink(joined(b, path, ".from", ""));
+        }
+      }
+      free(note);
+    }
+    free(names[i]);
+  }
+  if (count >= 0) {
+    free(names);
+  }
 }
 
 static void *work(void *data) {
@@ -688,7 +751,8 @@ static void find_folders(Build *b) {
   const char *errors = joined(b, b->plan->scratch, "/folders", "");
   const char *const rest[] = {"-v", "-E", "-x", "c", "NUL"};
   char *output;
-  int status = run_with_flags(b, rest, sizeof rest / sizeof *rest, errors, &output);
+  int status = run_with_flags(b, b->flags, b->flag_count, rest,
+                              sizeof rest / sizeof *rest, errors, &output);
   if (status < 0) {
     zx_error("cannot start %s: %s", b->plan->arguments[0], strerror(errno));
   }
@@ -727,7 +791,7 @@ static void find_folders(Build *b) {
 static void configure(Build *b) {
   const char *cc = b->plan->arguments[0];
   ZxSha256 hash = zx_sha256_begin();
-  hash_text(&hash, "windows-object-1");
+  hash_text(&hash, "windows-object-2");
   static const char *const parts[] = {NULL, "cc1", "as"};
   for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
     char *answer = NULL;
@@ -756,6 +820,9 @@ static void configure(Build *b) {
     hash_text(&hash, value ? value : "");
     free(value);
   }
+  zx_sha256_finish(hash, b->tools);
+  hash = zx_sha256_begin();
+  hash_text(&hash, b->tools);
   for (size_t i = 0; i < b->folder_count; i++) {
     hash_text(&hash, i == b->quote_count ? "<>" : "\"\"");
     hash_text(&hash, b->folders[i]);
@@ -763,92 +830,54 @@ static void configure(Build *b) {
   zx_sha256_finish(hash, b->configuration);
 }
 
-/* Every build writes its header into a new folder. Under a name that depends only on
- * the text, it stays the same file. */
+/* Every build writes its header into a new folder. The one that stays is replaced only
+ * by another text, so that its source needs no compiler. */
 static void keep_header(Build *b) {
-  size_t length;
+  size_t length, kept_length;
+  const char *path = b->plan->kept_header;
   char *text = read_file(b->plan->header, &length);
+  char *kept = read_file(path, &kept_length);
   if (!text) {
     zx_error("cannot read %s", b->plan->header);
   }
-  char digest[65];
-  zx_sha256_hex(text, length, digest);
-  char *place = joined(b, b->plan->cache, "/", digest);
-  char *path = joined(b, place, ".h", ""), *lock_path = joined(b, place, ".lock", "");
-  HostLock *lock = host_lock(lock_path, 0, 1);
-  if (!lock) {
-    zx_error("cannot lock %s: %s", lock_path, strerror(errno));
-  }
-  size_t kept_length;
-  char *kept = read_file(path, &kept_length);
   if (!kept || kept_length != length || memcmp(kept, text, length)) {
-    if (write_file(path, text, length,
-                   joined(b, b->plan->scratch, "/header.new", ""))) {
+    if (write_file(path, text, length, joined(b, path, ".new", ""))) {
       zx_error("cannot write %s: %s", path, strerror(errno));
     }
   }
-  host_unlock(lock);
-  b->header = path;
   free(kept);
   free(text);
 }
 
-typedef struct {
-  char *name;
-  int64_t used;
-  uint64_t size;
-} Kept;
-
-static int by_age(const void *a, const void *b) {
-  int64_t x = ((const Kept *)a)->used, y = ((const Kept *)b)->used;
-  return (x > y) - (x < y);
+static int by_name(const void *a, const void *b) {
+  return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
-/* Above the limit, remove what hasn't been used for the longest time. Another build may
- * be linking whatever was used in the last hour. */
-static void remove_old(Build *b, uint64_t high, uint64_t low, int64_t busy_ns) {
-  const char *cache = b->plan->cache;
-  char **names;
-  int count = host_list(cache, &names);
-  if (count < 0) {
-    return;
+/* The folders that this build changes, each once. Every build locks them in the same
+ * order. */
+static char **find_places(Build *b, size_t *count) {
+  char **folders = calloc(b->unit_count + 2, sizeof *folders);
+  if (!folders) {
+    zx_error("out of memory");
   }
-  Kept *kept = calloc((size_t)count + 1, sizeof *kept);
-  uint64_t total = 0;
   size_t n = 0;
-  for (int i = 0; i < count; i++) {
-    const char *suffix = strrchr(names[i], '.');
-    HostFileInfo info;
-    const char *path = joined(b, cache, "/", names[i]);
-    if (kept && suffix && strcmp(suffix, ".lock") && strcmp(suffix, ".h") &&
-        !host_stat(path, 0, &info) && info.kind == HOST_FILE) {
-      kept[n++] = (Kept){names[i], info.changed_ns, info.size};
-      total += info.size;
-    } else {
-      free(names[i]);
-    }
+  for (size_t i = 0; i < b->unit_count; i++) {
+    folders[n++] = joined(b, b->units[i].object, "", "");
   }
-  free(names);
-  if (total > high) {
-    /* The names come sorted: an object, then the receipt that knows its last use. */
-    for (size_t i = 0; i + 1 < n; i++) {
-      if (!strncmp(kept[i].name, kept[i + 1].name, 65) &&
-          kept[i].used < kept[i + 1].used) {
-        kept[i].used = kept[i + 1].used;
-      }
-    }
-    qsort(kept, n, sizeof *kept, by_age);
-    int64_t recent = now_ns() - busy_ns;
-    for (size_t i = 0; i < n && total > low && kept[i].used < recent; i++) {
-      if (!host_unlink(joined(b, cache, "/", kept[i].name))) {
-        total -= kept[i].size;
-      }
-    }
+  if (b->header) {
+    folders[n++] = joined(b, b->header, "", "");
   }
   for (size_t i = 0; i < n; i++) {
-    free(kept[i].name);
+    host_parent(folders[i]);
   }
-  free(kept);
+  qsort(folders, n, sizeof *folders, by_name);
+  *count = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (!*count || strcmp(folders[*count - 1], folders[i])) {
+      folders[(*count)++] = folders[i];
+    }
+  }
+  return folders;
 }
 
 static int by_size(const void *a, const void *b) {
@@ -861,6 +890,27 @@ static int by_position(const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 
+/* Add a flag, and its value when that is another argument. Everything that has its
+ * effect in the preprocessed text is left out of the flags for that text. */
+static void add_flag(Build *b, const char *const *flag, size_t count) {
+  static const char *const code_pairs[] = {"-isysroot", "--sysroot", "-B"};
+  static const char *const text_flags[] = {"-I",   "-D",       "-U",
+                                           "-Wp,", "-include", "-imacros"};
+  int code = count == 1 && strcmp(*flag, "-pthread");
+  for (size_t i = 0; i < sizeof code_pairs / sizeof *code_pairs; i++) {
+    code |= count == 2 && !strcmp(*flag, code_pairs[i]);
+  }
+  for (size_t i = 0; i < sizeof text_flags / sizeof *text_flags; i++) {
+    code &= strncmp(*flag, text_flags[i], strlen(text_flags[i])) != 0;
+  }
+  for (size_t i = 0; i < count; i++) {
+    b->flags[b->flag_count++] = flag[i];
+    if (code) {
+      b->code_flags[b->code_flag_count++] = flag[i];
+    }
+  }
+}
+
 /* Split the call into the flags for GCC and its sources, like the cache on Linux. */
 static void split_call(Build *b) {
   static const char *const pairs[] = {
@@ -870,8 +920,9 @@ static void split_call(Build *b) {
   static const char *const link_only[] = {"-static", "-shared", "-s", "-mwindows"};
   const WindowsBuild *plan = b->plan;
   b->flags = calloc(plan->count + 1, sizeof *b->flags);
+  b->code_flags = calloc(plan->count + 1, sizeof *b->code_flags);
   b->units = calloc(plan->count + 1, sizeof *b->units);
-  if (!b->flags || !b->units) {
+  if (!b->flags || !b->code_flags || !b->units) {
     zx_error("out of memory");
   }
   for (size_t i = 1; i < plan->count; i++) {
@@ -887,10 +938,9 @@ static void split_call(Build *b) {
     if (pair && i + 1 < plan->count) {
       if (!strcmp(argument, "-include") && plan->header &&
           !strcmp(plan->arguments[i + 1], plan->header)) {
-        keep_header(b);
+        b->header = plan->kept_header;
       } else {
-        b->flags[b->flag_count++] = argument;
-        b->flags[b->flag_count++] = plan->arguments[i + 1];
+        add_flag(b, &plan->arguments[i], 2);
       }
       i++;
       continue;
@@ -902,9 +952,14 @@ static void split_call(Build *b) {
     if (*argument != '-') {
       if (length > 2 && !strcmp(argument + length - 2, ".c")) {
         HostFileInfo info;
+        char number[32];
+        snprintf(number, sizeof number, "%zu", i);
         b->units[b->unit_count++] =
             (Unit){.source = argument,
                    .position = i,
+                   .number = joined(b, number, "", ""),
+                   .place = joined(b, plan->scratch, "/", number),
+                   .object = plan->objects[i],
                    .size = host_stat(argument, 1, &info) ? 0 : info.size,
                    .uses_header =
                        !plan->header_source || !strcmp(argument, plan->header_source)};
@@ -916,7 +971,7 @@ static void split_call(Build *b) {
     }
     if (!skipped && strncmp(argument, "-Wl,", 4) && strncmp(argument, "-l", 2) &&
         strncmp(argument, "-L", 2)) {
-      b->flags[b->flag_count++] = argument;
+      add_flag(b, &plan->arguments[i], 1);
     }
   }
 }
@@ -927,7 +982,7 @@ static void report(Build *b) {
   int status = 0;
   for (size_t i = 0; i < b->unit_count; i++) {
     const Unit *unit = &b->units[i];
-    for (const char *c = unit->messages ? unit->messages : ""; *c; c++) {
+    for (const char *c = unit->messages.text ? unit->messages.text : ""; *c; c++) {
       if (*c != '\r') {
         fputc(*c, stderr);
       }
@@ -952,11 +1007,11 @@ static void link_program(Build *b) {
   }
   memcpy(argv, b->plan->arguments, b->plan->count * sizeof *argv);
   for (size_t i = 0; i < b->unit_count; i++) {
-    argv[b->units[i].position] = b->units[i].object;
+    argv[b->units[i].position] = joined(b, b->units[i].number, ".o", "");
   }
   /* A command line on Windows ends at 32767 characters, so the objects go without
    * their folder. */
-  int status = run_gcc(b, argv, b->plan->cache, NULL, NULL);
+  int status = run_gcc(b, argv, b->plan->scratch, NULL, NULL);
   if (status < 0) {
     zx_error("cannot start %s: %s", argv[0], strerror(errno));
   }
@@ -973,10 +1028,23 @@ void windows_objects_build(const WindowsBuild *plan) {
   }
   int64_t begun = now_ns();
   b->plan = plan;
-  if (host_mkdirs(plan->cache)) {
-    zx_error("cannot create %s: %s", plan->cache, strerror(errno));
-  }
   split_call(b);
+  /* Another build of the same modules finishes them for both. */
+  size_t places;
+  char **folders = find_places(b, &places);
+  HostLock **locks = calloc(places + 1, sizeof *locks);
+  for (size_t i = 0; locks && i < places; i++) {
+    locks[i] = host_lock(folders[i], 1, 1);
+    if (!locks[i]) {
+      zx_error("cannot lock build folder %s: %s", folders[i], strerror(errno));
+    }
+  }
+  if (!locks) {
+    zx_error("out of memory");
+  }
+  if (b->header) {
+    keep_header(b);
+  }
   /* The time of a new file, because the clock of the files can differ from ours. */
   const char *start = joined(b, plan->scratch, "/started", "");
   HostFileInfo stamp;
@@ -1002,17 +1070,22 @@ void windows_objects_build(const WindowsBuild *plan) {
     pthread_join(threads[i], NULL);
   }
   free(threads);
-  qsort(b->units, b->unit_count, sizeof *b->units, by_position);
-  report(b);
-  int64_t compiled = now_ns();
-  link_program(b);
   size_t reused = 0;
   for (size_t i = 0; i < b->unit_count; i++) {
     reused += b->units[i].reused;
   }
-  if (reused < b->unit_count) {
-    remove_old(b, CACHE_HIGH, CACHE_LOW, 60 * MINUTE_NS);
+  for (size_t i = 0; i < places; i++) {
+    if (reused < b->unit_count) {
+      remove_orphans(b, folders[i]);
+    }
+    host_unlock(locks[i]);
   }
+  free(locks);
+  free(folders);
+  qsort(b->units, b->unit_count, sizeof *b->units, by_position);
+  report(b);
+  int64_t compiled = now_ns();
+  link_program(b);
   char *timings = host_environment("ZIRAN_BUILD_TIMINGS");
   if (timings && !strcmp(timings, "1")) {
     fprintf(stderr,
@@ -1022,10 +1095,11 @@ void windows_objects_build(const WindowsBuild *plan) {
   }
   free(timings);
   for (size_t i = 0; i < b->unit_count; i++) {
-    free(b->units[i].messages);
+    free(b->units[i].messages.text);
   }
   free(b->units);
   free(b->flags);
+  free(b->code_flags);
   free(b->folders);
   source_free(&b->arena);
   pthread_mutex_destroy(&b->lock);

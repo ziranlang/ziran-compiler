@@ -9,6 +9,7 @@
 #include "../core/frontend.h"
 #include "../../zx/heap.h"
 #include "../../zx/host_bindings.h"
+#include "../../zx/json.h"
 #include "../../zx/opcodes.h"
 #include "../../zx/sha256.h"
 #include "packages/packages.h"
@@ -93,9 +94,9 @@ static int web_socket_call(const ZxHeap *name) {
 /* For editor previews, only the application image changes on most builds.
    Match the host choices made in tools/web/build.ts before reusing its output.
    Service adapters and async validation still go through the full web builder. */
-static const char *preview_record(Driver *d, const char *output, const char *services,
-                                  const char *natives, const char **host,
-                                  const char **pack_key) {
+static const char *preview_key(Driver *d, const char *output, const char *services,
+                               const char *natives, const char **host_key,
+                               const char **pack_key) {
   const char *preview = driver_environment(d, "ZIRAN_WEB_PREVIEW");
   /* The editor cache has no identity for an explicitly chosen stock pack.
      Validate that pack even if this output has a current local preview. */
@@ -214,15 +215,10 @@ static const char *preview_record(Driver *d, const char *output, const char *ser
   }
   free(home);
   zx_sha256_finish(hash, digest);
-  const char *sdk = package_project_cache(&d->arena, d->root);
-  *host =
-      driver_path(d, driver_path(d, sdk, "web-artifacts"), suffix(d, digest, ".host"));
+  *host_key = suffix(d, digest, "");
   zx_sha256_update(&hash, output, strlen(output) + 1);
   zx_sha256_finish(hash, digest);
-  const char *project = d->project_root ? d->project_root : d->root;
-  const char *cache = package_project_cache(&d->arena, project);
-  return driver_path(d, driver_path(d, cache, "web-artifacts"),
-                     suffix(d, digest, ".preview"));
+  return suffix(d, digest, "");
 }
 
 /* Each row records the last change to an input or published host artifact.
@@ -252,12 +248,15 @@ static int preview_rows(FILE *file) {
   return valid;
 }
 
-static int preview_current(const char *record) {
+/* Whether RECORD stands for what KEY tells, and its files are unchanged. */
+static int preview_current(const char *record, const char *key) {
   FILE *file = host_fopen(record, "r");
   if (!file) {
     return 0;
   }
-  int valid = preview_rows(file);
+  char line[66] = {0};
+  int valid = fread(line, 1, 65, file) == 65 && line[64] == '\n' &&
+              !memcmp(line, key, 64) && preview_rows(file);
   fclose(file);
   return valid;
 }
@@ -326,6 +325,12 @@ static int read_editor_pack(Driver *d, const char *key, EditorHost *editor) {
   return 1;
 }
 
+static void read_preview_rows(Driver *d, const char *shared, EditorHost *editor) {
+  /* The key comes first. */
+  editor->rows = driver_read(d, shared, &editor->length) + 65;
+  editor->length -= 65;
+}
+
 /* Publish only finished records. A failed copy must leave no reusable record. */
 static void write_preview_record(Driver *d, const char *path, const char *data,
                                  size_t length) {
@@ -350,35 +355,78 @@ static void write_web_image(Driver *d, const char *path) {
   }
 }
 
+static const char *web_file(Driver *d, const char *name) {
+  return driver_path(d, d->web_parts, name);
+}
+
+/* The folder for what stays of the program. An image from the standard input has no
+   project. */
+static const char *web_parts(Driver *d) {
+  const char *folder = driver_program_parts(d, NULL, "web");
+  if (!folder) {
+    folder = driver_path(d, driver_sdk_build(d), "parts/web/-");
+    driver_directory(driver_path(d, folder, "output"));
+  }
+  return folder;
+}
+
+static const char *web_output(Driver *d, const char *output) {
+  char *resolved = host_absolute(output) ? NULL : host_realpath(".");
+  const char *path = resolved ? driver_path(d, resolved, output) : output;
+  free(resolved);
+  return path;
+}
+
+static ZxValue web_records(Driver *d, const char *name) {
+  const char *path = web_file(d, name);
+  ZxValue records = package_exists(path) ? package_json(d->runtime, &d->arena, path)
+                                         : zx_object(d->runtime, NULL, NULL, 0);
+  if (records.type != ZX_OBJECT) {
+    zx_error("invalid web output record: %s", path);
+  }
+  return records;
+}
+
+/* The files that an earlier build wrote beside OUTPUT: only those may be removed or
+   replaced. tools/web/site.ts reads and writes the same record. */
+static ZxValue web_written(Driver *d, const char *name, const char *output) {
+  ZxValue files =
+      package_field(d->runtime, web_records(d, name), web_output(d, output));
+  if (files.type != ZX_VOID && files.type != ZX_ARRAY) {
+    zx_error("invalid web output record: %s", web_file(d, name));
+  }
+  return files.type == ZX_ARRAY ? files : zx_array(d->runtime, NULL, 0);
+}
+
+static void web_record_written(Driver *d, const char *name, const char *output,
+                               ZxValue files) {
+  ZxRuntime *r = d->runtime;
+  ZxValue old = web_records(d, name), records = zx_object(r, NULL, NULL, 0);
+  ZxValue outputs = zx_object_keys(r, old);
+  for (size_t i = 0; i < outputs.heap->length; i++) {
+    ZxValue key = outputs.heap->items[i];
+    char *folder =
+        source_text(&d->arena, package_string(r, &d->arena, key, "web output"),
+                    strlen(package_string(r, &d->arena, key, "web output")));
+    host_parent(folder);
+    /* Forget outputs whose folder is gone. */
+    if (host_exists(folder)) {
+      zx_set(r, records, key, zx_get(r, old, key));
+    }
+  }
+  zx_set(r, records, zx_utf8(r, web_output(d, output)), files);
+  size_t length;
+  char *json =
+      zx_to_utf8_bytes(r, compiler_json_write(r, records, "web outputs"), &length);
+  write_preview_record(d, web_file(d, name), json, length);
+  free(json);
+}
+
 #include "web_publish.h"
 #include "web_inputs.h"
 #include "web/fit.h"
 #include "web/stock.h"
 #include "web/site.h"
-
-/* Builds with the same output replace the same files, one after the other. */
-static const char *web_output_record(Driver *d, const char *output,
-                                     const char *extension) {
-  char *resolved = host_absolute(output) ? NULL : host_realpath(".");
-  const char *path = resolved ? driver_path(d, resolved, output) : output;
-  free(resolved);
-  char key[65];
-  zx_sha256_hex(path, strlen(path), key);
-  const char *project = d->project_root ? d->project_root : d->root;
-  const char *cache = package_project_cache(&d->arena, project);
-  return driver_path(d, driver_path(d, cache, "web-artifacts"),
-                     suffix(d, key, extension));
-}
-
-static HostLock *lock_web_output(Driver *d, const char *output) {
-  const char *name = web_output_record(d, output, ".lock");
-  driver_directory(name);
-  HostLock *lock = host_lock(name, 0, 1);
-  if (!lock) {
-    zx_error("cannot lock web output %s", output);
-  }
-  return lock;
-}
 
 /* A web build whose engine is compiled for the app links the listed functions
  * into it. Their slots and constants must be the finished image's, so they come
@@ -434,48 +482,41 @@ int driver_web(Driver *d, const char *output) {
                 driver_environment(d, "ZIRAN_WEB_PREPARE_PROVIDER"))) {
     zx_error("ZIRAN_WEB_TYPED requires a function name and a fixed stock build");
   }
-  const char *host = NULL, *pack_key = NULL;
-  const char *record =
-      site ? NULL : preview_record(d, output, services, natives, &host, &pack_key);
-  if (record && !strcmp(driver_environment(d, "ZIRAN_WEB_PREVIEW"), "1") &&
-      preview_current(record)) {
+  d->web_parts = web_parts(d);
+  const char *host = web_file(d, "preview"), *shared = web_file(d, "preview.from"),
+             *record = web_file(d, "preview.output");
+  const char *host_key = NULL, *pack_key = NULL;
+  const char *key =
+      site ? NULL : preview_key(d, output, services, natives, &host_key, &pack_key);
+  if (key && !strcmp(driver_environment(d, "ZIRAN_WEB_PREVIEW"), "1") &&
+      preview_current(record, key)) {
     write_web_image(d, suffix(d, output, "-web.zx"));
     return 0;
   }
-  /* Serialize publication and replacement of a given shared host. Other
-     previews and builds with current output files need no lock. */
-  HostLock *lock = NULL;
+  /* One build at a time for this program. Those whose files are all current, as above,
+     need no lock. */
+  HostLock *lock = driver_parts_lock(d->web_parts);
   const char *mode = driver_environment(d, "ZIRAN_WEB_PREVIEW");
   int prepare = mode && !strcmp(mode, "prepare");
   EditorHost editor = {0};
-  const char *shared = host ? suffix(d, host, ".preview") : NULL;
-  if (host) {
-    driver_directory(host);
-    lock = host_lock(suffix(d, host, ".lock"), 0, 1);
-    if (!lock) {
-      zx_error("cannot lock web preview host %s", host);
-    }
-    int current = preview_current(shared);
-    if (prepare && current && package_exists(suffix(d, host, ".optimized"))) {
+  if (key) {
+    int current = preview_current(shared, host_key);
+    if (prepare && current && package_exists(web_file(d, "preview.optimized"))) {
       host_unlock(lock);
       return 0;
     }
     if (!prepare && (current || read_editor_pack(d, pack_key, &editor))) {
       if (current) {
-        editor.rows = driver_read(d, shared, &editor.length);
+        read_preview_rows(d, shared, &editor);
       }
-      HostLock *published = lock_web_output(d, output);
-      publish_web(d, output, host, record, &editor);
-      host_unlock(published);
+      publish_web(d, output, host, &editor, record, key);
       host_unlock(lock);
       return 0;
     }
   }
-  HostLock *published = lock_web_output(d, output);
   const char *scratch = driver_build_scratch(d);
-  if (site &&
-      web_site(d, output, web_output_record(d, output, ".site.json"), scratch)) {
-    host_unlock(published);
+  if (site && web_site(d, output, scratch)) {
+    host_unlock(lock);
     driver_remove_build(scratch);
     return 0;
   }
@@ -524,9 +565,10 @@ int driver_web(Driver *d, const char *output) {
     driver_argument(d, output);
     driver_argument(d, services);
     driver_argument(d, natives);
-    if (record) {
-      driver_argument(d, record);
-      driver_argument(d, host);
+    driver_argument(d, d->web_parts);
+    driver_argument(d, d->project_root ? d->project_root : d->root);
+    if (key) {
+      driver_argument(d, host_key);
       driver_argument(d, pack_key);
     }
     status = driver_run_status(d);
@@ -535,16 +577,15 @@ int driver_web(Driver *d, const char *output) {
     web_fit(d, scratch, &parts);
   }
   if (!status && !site && !prepare) {
-    if (shared && preview_current(shared)) {
-      editor.rows = driver_read(d, shared, &editor.length);
+    if (key && preview_current(shared, host_key)) {
+      read_preview_rows(d, shared, &editor);
     }
-    publish_web(d, output, editor.rows ? host : scratch, editor.rows ? record : NULL,
-                &editor);
+    publish_web(d, output, editor.rows ? host : scratch, &editor, record, key);
   }
-  host_unlock(published);
-  if (lock) {
-    host_unlock(lock);
+  if (!status && !key) {
+    web_remove_results(d);
   }
+  host_unlock(lock);
   driver_remove_build(scratch);
   return status;
 }
@@ -734,27 +775,37 @@ void driver_ui_libraries(Driver *d, Driver *link) {
   }
 }
 
+static const char *native_main(Driver *d) {
+  return driver_path(d, d->root, "src/zx/compiled_main.c");
+}
+
+/* Where the object of an argument stays, or NULL when it isn't a C source. */
+static const char *native_object(Driver *d, const char *argument, const char *scratch,
+                                 const char *parts) {
+  size_t length = strlen(argument);
+  if (length < 3 || *argument == '-' || strcmp(argument + length - 2, ".c")) {
+    return NULL;
+  }
+  /* The entry is compiled for this program alone. */
+  return strcmp(argument, native_main(d))
+             ? driver_part_object(d, argument, driver_parts_target(d), scratch, parts)
+             : driver_path(d, parts, "compiled_main.o");
+}
+
 #ifndef _WIN32
 static void native_compile(Driver *d, const char *scratch, const char *parts,
                            const char *header) {
-  const char *target = driver_parts_target(d);
-  const char *main = driver_path(d, d->root, "src/zx/compiled_main.c");
   ZxValue arguments = zx_array(d->runtime, NULL, 0);
   ZxValue objects = zx_object(d->runtime, NULL, NULL, 0);
   for (size_t i = 0; i < d->count; i++) {
-    const char *arg = d->args[i];
-    size_t length = strlen(arg);
-    zx_array_push(d->runtime, arguments, zx_utf8(d->runtime, arg));
-    if (length > 2 && arg[0] != '-' && !strcmp(arg + length - 2, ".c")) {
-      /* The entry is compiled for this program alone. */
-      const char *object = strcmp(arg, main)
-                               ? driver_part_object(d, arg, target, scratch, parts)
-                               : driver_path(d, parts, "compiled_main.o");
-      zx_set(d->runtime, objects, zx_utf8(d->runtime, arg),
-             zx_utf8(d->runtime, object));
+    ZxValue arg = zx_utf8(d->runtime, d->args[i]);
+    const char *object = native_object(d, d->args[i], scratch, parts);
+    zx_array_push(d->runtime, arguments, arg);
+    if (object) {
+      zx_set(d->runtime, objects, arg, zx_utf8(d->runtime, object));
     }
   }
-  ZxValue entry = zx_utf8(d->runtime, main);
+  ZxValue entry = zx_utf8(d->runtime, native_main(d));
   ZxValue fields[] = {arguments, zx_utf8(d->runtime, header),
                       zx_array(d->runtime, &entry, 1), objects};
   size_t length;
@@ -1157,14 +1208,18 @@ void driver_native(Driver *d, const char *target, const char *output,
   const char *executable = driver_path(d, scratch, d->windows ? "app.exe" : "app");
   driver_argument(d, executable);
 #ifdef _WIN32
-  const WindowsBuild build = {
-      .arguments = (const char *const *)d->args,
-      .count = d->count,
-      .header = services,
-      .header_source = driver_path(d, d->root, "src/zx/compiled_main.c"),
-      .cache =
-          driver_path(d, package_project_cache(&d->arena, d->root), "compiler/native"),
-      .scratch = scratch};
+  const char **objects = source_alloc(&d->arena, d->count * sizeof *objects);
+  for (size_t i = 0; i < d->count; i++) {
+    objects[i] = native_object(d, d->args[i], scratch, parts);
+  }
+  driver_directory(driver_path(d, parts, "services.h"));
+  const WindowsBuild build = {.arguments = (const char *const *)d->args,
+                              .count = d->count,
+                              .header = services,
+                              .header_source = native_main(d),
+                              .objects = objects,
+                              .kept_header = driver_path(d, parts, "services.h"),
+                              .scratch = scratch};
   windows_objects_build(&build);
   d->count = 0;
 #else

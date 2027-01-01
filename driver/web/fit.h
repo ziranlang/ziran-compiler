@@ -201,18 +201,24 @@ static int web_has_parts(const unsigned char *bytes, size_t length) {
 
 enum { WEB_CACHE_LIMIT = 4 << 20 };
 
-static const char *web_cache_slot(Driver *d, const char *kind, const char *key) {
-  char *base = host_cache_home();
-  if (!base) {
-    zx_error("cannot determine web engine cache directory");
-  }
-  char slot[48];
-  char prefix[3] = {key[0], key[1], 0};
-  snprintf(slot, sizeof(slot), "ziran/%s/%lu", kind, strtoul(prefix, NULL, 16) % 32);
-  const char *cache = driver_path(d, base, slot);
-  free(base);
+/* What this build made or used of the results that stay. */
+enum { WEB_FITTED = 1, WEB_TYPED = 2, WEB_TYPED_BODIES = 4 };
 
-  return cache;
+static const char *const web_results[] = {"fitted", "typed", "typed-bodies"};
+static unsigned web_results_used;
+
+static const char *web_result(Driver *d, unsigned result) {
+  web_results_used |= result;
+  return web_file(d, web_results[result >> 1]);
+}
+
+/* A program that no longer needs one leaves none. */
+static void web_remove_results(Driver *d) {
+  for (unsigned i = 0; i < 3; i++) {
+    if (!(web_results_used & 1u << i)) {
+      host_unlink(web_file(d, web_results[i]));
+    }
+  }
 }
 
 static const char *web_cached(Driver *d, const char *cache, const char *key,
@@ -242,7 +248,7 @@ static const char *web_cached(Driver *d, const char *cache, const char *key,
     }
     fclose(in);
   } else if (errno != ENOENT) {
-    zx_error("cannot read web engine cache %s", cache);
+    zx_error("cannot read web build result %s", cache);
   }
   return NULL;
 }
@@ -261,8 +267,8 @@ static void web_save_cache(Driver *d, const char *cache, const char *key,
   }
 }
 
-/* Keep the same bounded slot policy as the script packager. Version the
- * native transformation independently. Names affect bytes even on cache hits. */
+/* Keep the last fitted engine. Version the native transformation independently. Names
+ * affect bytes also when it is reused. */
 static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
   const char *file = driver_path(d, scratch, "native-module.wasm");
   unsigned char mode = parts->stock_mode;
@@ -319,7 +325,7 @@ static void web_fit(Driver *d, const char *scratch, const WebParts *parts) {
   zx_sha256_update(&hash, facts, sizeof(facts));
   zx_sha256_update(&hash, bytes, length);
   zx_sha256_finish(hash, key);
-  const char *cache = web_cache_slot(d, "web-fitted", key);
+  const char *cache = web_result(d, WEB_FITTED);
   size_t size;
   const char *hit = web_cached(d, cache, key, &size);
   if (hit) {

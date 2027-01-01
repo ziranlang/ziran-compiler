@@ -17,6 +17,8 @@ typedef struct {
   /* The entry, and its folder; native builds tell the assets service about it. */
   const char *entry, *app_root;
   const char *project_root;
+  /* What the web build of this program keeps for the next one. */
+  const char *web_parts;
   struct NativeDescriptor *native_descriptors;
   CompilerImage web_image;
   ZxValue web_service_modules;
