@@ -3875,6 +3875,9 @@ parsed:
       }
     }
   }
+  if (!frontend_javascript(m)) {
+    frontend_declare_classes(f, m);
+  }
   expand_star_exports(f, m, builtins);
 imports:
   if (!runtime && !m->scope->queries) {
@@ -4038,10 +4041,14 @@ imports:
           export_imported_view(f, m, dependency, n);
         }
         for (Node *b = n->items; b; b = b->next) {
-          if (b->a->symbol && strcmp(b->text, "*")) {
-            continue;
-          }
           int is_type = !!((n->flags | b->flags) & F_TYPE_ONLY);
+          if (b->a->symbol && strcmp(b->text, "*")) {
+            /* A visit for the types alone gave the name its type, not its value. */
+            if (!runtime || is_type || b->a->symbol->is_type != 1 ||
+                !module_export(dependency, b->text, 0)) {
+              continue;
+            }
+          }
           if (is_type) {
             b->flags |= F_TYPE_ONLY;
           }
@@ -5226,7 +5233,9 @@ static int compile_source(ZxRuntime *runtime, const char *input,
   /* A package compiled from source is not the entry, yet its exports are
      still the public API a consumer binds against: record them the same
      way, or the built image loses the package's types on the way in.
-     Binary imports already carry merged descriptors and are skipped. */
+     Binary imports already carry merged descriptors and are skipped. Only what
+     the entry names reaches the image. */
+  int closed = type_records_closed(p, types, type_count);
   for (SourceModule *sm = f.modules; sm; sm = sm->next) {
     if (sm == f.entry || sm->index < 0 ||
         (!sm->tree && !language_direct(sm) && !sm->c99)) {
@@ -5247,7 +5256,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
       if (s) {
         Type *t = frontend_symbol_type(&f, s);
         uint32_t declared = type_records_signature(records, name);
-        e->descriptor = declared != UINT32_MAX
+        e->descriptor = declared != UINT32_MAX || closed
                             ? declared
                             : type_records_export(records, &f, sm, t, s->declaration);
       }

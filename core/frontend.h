@@ -50,6 +50,7 @@ Scope *frontend_field_scope(Frontend *, Scope *, Node *);
 Symbol *frontend_declare(Frontend *, Scope *, const char *, Node *, int);
 Symbol *frontend_resolve(Symbol *);
 void frontend_declare_javascript(Frontend *, SourceModule *);
+void frontend_declare_classes(Frontend *, SourceModule *);
 void frontend_declare_default(Frontend *, SourceModule *, Scope *, Node *);
 void frontend_bind(Frontend *, SourceModule *);
 void frontend_bind_queries(Frontend *, SourceModule *);

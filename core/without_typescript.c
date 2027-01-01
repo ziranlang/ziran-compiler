@@ -85,6 +85,10 @@ void frontend_declare_javascript(Frontend *f, SourceModule *m) {
   refuse(m->path);
 }
 
+void frontend_declare_classes(Frontend *f, SourceModule *m) {
+  (void)f, (void)m;
+}
+
 void frontend_declare_default(Frontend *f, SourceModule *m, Scope *scope, Node *n) {
   (void)f, (void)scope, (void)n;
   refuse(m->path);

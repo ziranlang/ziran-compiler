@@ -3110,6 +3110,51 @@ static void place_child(void *ctx, uint32_t *child) {
   *child = ((Compaction *)ctx)->places[*child] - 1;
 }
 
+/* Keeps what the records in the queue lead to. Returns how many names have none. */
+static uint32_t keep_reached(Compaction *c, const uint32_t *names) {
+  ZxProgram *p = c->p;
+  uint32_t missing = 0;
+  while (c->count) {
+    uint32_t at = c->queue[--c->count];
+    uint32_t tag = p->descriptors[at] & TYPE_RECORD_TAG_MASK;
+    walk_children(p, at, c, keep_record);
+    if (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_APPLICATION) {
+      uint32_t record = names[p->descriptors[at + 1]];
+      if (record--) {
+        keep_record(c, &record);
+      } else {
+        missing++;
+      }
+    }
+  }
+  return missing;
+}
+
+/* Whether the root's exports and its COUNT named TYPES lead to every type that they
+   name. The other modules then have nothing to add to the image. */
+int type_records_closed(ZxProgram *p, uint32_t *types, uint32_t count) {
+  Compaction c = {.p = p, .places = calloc(p->descriptor_words + 1, sizeof *c.places)};
+  if (!c.places) {
+    zx_error("out of memory");
+  }
+  const ZxModule *root = &p->modules[p->root];
+  for (uint32_t i = 0; i < root->export_count; i++) {
+    uint32_t descriptor = root->exports[i].descriptor;
+    if (descriptor != UINT32_MAX) {
+      keep_record(&c, &descriptor);
+    }
+  }
+  for (uint32_t i = 0; i < count; i++) {
+    keep_record(&c, &types[i]);
+  }
+  uint32_t *names = type_views_names(p, types, count);
+  uint32_t missing = keep_reached(&c, names);
+  free(names);
+  free(c.places);
+  free(c.queue);
+  return !missing;
+}
+
 /* An image explains the values it exports itself. The types of modules within it
    and of packages it was built from served this compilation, and go. */
 void type_records_compact(ZxProgram *p, uint32_t *types, uint32_t count, int keep) {
@@ -3138,17 +3183,7 @@ void type_records_compact(ZxProgram *p, uint32_t *types, uint32_t count, int kee
   if (listed != UINT32_MAX) {
     keep_record(&c, &listed);
   }
-  while (c.count) {
-    uint32_t at = c.queue[--c.count];
-    uint32_t tag = p->descriptors[at] & TYPE_RECORD_TAG_MASK;
-    walk_children(p, at, &c, keep_record);
-    if (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_APPLICATION) {
-      uint32_t record = names[p->descriptors[at + 1]];
-      if (record--) {
-        keep_record(&c, &record);
-      }
-    }
-  }
+  keep_reached(&c, names);
   /* Children come first, so one pass in table order moves every record. */
   uint32_t words = 0;
   p->descriptor_count = 0;

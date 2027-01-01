@@ -2718,6 +2718,14 @@ static Type *string_mapping(Frontend *f, Node *n, Type *input) {
   return mapped;
 }
 
+/* Whether a type name means the one of the language. A program can declare its own
+ * class with that name, while an interface of a script extends the global one. */
+static int global_type(const Frontend *f, const Symbol *s) {
+  return !s || s->scope == f->library || s->scope == f->builtins ||
+         (!s->scope->owner && s->declaration && s->declaration->kind == N_INTERFACE &&
+          !(s->declaration->flags & (F_NAMESPACE | F_EXPORT)));
+}
+
 static int signature_type_name(Scope *scope, const char *name) {
   if (frontend_find(scope, name, 1) || view_kind(name)) {
     return 1;
@@ -3557,12 +3565,14 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     if (!strcmp(name, "ErrorOptions")) {
       return n->type = frontend_error_options(f);
     }
-    for (size_t i = 0; i < sizeof error_names / sizeof *error_names; i++) {
+    Symbol *s = frontend_resolve(binding);
+    int global = global_type(f, s);
+    for (size_t i = 0; global && i < sizeof error_names / sizeof *error_names; i++) {
       if (!strcmp(name, error_names[i])) {
         return n->type = error_type(f, ZX_BUILTIN_ERROR + (int)i);
       }
     }
-    if (collection_id(name)) {
+    if (global && collection_id(name)) {
       return n->type = frontend_collection(
                  f, name, n->items ? frontend_type(f, scope, n->items) : NULL,
                  n->items && n->items->next ? frontend_type(f, scope, n->items->next)
@@ -3571,21 +3581,17 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
     if (!strcmp(name, "PromiseWithResolvers")) {
       return n->type = frontend_resolvers(f, frontend_type(f, scope, n->items));
     }
-    if (!strcmp(name, "Date")) {
+    if (global && !strcmp(name, "Date")) {
       return n->type = date_type(f);
     }
     /* A locally declared Promise has its own then signatures. The intrinsic
      * reaction checker only applies to the global promise types. */
-    Symbol *s = frontend_resolve(binding);
-    if ((!strcmp(name, "Promise") || !strcmp(name, "PromiseLike")) &&
-        (!s || s->scope == f->library || s->scope == f->builtins ||
-         (!s->scope->owner && s->declaration && s->declaration->kind == N_INTERFACE &&
-          !(s->declaration->flags & (F_NAMESPACE | F_EXPORT))))) {
+    if (global && (!strcmp(name, "Promise") || !strcmp(name, "PromiseLike"))) {
       return n->type = frontend_promise_type(
                  f, n->items ? frontend_type(f, scope, n->items) : NULL,
                  !strcmp(name, "PromiseLike"));
     }
-    if (!strcmp(name, "Array") || !strcmp(name, "ReadonlyArray")) {
+    if (global && (!strcmp(name, "Array") || !strcmp(name, "ReadonlyArray"))) {
       t = array(f, frontend_type(f, scope, n->items));
       t->readonly_array = !strcmp(name, "ReadonlyArray");
       return n->type = t;
@@ -5698,11 +5704,15 @@ static Type *function_type(Frontend *f, Node *n) {
     t->syntax = n;
   }
   /* Methods installed on the prototype run outside the allocation function
-   * but see the same class type parameters. Their own parameters may shadow them. */
+   * but see the same class type parameters. Their own parameters may shadow them.
+   * A method inside the allocation function can need its type before the class does. */
   Scope *outer = n->scope ? n->scope->parent : NULL;
-  if (outer && outer->owner && outer->owner->kind == N_BLOCK &&
-      (outer->owner->flags & F_NULL_BASE) && outer->owner->type_parameters) {
-    frontend_declare_type_parameters(f, outer, outer->owner);
+  Node *class = outer ? outer->owner : NULL;
+  if (class && class->type_parameters &&
+      (class->kind == N_BLOCK      ? class->flags & F_NULL_BASE
+       : class->kind == N_FUNCTION ? class->flags & F_CLASS
+                                   : 0)) {
+    frontend_declare_type_parameters(f, outer, class);
   }
   if (n->type_parameters) {
     frontend_declare_type_parameters(f, n->scope, n);

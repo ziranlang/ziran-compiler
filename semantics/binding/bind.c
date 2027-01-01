@@ -601,12 +601,15 @@ static int bind_global_namespace(Frontend *f, SourceModule *m, Scope *scope, Nod
        strcmp(key, "Intl") && strcmp(key, "RegExp") && strcmp(key, "structuredClone") &&
        strcmp(key, "TextEncoder") && strcmp(key, "TextDecoder") &&
        strcmp(key, "escape") && strcmp(key, "unescape") &&
+       ((strcmp(key, "Array") && strcmp(key, "Set")) || frontend_javascript(m)) &&
        (strcmp(key, "eval") || !frontend_javascript(m) || m->script))) {
     return 0;
   }
   n->kind = N_NAME;
   n->text = key;
   n->a = n->b = NULL;
+  /* A module that first gives its types is bound again with its values. */
+  n->flags |= F_INTRINSIC_OBJECT;
   n->symbol = frontend_find(f->builtins, key, 0);
   require_namespace(m, n->symbol, parent, outer);
   return 1;
@@ -1722,6 +1725,33 @@ static void merge_namespace(Scope *scope, Node *list, Node *n) {
   n->a = namespace_assign(binding->a, binding->b);
 }
 
+/* The type of a class's instances, which the class declares with its value. */
+static void declare_instance(Frontend *f, Scope *scope, Node *n, Node *b) {
+  Node *factory = parse_class_factory(b->b);
+  if (!factory || b->a->kind != N_NAME) {
+    return;
+  }
+  Symbol *known = frontend_find(scope, b->a->text, 1);
+  if (known && known->scope == scope && known->declaration->kind == N_TYPE &&
+      known->declaration->annotation == factory->annotation) {
+    return;
+  }
+  Node *instance = source_node(n->source, N_TYPE, n->start);
+  instance->text = b->a->text;
+  instance->annotation = factory->annotation;
+  instance->type_parameters = factory->type_parameters;
+  instance->d = b->d;
+  instance->flags = n->flags;
+  /* F_TEMPLATE marks a class instance type declaration, so a same-name
+   * interface merges with the class instead of duplicating it. */
+  instance->flags |= F_TEMPLATE;
+  Symbol *type = frontend_declare(f, scope, instance->text, instance, 1);
+  /* Retain the name of the class shape for recursive signatures. */
+  if (instance->annotation && (instance->annotation->flags & F_CLASS)) {
+    instance->annotation->symbol = type;
+  }
+}
+
 static void predeclare(Frontend *f, SourceModule *m, Scope *scope, Node *list,
                        int global) {
   for (Node *n = list; n; n = n->next) {
@@ -1752,23 +1782,7 @@ static void predeclare(Frontend *f, SourceModule *m, Scope *scope, Node *list,
         b->scope = scope;
         b->flags |= n->flags;
         pattern(f, m, scope, b->a, b, global);
-        Node *factory = parse_class_factory(b->b);
-        if (factory && b->a->kind == N_NAME) {
-          Node *instance = source_node(n->source, N_TYPE, n->start);
-          instance->text = b->a->text;
-          instance->annotation = factory->annotation;
-          instance->type_parameters = factory->type_parameters;
-          instance->d = b->d;
-          instance->flags = n->flags;
-          /* F_TEMPLATE marks a class instance type declaration, so a same-name
-           * interface merges with the class instead of duplicating it. */
-          instance->flags |= F_TEMPLATE;
-          Symbol *type = frontend_declare(f, scope, instance->text, instance, 1);
-          /* Retain the name of the class shape for recursive signatures. */
-          if (instance->annotation && (instance->annotation->flags & F_CLASS)) {
-            instance->annotation->symbol = type;
-          }
-        }
+        declare_instance(f, scope, n, b);
       }
     } else if (n->kind == N_FUNCTION) {
       const char *name = n->text ? n->text : "default";
@@ -2265,6 +2279,18 @@ void frontend_declare_javascript(Frontend *f, SourceModule *m) {
       }
       if (duplicate) {
         source_error(e->source, e->start, "TS2300: Duplicate identifier '%s'.", name);
+      }
+    }
+  }
+}
+
+/* A module that is still loading can already be asked for the types of its classes,
+ * and one that is read for its types alone needs them for its own declarations. */
+void frontend_declare_classes(Frontend *f, SourceModule *m) {
+  for (Node *n = m->tree->items; n; n = n->next) {
+    for (Node *b = n->kind == N_VARIABLES ? n->items : NULL; b; b = b->next) {
+      if (b->b && b->a) {
+        declare_instance(f, m->scope, n, b);
       }
     }
   }
