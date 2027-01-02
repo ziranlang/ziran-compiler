@@ -52,7 +52,7 @@ int main(int argc, char **argv) {
   f[0].values = ir_finish(&b);
   ZxInstruction wrapper[] = {{ZX_OP_DIRECT, 2, (uint32_t[]){0, 3}},
                              {ZX_OP_RETURN, 1, (uint32_t[]){0}}};
-  if (atoi(argv[3]) == 1) {
+  if (atoi(argv[3]) & 1) {
     fn[2].registers = 1;
     fn[2].length = 2;
     fn[2].code = wrapper;
@@ -102,7 +102,7 @@ int main(int argc, char **argv) {
   ZxRuntime reader = {0};
   zx_load(&reader, image.data, image.length);
   assert(reader.program.function_count == 3);
-  if (atoi(argv[3]) != 2) {
+  if (!(atoi(argv[3]) & 2)) {
     ZxValue result = zx_start(&reader);
     assert(result.type == ZX_NUMBER);
     printf("%.0f\n", result.number);

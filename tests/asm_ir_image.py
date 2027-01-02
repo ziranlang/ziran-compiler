@@ -102,6 +102,10 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movw $-84,-2(%rsp)\nsarw $1,-2(%rsp)\nmovzwl -2(%rsp),%eax\naddw $84,%ax\nret\n',
         'global main\nmain: mov word [rsp-2],-84\nsar word [rsp-2],1\nmovzx eax,word [rsp-2]\nadd ax,84\nret\n',
     ))])
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $42,%eax\nmovl $33,%ecx\nbtl %ecx,%eax\njnc .Lbad\nbtl $2,%eax\njc .Lbad\nret\n.Lbad: xorl %eax,%eax\nret\n',
+        'global main\nmain: mov eax,42\nmov ecx,33\nbt eax,ecx\njnc .bad\nbt eax,2\njc .bad\nret\n.bad: xor eax,eax\nret\n',
+    )))
     for x, y in [(-2**63, -1), (-2**63, 1), (2**62, 2), (-2**63, 0), (-7, -6)]:
         branch = 'jno' if not -2**63 <= x*y < 2**63 else 'jc'
         cases.append((42, (
@@ -153,6 +157,45 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
                 run('build/ziran-run', image)
                 images.add(image.read_bytes())
         assert len(images) == 1, sources
+    # libzx alone has no host.machine. Compare each word in the saved image
+    # under the real Linux provider, trapping on any unexpected value.
+    if hasattr(os, 'sched_getaffinity'):
+        os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
+        query = work / 'query.c'
+        query.write_text('''#include <stdio.h>
+#include <cpuid.h>
+int main(void) {
+  unsigned a,b,c,d;
+  __cpuid_count(1,0,a,b,c,d);
+  printf("%u %u %u %u\\n",a,b,c,d);
+  if (c & (1u<<27)) {
+    __asm__("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
+    printf("%u %u\\n",a,d);
+  }
+}
+''')
+        run(CC, query, '-o', native)
+        rows = run(native, capture_output=True, text=True).stdout.splitlines()
+        lines = ['global main', 'main: push rbx', 'mov rax,0x8000000000000001',
+                 'mov rcx,0x8000000000000000', 'cmp eax,2', 'cpuid', 'jnc .bad']
+        for i, row in enumerate(rows):
+            if i:
+                lines.extend(['xor ecx,ecx', 'xgetbv'])
+            regs = ('rax','rdx') if i else ('rax','rbx','rcx','rdx')
+            for reg, value in zip(regs, row.split(), strict=True):
+                lines.extend([f'mov r8,{value}', f'cmp {reg},r8', 'jne .bad'])
+        lines.extend(['pop rbx', 'xor eax,eax', 'ret', '.bad: mov eax,[rsp+8]', 'ret'])
+        images = set()
+        for mode in ('2','3'):
+            run(writer,'1',image,mode,input=('\n'.join(lines)+'\n').encode())
+            run('spec/zx-spec/build/zx01-check',image,stdout=subprocess.PIPE)
+            run('build/ziran-run',image)
+            images.add(image.read_bytes())
+        assert len(images) == 1
+        run(writer,'1',image,'2',input=b'global main\nmain: mov ecx,1\nxgetbv\nret\n')
+        error = subprocess.run(['build/ziran-run',image],cwd=ROOT,capture_output=True,timeout=5)
+        assert error.returncode == 1 and b'Invalid argument' in error.stderr, error
+        print('CPU provider matched native queries and reported invalid XGETBV')
     # Repeated private names and section names belong to their source unit.
     linked = [
         'global main\nextern helper, datum\nmain: mov eax,[rel datum]\ncall helper\n.private: ret\nsection .data\nlocal_data: dd 99\n',

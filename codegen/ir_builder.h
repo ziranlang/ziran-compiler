@@ -78,6 +78,17 @@ static inline uint32_t ir_append(IrBuilder *b, uint32_t op, uint32_t type,
   return (uint32_t)b->types->size - 1;
 }
 
+/* A direct body has no import table yet. Keep the interface and the
+ * program string ID together until the linker assigns dense import IDs. */
+static inline uint32_t ir_host_bind(IrBuilder *b, unsigned interface_id,
+                                    uint32_t name) {
+  if (interface_id >= 3 || name >= (UINT32_C(1) << 30)) {
+    zx_error("invalid IR host reference");
+  }
+  uint32_t symbol = ((uint32_t)interface_id << 30) | name;
+  return ir_append(b, ZX01_HOST_BIND, ZX01_FN, &symbol, 1);
+}
+
 static inline uint32_t ir_constant(IrBuilder *b, uint32_t type, uint64_t bits) {
   int wide = type == ZX01_I64 || type == ZX01_F64;
   if (!zx01_scalar(type) || (!wide && bits > UINT32_MAX) ||

@@ -165,6 +165,7 @@ static inline void asm_product_flags(const AsmWord *w, uint32_t *state, unsigned
 #include "asm_calls.h"
 #include "asm_shift.h"
 #include "asm_div.h"
+#include "asm_cpu.h"
 
 static inline int asm_falls(const ZiranAsmStep64 *s) {
   return s->op != ASM_BAD_TOKEN && s->op != ZIRAN_ASM_RETURN &&
@@ -185,6 +186,12 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     return s->condition >= 16 ? out : out | asm_bit(16 + s->condition);
   }
   uint32_t dst = (s->reg & 31) == ZIRAN_ASM_TEMP ? 0 : asm_bit(s->reg & 15);
+  if (s->op == ZIRAN_ASM_CPUID) {
+    return (out & ~15u) | 3;
+  }
+  if (s->op == ZIRAN_ASM_XGETBV) {
+    return (out & ~5u) | 2;
+  }
   if (s->op == ZIRAN_ASM_DIV) {
     return (out & 65535) | dst | 1 | (s->width == 8 ? 0 : asm_bit(2));
   }
@@ -328,9 +335,22 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   }
   uint32_t blocks = 1;
   int division = 0;
+  uint32_t machine = UINT32_MAX;
   for (size_t i = 0; i < n; ++i) {
     if (p[i].reached && p[i].leader) {
       p[i].block = blocks++;
+    }
+    if (p[i].reached && asm_cpu_query(s[i].op)) {
+      if (machine == UINT32_MAX) {
+        static const uint16_t name[] = {'h', 'o', 's', 't', '.', 'm',
+                                        'a', 'c', 'h', 'i', 'n', 'e'};
+        machine =
+            out->strings.intern(out->strings.context, name, sizeof name / sizeof *name);
+      }
+      blocks += 2;
+    }
+    if (p[i].reached && s[i].op == ZIRAN_ASM_BT && ((p[i + 1].live >> 16) & ~12u)) {
+      goto invalid;
     }
     if (p[i].reached && s[i].op == ZIRAN_ASM_IMUL && (p[i + 1].live >> 20)) {
       goto invalid; /* Only CF and OF are defined by IMUL. */
@@ -368,6 +388,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         flags += !!(p[i].live & asm_bit(16 + j));
       }
       sig[p[i].block] = (IrSignature){kinds + 16 - regs, regs + flags};
+    }
+    if (p[i].reached && asm_cpu_query(s[i].op)) {
+      cursor += 2;
     }
     if (p[i].reached && s[i].op == ZIRAN_ASM_DIV) {
       if (s[i].width == 64) {
@@ -453,7 +476,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         ir_transfer(&b, test, taken, asm_edge(p + i + 1, state, no));
       }
     } else {
-      if (op == ZIRAN_ASM_DIV) {
+      if (asm_cpu_query(op)) {
+        asm_cpu(&word, state, machine, op, stack);
+      } else if (op == ZIRAN_ASM_DIV) {
         asm_divide(&word, s + i, state, trap);
       } else if (asm_is_shift(op)) {
         asm_shift(&word, s + i, state, p[i + 1].live >> 16);
@@ -475,6 +500,14 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         }
         if (op == ZIRAN_ASM_MOV) {
           state[reg] = asm_merge(&word, old, y, dst, width);
+        } else if (op == ZIRAN_ASM_BT) {
+          uint32_t index =
+              asm_binary(&word, ZX01_BAND, y, asm_literal(&word, width - 1));
+          uint32_t bit = asm_binary(&word, ZX01_SHL, asm_literal(&word, 1), index);
+          uint32_t set = asm_binary(&word, ZX01_BAND, old, bit);
+          uint32_t empty = asm_literal(&word, 0);
+          state[18] = asm_compare(&word, 1, set, empty);
+          state[19] = asm_compare(&word, 0, set, empty);
         } else if (op == ZIRAN_ASM_IMUL) {
           uint32_t x = asm_slice(&word, old, dst, width);
           uint32_t product = asm_binary(&word, ZX01_MUL, x, y);
@@ -586,7 +619,7 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings};
-  ZiranAsmUnit unit = {5, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {6, &output, asm_unit_emit};
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
@@ -595,7 +628,7 @@ static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings};
-  ZiranAsmUnit unit = {5, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {6, &output, asm_unit_emit};
   return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
 }
 #endif

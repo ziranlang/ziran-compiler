@@ -2580,6 +2580,46 @@ typedef struct PrunedProgram {
   ZxImageParent *parents;
 } PrunedProgram;
 
+static void require_import(uint32_t **imports, uint32_t *interfaces, uint32_t *count,
+                           unsigned id, uint32_t name, uint32_t strings) {
+  if (id >= 3 || name >= strings) {
+    zx_error("invalid host import");
+  }
+  if (!imports[id][name]) {
+    imports[id][name] = 1;
+    interfaces[id] = 1;
+    ++*count;
+  }
+}
+
+/* Collect only reachable direct bodies, alongside the register producer.
+ * Record word offsets so relocation touches only HOST_BIND operands. */
+static void ir_imports(IrWords *body, uint32_t fn, IrWords *sites, uint32_t **imports,
+                       uint32_t *interfaces, uint32_t *count, uint32_t strings) {
+  IrCursor cursor = {body->words + 1, body->words + body->size};
+  for (uint32_t block = 0; block < body->words[0]; ++block) {
+    uint32_t params, ops;
+    ir_read_block(&cursor, &params, &ops);
+    for (uint32_t i = 0; i < ops; ++i) {
+      uint32_t op, type, n;
+      uint32_t *a = ir_read_op(&cursor, &op, &type, &n);
+      if (op != ZX01_HOST_BIND) {
+        continue;
+      }
+      if (n != 1 || type != ZX01_FN) {
+        zx_error("invalid IR host binding");
+      }
+      require_import(imports, interfaces, count, *a >> 30, *a & 0x3fffffff, strings);
+      uint32_t *site = ir_reserve(sites, 2);
+      site[0] = fn;
+      site[1] = (uint32_t)(a - body->words);
+    }
+  }
+  if (cursor.at != cursor.end) {
+    zx_error("trailing IR words");
+  }
+}
+
 /* Only calls and closures carry function IDs. Never relocate a scalar,
  * block ID or value ID just because it has the same bits as a function. */
 static void ir_functions(IrWords *body, uint32_t limit, unsigned char *keep,
@@ -3179,8 +3219,13 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     link.bindings[i] = private_bindings(p, i);
   }
   uint32_t *packs = slots(p->function_count);
+  IrWords sites = {0};
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
+    if (direct && direct[i].body.size) {
+      ir_imports(&direct[i].body, i, &sites, imports, interface, &import_count,
+                 p->string_count);
+    }
     if (fn->result == ZX_RESULT_PACK) {
       packs[i] = 1;
     }
@@ -3210,12 +3255,8 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
       case ZX_OP_SERVICE:
       case ZX_OP_VALUE_SERVICE: {
         int id = zx01_interface(op->op);
-        uint32_t *slot = &imports[id][op->args[1]];
-        if (!*slot) {
-          *slot = 1;
-          interface[id] = 1;
-          import_count++;
-        }
+        require_import(imports, interface, &import_count, id, op->args[1],
+                       p->string_count);
         break;
       }
       default:
@@ -3317,6 +3358,11 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
       }
     }
   }
+  for (size_t i = 0; i < sites.size; i += 2) {
+    uint32_t *symbol = direct[sites.words[i]].body.words + sites.words[i + 1];
+    *symbol = imports[*symbol >> 30][*symbol & 0x3fffffff] - 1;
+  }
+  free(sites.words);
   push(g, p->module_count);
   for (uint32_t i = 0; i < p->module_count; i++) {
     const ZxModule *m = &p->modules[i];
