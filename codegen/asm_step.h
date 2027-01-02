@@ -9,7 +9,14 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
                             uint32_t immediate) {
   IrBuilder *builder = word.builder;
   unsigned bits = word.bits, type = word.type, op = s->op;
-  if (op == ZIRAN_ASM_CARRY) {
+  if (op == ZIRAN_ASM_SYSCALL) {
+    if (flags) {
+      state[11] = asm_saved_flags(&word, state);
+    }
+    state[1] = asm_literal(&word, (uint32_t)s->operand);
+    state[0] = asm_number(s) == 39 ? asm_pid(&word, out->identity)
+                                   : asm_console_io(&word, &out->data, stack, s, state);
+  } else if (op == ZIRAN_ASM_CARRY) {
     state[18] = ir_constant(builder, ZX01_BOOL, s->operand);
     state[19] = ir_constant(builder, ZX01_BOOL, !s->operand);
     state[22] = s->operand ? state[18] : state[20];

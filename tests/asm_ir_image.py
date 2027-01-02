@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         'src/compiler/codegen/zx01.c', 'modules/asm/ziran_asm.c',
         'modules/elf/ziran_elf.c', 'src/zx/context.c', 'build/libzx.a',
         '-lm', '-o', writer)
+    from asm_process import check_process
+    check_process(writer, work)
     # Hold the set of operations fixed while varying register pairs and literals.
     # The unoptimized IR value count must stay fixed for the compact layout.
     program, image = work / 'rows.asm', work / 'rows.zx'

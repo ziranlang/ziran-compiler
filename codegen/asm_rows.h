@@ -30,6 +30,9 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
       op == ZIRAN_ASM_BT) {
     key.flags = p[1].live >> 16;
   }
+  if (op == ZIRAN_ASM_SYSCALL && !asm_terminates(s)) {
+    key.flags = p[1].live & asm_bit(11);
+  }
   if (group) {
     return key;
   }

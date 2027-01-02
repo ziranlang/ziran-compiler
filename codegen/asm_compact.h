@@ -69,6 +69,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     AsmShape *a = r.shape + i;
     a->block = blocks++;
     const ZiranAsmStep64 *t = s + a->first;
+    blocks += asm_process_blocks(t, NULL, 0, NULL);
     if (t->op == ZIRAN_ASM_DIV) {
       blocks += asm_div_blocks(t);
     }
@@ -98,6 +99,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   for (uint32_t i = 0; i < r.count; i++) {
     AsmShape a = r.shape[i];
     const ZiranAsmStep64 *t = s + a.first;
+    asm_process_blocks(t, sig, a.block + 1, wide);
     if (t->op == ZIRAN_ASM_DIV && t->width == 64) {
       sig[a.block + 3] = (IrSignature){wide, 3};
       sig[a.block + 4] = (IrSignature){wide, 2};
@@ -163,12 +165,13 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
         }
       }
       uint32_t state[ASM_STATE_SLOTS], before[ASM_STATE_SLOTS],
-          live = asm_live_in(t, k.flags << 16, balance);
+          live = asm_live_in(t, op == ZIRAN_ASM_SYSCALL ? k.flags : k.flags << 16,
+                             balance);
       for (unsigned z = 0; z < ASM_STATE_SLOTS; z++) {
         int load = z < 32   ? (live & asm_bit(z)) != 0
                    : z < 34 ? ((t->reg & 31) == z - 32 + ZIRAN_ASM_TEMP ||
                                t->operand == z - 32 + ZIRAN_ASM_TEMP)
-                            : asm_string_op(op);
+                            : asm_string_op(op) || (op == ZIRAN_ASM_SYSCALL && k.flags);
         uint32_t v = UINT32_MAX;
         if (load) {
           uint32_t addr = asm_slot_address(&small, regs, z, pair);
@@ -178,6 +181,10 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
           }
         }
         state[z] = before[z] = v;
+      }
+      if (asm_terminates(t)) {
+        asm_terminate(&w, t, state, stack);
+        continue;
       }
       if (op == ASM_BAD_TOKEN) {
         ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);

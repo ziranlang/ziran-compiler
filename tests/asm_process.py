@@ -1,0 +1,53 @@
+"""Run the direct assembly process ABI in the saved-image command-line host."""
+import os
+import resource
+import signal
+import subprocess
+from pathlib import Path
+
+
+def disable_core():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def check_process(writer, work):
+    root = Path(__file__).resolve().parents[3]
+    env = os.environ.copy()
+    env.pop('ZIRAN_TEST_ASM_COMPACT', None)
+    image = work / 'process.zx'
+    # Termination tests run out of process. A normal main return produces
+    # host status zero, so explicit exits also check the returned register.
+    for mode in ('2', '3', '6', '7'):
+        def probe(body, status, stdin=b'', stdout=b'', stderr=b''):
+            source = 'global main\nmain: ' + body + '\n'
+            subprocess.run([writer, '1', image, mode], cwd=root, env=env,
+                           input=source.encode(), check=True, timeout=10)
+            subprocess.run(['spec/zx-spec/build/zx01-check', image], cwd=root,
+                           stdout=subprocess.PIPE, check=True, timeout=10)
+            result = subprocess.run(['build/ziran-run', image], cwd=root, input=stdin,
+                                    capture_output=True, timeout=10, preexec_fn=disable_core)
+            assert (result.returncode, result.stdout, result.stderr) == (status, stdout, stderr), (mode, source, result)
+
+        exit_result = '\nmov edi,eax\nmov eax,60\nsyscall'
+        probe('mov edi,298\nmov eax,231\nsyscall\nhlt', 42)
+        probe('mov eax,39\nsyscall\ntest rax,rax\nsetg al\nmovzx eax,al' + exit_result, 1)
+        probe('mov eax,39\nsyscall\nmov eax,ecx' + exit_result, 7)
+        probe('xor eax,eax\nstd\nmov eax,39\nsyscall\nmov rax,r11\nshr rax,2' + exit_result, 145)
+        probe('ud2', -signal.SIGABRT)
+        probe('hlt', -signal.SIGABRT)
+        message = '\nsection .rodata\nmsg: db 0,255,65,10'
+        for fd in (1, 2):
+            body = f'mov eax,1\nmov edi,{fd}\nlea rsi,[rel msg]\nmov edx,4\nsyscall'
+            data = bytes((0, 255, 65, 10))
+            probe(body + exit_result + message, 4, stdout=data if fd == 1 else b'', stderr=data if fd == 2 else b'')
+        probe('sub rsp,8\nmov rsi,rsp\nxor eax,eax\nxor edi,edi\nmov edx,8\nsyscall\nmov edx,eax\nmov eax,1\nmov edi,1\nsyscall' + exit_result, 3, b'A\0\xff', b'A\0\xff')
+        probe('xor eax,eax\nxor edi,edi\nlea rsi,[rel msg]\nmov edx,1\nsyscall' + exit_result + message, 242, b'X')
+        for fd, address, count, status in ((0, 'rsp', 1, 247), (1, 'rsp-1', 2, 242),
+                                           (1, 'rsp', 65537, 234), (1, 'rsp', 0, 0)):
+            probe(f'mov eax,1\nmov edi,{fd}\nlea rsi,[{address}]\nmov edx,{count}\nsyscall' + exit_result, status)
+        for body in ('mov eax,39\nmov ah,0', 'mov eax,1\nmov edi,4', 'mov eax,257'):
+            result = subprocess.run([writer, '1', image, mode], cwd=root, env=env,
+                                    input=f'global main\nmain: {body}\nsyscall\nret\n'.encode(),
+                                    capture_output=True, timeout=10)
+            assert result.returncode == 1, (body, result)
+    print('Direct and compact process images passed saved-host checks')
