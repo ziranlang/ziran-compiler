@@ -45,6 +45,16 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
     assert measurements[1][0] == measurements[3][0], measurements
     assert measurements[3][1] < measurements[2][1], measurements
     print('32 and 1024 groups, plain then compact (IR values, image bytes)', measurements, flush=True)
+    # Every return site shares one bounds check and indexed continuation load.
+    calls = []
+    for count in (4, 256):
+        program.write_text('global main\nmain: xor eax,eax\n' + 'call tick\n'*count +
+                           'ret\ntick: add eax,1\nret\n')
+        result = run(writer, '1', image, '12', program, capture_output=True)
+        assert int(result.stdout) == count
+        run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+        calls.append(int(result.stderr))
+    assert calls[0] == calls[1], calls
     # Cross the one-byte tag boundary, including an extended final return.
     program.write_text('global main\nmain: mov eax,42\n' + ''.join(
         f'lea rcx,[rsp-{i}]\n' for i in range(1, 259)) + 'ret\n')

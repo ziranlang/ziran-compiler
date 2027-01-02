@@ -2,7 +2,10 @@
 #define ZIRAN_ASM_COMPACT_H
 #include "asm_rows.h"
 
-enum { ASM_TOKEN_SLOT = 35, ASM_STATE_BYTES = 36 * 8 };
+enum {
+  ASM_STATE_SLOTS = ASM_DIRECTION_SLOT + 1,
+  ASM_STATE_BYTES = ASM_STATE_SLOTS * 8
+};
 
 static inline uint32_t asm_plus(IrBuilder *b, uint32_t base, unsigned offset) {
   return offset ? ir_arithmetic(b, ZX01_ADD, base, asm_ir_const(b, offset)) : base;
@@ -152,13 +155,13 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
           imm = ir_append(&b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){2, imm}, 2);
         }
       }
-      uint32_t state[36], before[36], live = asm_live_in(t, k.flags << 16, balance);
-      for (unsigned z = 0; z < 36; z++) {
-        int load = z < 32    ? (live & asm_bit(z)) != 0
-                   : z < 34  ? ((t->reg & 31) == z - 32 + ZIRAN_ASM_TEMP ||
+      uint32_t state[ASM_STATE_SLOTS], before[ASM_STATE_SLOTS],
+          live = asm_live_in(t, k.flags << 16, balance);
+      for (unsigned z = 0; z < ASM_STATE_SLOTS; z++) {
+        int load = z < 32   ? (live & asm_bit(z)) != 0
+                   : z < 34 ? ((t->reg & 31) == z - 32 + ZIRAN_ASM_TEMP ||
                                t->operand == z - 32 + ZIRAN_ASM_TEMP)
-                   : z == 34 ? asm_string_op(op)
-                             : op == ZIRAN_ASM_JUMP && t->condition == ASM_TOKEN_ABOVE;
+                            : asm_string_op(op);
         uint32_t v = UINT32_MAX;
         if (load) {
           uint32_t addr = asm_slot_address(&small, regs, z, pair);
@@ -192,14 +195,28 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
         if (t->condition == 16) {
           next = target;
         } else {
-          uint32_t test = asm_branch_test(w, t, state, stack, state + ASM_TOKEN_SLOT);
+          uint32_t token = UINT32_MAX;
+          uint32_t test = asm_branch_test(w, t, state, stack, &token);
+          if (t->condition == ASM_POP_TOKEN) {
+            /* Both SELECT arms execute. Clamp invalid tokens before computing
+             * the address, then let the original edge deliver the trap. */
+            uint32_t index = asm_binary(&small, ZX01_SUB, asm_truncate(&b, token),
+                                        asm_ir_const(&b, 1));
+            uint32_t safe =
+                ir_append(&b, ZX01_SELECT, ZX01_I32,
+                          (uint32_t[]){test, asm_ir_const(&b, 0), index}, 3);
+            uint32_t offset =
+                asm_binary(&small, ZX01_MUL, safe, asm_ir_const(&b, r.branch));
+            uint32_t entry = asm_binary(&small, ZX01_ADD, table, offset);
+            next = asm_field(&b, entry, r.returns, r.branch);
+          }
           next =
               ir_append(&b, ZX01_SELECT, ZX01_I32, (uint32_t[]){test, target, next}, 3);
         }
       } else {
         asm_step(w, out, state, stack, t, &lock, machine, trap, k.flags, imm);
       }
-      for (unsigned z = 0; z < 36; z++) {
+      for (unsigned z = 0; z < ASM_STATE_SLOTS; z++) {
         if ((z == 32 && asm_string_op(op)) || state[z] == before[z] ||
             state[z] == UINT32_MAX ||
             (z >= 16 && z < 32 && !(k.flags & asm_bit(z - 16)))) {

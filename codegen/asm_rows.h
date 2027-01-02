@@ -14,7 +14,7 @@ typedef struct {
 
 typedef struct {
   AsmShape *shape;
-  uint32_t count, size, branch;
+  uint32_t count, size, branch, returns;
   uint16_t *units;
 } AsmRows;
 
@@ -92,10 +92,25 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p) {
     zx_error("cannot allocate assembly shapes");
   }
   uint64_t size = 0;
+  size_t dispatch = 0, end = 0;
+  uint32_t calls = 0;
   for (size_t i = 0; i < n;) {
     if (!p[i].reached) {
       i++;
       continue;
+    }
+    /* asm_dispatch walks its leaves in site order. Liveness needed the
+     * branches, but the image only needs their checked destinations. */
+    if (s[i].op == ZIRAN_ASM_JUMP && s[i].condition == ASM_POP_TOKEN) {
+      calls = s[i].operand >> 32;
+      if (!calls || 2ULL * calls > n - i) {
+        zx_error("invalid assembly return table");
+      }
+      dispatch = i + 1;
+      end = i + 2ULL * calls;
+      for (size_t j = dispatch; j < end; j++) {
+        p[j].reached = 0;
+      }
     }
     uint32_t count = 1;
     if (s[i].op == ZIRAN_ASM_LOAD && s[i].condition == ZIRAN_ASM_LOCKED) {
@@ -168,6 +183,11 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p) {
     }
     i += a.count;
   }
+  rows.returns = size;
+  size += (uint64_t)calls * rows.branch;
+  if (size > UINT32_MAX - 1) {
+    zx_error("assembly return table too large");
+  }
   rows.size = size;
   rows.units = calloc((size + 1) / 2, sizeof *rows.units);
   if (!rows.units) {
@@ -202,6 +222,20 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p) {
       zx_error("inconsistent assembly row length");
     }
     i += a.count;
+  }
+  for (size_t j = dispatch; j < end; j++) {
+    if (s[j].condition == ASM_TOKEN_ABOVE) {
+      continue;
+    }
+    if (s[j].op != ZIRAN_ASM_JUMP || s[j].condition != 16 || !calls ||
+        s[j].operand >= n || !p[s[j].operand].reached) {
+      zx_error("invalid assembly continuation");
+    }
+    asm_row_field(rows.units, &at, p[s[j].operand].block, rows.branch);
+    calls--;
+  }
+  if (calls || at != rows.size) {
+    zx_error("inconsistent assembly continuations");
   }
   return rows;
 }
