@@ -3272,6 +3272,31 @@ static int only_returns(const CleanOp *ops, const CleanBlock *block) {
   return op == last && op->op == ZX01_RETURN;
 }
 
+/* Validate every use before folding can remove its producer or consumer.
+ * The straight-line case has only entry and an optional successor. */
+static void check_uses(const IrIndex *index, const ZxSsaDominator *dom) {
+  for (uint32_t b = 0; b < index->block_count; ++b) {
+    const IrBlock *block = index->blocks + b;
+    uint32_t available = block->first + block->params;
+    for (uint32_t j = 0; j < block->count; ++j) {
+      const IrOp *op = index->ops + block->start + j;
+      for (uint32_t k = 0; k < op->n; ++k) {
+        if (!CLEAN_VALUE(op, k)) {
+          continue;
+        }
+        uint32_t id = op->a[k];
+        if (id >= index->values ||
+            (dom ? !zx_ssa_use(dom, index->block_count, index->owners[id], b, id,
+                               available)
+                 : id >= available)) {
+          zx_error("unavailable IR value %u in block %u operation %u", id, b, j);
+        }
+      }
+      available += op->type != ZX01_VOID;
+    }
+  }
+}
+
 /* Work on final typed SSA once, independent of source-language lowering.
  * Assign new IDs only after liveness so late dominating definitions survive. */
 static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values) {
@@ -3392,6 +3417,7 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
   if ((blocks == 1 && !cfg[0].count) ||
       (blocks == 2 && cfg[0].count == 1 && cfg[0].edges[0] == 1 && !bs[1].params &&
        !cfg[1].count)) {
+    check_uses(&index, NULL);
     /* Every operand precedes its use and folding only aliases an earlier
        representative. One reverse walk marks the complete dependency set,
        including inputs of trapping operations whose results are unused. */
@@ -3417,6 +3443,7 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
   if (!dom) {
     zx_error("cleanup graph: %s", error);
   }
+  check_uses(&index, dom);
   /* Borrow the remap and liveness buffers until aliases are final. */
   uint32_t *candidate = map, changes;
   do {
@@ -3720,14 +3747,7 @@ static void emit_lines(LineTable *table) {
 }
 
 /* Serialize only after all counts, operands and aliases are resolved. */
-static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link,
-                      uint32_t values) {
-  if (link) {
-    ENCODE_BEGIN(clean);
-    clean_body(body, &table->lines, link, values);
-    ENCODE_END(clean);
-  }
-  emit_lines(table);
+static void emit_body(Graph *image, const Graph *body) {
   IrCursor cursor = {body->words + 1, body->words + body->size};
   size_t frame = image->size - 5;
   uint32_t blocks = body->words[0], next = 0;
@@ -3790,6 +3810,17 @@ static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link
     zx_error("inconsistent ZX01 function body");
   }
   image->words[frame] = (uint32_t)((image->size - frame - 1) * 4);
+}
+
+static void finish_body(Graph *image, Graph *body, LineTable *table, Linkage *link,
+                        uint32_t values) {
+  if (link) {
+    ENCODE_BEGIN(clean);
+    clean_body(body, &table->lines, link, values);
+    ENCODE_END(clean);
+  }
+  emit_lines(table);
+  emit_body(image, body);
   body->size = 0;
 }
 
@@ -4081,7 +4112,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     }
     ENCODE_END(lower);
     ENCODE_BEGIN(emit);
-    emit_body(g, &body, &listing, clean ? NULL : &link, values);
+    finish_body(g, &body, &listing, clean ? NULL : &link, values);
     ENCODE_END(emit);
 #ifdef ZIRAN_NATIVE
     if (id && !part->reading) {
@@ -4121,7 +4152,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
                   set ? ZX01_VOID : type, args, 2 + set);
           ir_emit(&body, block, ZX01_RETURN, ZX01_VOID, args + 2, !set);
           /* One setter parameter or one getter result. */
-          emit_body(g, &body, &listing, &link, 1);
+          finish_body(g, &body, &listing, &link, 1);
         }
       }
       free(map);
