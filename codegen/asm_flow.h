@@ -183,6 +183,7 @@ static inline uint32_t asm_swap_bytes(const AsmWord *w, uint32_t x, unsigned wid
 #include "asm_cpu.h"
 #include "asm_process.h"
 #include "asm_xmm.h"
+#include "asm_x87.h"
 
 static inline int asm_falls(const ZiranAsmStep64 *s) {
   return !asm_terminates(s) && s->op != ASM_BAD_TOKEN && s->op != ZIRAN_ASM_RETURN &&
@@ -190,6 +191,9 @@ static inline int asm_falls(const ZiranAsmStep64 *s) {
 }
 
 static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int balance) {
+  if (s->op == ZIRAN_ASM_X87) {
+    return asm_fp_live(s, out);
+  }
   if (s->op == ZIRAN_ASM_XMM) {
     return asm_xmm_live(s, out);
   }
@@ -317,7 +321,7 @@ typedef struct {
   AsmStrings strings;
   AsmMemory data;
   int compact;
-  uint32_t identity, vectors, vector_bytes;
+  uint32_t identity, vectors, vector_bytes, fp, fp_bytes;
 } AsmOutput;
 
 #include "asm_step.h"
@@ -335,7 +339,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
    * A fallthrough predecessor is always the immediately preceding step. */
   uint32_t used = 1;
   unsigned bits = 32;
-  out->vector_bytes = 0;
+  out->vector_bytes = out->fp_bytes = 0;
   int memory = 0, balance = 0, returns = 0;
   queue[0] = 0;
   p[0].leader = p[0].reached = 1;
@@ -351,6 +355,11 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (op == ASM_FALL_OFF) {
       goto invalid;
     }
+    if (op == ZIRAN_ASM_X87) {
+      out->fp_bytes = ASM_FP_BYTES;
+      memory = 1;
+      bits = 64;
+    }
     if (op == ZIRAN_ASM_XMM) {
       out->vector_bytes = 16 * 16;
       memory = 1;
@@ -361,8 +370,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
               (op == ZIRAN_ASM_JUMP && s[i].condition == ASM_POP_TOKEN);
     returns |= op == ZIRAN_ASM_RETURN;
     balance |= op == ZIRAN_ASM_PUSH || op == ZIRAN_ASM_POP ||
-               ((s[i].reg & 31) == 4 && (op != ZIRAN_ASM_XMM || asm_xmm_gpr(s + i)) &&
-                op != ZIRAN_ASM_STORE && op != ZIRAN_ASM_CMP && op != ZIRAN_ASM_TEST);
+               ((s[i].reg & 31) == 4 && op != ZIRAN_ASM_X87 &&
+                (op != ZIRAN_ASM_XMM || asm_xmm_gpr(s + i)) && op != ZIRAN_ASM_STORE &&
+                op != ZIRAN_ASM_CMP && op != ZIRAN_ASM_TEST);
     if (s[i].width == 64 || access || (op == ZIRAN_ASM_DIV && s[i].width == 32)) {
       bits = 64;
     }
@@ -434,6 +444,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   for (size_t i = 0; i < n; ++i) {
     if (p[i].reached && p[i].leader) {
       p[i].block = blocks++;
+    }
+    if (p[i].reached) {
+      blocks += asm_fp_blocks(s + i);
     }
     if (p[i].reached && s[i].op == ZIRAN_ASM_SYSCALL) {
       blocks += asm_process_blocks(s + i, NULL, 0, NULL);
@@ -508,6 +521,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     if (p[i].reached) {
       cursor += asm_process_blocks(s + i, sig, cursor, kinds);
+      cursor += asm_fp_blocks(s + i);
     }
     if (p[i].reached && asm_cpu_query(s[i].op)) {
       cursor += 2;
@@ -532,7 +546,11 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   uint32_t stack = UINT32_MAX, token = UINT32_MAX;
   if (memory) {
     uint32_t tail;
-    stack = asm_allocate(&b, &out->data, out->strings, out->vector_bytes, &tail);
+    stack = asm_allocate(&b, &out->data, out->strings,
+                         out->vector_bytes + out->fp_bytes, &tail);
+    if (out->fp_bytes) {
+      out->fp = asm_plus(&b, stack, tail + out->vector_bytes);
+    }
     if (out->vector_bytes) {
       out->vectors = asm_plus(&b, stack, tail);
     }
@@ -665,7 +683,7 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
-  ZiranAsmUnit unit = {12, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {13, &output, asm_unit_emit};
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
@@ -674,7 +692,7 @@ static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
-  ZiranAsmUnit unit = {12, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {13, &output, asm_unit_emit};
   return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
 }
 #endif
