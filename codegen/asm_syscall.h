@@ -3,6 +3,7 @@
 #include "asm_entropy.h"
 #include "asm_endpoint.h"
 #include "asm_poll.h"
+#include "asm_message.h"
 #include "asm_sandbox.h"
 
 static inline uint32_t asm_yield(const AsmWord *w, uint32_t scheduler) {
@@ -94,6 +95,9 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
   case 44:
   case 45:
     return asm_datagram(w, out, stack, state, nr);
+  case 46:
+  case 47:
+    return asm_message(w, out, stack, state, nr);
   case 54:
     return asm_tcp_option(w, out, stack, state);
   case 444:

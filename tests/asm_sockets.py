@@ -43,6 +43,7 @@ def check_sockets(probe, finish):
         probe(ready + 'mov eax,[rsp+4]\n' + close + write + finish + data, 224)
     check_endpoints(probe, finish, opening, write, data)
     check_poll(probe, finish, pair, write, data)
+    check_messages(probe, finish, pair, opening, data)
 
 
 def check_endpoints(probe, finish, opening, write, data):
@@ -122,3 +123,58 @@ def check_poll(probe, finish, pair, write, data):
     probe(pair + mapped + poll + 'movzx eax,word [rdi+6]' + finish, 4)
     probe(pair + mapped + 'mov rdi,rax\nmov esi,8192\nmov edx,2\nmov eax,10\nsyscall\n'
           'add rdi,4090\n' + poll + finish, 242)
+
+
+def check_messages(probe, finish, pair, opening, data):
+    import os
+    import socket
+    import struct
+    import tempfile
+
+    setup = ('sub rsp,128\nxor eax,eax\nmov [rsp],rax\nmov [rsp+8],rax\n'
+             'mov [rsp+32],rax\nmov [rsp+40],rax\nlea rax,[rsp+56]\nmov [rsp+16],rax\n'
+             'mov qword [rsp+24],2\nlea rax,[rel payload]\nmov [rsp+56],rax\n'
+             'mov qword [rsp+64],2\nadd rax,2\nmov [rsp+72],rax\nmov qword [rsp+80],3\n')
+    send = 'mov edi,3\nmov rsi,rsp\nmov edx,16448\nmov eax,46\nsyscall\n'
+    dest = ('lea rax,[rsp+96]\nmov [rsp+56],rax\nmov qword [rsp+64],1\n'
+            'inc rax\nmov [rsp+72],rax\nmov qword [rsp+80],7\n')
+    recv = 'mov edi,4\nmov rsi,rsp\nmov edx,64\nmov eax,47\nsyscall\n'
+    echo = 'mov edx,eax\nmov edi,1\nlea rsi,[rsp+96]\nmov eax,1\nsyscall\n'
+    packet = pair.replace('rsi,1', 'rsi,2053') + setup
+    for change, status in (('mov qword [rsp+24],3', 166), ('mov qword [rsp+80],131071', 166),
+                           ('mov qword [rsp+24],0', 0), ('mov qword [rsp+24],1', 2),
+                           ('mov qword [rsp+72],0', 242), ('mov qword [rsp],1', 234)):
+        probe(packet + change + '\n' + send + finish + data, status)
+    probe(packet + dest + recv + finish + data, 245)
+    probe(packet + dest + recv.replace('edx,64', 'edx,1') + finish + data, 161)
+    probe(packet + send + dest + 'mov qword [rsp+24],1\n' + recv + 'mov eax,[rsp+48]' + finish + data, 32)
+    bad = 'mov qword [rsp+72],0\n' + recv
+    probe(packet + send + dest + bad + finish + data, 242)
+    probe(packet + send + dest + bad + dest + recv + echo + finish + data, 5, stdout=b'\0A\xff\x80Z')
+    attach = ('lea rax,[rsp+96]\nmov [rsp+32],rax\nmov qword [rsp+40],24\n'
+              'mov qword [rax],20\nmov dword [rax+8],1\nmov dword [rax+12],1\nmov dword [rax+16],4\n')
+    probe(packet + attach + send + finish + data, 247)
+    probe(packet + attach.replace('[rax],20', '[rax],19') + send + finish + data, 234)
+    with tempfile.TemporaryDirectory() as wd, socket.socket(socket.AF_UNIX) as listener:
+        path = wd + '/rights'
+        listener.bind(path)
+        listener.listen(1)
+        listener.settimeout(3)
+        peer = b'\x01\0' + path.encode() + b'\0'
+        connect = (f'mov edi,eax\nlea rsi,[rel peer]\nmov edx,{len(peer)}\nmov eax,42\nsyscall\n'
+                   'lea rdi,[rel label]\nxor esi,esi\nmov eax,319\nsyscall\n'
+                   'mov edi,eax\nmov esi,123\nmov eax,77\nsyscall\n')
+        probe(opening(1) + connect + setup + attach + send + finish + data +
+              '\nlabel: db 65,0\npeer: db ' + ','.join(map(str, peer)), 5)
+        with listener.accept()[0] as connection:
+            connection.settimeout(3)
+            payload, ancillary, _, _ = connection.recvmsg(5, socket.CMSG_SPACE(4))
+            assert len(ancillary) == 1
+            level, kind, raw = ancillary[0]
+            fd, = struct.unpack('i', raw)
+            try:
+                assert payload == b'\0A\xff\x80Z'
+                assert (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)
+                assert os.fstat(fd).st_size == 123
+            finally:
+                os.close(fd)

@@ -405,7 +405,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (op == ZIRAN_ASM_SYSCALL && !asm_terminates(s + i)) {
       unsigned nr = asm_number(s + i);
       bits = 64;
-      out->data.streams |= nr <= 1 || nr == 17 || nr == 18 || nr == 44 || nr == 45 ||
+      out->data.streams |= nr <= 1 || nr == 17 || nr == 18 || (nr >= 44 && nr <= 47) ||
                            nr == 217 || nr == 317 || nr == 318;
       if (!s[i].condition) {
         if (!dynamic_line) {

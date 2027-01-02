@@ -1,23 +1,10 @@
 #ifndef ZIRAN_ASM_STREAM_H
 #define ZIRAN_ASM_STREAM_H
 
-/* Streams carry binary strings. Stage only the bounded transfer, after
- * checking the full guest span. Free the scratch before provider errors
- * can leave the current block. */
-static inline uint32_t asm_stream_bytes(const AsmWord *w, const AsmMemory *m,
-                                        uint32_t pos, uint32_t addr, uint32_t count,
-                                        uint32_t reply, uint32_t done, int sending) {
+static inline void asm_stream_copy(const AsmWord *w, const AsmMemory *m, uint32_t pos,
+                                   uint32_t addr, uint32_t count, uint32_t tmp,
+                                   int sending) {
   IrBuilder *b = w->builder;
-  AsmWord u = {b, ZX01_I32, 32};
-  uint32_t bytes = asm_truncate(b, count), one = asm_ir_const(b, 1);
-  uint32_t tmp =
-      ir_memory(b, ZX01_MEMORY, ZX_MEMORY_ZEROED,
-                (uint32_t[]){one, ir_arithmetic(b, ZX01_ADD, bytes, one)}, 2);
-  asm_file_check(b, asm_compare(&u, 1, tmp, asm_ir_const(b, 0)), done,
-                 asm_literal(w, 0ULL - 12));
-  if (!sending) {
-    ir_memory(b, ZX01_MEMORY, ZX_MEMORY_DATA, (uint32_t[]){tmp, reply}, 2);
-  }
   uint32_t loop = b->next, zero = asm_literal(w, 0);
   ir_transfer(b, UINT32_MAX, (IrEdge){loop, 1, &zero}, (IrEdge){0});
   uint32_t i = ir_position(b, loop);
@@ -40,6 +27,26 @@ static inline uint32_t asm_stream_bytes(const AsmWord *w, const AsmMemory *m,
   uint32_t next = asm_binary(w, ZX01_ADD, i, chunk);
   ir_transfer(b, UINT32_MAX, (IrEdge){loop, 1, &next}, (IrEdge){0});
   ir_position(b, loop + 2);
+}
+
+/* Streams carry binary strings. Stage only the bounded transfer, after
+ * checking the full guest span. Free the scratch before provider errors
+ * can leave the current block. */
+static inline uint32_t asm_stream_bytes(const AsmWord *w, const AsmMemory *m,
+                                        uint32_t pos, uint32_t addr, uint32_t count,
+                                        uint32_t reply, uint32_t done, int sending) {
+  IrBuilder *b = w->builder;
+  AsmWord u = {b, ZX01_I32, 32};
+  uint32_t bytes = asm_truncate(b, count), one = asm_ir_const(b, 1);
+  uint32_t tmp =
+      ir_memory(b, ZX01_MEMORY, ZX_MEMORY_ZEROED,
+                (uint32_t[]){one, ir_arithmetic(b, ZX01_ADD, bytes, one)}, 2);
+  asm_file_check(b, asm_compare(&u, 1, tmp, asm_ir_const(b, 0)), done,
+                 asm_literal(w, 0ULL - 12));
+  if (!sending) {
+    ir_memory(b, ZX01_MEMORY, ZX_MEMORY_DATA, (uint32_t[]){tmp, reply}, 2);
+  }
+  asm_stream_copy(w, m, pos, addr, count, tmp, sending);
   uint32_t result =
       sending ? ir_memory(b, ZX01_MEMORY, ZX_MEMORY_BYTES, (uint32_t[]){tmp, bytes}, 2)
               : reply;
