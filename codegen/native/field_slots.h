@@ -103,7 +103,8 @@ static void field_slot(FILE *out) {
             "  %%r0 = getelementptr %%Value, ptr %%regs, i32 %%w0\n"
             "  %%r1 = getelementptr %%Value, ptr %%regs, i32 %%w1\n"
             "  %%r2 = getelementptr %%Value, ptr %%regs, i32 %%w2\n"
-            "  %%slot = call ptr @zx_field_slot(ptr %%%s, ptr %%%s, ptr %%cache, i1 %s)\n"
+            "  %%slot = call ptr @zx_field_slot(ptr %%%s, ptr %%%s, ptr %%cache, "
+            "i1 %s)\n"
             "  %%ok = icmp ne ptr %%slot, null\n"
             "  br i1 %%ok, label %%hit, label %%general\n"
             "hit:\n"
@@ -114,8 +115,8 @@ static void field_slot(FILE *out) {
             "  ret void\n"
             "}\n",
             read ? "get" : "set", read ? "r1" : "r0", read ? "r2" : "r1",
-            read ? "false" : "true",
-            read ? "r0" : "slot", read ? "slot" : "r2", read ? "GET" : "SET");
+            read ? "false" : "true", read ? "r0" : "slot", read ? "slot" : "r2",
+            read ? "GET" : "SET");
   }
 }
 
