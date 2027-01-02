@@ -16,6 +16,11 @@ static inline uint64_t arm_slot(unsigned reg) {
   return reg == 32 ? 0 : UINT64_C(1) << reg;
 }
 
+static inline int arm_carry_in(const ZiranArmStep *r) {
+  return (r->op == ZIRAN_ASM_ADD || r->op == ZIRAN_ASM_SUB) &&
+         (r->flags & ZIRAN_ARM_CARRY_IN);
+}
+
 static inline int arm_product_pair(const ZiranArmStep *r) {
   return r->op == ZIRAN_ASM_IMUL && r->width == 32 && (r->flags & ZIRAN_ARM_MUL_LONG);
 }
@@ -119,7 +124,7 @@ static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t e
         }
       }
       live |= preserved;
-      if (r->transform == ZIRAN_ARM_RRX) {
+      if (r->transform == ZIRAN_ARM_RRX || arm_carry_in(r)) {
         live |= UINT64_C(1) << (32 + 9);
       }
       if (r->predicate != ZIRAN_ARM_ALWAYS) {
@@ -179,12 +184,16 @@ static inline uint32_t arm_read(const AsmWord *w, const uint32_t *state, unsigne
 /* Signed addition comparisons depend on N xor V. The unsigned ARM tests
  * use carry set for HS and carry clear for LO, including the zero result. */
 static inline uint32_t arm_add_test(const AsmWord *w, unsigned j, uint32_t x,
-                                    uint32_t y, uint32_t sum) {
+                                    uint32_t y, uint32_t sum, uint32_t incoming) {
   static const unsigned cc[] = {4, 5, 12, 14, 15, 13, 3, 0, 0, 2};
-  if (j != 7 && j != 8) {
+  if (j < 6 || (incoming == UINT32_MAX && j != 7 && j != 8)) {
     return asm_condition(w, cc[j], ZIRAN_ASM_ADD, x, y, sum);
   }
-  uint32_t carry = asm_compare(w, 6, sum, x);
+  uint32_t carry = incoming == UINT32_MAX ? asm_compare(w, 6, sum, x)
+                                          : asm_propagate_carry(w, sum, x, incoming);
+  if (j == 6 || j == 9) {
+    return j == 9 ? carry : ir_append(w->builder, ZX01_NOT, ZX01_BOOL, &carry, 1);
+  }
   uint32_t test = asm_compare(w, j == 8, sum, asm_literal(w, 0));
   uint32_t absent = ir_constant(w->builder, ZX01_BOOL, j == 7);
   return ir_append(w->builder, ZX01_SELECT, ZX01_BOOL,
@@ -526,7 +535,24 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
         [ZIRAN_ASM_ADD] = ZX01_ADD,  [ZIRAN_ASM_SUB] = ZX01_SUB,
         [ZIRAN_ASM_AND] = ZX01_BAND, [ZIRAN_ASM_OR] = ZX01_BOR,
         [ZIRAN_ASM_XOR] = ZX01_XOR,  [ZIRAN_ASM_IMUL] = ZX01_MUL};
-    if (r->op == ZIRAN_ASM_CMOV) {
+    unsigned arithmetic = r->op;
+    uint32_t incoming = UINT32_MAX;
+    if (r->op == ZIRAN_ASM_SUB && (r->flags & ZIRAN_ARM_REVERSE)) {
+      uint32_t tmp = x;
+      x = y;
+      y = tmp;
+    }
+    if (arm_carry_in(r)) {
+      /* SBC is x + ~y + C. Keep the two addends separate for overflow. */
+      incoming = state[32 + 9];
+      if (r->op == ZIRAN_ASM_SUB) {
+        y = asm_binary(&w, ZX01_XOR, y, asm_literal(&w, UINT64_MAX));
+      }
+      arithmetic = ZIRAN_ASM_ADD;
+      uint32_t c =
+          arm_select(b, w.type, incoming, asm_literal(&w, 1), asm_literal(&w, 0));
+      result = asm_binary(&w, ZX01_ADD, asm_binary(&w, ZX01_ADD, x, y), c);
+    } else if (r->op == ZIRAN_ASM_CMOV) {
       result = guarded
                    ? arm_select(b, w.type, guard, x, arm_alternate(&w, r->transform, y))
                    : x;
@@ -549,9 +575,10 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
           uint32_t test = r->op == ZIRAN_ASM_AND ? arm_logical_test(&w, j, result)
                           : j > ZIRAN_ARM_ALWAYS
                               ? asm_condition(&w, extra[j - ZIRAN_ARM_ALWAYS - 1],
-                                              r->op, x, y, result)
-                          : r->op == ZIRAN_ASM_ADD ? arm_add_test(&w, j, x, y, result)
-                                                   : asm_compare(&w, j, x, y);
+                                              arithmetic, x, y, result)
+                          : arithmetic == ZIRAN_ASM_ADD
+                              ? arm_add_test(&w, j, x, y, result, incoming)
+                              : asm_compare(&w, j, x, y);
           state[32 + j] =
               guarded ? arm_select(b, ZX01_BOOL, guard, test, state[32 + j]) : test;
         }

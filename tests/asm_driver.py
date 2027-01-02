@@ -204,7 +204,47 @@ status:
                 (f'mov R0,#84\nrbit R0,R0\nlsr R0,R0,#{width - 8}', 42),
                 ('mov R1,#1\ncmp R1,#1\nrbit R1,R1\nclz R0,R1\nBeq 1f\nmov R0,#5\n1:', 0),
             ])
+            # Use unbounded signed arithmetic for V and modular arithmetic for C.
+            # Branch to failure on any wrong predicate before checking all bits.
+            limit = 1 << (width - 1)
+            mask = 2 * limit - 1
+            for op in ('adcs', 'sbcs'):
+                for x, y in ((0, -1), (0, 0), (limit - 1, 0), (-limit, -1),
+                             (-1, -1), (-limit, limit - 1), (limit - 1, -1)):
+                    for incoming in (0, 1):
+                        sub = op == 'sbcs'
+                        exact = x - y - (1 - incoming) if sub else x + y + incoming
+                        result = (exact + limit) % (2 * limit) - limit
+                        carry = (x & mask) >= (y & mask) + 1 - incoming if sub else (
+                            (x & mask) + (y & mask) + incoming > mask)
+                        zero, negative, overflow = result == 0, result < 0, exact != result
+                        less = negative != overflow
+                        tests = [('eq', 'ne', zero), ('lt', 'ge', less), ('le', 'gt', less or zero),
+                                 ('hs', 'lo', carry), ('hi', 'ls', carry and not zero),
+                                 ('mi', 'pl', negative), ('vs', 'vc', overflow)]
+                        checks = '\n'.join(f'B{no if value else yes} 3f' for yes, no, value in tests)
+                        cases.append((f'mov R1,#{x}\nmov R2,#{y}\nmov R3,#0\ncmp R3,#{1-incoming}\n'
+                                      f'b 1f\n1: {op} R1,R1,R2\nb 2f\n2: {checks}\n'
+                                      f'mov R4,#{result}\ncmp R1,R4\nBne 3f\nmov R0,#42\nb 4f\n'
+                                      '3: mov R0,#1\n4:', 42))
+            cases.extend([
+                ('mov R1,#-42\nneg R0,R1', 42),
+                ('mov R1,#0\nnegs R0,R1\nBhs 1f\nmov R0,#1\n1:', 0),
+                ('mov R1,#21\ncmp R1,#22\nadc R0,R1,R1\nBlo 1f\nmov R0,#1\n1:', 42),
+            ])
+            if reg == 'x':
+                cases.extend([
+                    ('mov x1,#-43\ncmp x1,x1\nngc x0,x1', 43),
+                    ('mov w1,#0\ncmp w1,#1\nngcs w0,w1\nlsr x0,x0,#32', 0),
+                ])
             if reg == 'r':
+                cases.extend([
+                    ('mov r1,#0\nmov r2,#21\ncmp r1,#0\nrsc r0,r1,r2,lsl #1', 42),
+                    ('mov r1,#1\nrsbs r0,r1,#43\nmovlo r0,#1', 42),
+                    ('mov r0,#42\ncmp r0,#42\nadcsne r0,r0,#1\nmovne r0,#1', 42),
+                    ('mov r1,#84\nmov r2,#0\ncmp r2,#1\nadc r0,r2,r1,rrx', 42),
+                    ('mov r0,#43\ncmp r0,#44\nsbc r0,#0', 42),
+                ])
                 # Shift a bit at a time in the oracle. Check the entire result
                 # and both simple and compound carry tests across the join.
                 for op in ('lsl', 'lsr', 'asr', 'ror'):

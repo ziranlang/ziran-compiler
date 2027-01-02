@@ -1,6 +1,12 @@
 #ifndef ZIRAN_ASM_CARRY_H
 #define ZIRAN_ASM_CARRY_H
 
+static inline uint32_t asm_propagate_carry(const AsmWord *w, uint32_t left,
+                                           uint32_t right, uint32_t incoming) {
+  return asm_choose(w->builder, ZX01_BOOL, asm_compare(w, 0, left, right), incoming,
+                    asm_compare(w, 6, left, right));
+}
+
 /* Compare the original operands for borrow, or result and first operand
  * for carry. Equality in either comparison propagates the incoming CF.
  * Keeping y unchanged also preserves its sign at the overflow boundary. */
@@ -22,8 +28,7 @@ static inline void asm_with_carry(const AsmWord *w, const ZiranAsmStep64 *s,
   uint32_t cf = 0, of = 0, negative = 0, equal = 0;
   if (flags & 0xcc) {
     uint32_t left = sub ? x : r, right = sub ? y : x;
-    cf = asm_choose(b, ZX01_BOOL, asm_compare(w, 0, left, right), incoming,
-                    asm_compare(w, 6, left, right));
+    cf = asm_propagate_carry(w, left, right, incoming);
   }
   if (flags & 0xc0f0) {
     equal = asm_compare(w, 0, r, zero);
