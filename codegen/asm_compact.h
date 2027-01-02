@@ -150,9 +150,16 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
       uint32_t pair = k.registers ? asm_field(&b, row, off++, 1) : UINT32_MAX;
       uint32_t imm = UINT32_MAX;
       if (k.bytes) {
-        imm = asm_field(&b, row, off, k.bytes);
+        int displacement = asm_has_displacement(op);
+        if (displacement && k.bytes == 2) {
+          uint32_t addr = asm_plus(&b, row, off);
+          imm = ir_memory(&b, ZX01_LOAD, ZX_LOAD_S16, &addr, 1);
+        } else {
+          imm = asm_field(&b, row, off, k.bytes);
+        }
         if (k.bytes < 8) {
-          imm = ir_append(&b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){2, imm}, 2);
+          imm = ir_append(&b, ZX01_CONVERT, ZX01_I64,
+                          (uint32_t[]){displacement ? 1u : 2u, imm}, 2);
         }
       }
       uint32_t state[ASM_STATE_SLOTS], before[ASM_STATE_SLOTS],

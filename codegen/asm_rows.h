@@ -18,6 +18,10 @@ typedef struct {
   uint16_t *units;
 } AsmRows;
 
+static inline int asm_has_displacement(unsigned op) {
+  return op >= ZIRAN_ASM_LOAD && op <= ZIRAN_ASM_LEA;
+}
+
 static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int group) {
   AsmKey key = {.step = *s};
   unsigned op = s->op;
@@ -31,6 +35,17 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
   }
   if (op == ZIRAN_ASM_JUMP) {
     key.step.operand &= UINT64_MAX << 32;
+  }
+  /* Preserve direct section resolution for fixed loads and stores. Dynamic
+   * addressing shares the base, index, scale and address width in the key. */
+  if (asm_has_displacement(op) &&
+      (op == ZIRAN_ASM_LEA || ziran_asm_base(s->operand) >= 0 ||
+       ziran_asm_index(s->operand) >= 0)) {
+    uint32_t disp = s->operand;
+    if (disp) {
+      key.bytes = disp <= INT16_MAX || disp >= UINT32_MAX - INT16_MAX ? 2 : 4;
+      key.step.operand &= UINT64_MAX << 32;
+    }
   }
   int literal = s->reg & ZIRAN_ASM_IMMEDIATE;
   if (op <= ZIRAN_ASM_TEST || op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_PUSH) {
@@ -213,7 +228,10 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p) {
                     1);
     }
     if (k.bytes) {
-      asm_row_field(rows.units, &at, s[i].operand & asm_mask(s[i].width), k.bytes);
+      uint64_t value = asm_has_displacement(s[i].op)
+                           ? (uint32_t)s[i].operand
+                           : s[i].operand & asm_mask(s[i].width);
+      asm_row_field(rows.units, &at, value, k.bytes);
     }
     if (s[i].op == ZIRAN_ASM_JUMP) {
       asm_row_field(rows.units, &at, p[(uint32_t)s[i].operand].block, rows.branch);

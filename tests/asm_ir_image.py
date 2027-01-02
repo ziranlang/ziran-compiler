@@ -55,9 +55,19 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
         calls.append(int(result.stderr))
     assert calls[0] == calls[1], calls
+    offsets = []
+    for count in (2, 258):
+        program.write_text('global main\nmain: xor eax,eax\n' + ''.join(
+            f'lea rax,[rax-{i}]\nlea rax,[rax+{i}]\n' for i in range(1, count+1)) +
+            'lea rax,[rax-32768]\nlea rax,[rax+32768]\nlea rax,[rax+32767]\n'
+            'lea rax,[rax-32769]\nadd rax,44\nret\n')
+        result = run(writer, '1', image, '12', program, capture_output=True)
+        assert int(result.stdout) == 42
+        offsets.append(int(result.stderr))
+    assert offsets[0] == offsets[1], offsets
     # Cross the one-byte tag boundary, including an extended final return.
     program.write_text('global main\nmain: mov eax,42\n' + ''.join(
-        f'lea rcx,[rsp-{i}]\n' for i in range(1, 259)) + 'ret\n')
+        f'shl r{reg},{shift}\n' for reg in range(8, 13) for shift in range(1, 64)) + 'ret\n')
     result = run(writer, '1', image, '4', program, stdout=subprocess.PIPE)
     assert int(result.stdout) == 42
     run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)

@@ -68,13 +68,13 @@ static inline uint32_t asm_truncate(IrBuilder *b, uint32_t value) {
 }
 
 static inline uint32_t asm_effective(const AsmWord *w, const uint32_t *state,
-                                     uint64_t descriptor) {
+                                     uint64_t descriptor, uint32_t field) {
   int base = ziran_asm_base(descriptor), index = ziran_asm_index(descriptor);
   uint64_t displacement = (uint32_t)descriptor;
   if (displacement >> 31) {
     displacement |= UINT64_MAX << 32;
   }
-  uint32_t at = asm_literal(w, displacement);
+  uint32_t at = field == UINT32_MAX ? asm_literal(w, displacement) : field;
   if (base >= 0) {
     at = asm_binary(w, ZX01_ADD, at, state[base]);
   }
@@ -182,7 +182,7 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
              ziran_asm_base(s->operand) < 0 && ziran_asm_index(s->operand) < 0) {
     addr = asm_static_address(b, m, stack, s->operand, width / 8, store || atomic);
   } else {
-    offset = push || pop ? state[4] : asm_effective(w, state, s->operand);
+    offset = push || pop ? state[4] : asm_effective(w, state, s->operand, immediate);
     if (s->op == ZIRAN_ASM_LEA) {
       state[reg] =
           asm_merge(w, state[reg], asm_slice(w, offset, 0, width), s->reg, width);
@@ -200,7 +200,7 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
     *locked = (AsmLocked){s, b->next, addr};
   }
   if (push || s->op == ZIRAN_ASM_STORE) {
-    uint32_t value = immediate != UINT32_MAX ? immediate
+    uint32_t value = push && immediate != UINT32_MAX ? immediate
                      : s->reg & ZIRAN_ASM_IMMEDIATE
                          ? asm_literal(w, s->operand)
                          : asm_slice(w, state[reg], s->reg, width);
