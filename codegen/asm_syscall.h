@@ -1,5 +1,6 @@
 #ifndef ZIRAN_ASM_SYSCALL_H
 #define ZIRAN_ASM_SYSCALL_H
+#include "asm_entropy.h"
 
 static inline uint32_t asm_yield(const AsmWord *w, uint32_t scheduler) {
   IrBuilder *b = w->builder;
@@ -69,6 +70,8 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
     return asm_sleep(w, out, stack, state);
   case 39:
     return asm_pid(w, out->identity);
+  case 318:
+    return asm_entropy(w, out, stack, state);
   case 228:
     return asm_clock_read(w, &out->data, stack, out->clock, state);
   default:

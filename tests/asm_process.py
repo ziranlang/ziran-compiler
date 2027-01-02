@@ -49,6 +49,10 @@ def check_process(writer, work):
                                          (0, -1, 234), (0, 1000000000, 234)):
             probe('lea rdi,[rel delay]\nmov esi,1\nmov eax,35\nsyscall' + exit_result +
                   f'\nsection .rodata\ndelay: dq {seconds},{nanos}', expected)
+        for flags, length, expected in ((0, 0, 0), (1, 1, 1), (2, 16, 16), (4, 17, 17),
+                                        (5, 257, 1), (6, 1, 234), (8, 1, 234), (0, 258, 242)):
+            probe(f'sub rsp,257\nmov rdi,rsp\nmov esi,{length}\nmov edx,{flags}\n'
+                  'mov eax,318\nsyscall' + exit_result, expected)
         arena = 1 << 32
         for address, size, expected in ((arena, 1, 0), (arena, arena, 0),
                                         (2 * arena - 4096, 4096, 0), (arena + 1, 1, 234),

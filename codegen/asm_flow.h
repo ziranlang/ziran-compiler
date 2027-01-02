@@ -419,8 +419,10 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     if (op == ZIRAN_ASM_SYSCALL && !asm_console(s + i) &&
         asm_service_plan(asm_number(s + i)).blocks) {
-      out->children |= asm_child_call(asm_number(s + i));
-      out->file_bytes = ASM_FD_BYTES + (out->children ? ASM_CHILD_BYTES : 0);
+      if (asm_number(s + i) != 318) {
+        out->children |= asm_child_call(asm_number(s + i));
+        out->file_bytes = ASM_FD_BYTES + (out->children ? ASM_CHILD_BYTES : 0);
+      }
       memory = 1;
       bits = 64;
     }
