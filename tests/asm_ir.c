@@ -40,7 +40,7 @@ static void check(const char *source, int intel, int valid) {
     }
     assert(c.at == c.end);
     IrWords lines = {0}, control = {0}, scratch = {0};
-    ir_optimize(&body, &lines, &control, &scratch, count);
+    ir_optimize(&body, &lines, &control, &scratch, count, NULL);
     c = (IrCursor){body.words + 1, body.words + body.size};
     ir_read_block(&c, &params, &ops);
     assert(!params && ops == 2);

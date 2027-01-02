@@ -304,7 +304,8 @@ static int only_returns(const CleanOp *ops, const CleanBlock *block) {
 
 /* Validate every use before folding can remove its producer or consumer.
  * The straight-line case has only entry and an optional successor. */
-static void check_uses(const IrIndex *index, const ZxSsaDominator *dom) {
+static void check_uses(const IrIndex *index, const ZxSsaDominator *dom,
+                       const IrDeclarations *decl) {
   for (uint32_t b = 0; b < index->block_count; ++b) {
     const IrBlock *block = index->blocks + b;
     uint32_t available = block->first + block->params;
@@ -312,6 +313,8 @@ static void check_uses(const IrIndex *index, const ZxSsaDominator *dom) {
       const IrOp *op = index->ops + block->start + j;
       if (op->op == ZX01_LOAD || op->op == ZX01_STORE || op->op == ZX01_MEMORY) {
         ir_check_memory(index, op);
+      } else if (decl && (op->op == ZX01_CALL || op->op == ZX01_CLOSURE)) {
+        ir_check_call(index, decl, op);
       } else {
         ir_check_scalar(index, op);
       }
@@ -335,7 +338,7 @@ static void check_uses(const IrIndex *index, const ZxSsaDominator *dom) {
 /* Work on final typed SSA once, independent of source-language lowering.
  * Assign new IDs only after liveness so late dominating definitions survive. */
 static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
-                        IrWords *scratch, uint32_t values) {
+                        IrWords *scratch, uint32_t values, const IrDeclarations *decl) {
   if (!body->size || !body->words[0] || body->words[0] > (body->size - 1) / 3) {
     zx_error("invalid IR block count");
   }
@@ -415,6 +418,9 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
     zx_error("ZX01 incomplete value table");
   }
   IrIndex index = {bs, ops, defs, owner, blocks, values};
+  if (decl) {
+    ir_check_function(&index, decl);
+  }
   for (uint32_t b = 0; b < blocks; b++) {
     CleanOp *term = &ops[bs[b].start + bs[b].count - 1];
     ir_check_terminator(&index, b, term);
@@ -458,7 +464,7 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
   if ((blocks == 1 && !cfg[0].count) ||
       (blocks == 2 && cfg[0].count == 1 && cfg[0].edges[0] == 1 && !bs[1].params &&
        !cfg[1].count)) {
-    check_uses(&index, NULL);
+    check_uses(&index, NULL, decl);
     /* Every operand precedes its use and folding only aliases an earlier
        representative. One reverse walk marks the complete dependency set,
        including inputs of trapping operations whose results are unused. */
@@ -484,7 +490,7 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
   if (!dom) {
     zx_error("cleanup graph: %s", error);
   }
-  check_uses(&index, dom);
+  check_uses(&index, dom, decl);
   /* Borrow the remap and liveness buffers until aliases are final. */
   uint32_t *candidate = map, changes;
   do {

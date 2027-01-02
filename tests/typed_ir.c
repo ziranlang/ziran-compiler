@@ -161,7 +161,58 @@ static void scalars(void) {
   malformed_scalar(&index, op);
 }
 
+static void invalid_reference(const IrIndex *index, const IrDeclarations *decl,
+                              const IrOp *op) {
+  if (!setjmp(rejected)) {
+    if (op) {
+      ir_check_call(index, decl, op);
+    } else {
+      ir_check_function(index, decl);
+    }
+    abort();
+  }
+}
+
+static void references(void) {
+  ZxFunction functions[3] = {{0}, {0}, {.captures = 1}};
+  ZxModule module = {0};
+  ZxProgram program = {.function_count = 3,
+                       .functions = functions,
+                       .module_count = 1,
+                       .modules = &module};
+  uint32_t words[] = {0, ZX01_VOID, 0, 1, ZX01_I32, ZX01_I32, 0};
+  uint32_t offsets[] = {0, 3, 0, 3};
+  IrDeclarations decl = {&program, words, offsets, 4, 1};
+  uint32_t defs[] = {UINT32_MAX, 1}, owners[] = {0, 0}, params[] = {ZX01_I32};
+  uint32_t args[] = {1, 0};
+  IrOp ops[] = {{.op = ZX01_RETURN, .n = 1, .a = args + 1}, {.type = ZX01_CELL}};
+  IrBlock entry = {.params = 1, .types = params, .count = 1};
+  IrIndex index = {&entry, ops, defs, owners, 1, 2};
+  ir_check_function(&index, &decl);
+  IrOp op = {.op = ZX01_CALL, .type = ZX01_I32, .n = 2, .a = args};
+  ir_check_call(&index, &decl, &op);
+  args[0] = 3;
+  ir_check_call(&index, &decl, &op);
+  args[0] = 4;
+  invalid_reference(&index, &decl, &op);
+  args[0] = 0;
+  invalid_reference(&index, &decl, &op);
+  args[0] = 1;
+  args[1] = 1;
+  invalid_reference(&index, &decl, &op);
+  invalid_reference(&index, &decl, NULL);
+  args[0] = 2;
+  op.op = ZX01_CLOSURE;
+  op.type = ZX01_FN;
+  ir_check_call(&index, &decl, &op);
+  args[1] = 0;
+  invalid_reference(&index, &decl, &op);
+  op.n = 1;
+  invalid_reference(&index, &decl, &op);
+}
+
 int main(void) {
+  references();
   scalars();
   memory();
   vector();

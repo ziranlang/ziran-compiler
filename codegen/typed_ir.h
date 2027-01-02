@@ -155,6 +155,69 @@ static inline uint32_t ir_value_type(const IrIndex *index, uint32_t id) {
   return block->types[id - block->first];
 }
 
+/* Borrow declarations only while checking one function. Signature offsets
+ * survive growth of the output graph between functions. Synthesized slot
+ * accessors follow the producer functions and have no captures. */
+typedef struct {
+  const ZxProgram *program;
+  const uint32_t *words, *offsets;
+  uint32_t count, current;
+} IrDeclarations;
+
+static inline void ir_check_call(const IrIndex *index, const IrDeclarations *decl,
+                                 const IrOp *op) {
+  if (!op->n || op->a[0] >= decl->count) {
+    zx_error("invalid IR callee");
+  }
+  uint32_t id = op->a[0], captures = 0;
+  if (id < decl->program->function_count) {
+    const ZxFunction *fn = &decl->program->functions[id];
+    if (decl->program->modules[fn->module].init == id) {
+      zx_error("IR reference to initializer");
+    }
+    captures = fn->captures;
+  }
+  if (op->op == ZX01_CLOSURE) {
+    if (op->type != ZX01_FN || op->n - 1 != captures) {
+      zx_error("invalid IR closure");
+    }
+    for (uint32_t k = 1; k < op->n; k++) {
+      if (ir_value_type(index, op->a[k]) != ZX01_CELL) {
+        zx_error("IR capture is not a cell");
+      }
+    }
+    return;
+  }
+  const uint32_t *sig = decl->words + decl->offsets[id];
+  if (captures || op->n - 1 != sig[0] || sig[op->n] != op->type || sig[op->n + 1]) {
+    zx_error("invalid IR direct signature");
+  }
+  for (uint32_t k = 1; k < op->n; k++) {
+    if (ir_value_type(index, op->a[k]) != sig[k]) {
+      zx_error("invalid IR argument type");
+    }
+  }
+}
+
+static inline void ir_check_function(const IrIndex *index, const IrDeclarations *decl) {
+  const uint32_t *sig = decl->words + decl->offsets[decl->current];
+  const IrBlock *entry = index->blocks;
+  if (entry->params != sig[0] ||
+      (entry->params && memcmp(entry->types, sig + 1, entry->params * sizeof *sig))) {
+    zx_error("invalid IR entry signature");
+  }
+  uint32_t result = sig[1 + sig[0]];
+  for (uint32_t b = 0; b < index->block_count; b++) {
+    const IrBlock *block = index->blocks + b;
+    const IrOp *term = index->ops + block->start + block->count - 1;
+    if (term->op == ZX01_RETURN &&
+        (term->n != !!result ||
+         (result && ir_value_type(index, term->a[0]) != result))) {
+      zx_error("invalid IR return signature");
+    }
+  }
+}
+
 /* Validate even dead scalar operations before simplification. The independent
  * reader still validates the final serialized graph. */
 static inline int ir_conversion(uint32_t mode, uint32_t from, uint32_t to) {

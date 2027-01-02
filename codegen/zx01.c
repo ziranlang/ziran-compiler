@@ -72,6 +72,7 @@ typedef struct {
   const ZxProgram *program;
   uint32_t **accessors[2], **bindings, count[2], next;
   Graph operands, scratch, control, typed, words, types;
+  uint32_t *signature_offsets;
 } Linkage;
 
 static uint32_t accessor(Linkage *link, uint32_t caller, uint32_t owner, uint32_t slot,
@@ -3074,10 +3075,12 @@ static void emit_lines(LineTable *table) {
 }
 
 static void finish_body(Graph *image, Graph *body, LineTable *table, Linkage *link,
-                        uint32_t values) {
+                        uint32_t values, uint32_t id) {
   if (link) {
     ENCODE_BEGIN(clean);
-    ir_optimize(body, &table->lines, &link->control, &link->scratch, values);
+    IrDeclarations decl = {link->program, image->words, link->signature_offsets,
+                           link->next, id};
+    ir_optimize(body, &table->lines, &link->control, &link->scratch, values, &decl);
     ENCODE_END(clean);
   }
   emit_lines(table);
@@ -3159,7 +3162,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   push(g, typed ? ZX_IMAGE_REV_TYPES : ZX_IMAGE_VERSION);
   push(g, 0);
   push(g, ZX01_FEATURES);
-  uint32_t *signatures = slots(p->function_count);
+
   Linkage link = {.program = p, .next = p->function_count};
   for (int i = 0; i < 2; i++) {
     link.accessors[i] = calloc(p->module_count, sizeof(uint32_t *));
@@ -3254,6 +3257,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     mime[i] = j < i ? mime[j] : intern_ascii(g, p, p->resources[i].mime, table);
   }
   uint32_t *payload = emit_payloads(g, p);
+  uint32_t *signatures = slots(link.next);
   size_t sig_count = g->size;
   push(g, 0);
   Graph shape = {0};
@@ -3278,12 +3282,16 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   free(shape.words);
   static const uint32_t import_shape[] = {1, ZX01_DYN, ZX01_DYN, 1};
   uint32_t packed = import_count ? signature(g, sig_count, import_shape, 4) : NONE;
+  /* Number adapters in the same stable order used for body emission. */
+  link.next = p->function_count;
   for (int set = 0; set < 2; set++) {
     for (uint32_t i = 0; i < p->module_count; i++) {
       uint32_t *map = link.accessors[set][i];
       for (uint32_t k = 0; map && k < p->modules[i].slots; k++) {
         if (map[k]) {
-          access_signature(g, sig_count, set, module_slot_type(p, i, k));
+          map[k] = ++link.next;
+          signatures[map[k] - 1] =
+              access_signature(g, sig_count, set, module_slot_type(p, i, k));
         }
       }
     }
@@ -3331,20 +3339,17 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
       push(g, e->descriptor);
     }
   }
-  /* Number adapters in the same stable order used for body emission. */
-  link.next = p->function_count;
-  for (int set = 0; set < 2; set++) {
-    for (uint32_t i = 0; i < p->module_count; i++) {
-      uint32_t *map = link.accessors[set][i];
-      if (map) {
-        for (uint32_t k = 0; k < p->modules[i].slots; k++) {
-          if (map[k]) {
-            map[k] = ++link.next;
-          }
-        }
-      }
-    }
+  uint32_t *offsets = slots(g->words[sig_count]);
+  size_t at = sig_count + 1;
+  for (uint32_t i = 0; i < g->words[sig_count]; i++) {
+    offsets[i] = (uint32_t)at;
+    at += g->words[at] + 3;
   }
+  link.signature_offsets = slots(link.next);
+  for (uint32_t i = 0; i < link.next; i++) {
+    link.signature_offsets[i] = offsets[signatures[i]];
+  }
+  free(offsets);
   push(g, link.next);
   Graph body = {0};
   LineTable listing = {0};
@@ -3360,7 +3365,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     if (direct && direct[i].body.size) {
       IrWords saved = listing.lines;
       listing.lines = direct[i].lines;
-      finish_body(g, &direct[i].body, &listing, &link, direct[i].values);
+      finish_body(g, &direct[i].body, &listing, &link, direct[i].values, i);
       direct[i].lines = listing.lines;
       listing.lines = saved;
       continue;
@@ -3393,7 +3398,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     }
     ENCODE_END(lower);
     ENCODE_BEGIN(emit);
-    finish_body(g, &body, &listing, clean ? NULL : &link, values);
+    finish_body(g, &body, &listing, clean ? NULL : &link, values, i);
     ENCODE_END(emit);
 #ifdef ZIRAN_NATIVE
     if (id && !part->reading) {
@@ -3421,7 +3426,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
           push(g, 0);
           push(g, i);
           push(g, p->modules[i].id);
-          push(g, access_signature(g, sig_count, set, type));
+          push(g, signatures[map[k] - 1]);
           push(g, 0);
           IrSignature entry = {&type, (uint32_t)set};
           IrBuilder builder =
@@ -3431,7 +3436,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
           uint32_t value = ir_append(&builder, set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
                                      set ? ZX01_VOID : type, args, 2 + set);
           ir_return(&builder, value);
-          finish_body(g, &body, &listing, &link, ir_finish(&builder));
+          finish_body(g, &body, &listing, &link, ir_finish(&builder), map[k] - 1);
         }
       }
       free(map);
@@ -3450,6 +3455,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   free(link.words.words);
   free(link.types.words);
   free(packs);
+  free(link.signature_offsets);
   free(signatures);
   for (int i = 0; i < 3; i++) {
     free(imports[i]);
