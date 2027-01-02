@@ -773,7 +773,8 @@ static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n
   AsmOutput *out = context;
   out->process = n && s[0].op == ZIRAN_ASM_JUMP && s[0].condition == 16 &&
                  s[0].reg == ZIRAN_ASM_PROCESS_ENTRY;
-  out->data = (AsmMemory){sections, count, calloc(count, sizeof(uint32_t))};
+  out->data = (AsmMemory){
+      .sections = sections, .count = count, .bases = calloc(count, sizeof(uint32_t))};
   if (count && !out->data.bases) {
     zx_error("cannot allocate assembly section addresses");
   }

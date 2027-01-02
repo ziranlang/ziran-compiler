@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         'src/compiler/codegen/zx01.c', 'modules/asm/ziran_asm.c',
         'modules/elf/ziran_elf.c', 'src/zx/context.c', 'build/libzx.a',
         '-lm', '-o', writer)
+    from asm_regions import check_regions
+    check_regions(run, writer, work)
     from asm_process import check_process
     check_process(writer, work)
     from asm_xmm import check_xmm

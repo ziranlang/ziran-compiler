@@ -163,7 +163,7 @@ static inline uint32_t asm_io_address(const AsmWord *w, const AsmMemory *m,
                                       int read) {
   IrBuilder *b = w->builder;
   uint32_t invalid = asm_ir_const(b, UINT32_MAX), addr = invalid;
-  for (size_t j = 0; j <= m->count; j++) {
+  for (size_t j = 0; j <= (m->slots ? 0 : m->count); j++) {
     const ZiranAsmSection *s = j ? m->sections + j - 1 : NULL;
     if (s && read && !s->writable) {
       continue;
@@ -178,7 +178,7 @@ static inline uint32_t asm_io_address(const AsmWord *w, const AsmMemory *m,
     addr =
         asm_choose(b, ZX01_I32, inside, asm_choose(b, ZX01_I32, fits, at, addr), addr);
   }
-  return addr;
+  return m->slots ? asm_region_lookup(w, m, addr, pos, count, read, NULL) : addr;
 }
 
 static inline uint32_t asm_numeric_field(IrBuilder *b, uint32_t result,

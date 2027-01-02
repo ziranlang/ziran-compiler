@@ -14,7 +14,52 @@ typedef struct {
   const ZiranAsmSection *sections;
   size_t count;
   uint32_t *bases;
+  uint32_t table, slots, stack;
 } AsmMemory;
+
+/* A padded, sorted directory permits a fixed-depth search without branches.
+ * Entries contain guest base, private offset, readable and writable lengths. */
+typedef struct {
+  uint32_t base, offset, size, writable;
+} AsmRegion;
+
+static inline int asm_region_order(const void *a, const void *b) {
+  uint32_t x = ((const AsmRegion *)a)->base, y = ((const AsmRegion *)b)->base;
+  return (x > y) - (x < y);
+}
+
+static inline void asm_region_table(IrBuilder *b, AsmMemory *m, AsmStrings strings,
+                                    uint32_t stack, uint32_t offset) {
+  AsmRegion *rows = calloc(m->count, sizeof *rows);
+  uint16_t *packed = calloc(m->slots, 8 * sizeof *packed);
+  if (!rows || !packed) {
+    zx_error("cannot allocate assembly region table");
+  }
+  uint32_t at = ASM_STACK_BYTES;
+  for (size_t i = 0; i < m->count; i++) {
+    const ZiranAsmSection *s = m->sections + i;
+    rows[i] = (AsmRegion){s->base, at, s->size, s->writable ? s->size : 0};
+    at += (s->size + 1u) & ~1u;
+  }
+  qsort(rows, m->count, sizeof *rows, asm_region_order);
+  for (uint32_t i = 0; i < m->slots; i++) {
+    AsmRegion r = rows[i < m->count ? i : m->count - 1];
+    uint32_t values[] = {r.base, r.offset, r.size, r.writable};
+    for (unsigned j = 0; j < 4; j++) {
+      packed[8 * i + 2 * j] = (uint16_t)values[j];
+      packed[8 * i + 2 * j + 1] = values[j] >> 16;
+    }
+  }
+  free(rows);
+  uint32_t id = strings.intern(strings.context, packed, m->slots * 8);
+  free(packed);
+  uint32_t text = ir_append(b, ZX01_STRING, ZX01_TEXT, &id, 1);
+  uint32_t data = ir_append(b, ZX01_BOX, ZX01_DYN, &text, 1);
+  m->stack = stack;
+  m->table = ir_arithmetic(b, ZX01_ADD, stack, asm_ir_const(b, offset));
+  ir_memory(b, ZX01_MEMORY, ZX_MEMORY_UNIT_DATA,
+            (uint32_t[]){m->table, data, asm_ir_const(b, m->slots * 8)}, 3);
+}
 
 /* Pack adjacent bytes into the existing ZX string table. Guest section
  * addresses retain their alignment gaps. The private allocation only needs
@@ -24,6 +69,16 @@ static inline uint32_t asm_allocate(IrBuilder *b, AsmMemory *m, AsmStrings strin
   uint64_t size = ASM_STACK_BYTES;
   for (size_t i = 0; i < m->count; i++) {
     size += (m->sections[i].size + 1ULL) & ~1ULL;
+  }
+  if (m->count >= 16) {
+    if (m->count > UINT32_MAX / 16) {
+      zx_error("too many assembly regions");
+    }
+    m->slots = 1;
+    while (m->slots < m->count) {
+      m->slots *= 2;
+    }
+    size += 16ULL * m->slots;
   }
   if (size > UINT32_MAX || extra > UINT32_MAX - size) {
     zx_error("assembly static storage too large");
@@ -59,6 +114,9 @@ static inline uint32_t asm_allocate(IrBuilder *b, AsmMemory *m, AsmStrings strin
     uint32_t capacity = asm_ir_const(b, count);
     ir_memory(b, ZX01_MEMORY, ZX_MEMORY_UNIT_DATA, (uint32_t[]){base, data, capacity},
               3);
+  }
+  if (m->slots) {
+    asm_region_table(b, m, strings, stack, offset);
   }
   return stack;
 }
@@ -106,10 +164,54 @@ static inline uint32_t asm_stack_address(const AsmWord *w, uint32_t stack,
   return ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){valid, addr, invalid}, 3);
 }
 
+static inline uint32_t asm_region_word(IrBuilder *b, uint32_t row, unsigned offset) {
+  uint32_t field =
+      offset ? ir_arithmetic(b, ZX01_ADD, row, asm_ir_const(b, offset)) : row;
+  return ir_memory(b, ZX01_LOAD, ZX_LOAD_I32, &field, 1);
+}
+
+/* Only the comparison used for table traversal may discard the high word.
+ * Validate the full guest offset and span before selecting a private address. */
+static inline uint32_t asm_region_lookup(const AsmWord *w, const AsmMemory *m,
+                                         uint32_t addr, uint32_t pos, uint32_t count,
+                                         int store, uint32_t *room) {
+  IrBuilder *b = w->builder;
+  AsmWord u = {b, ZX01_I32, 32};
+  uint32_t key = asm_truncate(b, pos), row = m->table;
+  for (uint32_t step = m->slots / 2; step; step /= 2) {
+    uint32_t next = ir_arithmetic(b, ZX01_ADD, row, asm_ir_const(b, 16 * step));
+    uint32_t take = asm_compare(&u, 7, asm_region_word(b, next, 0), key);
+    row = ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){take, next, row}, 3);
+  }
+  uint32_t base = ir_append(b, ZX01_CONVERT, ZX01_I64,
+                            (uint32_t[]){2, asm_region_word(b, row, 0)}, 2);
+  uint32_t size =
+      ir_append(b, ZX01_CONVERT, ZX01_I64,
+                (uint32_t[]){2, asm_region_word(b, row, store ? 12 : 8)}, 2);
+  uint32_t delta = asm_binary(w, ZX01_SUB, pos, base);
+  uint32_t left = asm_binary(w, ZX01_SUB, size, delta);
+  uint32_t inside = asm_compare(w, 6, delta, size);
+  uint32_t valid = ir_append(b, ZX01_SELECT, ZX01_BOOL,
+                             (uint32_t[]){inside, asm_compare(w, 7, count, left),
+                                          ir_constant(b, ZX01_BOOL, 0)},
+                             3);
+  uint32_t offset =
+      ir_arithmetic(b, ZX01_ADD, asm_region_word(b, row, 4), asm_truncate(b, delta));
+  uint32_t at = ir_arithmetic(b, ZX01_ADD, m->stack, offset);
+  if (room) {
+    *room = ir_append(b, ZX01_SELECT, ZX01_I64, (uint32_t[]){valid, left, *room}, 3);
+  }
+  return ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){valid, at, addr}, 3);
+}
+
 static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
                                      uint32_t addr, uint32_t offset, unsigned width,
                                      int store) {
   IrBuilder *b = w->builder;
+  if (m->slots) {
+    return asm_region_lookup(w, m, addr, offset, asm_literal(w, width / 8), store,
+                             NULL);
+  }
   for (size_t i = 0; i < m->count; i++) {
     const ZiranAsmSection *s = m->sections + i;
     if ((store && !s->writable) || s->size < width / 8) {

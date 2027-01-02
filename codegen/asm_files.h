@@ -81,7 +81,7 @@ static inline uint32_t asm_file_path(const AsmWord *w, AsmOutput *out, uint32_t 
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
   uint32_t zero = asm_literal(w, 0), room = zero, addr = asm_ir_const(b, 0);
-  for (size_t j = 0; j <= out->data.count; j++) {
+  for (size_t j = 0; j <= (out->data.slots ? 0 : out->data.count); j++) {
     const ZiranAsmSection *s = j ? out->data.sections + j - 1 : NULL;
     uint32_t base = s ? out->data.bases[j - 1]
                       : ir_arithmetic(b, ZX01_ADD, stack, asm_ir_const(b, 1));
@@ -91,6 +91,9 @@ static inline uint32_t asm_file_path(const AsmWord *w, AsmOutput *out, uint32_t 
     addr = asm_choose(b, ZX01_I32, inside,
                       ir_arithmetic(b, ZX01_ADD, base, asm_truncate(b, delta)), addr);
     room = asm_choose(b, ZX01_I64, inside, asm_binary(w, ZX01_SUB, size, delta), room);
+  }
+  if (out->data.slots) {
+    addr = asm_region_lookup(w, &out->data, addr, pos, asm_literal(w, 1), 0, &room);
   }
   uint32_t scan = b->next;
   ir_transfer(b, UINT32_MAX, (IrEdge){scan, 1, &zero}, (IrEdge){0});
