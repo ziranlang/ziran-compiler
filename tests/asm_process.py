@@ -107,6 +107,11 @@ complete:''' + exit_result, 42)
                                     capture_output=True, timeout=10)
             assert result.returncode == 1, (body, result)
             assert b'expanded line' in result.stderr and b'syscall' in result.stderr, result
+        source = (b'global main\nmain: mov eax,270\nsyscall\nmov eax,271\nsyscall\n'
+                  b'mov eax,270\nsyscall\nret\nmov eax,473\nsyscall\nret\n')
+        result = subprocess.run([writer, '1', image, mode], cwd=root, env=env, input=source,
+                                capture_output=True, timeout=10)
+        assert result.returncode == 1 and result.stderr.endswith(b'unsupported syscall 270, 271\n'), result
     print('Direct and compact process images passed saved-host checks')
     from asm_start import check_start
     check_start(writer, work, disable_core)

@@ -367,7 +367,7 @@ typedef struct {
   AsmFunctions functions;
   AsmMemory data;
   int compact, process;
-  char diagnostic[160];
+  char diagnostic[512];
   uint32_t files, file_bytes, service, child_lookup;
   int children;
   uint32_t scheduler, identity, clock, vectors, vector_bytes, fp, fp_bytes, target,
@@ -390,6 +390,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   }
   /* First discover reachable instructions and build the reverse branch lists.
    * A fallthrough predecessor is always the immediately preceding step. */
+  uint32_t missing[32], missing_count = 0;
+  unsigned dynamic_line = 0;
   uint32_t used = 1;
   unsigned bits = out->process ? 64 : 32;
   out->file_bytes = out->vector_bytes = out->fp_bytes = out->target_bytes = 0;
@@ -400,40 +402,40 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     uint32_t i = queue[k];
     p[i].queued = 1;
     unsigned op = s[i].op;
-    if (op == ZIRAN_ASM_SYSCALL &&
-        (!s[i].condition ||
-         (!asm_terminates(s + i) && !asm_console(s + i) &&
-          !asm_service_plan(asm_number(s + i)).blocks && asm_number(s + i) != 39 &&
-          asm_number(s + i) != 228 && asm_number(s + i) != 11 &&
-          asm_number(s + i) != 24 && asm_number(s + i) != 35))) {
-      if (s[i].condition) {
-        snprintf(out->diagnostic, sizeof out->diagnostic,
-                 "expanded line %u: unsupported syscall %u (descriptor hint %u)",
-                 s[i].line, asm_number(s + i), (unsigned)s[i].reg);
-      } else {
-        snprintf(out->diagnostic, sizeof out->diagnostic,
-                 "expanded line %u: dynamic syscall number requires a provider",
-                 s[i].line);
-      }
-      goto invalid;
-    }
-    if (op == ZIRAN_ASM_SYSCALL && !asm_console(s + i) &&
-        asm_service_plan(asm_number(s + i)).blocks) {
-      if (asm_number(s + i) != 318) {
-        out->children |= asm_child_call(asm_number(s + i));
+    if (op == ZIRAN_ASM_SYSCALL && !asm_terminates(s + i)) {
+      unsigned nr = asm_number(s + i);
+      bits = 64;
+      if (!s[i].condition) {
+        if (!dynamic_line) {
+          dynamic_line = s[i].line ? s[i].line : 1;
+        }
+      } else if (nr == 11) {
+        out->data.directory_bytes = ASM_MAP_DIRECTORY;
+        memory = 1;
+      } else if (asm_console(s + i) || nr == 35 || nr == 228 || nr == 318) {
+        memory = 1;
+      } else if (asm_service_plan(nr).blocks) {
+        out->children |= asm_child_call(nr);
         out->file_bytes = ASM_FD_BYTES + (out->children ? ASM_CHILD_BYTES : 0);
+        memory = 1;
+      } else if (nr != 39 && nr != 24) {
+        /* Continue the reachability walk so one diagnostic covers the
+         * missing operations without counting dead code or repeated sites. */
+        unsigned j = 0;
+        while (j < missing_count && missing[j] != nr) {
+          ++j;
+        }
+        if (j == missing_count && j < 32) {
+          size_t len = strlen(out->diagnostic);
+          if (!j) {
+            snprintf(out->diagnostic, sizeof out->diagnostic,
+                     "expanded line %u: unsupported syscall %u", s[i].line, nr);
+          } else {
+            snprintf(out->diagnostic + len, sizeof out->diagnostic - len, ", %u", nr);
+          }
+          missing[missing_count++] = nr;
+        }
       }
-      memory = 1;
-      bits = 64;
-    }
-    if (op == ZIRAN_ASM_SYSCALL && asm_number(s + i) == 11) {
-      out->data.directory_bytes = ASM_MAP_DIRECTORY;
-      memory = 1;
-      bits = 64;
-    }
-    if (op == ZIRAN_ASM_SYSCALL && asm_number(s + i) == 35) {
-      memory = 1;
-      bits = 64;
     }
     if (op == ASM_FALL_OFF) {
       goto invalid;
@@ -455,9 +457,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       bits = 64;
     }
     int access = (op >= ZIRAN_ASM_LOAD && op <= ZIRAN_ASM_POP) || asm_string_op(op);
-    memory |= asm_console(s + i) ||
-              (op == ZIRAN_ASM_SYSCALL && asm_number(s + i) == 228) ||
-              (access && op != ZIRAN_ASM_LEA) ||
+    memory |= (access && op != ZIRAN_ASM_LEA) ||
               (op == ZIRAN_ASM_JUMP && s[i].condition == ASM_POP_TOKEN);
     returns |= op == ZIRAN_ASM_RETURN;
     balance |= op == ZIRAN_ASM_PUSH || op == ZIRAN_ASM_POP ||
@@ -490,6 +490,15 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         queue[used++] = i + 1;
       }
     }
+  }
+  if (dynamic_line) {
+    size_t len = strlen(out->diagnostic);
+    snprintf(out->diagnostic + len, sizeof out->diagnostic - len,
+             "%sexpanded line %u: dynamic syscall number requires a provider",
+             len ? "; " : "", dynamic_line);
+  }
+  if (missing_count || dynamic_line) {
+    goto invalid;
   }
   if (out->process && calls) {
     out->target_bytes = 16;
