@@ -180,7 +180,7 @@ static void require_import(uint32_t **imports, uint32_t *interfaces, uint32_t *c
  * that only register stylesheets. Module numbers and entry/view slots stay
  * fixed. Only functions unreachable from initializers can be removed. */
 static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct,
-                                    IrWords *hosts) {
+                                    IrLinkEffects *effects) {
   IrWords references = {0};
   uint32_t n = p->function_count;
   if (!n) {
@@ -213,7 +213,7 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct,
   for (uint32_t next = 0; next < discovered && (direct || discovered < n); next++) {
     uint32_t id = pending[next];
     if (direct && direct[id].body.size) {
-      ir_trace_body(direct, id, n, keep, pending, &discovered, &references, hosts);
+      ir_trace_body(direct, id, p, keep, pending, &discovered, &references, effects);
       continue;
     }
     if (discovered == n) {
@@ -255,7 +255,7 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct,
     remap[i] = keep[i] ? kept++ : NONE;
   }
   free(keep);
-  ir_remap_sites(direct, &references, hosts, remap);
+  ir_remap_sites(direct, &references, &effects->hosts, remap);
   free(references.words);
   PrunedProgram *owned = malloc(sizeof *owned);
   ZxFunction *functions = malloc((kept ? kept : 1) * sizeof *functions);
@@ -536,8 +536,8 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
       zx_error("duplicate function body");
     }
   }
-  IrWords sites = {0};
-  PrunedProgram *pruned = prune_program(p, direct, &sites);
+  IrLinkEffects effects = {0};
+  PrunedProgram *pruned = prune_program(p, direct, &effects);
   ENCODE_END(prune);
   if (pruned) {
     p = &pruned->program;
@@ -574,6 +574,12 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   for (uint32_t i = 0; i < p->module_count; i++) {
     link.bindings[i] = private_bindings(p, i);
   }
+  for (size_t i = 0; i < effects.bindings.size; i += 2) {
+    ir_invalidate_binding(link.bindings, effects.bindings.words[i],
+                          effects.bindings.words[i + 1]);
+  }
+  free(effects.bindings.words);
+  IrWords sites = effects.hosts;
   uint32_t *packs = slots(p->function_count);
   for (size_t i = 0; i < sites.size; i += 2) {
     uint32_t symbol = direct[sites.words[i]].body.words[sites.words[i + 1]];
@@ -596,8 +602,9 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
           packs[i] = 2;
         }
         break;
-      case ZX_OP_CLOSURE:
-      case ZX_OP_DIRECT:
+#define BINDING_CASE(name, position) case ZX_OP_##name:
+        ZX_FUNCTION_OPERANDS(BINDING_CASE)
+#undef BINDING_CASE
         check_binding(&link, i, op);
         break;
       case ZX_OP_GLOBAL_SET:
@@ -605,6 +612,10 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
         accessor(&link, fn->module, op->args[0], op->args[1], 1);
         break;
       case ZX_OP_GLOBAL_GET:
+        if (op->count != 3 || op->args[1] >= p->module_count ||
+            op->args[2] >= p->modules[op->args[1]].slots) {
+          zx_error("invalid linked global read");
+        }
         accessor(&link, fn->module, op->args[1], op->args[2], 0);
         break;
       case ZX_OP_NATIVE:

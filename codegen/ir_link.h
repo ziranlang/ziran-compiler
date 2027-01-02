@@ -2,6 +2,28 @@
 #define ZIRAN_IR_LINK_H
 #include "encode.h"
 
+/* Direct bodies are traced before function IDs are compacted. Module IDs
+ * and slot numbers survive compaction, so record those for the register
+ * inliner. A foreign entry invalidates every private binding in its module. */
+typedef struct {
+  IrWords hosts, bindings;
+} IrLinkEffects;
+
+static void ir_record_binding(IrLinkEffects *effects, uint32_t module, uint32_t slot) {
+  uint32_t *pair = ir_reserve(&effects->bindings, 2);
+  pair[0] = module;
+  pair[1] = slot;
+}
+
+static void ir_invalidate_binding(uint32_t **bindings, uint32_t module, uint32_t slot) {
+  if (slot == UINT32_MAX) {
+    free(bindings[module]);
+    bindings[module] = NULL;
+  } else if (bindings[module]) {
+    bindings[module][slot] = 0;
+  }
+}
+
 /* Index relocation sites during reachability. Each pair is an owning
  * function ID and an operand word offset, stable across buffer growth. */
 static void ir_link_site(IrWords *sites, uint32_t owner, const IrWords *body,
@@ -11,9 +33,10 @@ static void ir_link_site(IrWords *sites, uint32_t owner, const IrWords *body,
   pair[1] = (uint32_t)(operand - body->words);
 }
 
-static void ir_trace_body(const IrFunction *direct, uint32_t owner, uint32_t limit,
+static void ir_trace_body(const IrFunction *direct, uint32_t owner, const ZxProgram *p,
                           unsigned char *keep, uint32_t *queue, uint32_t *count,
-                          IrWords *functions, IrWords *hosts) {
+                          IrWords *functions, IrLinkEffects *effects) {
+  uint32_t limit = p->function_count;
   const IrWords *body = &direct[owner].body;
   IrCursor cursor = {body->words + 1, body->words + body->size};
   for (uint32_t b = 0; b < body->words[0]; ++b) {
@@ -26,7 +49,17 @@ static void ir_trace_body(const IrFunction *direct, uint32_t owner, uint32_t lim
         if (n != 1 || type != ZX01_FN) {
           zx_error("invalid IR host binding");
         }
-        ir_link_site(hosts, owner, body, a);
+        ir_link_site(&effects->hosts, owner, body, a);
+        continue;
+      }
+      if (op == ZX01_GLOBAL_SET) {
+        if (n != 3 || a[0] >= p->module_count || a[1] >= p->modules[a[0]].slots ||
+            a[0] != p->functions[owner].module) {
+          zx_error("invalid IR global write");
+        }
+        if (owner != p->modules[a[0]].init) {
+          ir_record_binding(effects, a[0], a[1]);
+        }
         continue;
       }
       const uint32_t *ref = NULL;
@@ -51,6 +84,13 @@ static void ir_trace_body(const IrFunction *direct, uint32_t owner, uint32_t lim
       }
       if (*ref >= limit) {
         zx_error("invalid IR function reference");
+      }
+      uint32_t module = p->functions[*ref].module;
+      if (module >= p->module_count) {
+        zx_error("invalid IR function owner");
+      }
+      if (module != p->functions[owner].module) {
+        ir_record_binding(effects, module, UINT32_MAX);
       }
       if (*count < limit) {
         ir_link_site(functions, owner, body, ref);

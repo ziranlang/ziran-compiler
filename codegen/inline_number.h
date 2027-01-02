@@ -17,7 +17,7 @@ static uint32_t *private_bindings(const ZxProgram *p, uint32_t owner) {
   for (uint32_t i = 0; i < f->length - 2; i += 2) {
     const ZxInstruction *make = f->code + i, *store = make + 1;
     if (make->op != ZX_OP_CLOSURE || make->count != 2 ||
-        store->op != ZX_OP_GLOBAL_SET || store->args[0] != owner ||
+        store->op != ZX_OP_GLOBAL_SET || store->count != 3 || store->args[0] != owner ||
         store->args[1] >= m->slots || store->args[2] != make->args[0] ||
         make->args[1] >= p->function_count || map[store->args[1]]) {
       free(map);
@@ -36,17 +36,23 @@ static uint32_t *private_bindings(const ZxProgram *p, uint32_t owner) {
 static void check_binding(Linkage *link, uint32_t caller, const ZxInstruction *op) {
   const ZxProgram *p = link->program;
   const uint32_t *a = op->args;
-  if (op->op == ZX_OP_GLOBAL_SET && a[0] < p->module_count) {
-    uint32_t *map = link->bindings[a[0]];
-    if (map && caller != p->modules[a[0]].init && a[1] < p->modules[a[0]].slots) {
-      map[a[1]] = 0;
+  if (op->op == ZX_OP_GLOBAL_SET) {
+    if (op->count != 3 || a[0] >= p->module_count || a[1] >= p->modules[a[0]].slots) {
+      zx_error("invalid linked global write");
     }
-  } else if ((op->op == ZX_OP_CLOSURE || op->op == ZX_OP_DIRECT) &&
-             a[1] < p->function_count) {
-    uint32_t owner = p->functions[a[1]].module;
-    if (owner < p->module_count && owner != p->functions[caller].module) {
-      free(link->bindings[owner]);
-      link->bindings[owner] = NULL;
+    if (caller != p->modules[a[0]].init) {
+      ir_invalidate_binding(link->bindings, a[0], a[1]);
+    }
+    return;
+  }
+  const uint32_t *ref = zx_function_operand(op->op, op->args, op->count);
+  if (ref) {
+    if (*ref >= p->function_count || p->functions[*ref].module >= p->module_count) {
+      zx_error("invalid linked function reference");
+    }
+    uint32_t owner = p->functions[*ref].module;
+    if (owner != p->functions[caller].module) {
+      ir_invalidate_binding(link->bindings, owner, NONE);
     }
   }
 }

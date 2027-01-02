@@ -388,8 +388,18 @@ static void linked_intrinsics(void) {
   ir_emit(&body, block, ZX01_HOST_BIND, ZX01_FN, &host, 1);
   IrFunction direct[5] = {0};
   direct[3].body = body;
-  IrWords functions = {0}, hosts = {0};
-  ir_trace_body(direct, 3, 5, keep, queue, &count, &functions, &hosts);
+  ZxFunction f[5] = {0};
+  f[4].module = 1;
+  ZxModule modules[] = {{.slots = 2}, {.init = 2}};
+  ZxProgram p = {
+      .functions = f, .function_count = 5, .modules = modules, .module_count = 2};
+  IrWords functions = {0};
+  IrLinkEffects effects = {0};
+  ir_trace_body(direct, 3, &p, keep, queue, &count, &functions, &effects);
+  assert(effects.bindings.size == 2 && effects.bindings.words[0] == 1 &&
+         effects.bindings.words[1] == UINT32_MAX);
+  free(effects.bindings.words);
+  IrWords hosts = effects.hosts;
   assert(functions.size == 4 && hosts.size == 2 && hosts.words[0] == 3);
   assert(count == 3 && queue[1] == 3 && queue[2] == 4);
   uint32_t map[] = {0, UINT32_MAX, UINT32_MAX, 1, 2};
