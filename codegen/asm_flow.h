@@ -200,6 +200,12 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     }
     return s->condition >= 16 ? out : out | asm_bit(16 + s->condition);
   }
+  if (s->op == ZIRAN_ASM_CARRY) {
+    /* JBE/JA reduce to ZF/!ZF after CLC and to constants after STC. */
+    uint32_t combined = out & (asm_bit(22) | asm_bit(23));
+    return (out & ~(asm_bit(18) | asm_bit(19) | combined)) |
+           (s->operand ? 0 : combined >> 2);
+  }
   if (s->op == ZIRAN_ASM_DIRECTION) {
     return out;
   }
@@ -219,11 +225,12 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     return out;
   }
   uint32_t dst = (s->reg & 31) >= ZIRAN_ASM_TEMP ? 0 : asm_bit(s->reg & 15);
-  if (s->op == ZIRAN_ASM_CMOV || s->op == ZIRAN_ASM_SET) {
+  if (s->op == ZIRAN_ASM_CMOV || s->op == ZIRAN_ASM_SET ||
+      s->op == ZIRAN_ASM_WRITE_IF) {
     out |= dst | asm_bit(16 + s->condition);
     return s->op == ZIRAN_ASM_SET || s->operand >= ZIRAN_ASM_TEMP
                ? out
-               : out | asm_bit(s->operand);
+               : out | asm_bit(s->operand & 15);
   }
   if (s->op == ZIRAN_ASM_NOT || s->op == ZIRAN_ASM_BSWAP) {
     return out | dst;
@@ -547,7 +554,12 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         ir_transfer(&b, test, taken, asm_edge(p + i + 1, state, no));
       }
     } else {
-      if (op == ZIRAN_ASM_DIRECTION) {
+      if (op == ZIRAN_ASM_CARRY) {
+        state[18] = ir_constant(&b, ZX01_BOOL, s[i].operand);
+        state[19] = ir_constant(&b, ZX01_BOOL, !s[i].operand);
+        state[22] = s[i].operand ? state[18] : state[20];
+        state[23] = s[i].operand ? state[19] : state[21];
+      } else if (op == ZIRAN_ASM_DIRECTION) {
         state[ASM_DIRECTION_SLOT] = ir_constant(&b, ZX01_BOOL, s[i].operand);
       } else if (asm_string_op(op)) {
         asm_string(&word, &out->data, state, stack, s + i);
@@ -578,6 +590,11 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         }
         if (op == ZIRAN_ASM_MOV) {
           state[reg] = asm_merge(&word, old, y, dst, width);
+        } else if (op == ZIRAN_ASM_WRITE_IF) {
+          uint32_t value = asm_merge(&word, old, y, dst, width);
+          state[reg] =
+              ir_append(&b, ZX01_SELECT, type,
+                        (uint32_t[]){state[16 + s[i].condition], value, old}, 3);
         } else if (op == ZIRAN_ASM_CMOV || op == ZIRAN_ASM_SET) {
           uint32_t no_value = op == ZIRAN_ASM_SET ? asm_literal(&word, 0)
                                                   : asm_slice(&word, old, dst, width);
@@ -717,7 +734,7 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings};
-  ZiranAsmUnit unit = {9, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {10, &output, asm_unit_emit};
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
@@ -726,7 +743,7 @@ static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings};
-  ZiranAsmUnit unit = {9, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {10, &output, asm_unit_emit};
   return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
 }
 #endif

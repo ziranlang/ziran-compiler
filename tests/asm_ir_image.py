@@ -1,6 +1,8 @@
 """Compare native GNU/NASM programs with direct and mixed-producer ZX images."""
 from pathlib import Path
 import os
+import runpy
+import sys
 import subprocess
 import tempfile
 
@@ -138,6 +140,13 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: xorq %rcx,%rcx\nmovq $-1,%rsi\nmovq $-1,%rdi\nmovl $42,%eax\nrep movsq\nrep stosq\nrep lodsq\njne .Lbad\nret\n.Lbad: xorl %eax,%eax\nret\n',
         'global main\nmain: xor rcx,rcx\nmov rsi,-1\nmov rdi,-1\nmov eax,42\nrep movsq\nrep stosq\nrep lodsq\njne .bad\nret\n.bad: xor eax,eax\nret\n',
     ))])
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: movabsq $0x2a00000001,%rax\nmovl $1,%edx\nmovl $7,%ecx\ncmpxchgl %ecx,%edx\nshrq $32,%rax\nret\n',
+        'global main\nmain: mov rax,0x2a00000001\nmov edx,1\nmov ecx,7\ncmpxchg edx,ecx\nshr rax,32\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $42,%eax\ncmpl $42,%eax\nclc\nja .Lbad\nstc\njbe .Lok\n.Lbad: xorl %eax,%eax\n.Lok: ret\n',
+        'global main\nmain: mov eax,42\ncmp eax,42\nclc\nja .bad\nstc\njbe .ok\n.bad: xor eax,eax\n.ok: ret\n',
+    ))])
     for x, y in [(-2**63, -1), (-2**63, 1), (2**62, 2), (-2**63, 0), (-7, -6)]:
         branch = 'jno' if not -2**63 <= x*y < 2**63 else 'jc'
         cases.append((42, (
@@ -204,6 +213,19 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
                 run('build/ziran-run', image)
                 images.add(image.read_bytes())
         assert len(images) == 1, sources
+    # Reuse the module's complete memory/flags corpus. Its own test compares
+    # each fixture against the NASM executable and validates the oracle 73.
+    fixtures = ROOT / 'modules/asm/tests'
+    sys.path.insert(0, str(fixtures))
+    atomic = dict(runpy.run_path(str(fixtures / 'x86-atomic.py'))['cases']())
+    sys.path.pop(0)
+    for name, source in atomic.items():
+        result = subprocess.run(
+            [writer, '1', image, '0'], cwd=ROOT, input=source.encode(), capture_output=True, timeout=10)
+        assert result.returncode == 0 and result.stdout.strip() == b'73', (name, result)
+        run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+        run('build/ziran-run', image)
+    print(f'{len(atomic)} direct atomic fixtures passed')
     # libzx alone has no host.machine. Compare each word in the saved image
     # under the real Linux provider, trapping on any unexpected value.
     if hasattr(os, 'sched_getaffinity'):
@@ -285,11 +307,11 @@ int main(void) {
         assert trap.returncode == 1 and reason in trap.stderr, (source, trap)
     for operation in ('mov [rel item],al', 'mov eax,[rel item+1]',
                       'mov al,[rel item-1]', 'lock inc dword [rel item]',
-                      'xchg [rel item],eax'):
+                      'xchg [rel item],eax', 'xor eax,eax\nlock cmpxchg [rel item],ecx'):
         source = f'global main\nmain: {operation}\nret\nsection .rodata\nitem: dd 42\n'
         run(writer, '1', image, '2', input=source.encode())
         run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
         assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and eighteen traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and nineteen traps')
