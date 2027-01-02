@@ -182,8 +182,8 @@ static inline uint32_t asm_swap_bytes(const AsmWord *w, uint32_t x, unsigned wid
 #include "asm_div.h"
 #include "asm_cpu.h"
 #include "asm_process.h"
-#include "asm_xmm.h"
 #include "asm_x87.h"
+#include "asm_xmm.h"
 
 static inline int asm_falls(const ZiranAsmStep64 *s) {
   return !asm_terminates(s) && s->op != ASM_BAD_TOKEN && s->op != ZIRAN_ASM_RETURN &&
@@ -260,6 +260,10 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   }
   if (s->op == ZIRAN_ASM_XGETBV) {
     return (out & ~5u) | 2;
+  }
+  if (s->op == ZIRAN_ASM_SCAN) {
+    uint32_t src = s->operand < 16 ? asm_bit(s->operand) : 0;
+    return (out & 65535) | dst | src;
   }
   if (s->op == ZIRAN_ASM_SIGN_HIGH) {
     return (s->width == 16 ? out | asm_bit(2) : out & ~asm_bit(2)) | 1;
@@ -364,7 +368,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       bits = 64;
     }
     if (op == ZIRAN_ASM_XMM) {
-      out->vector_bytes = 16 * 16;
+      out->vector_bytes = 17 * 16;
       memory = 1;
       bits = 64;
     }
@@ -686,7 +690,7 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
-  ZiranAsmUnit unit = {14, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {16, &output, asm_unit_emit};
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
@@ -695,7 +699,7 @@ static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
-  ZiranAsmUnit unit = {14, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {16, &output, asm_unit_emit};
   return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
 }
 #endif

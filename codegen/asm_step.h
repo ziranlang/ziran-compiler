@@ -12,7 +12,9 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
   if (op == ZIRAN_ASM_X87) {
     asm_x87(&word, out->fp, &out->data, state, stack, s);
   } else if (op == ZIRAN_ASM_XMM) {
-    asm_xmm(&word, out->vectors, state, s, flags);
+    asm_xmm(&word, out->vectors, state, s, flags, &out->data, stack);
+  } else if (op == ZIRAN_ASM_SCAN) {
+    asm_scan(&word, s, state, flags);
   } else if (op == ZIRAN_ASM_SYSCALL) {
     if (flags) {
       state[11] = asm_saved_flags(&word, state);

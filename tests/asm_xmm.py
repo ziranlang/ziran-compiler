@@ -1,6 +1,7 @@
 """Exercise scalar SSE lane rules, flags and conversions against native NASM."""
 import os
 from pathlib import Path
+import struct
 import subprocess
 
 
@@ -23,6 +24,13 @@ def check_xmm(writer, work):
         'cvttsd2si rax,[rel huge]\nshr rax,63\nadd eax,41',
         'mov rax,-84\ncvtsi2sd xmm0,rax\ndivsd xmm0,[rel two]\ncvttsd2si rax,xmm0\nneg eax',
     ]
+    for value, expected in [(42.5, 42), (41.5, 42), (-42.5, -42), (-41.5, -42), (0.5, 0), (-0.5, 0)]:
+        for fmt, op, reg, mov in [('d', 'cvtsd2si', 'rax', 'movq'), ('f', 'cvtss2si', 'eax', 'movd')]:
+            bits = int.from_bytes(struct.pack('<' + fmt, value), 'little')
+            cases.append(f'mov {reg},{bits}\n{mov} xmm2,{reg}\n{op} {reg},xmm2\nadd eax,{42-expected}')
+    cases.extend(['cvtsd2si eax,[rel nan]\nshr eax,31\nadd eax,41',
+                  'cvtsd2si rax,[rel huge]\nshr rax,63\nadd eax,41'])
+    numeric = len(cases)
     for a, b in [('nan', 'two'), ('two', 'nan'), ('two', 'two'), ('negative_zero', 'two'), ('two', 'negative_zero')]:
         for cc in ('a', 'ae', 'b', 'be', 'e', 'ne', 'p', 'np', 'g', 'le', 'o', 's'):
             cases.append(f'movsd xmm0,[rel {a}]\nucomisd xmm0,[rel {b}]\nset{cc} al\nmovzx eax,al')
@@ -33,7 +41,7 @@ def check_xmm(writer, work):
         subprocess.run(['nasm', '-f', 'elf64', source, '-o', obj], check=True, timeout=10)
         subprocess.run([env.get('CC', 'cc'), '-Wl,-z,noexecstack', obj, '-o', native], check=True, timeout=10)
         expected = subprocess.run([native.resolve()], timeout=5).returncode
-        assert expected == 42 if i < 12 else expected in (0, 1), (text, expected)
+        assert expected == 42 if i < numeric else expected in (0, 1), (text, expected)
         for mode in ('0', '4'):
             result = subprocess.run([writer, '1', image, mode], cwd=root, env=env, input=text.encode(),
                                     stdout=subprocess.PIPE, timeout=10, check=True)

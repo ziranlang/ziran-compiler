@@ -5,10 +5,22 @@
  * scalar merge writes just the low lane. Integer inserts clear the rest. */
 static inline int asm_xmm_gpr(const ZiranAsmStep64 *s) {
   unsigned kind = s->condition & ZIRAN_XMM_KIND;
-  return kind == ZIRAN_XMM_EXTRACT || kind == ZIRAN_XMM_TRUNC;
+  return kind == ZIRAN_XMM_ROUND_INT || kind == ZIRAN_XMM_BYTE_MASK ||
+         kind == ZIRAN_XMM_EXTRACT || kind == ZIRAN_XMM_TRUNC;
 }
 
 static inline unsigned asm_xmm_live(const ZiranAsmStep64 *s, unsigned live) {
+  unsigned kind = s->condition & ZIRAN_XMM_KIND;
+  if (kind == ZIRAN_XMM_LOAD || kind == ZIRAN_XMM_STORE) {
+    int base = ziran_asm_base(s->operand), index = ziran_asm_index(s->operand);
+    if (base >= 0) {
+      live |= asm_bit(base);
+    }
+    if (index >= 0) {
+      live |= asm_bit(index);
+    }
+    return live;
+  }
   if ((s->condition & ZIRAN_XMM_KIND) == ZIRAN_XMM_COMPARE) {
     live &= 65535;
   }
@@ -78,24 +90,16 @@ static inline uint32_t asm_xmm_trunc(const AsmWord *f, uint32_t y, int wide) {
                    2);
 }
 
+#include "asm_packed.h"
+
 static inline void asm_xmm(const AsmWord *w, uint32_t base, uint32_t *state,
-                           const ZiranAsmStep64 *s, unsigned flags) {
+                           const ZiranAsmStep64 *s, unsigned flags,
+                           const AsmMemory *memory, uint32_t stack) {
   IrBuilder *b = w->builder;
   unsigned dst = s->reg, src = s->operand, bits = s->width,
            kind = s->condition & ZIRAN_XMM_KIND;
   if (bits == 128) {
-    for (unsigned off = 0; off < 16; off += 8) {
-      uint32_t y = asm_xmm_read(b, base, src, off, 64);
-      if (kind != ZIRAN_XMM_COPY) {
-        uint32_t x = asm_xmm_read(b, base, dst, off, 64);
-        y = asm_binary(w,
-                       kind == ZIRAN_XMM_XOR   ? ZX01_XOR
-                       : kind == ZIRAN_XMM_AND ? ZX01_BAND
-                                               : ZX01_BOR,
-                       x, y);
-      }
-      asm_xmm_write(b, base, dst, off, 64, y);
-    }
+    asm_packed(w, base, state, s, memory, stack);
     return;
   }
   int wide = s->condition & ZIRAN_XMM_INT64;
@@ -117,8 +121,15 @@ static inline void asm_xmm(const AsmWord *w, uint32_t base, uint32_t *state,
   } else if (kind == ZIRAN_XMM_CONVERT) {
     y = ir_append(b, ZX01_BITS, input == 64 ? ZX01_F64 : ZX01_F32, &y, 1);
     y = ir_append(b, ZX01_CONVERT, f.type, (uint32_t[]){bits == 64 ? 7u : 8u, y}, 2);
-  } else if (kind == ZIRAN_XMM_TRUNC) {
+  } else if (kind == ZIRAN_XMM_TRUNC || kind == ZIRAN_XMM_ROUND_INT) {
     y = ir_append(b, ZX01_BITS, f.type, &y, 1);
+    if (kind == ZIRAN_XMM_ROUND_INT) {
+      if (bits == 32) {
+        y = ir_append(b, ZX01_CONVERT, ZX01_F64, (uint32_t[]){7, y}, 2);
+        f = (AsmWord){b, ZX01_F64, 64};
+      }
+      y = asm_fp_round(w, &f, y);
+    }
     y = asm_xmm_trunc(&f, y, wide);
     bits = wide ? 64 : 32;
   } else if (kind >= ZIRAN_XMM_COMPARE) {
