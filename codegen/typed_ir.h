@@ -181,7 +181,7 @@ static inline uint32_t ir_value_type(const IrIndex *index, uint32_t id) {
 typedef struct {
   const ZxProgram *program;
   const uint32_t *words, *offsets;
-  uint32_t count, current;
+  uint32_t count, current, module, imports;
 } IrDeclarations;
 
 static inline void ir_check_call(const IrIndex *index, const IrDeclarations *decl,
@@ -219,7 +219,41 @@ static inline void ir_check_call(const IrIndex *index, const IrDeclarations *dec
   }
 }
 
+static inline void ir_check_global(const IrIndex *index, const IrDeclarations *decl,
+                                   const IrOp *op) {
+  int set = op->op == ZX01_GLOBAL_SET;
+  const uint32_t *a = op->a;
+  if (op->n != 2u + set || a[0] >= decl->program->module_count) {
+    zx_error("invalid IR global");
+  }
+  const ZxModule *m = &decl->program->modules[a[0]];
+  if (a[1] >= m->slots) {
+    zx_error("invalid IR global slot");
+  }
+  uint32_t type = m->types && m->types[a[1]] ? m->types[a[1]] : ZX01_DYN;
+  if (set ? (op->type || ir_value_type(index, a[2]) != type) : op->type != type) {
+    zx_error("invalid IR global type");
+  }
+  if (a[0] != decl->module) {
+    for (uint32_t i = 0; !set && i < m->export_count; i++) {
+      if (m->exports[i].slot == a[1]) {
+        return;
+      }
+    }
+    zx_error("invalid IR cross-module global access");
+  }
+}
+
 static inline void ir_check_function(const IrIndex *index, const IrDeclarations *decl) {
+  const ZxProgram *p = decl->program;
+  if (decl->current >= decl->count || decl->module >= p->module_count) {
+    zx_error("invalid IR function declaration");
+  }
+  int init = p->modules[decl->module].init == decl->current;
+  uint32_t captures = !init && decl->current < p->function_count
+                          ? p->functions[decl->current].captures
+                          : 0;
+  int environment = 0;
   const uint32_t *sig = decl->words + decl->offsets[decl->current];
   const IrBlock *entry = index->blocks;
   if (entry->params != sig[0] ||
@@ -229,6 +263,40 @@ static inline void ir_check_function(const IrIndex *index, const IrDeclarations 
   uint32_t result = sig[1 + sig[0]];
   for (uint32_t b = 0; b < index->block_count; b++) {
     const IrBlock *block = index->blocks + b;
+    for (uint32_t j = 0; j < block->count; j++) {
+      const IrOp *op = index->ops + block->start + j;
+      switch (op->op) {
+      case ZX01_GLOBAL_GET:
+      case ZX01_GLOBAL_SET:
+        ir_check_global(index, decl, op);
+        break;
+      case ZX01_STRING:
+      case ZX01_HOST_BIND:
+      case ZX01_RESOURCE:
+      case ZX01_CAPTURE: {
+        uint32_t limit = op->op == ZX01_STRING      ? p->string_count
+                         : op->op == ZX01_HOST_BIND ? decl->imports
+                         : op->op == ZX01_RESOURCE  ? p->resource_count
+                                                    : captures;
+        if (op->n != 1 || op->a[0] >= limit) {
+          zx_error("invalid IR reference for operation %u", op->op);
+        }
+        break;
+      }
+      case ZX01_ENV_CELL:
+        if (!init || b || environment) {
+          zx_error("invalid IR environment cell");
+        }
+        environment = 1;
+        break;
+      case ZX01_ARGUMENT:
+      case ZX01_REST:
+        if (!(sig[sig[0] + 2] & 1)) {
+          zx_error("invalid IR argument pack");
+        }
+        break;
+      }
+    }
     const IrOp *term = index->ops + block->start + block->count - 1;
     if (term->op == ZX01_RETURN &&
         (term->n != !!result ||

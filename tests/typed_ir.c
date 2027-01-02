@@ -241,7 +241,7 @@ static void references(void) {
                        .modules = &module};
   uint32_t words[] = {0, ZX01_VOID, 0, 1, ZX01_I32, ZX01_I32, 0};
   uint32_t offsets[] = {0, 3, 0, 3};
-  IrDeclarations decl = {&program, words, offsets, 4, 1};
+  IrDeclarations decl = {&program, words, offsets, 4, 1, 0, 0};
   uint32_t defs[] = {UINT32_MAX, 1}, owners[] = {0, 0}, params[] = {ZX01_I32};
   uint32_t args[] = {1, 0};
   IrOp ops[] = {{.op = ZX01_RETURN, .n = 1, .a = args + 1}, {.type = ZX01_CELL}};
@@ -268,6 +268,38 @@ static void references(void) {
   invalid_reference(&index, &decl, &op);
   op.n = 1;
   invalid_reference(&index, &decl, &op);
+}
+
+static void globals(void) {
+  unsigned char types[] = {ZX01_I32};
+  ZxExport exported = {.slot = 0};
+  ZxModule modules[] = {{.init = 0},
+                        {.slots = 1, .types = types, .exports = &exported}};
+  ZxProgram p = {.modules = modules, .module_count = 2, .string_count = 1};
+  uint32_t words[] = {0, ZX01_VOID, 0}, offset = 0, args[] = {1, 0, 0};
+  IrDeclarations decl = {&p, words, &offset, 1, 0, 0, 0};
+  IrOp ops[] = {{.op = ZX01_GLOBAL_GET, .type = ZX01_I32, .n = 2, .a = args},
+                {.op = ZX01_RETURN}};
+  IrBlock entry = {.count = 2};
+  uint32_t def = 0;
+  IrIndex index = {
+      .blocks = &entry, .ops = ops, .block_count = 1, .values = 1, .defs = &def};
+  invalid_reference(&index, &decl, NULL);
+  modules[1].export_count = 1;
+  ir_check_function(&index, &decl);
+  args[1] = 1;
+  invalid_reference(&index, &decl, NULL);
+  args[1] = 0;
+  ops[0].type = ZX01_BOOL;
+  invalid_reference(&index, &decl, NULL);
+  ops[0] = (IrOp){.op = ZX01_STRING, .type = ZX01_TEXT, .a = args, .n = 1};
+  invalid_reference(&index, &decl, NULL);
+  args[0] = 0;
+  ir_check_function(&index, &decl);
+  ops[0].op = ZX01_CAPTURE;
+  invalid_reference(&index, &decl, NULL);
+  ops[0].op = ZX01_ARGUMENT;
+  invalid_reference(&index, &decl, NULL);
 }
 
 static void reject_rewrite(IrWords *body, IrWords *lines, IrWords *control,
@@ -330,6 +362,7 @@ int main(void) {
   reserved_ids();
   rewritten();
   references();
+  globals();
   dynamic_values();
   scalars();
   memory();

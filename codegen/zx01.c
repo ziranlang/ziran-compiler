@@ -72,7 +72,7 @@ typedef struct {
   const ZxProgram *program;
   uint32_t **accessors[2], **bindings, count[2], next;
   Graph operands, scratch, control, typed, words, types;
-  uint32_t *signature_offsets;
+  uint32_t *signature_offsets, import_count;
 } Linkage;
 
 static uint32_t accessor(Linkage *link, uint32_t caller, uint32_t owner, uint32_t slot,
@@ -3118,8 +3118,10 @@ static void finish_body(Graph *image, Graph *body, LineTable *table, Linkage *li
                         uint32_t values, uint32_t id) {
   if (link) {
     ENCODE_BEGIN(clean);
-    IrDeclarations decl = {link->program, image->words, link->signature_offsets,
-                           link->next, id};
+    IrDeclarations decl = {
+        link->program,     image->words, link->signature_offsets,
+        link->next,        id,           image->words[image->size - 4],
+        link->import_count};
     ir_optimize(body, &table->lines, &link->control, &link->scratch, values, &decl);
     ENCODE_END(clean);
   }
@@ -3345,6 +3347,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
       push(g, p->descriptors[i]);
     }
   }
+  link.import_count = import_count;
   push(g, import_count);
   uint32_t id = 0;
   for (int i = 0; i < 3; i++) {
