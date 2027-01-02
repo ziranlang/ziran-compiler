@@ -10,7 +10,7 @@ CC = os.environ.get('CC', 'cc')
 
 
 def run(*args, **kwargs):
-    return subprocess.run(args, cwd=ROOT, check=True, **kwargs)
+    return subprocess.run(args, cwd=ROOT, check=True, timeout=90, **kwargs)
 
 
 with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
@@ -20,27 +20,38 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         'src/compiler/codegen/zx01.c', 'modules/asm/ziran_asm.c',
         'modules/elf/ziran_elf.c', 'src/zx/context.c', 'build/libzx.a',
         '-lm', '-o', writer)
-    images = set()
-    for intel, source in enumerate((
+    cases = [(42, (
         '.text\n.globl main\nmain: movl $41,%eax\naddl $3,%eax\nsubl $2,%eax\nret\n',
         'global main\nmain: mov eax,41\nadd eax,3\nsub eax,2\nret\n',
-    )):
-        asm, obj, native = work / 'main.s', work / 'main.o', work / 'native'
-        asm.write_text(source)
-        if intel:
-            run('nasm', '-f', 'elf64', asm, '-o', obj)
-        else:
-            run(CC, '-c', asm, '-o', obj)
-        run(CC, '-Wl,-z,noexecstack', obj, '-o', native)
-        status = subprocess.run([native], check=False).returncode
-        assert status == 42
-        for mixed in ('0', '1'):
-            image = work / 'main.zx'
-            result = run(writer, str(intel), image, mixed, input=source.encode(),
-                         stdout=subprocess.PIPE)
-            assert int(result.stdout) == status
-            run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
-            run('build/ziran-run', image)
-            images.add(image.read_bytes())
-    assert len(images) == 1
+    )), (42, (
+        '.text\n.globl main\nmain: movl $6,%ecx\nxorl %eax,%eax\n.Lloop: addl $7,%eax\nsubl $1,%ecx\njne .Lloop\nret\n',
+        'global main\nmain: mov ecx,6\nxor eax,eax\n.loop: add eax,7\nsub ecx,1\njne .loop\nret\n',
+    ))]
+    for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
+        for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
+            cases.append((None, (
+                f'.text\n.globl main\nmain: movl ${left},%ecx\n{op}l ${right},%ecx\nmovl $7,%eax\n{branch} .Lyes\nmovl $11,%eax\njmp .Ldone\n.Lyes: addl $2,%eax\n.Ldone: ret\n',
+                f'global main\nmain: mov ecx,{left}\n{op} ecx,{right}\nmov eax,7\n{branch} .yes\nmov eax,11\njmp .done\n.yes: add eax,2\n.done: ret\n',
+            )))
+    for expected, sources in cases:
+        images = set()
+        for intel, source in enumerate(sources):
+            asm, obj, native = work / 'main.s', work / 'main.o', work / 'native'
+            asm.write_text(source)
+            if intel:
+                run('nasm', '-f', 'elf64', asm, '-o', obj)
+            else:
+                run(CC, '-c', asm, '-o', obj)
+            run(CC, '-Wl,-z,noexecstack', obj, '-o', native)
+            status = subprocess.run([native], check=False, timeout=5).returncode
+            assert status == expected if expected is not None else status in (9, 11)
+            for mixed in ('0', '1'):
+                image = work / 'main.zx'
+                result = run(writer, str(intel), image, mixed, input=source.encode(),
+                             stdout=subprocess.PIPE)
+                assert int(result.stdout) == status, (source, result.stdout, status)
+                run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+                run('build/ziran-run', image)
+                images.add(image.read_bytes())
+        assert len(images) == 1, sources
     print('GNU and NASM, direct and mixed, produced identical verified ZX images')

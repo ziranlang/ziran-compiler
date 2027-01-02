@@ -1,5 +1,5 @@
 /* Exercise the whole image writer without linking a language frontend. */
-#include "../codegen/asm_ir.h"
+#include "../codegen/asm_flow.h"
 #include "../codegen/encode.h"
 #include "../../zx/ops01.h"
 #include <assert.h>
@@ -48,8 +48,7 @@ int main(int argc, char **argv) {
   char source[1024], error[512] = {0};
   size_t n = fread(source, 1, sizeof source, stdin);
   assert(feof(stdin));
-  if (!asm_ir_scalar(source, n, atoi(argv[1]), &f[3].body, &types, &f[3].values, error,
-                     sizeof error)) {
+  if (!asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types, error, sizeof error)) {
     fprintf(stderr, "%s\n", error);
     return 1;
   }
