@@ -315,6 +315,8 @@ static void check_uses(const IrIndex *index, const ZxSsaDominator *dom,
         ir_check_memory(index, op);
       } else if (decl && (op->op == ZX01_CALL || op->op == ZX01_CLOSURE)) {
         ir_check_call(index, decl, op);
+      } else if (op->op == ZX01_INTRINSIC) {
+        ir_check_intrinsic(index, op, decl);
       } else {
         ir_check_value(index, op);
       }

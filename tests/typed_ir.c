@@ -122,7 +122,11 @@ static void memory(void) {
 
 static void malformed_value(const IrIndex *index, IrOp op) {
   if (!setjmp(rejected)) {
-    ir_check_value(index, &op);
+    if (op.op == ZX01_INTRINSIC) {
+      ir_check_intrinsic(index, &op, NULL);
+    } else {
+      ir_check_value(index, &op);
+    }
     abort();
   }
 }
@@ -180,7 +184,7 @@ static void dynamic_values(void) {
   args[0] = ZX01_COMPAT_ARRAY;
   malformed_value(&index, op);
   args[1] = 1;
-  ir_check_value(&index, &op);
+  ir_check_intrinsic(&index, &op, NULL);
   op.n = 0;
   malformed_value(&index, op);
 }
@@ -224,7 +228,9 @@ static void scalars(void) {
 static void invalid_reference(const IrIndex *index, const IrDeclarations *decl,
                               const IrOp *op) {
   if (!setjmp(rejected)) {
-    if (op) {
+    if (op && op->op == ZX01_INTRINSIC) {
+      ir_check_intrinsic(index, op, decl);
+    } else if (op) {
       ir_check_call(index, decl, op);
     } else {
       ir_check_function(index, decl);
@@ -269,6 +275,19 @@ static void references(void) {
   invalid_reference(&index, &decl, &op);
   op.n = 1;
   invalid_reference(&index, &decl, &op);
+  params[0] = ZX01_DYN;
+  uint32_t operands[] = {ZX01_COMPAT_UNARY, 1, 0, 1};
+  op = (IrOp){.op = ZX01_INTRINSIC, .type = ZX01_DYN, .n = 4, .a = operands};
+  ir_check_intrinsic(&index, &op, &decl);
+  operands[3] = 2;
+  invalid_reference(&index, &decl, &op);
+  operands[3] = 0;
+  invalid_reference(&index, &decl, &op);
+  operands[0] = ZX01_COMPAT_OBJECT;
+  op.n = 3;
+  invalid_reference(&index, &decl, &op);
+  program.string_count = 2;
+  ir_check_intrinsic(&index, &op, &decl);
 }
 
 static void globals(void) {
@@ -306,6 +325,29 @@ static void globals(void) {
   words[2] = 2;
   ir_check_function(&index, &decl);
   words[2] = 3;
+  invalid_reference(&index, &decl, NULL);
+}
+
+static void debug_records(void) {
+  ZxModule module = {0};
+  ZxProgram program = {.module_count = 1, .modules = &module, .string_count = 1};
+  uint32_t sig[] = {0, ZX01_VOID, 0}, offset = 0, args[] = {0, 1, 0, 0}, def = 1;
+  IrDeclarations decl = {&program, sig, &offset, 1, 0, 0, 0};
+  IrOp ops[] = {{.op = ZX01_DEBUG_INFO, .n = 2, .a = args},
+                {.op = ZX01_NEW, .type = ZX01_CELL},
+                {.op = ZX01_DEBUG_SCOPE, .n = 4, .a = args},
+                {.op = ZX01_RETURN}};
+  IrBlock block = {.count = 4};
+  IrIndex index = {&block, ops, &def, NULL, 1, 1};
+  ir_check_function(&index, &decl);
+  args[2] = 1;
+  invalid_reference(&index, &decl, NULL);
+  args[2] = 0;
+  ops[2].n = 3;
+  invalid_reference(&index, &decl, NULL);
+  ops[2].n = 4;
+  ops[0].op = ZX01_LINE;
+  ops[0].n = 1;
   invalid_reference(&index, &decl, NULL);
 }
 
@@ -370,6 +412,7 @@ int main(void) {
   rewritten();
   references();
   globals();
+  debug_records();
   dynamic_values();
   scalars();
   memory();

@@ -195,7 +195,8 @@ static inline void ir_check_call(const IrIndex *index, const IrDeclarations *dec
   uint32_t id = op->a[0], captures = 0;
   if (id < decl->program->function_count) {
     const ZxFunction *fn = &decl->program->functions[id];
-    if (decl->program->modules[fn->module].init == id) {
+    if (fn->module >= decl->program->module_count ||
+        decl->program->modules[fn->module].init == id) {
       zx_error("IR reference to initializer");
     }
     captures = fn->captures;
@@ -256,7 +257,7 @@ static inline void ir_check_function(const IrIndex *index, const IrDeclarations 
   uint32_t captures = !init && decl->current < p->function_count
                           ? p->functions[decl->current].captures
                           : 0;
-  int environment = 0;
+  int environment = 0, debug = 0;
   const uint32_t *sig = decl->words + decl->offsets[decl->current];
   const IrBlock *entry = index->blocks;
   if (entry->params != sig[0] ||
@@ -269,6 +270,37 @@ static inline void ir_check_function(const IrIndex *index, const IrDeclarations 
     for (uint32_t j = 0; j < block->count; j++) {
       const IrOp *op = index->ops + block->start + j;
       switch (op->op) {
+      case ZX01_LINE:
+        if (op->type || op->n != 1) {
+          zx_error("invalid IR line marker");
+        }
+        break;
+      case ZX01_DEBUG_INFO:
+        if (op->type || b || j || op->n < 2 ||
+            !((sig[sig[0] + 2] == 1 && op->n - 2 < captures) ||
+              (!result && !sig[0] && op->n == 2))) {
+          zx_error("invalid IR function debug metadata");
+        }
+        for (uint32_t k = 2; k < op->n; k++) {
+          if (op->a[k] >= p->string_count) {
+            zx_error("invalid IR capture name");
+          }
+        }
+        debug = 1;
+        break;
+      case ZX01_DEBUG_SCOPE:
+        if (!debug || op->type || op->n < 2 || (op->n & 1)) {
+          zx_error("invalid IR debug scope");
+        }
+        for (uint32_t k = 2; k < op->n; k += 2) {
+          uint32_t cell = op->a[k + 1];
+          if (op->a[k] >= p->string_count || ir_value_type(index, cell) != ZX01_CELL ||
+              (index->defs[cell] != UINT32_MAX &&
+               index->ops[index->defs[cell]].op == ZX01_CAPTURE)) {
+            zx_error("invalid IR debug local");
+          }
+        }
+        break;
       case ZX01_GLOBAL_GET:
       case ZX01_GLOBAL_SET:
         ir_check_global(index, decl, op);
@@ -362,6 +394,39 @@ static inline int ir_unbox(const IrIndex *index, uint32_t id, uint32_t type) {
          ir_value_type(index, box->a[0]) == type;
 }
 
+static inline void ir_check_intrinsic(const IrIndex *index, const IrOp *op,
+                                      const IrDeclarations *decl) {
+  ZxWireIntrinsic schema;
+  const uint32_t *a = op->a;
+  if (!op->n || !zx_wire_intrinsic(a[0], &schema) ||
+      !zx_wire_intrinsic_shape(schema, op->n, op->type, op->n > 1 ? a[1] : 0)) {
+    zx_error("invalid IR intrinsic signature");
+  }
+  for (uint32_t k = 1; k < op->n; k++) {
+    uint32_t id = a[k];
+    char role = zx_wire_intrinsic_role(schema, k - 1);
+    if (role == 'v' && ir_value_type(index, id) != ZX01_DYN) {
+      zx_error("invalid IR intrinsic argument");
+    }
+    if (decl && role == 's' && id >= decl->program->string_count) {
+      zx_error("invalid IR intrinsic string");
+    }
+    if (decl && role == 'f') {
+      const ZxProgram *p = decl->program;
+      if (id >= decl->count) {
+        zx_error("invalid IR intrinsic function");
+      }
+      if (id < p->function_count) {
+        const ZxFunction *fn = &p->functions[id];
+        if (fn->module >= p->module_count || fn->captures ||
+            p->modules[fn->module].init == id) {
+          zx_error("invalid IR intrinsic target");
+        }
+      }
+    }
+  }
+}
+
 static inline void ir_check_value(const IrIndex *index, const IrOp *op) {
   uint32_t code = op->op, type = op->type, n = op->n;
   const uint32_t *a = op->a;
@@ -379,17 +444,6 @@ static inline void ir_check_value(const IrIndex *index, const IrOp *op) {
          ir_value_type(index, a[0]) == type;
   } else {
     switch (code) {
-    case ZX01_INTRINSIC: {
-      ZxWireIntrinsic schema;
-      ok = n && zx_wire_intrinsic(a[0], &schema) &&
-           zx_wire_intrinsic_shape(schema, n, type, n > 1 ? a[1] : 0);
-      for (uint32_t k = 1; ok && k < n; k++) {
-        if (zx_wire_intrinsic_role(schema, k - 1) == 'v') {
-          ok = ir_value_type(index, a[k]) == ZX01_DYN;
-        }
-      }
-      break;
-    }
     case ZX01_UNDEFINED:
     case ZX01_NULL:
       ok = !n && type == ZX01_DYN;
