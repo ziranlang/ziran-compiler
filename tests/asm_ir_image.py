@@ -425,6 +425,16 @@ int main(void) {
             run('build/ziran-run', image)
             images.add(image.read_bytes())
         assert len(images) == 1
+    # Two continuations consume different flags from the same callee. The
+    # first is also a backedge target and the second reaches a flag reader
+    # through a forward jump, so the return union must grow on revisits.
+    program.write_text('global main\nmain: mov eax,41\ncall check\nagain: jae bad\n'
+                       'inc eax\ncall check\njmp verify\ncheck: cmp eax,42\nret\n'
+                       'verify: jne bad\ncmp eax,42\njne again\nret\nbad: xor eax,eax\nret\n')
+    for mode in ('0', '4'):
+        result = run(writer, '1', image, mode, program, stdout=subprocess.PIPE)
+        assert int(result.stdout) == 42
+        run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
     # Only the second caller needs ZF. The first callee returns with just
     # CF defined and must not inherit the other continuation's requirement.
     for body in ('bt eax,1', 'imul eax,1', 'xor edx,edx\nmov ecx,1\ndiv ecx'):

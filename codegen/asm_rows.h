@@ -221,7 +221,7 @@ static inline int asm_fused(const ZiranAsmStep64 *s, AsmShape a) {
 /* The predecessor lists are dead after liveness. Reuse incoming for the
  * shape ID and block for the byte offset, retaining the source index. */
 static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
-                               const AsmMemory *memory) {
+                               const AsmMemory *memory, const uint32_t *continuations) {
   size_t limit = n < 65536 ? n : 65536, capacity = 2;
   while (capacity < 2 * limit) {
     capacity *= 2;
@@ -239,17 +239,22 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       i++;
       continue;
     }
-    /* asm_dispatch walks its leaves in site order. Liveness needed the
-     * branches, but the image only needs their checked destinations. */
+    /* If liveness forced a plain graph into compact layout, recover the
+     * targets from its dispatch leaves. Otherwise use the original table. */
     if (s[i].op == ZIRAN_ASM_JUMP && s[i].condition == ASM_POP_TOKEN) {
       calls = s[i].operand >> 32;
-      if (!calls || 2ULL * calls > n - i) {
+      if (!calls || (continuations ? calls > n : 2ULL * calls > n - i)) {
         zx_error("invalid assembly return table");
       }
-      dispatch = i + 1;
-      end = i + 2ULL * calls;
-      for (size_t j = dispatch; j < end; j++) {
-        p[j].reached = 0;
+      if (continuations) {
+        dispatch = 1;
+        end = calls + 1;
+      } else {
+        dispatch = i + 1;
+        end = i + 2ULL * calls;
+        for (size_t j = dispatch; j < end; j++) {
+          p[j].reached = 0;
+        }
       }
     }
     uint32_t count = asm_compare_branch(s, p, i, n) ? 2 : 1;
@@ -407,14 +412,15 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     i += a.count;
   }
   for (size_t j = dispatch; j < end; j++) {
-    if (s[j].condition == ASM_TOKEN_ABOVE) {
+    if (!continuations && s[j].condition == ASM_TOKEN_ABOVE) {
       continue;
     }
-    if (s[j].op != ZIRAN_ASM_JUMP || s[j].condition != 16 || !calls ||
-        s[j].operand >= n || !p[s[j].operand].reached) {
+    uint64_t target = continuations ? continuations[j] : s[j].operand;
+    if ((!continuations && (s[j].op != ZIRAN_ASM_JUMP || s[j].condition != 16)) ||
+        !calls || target >= n || !p[target].reached) {
       zx_error("invalid assembly continuation");
     }
-    asm_row_field(rows.units, &at, p[s[j].operand].site.block, rows.branch);
+    asm_row_field(rows.units, &at, p[target].site.block, rows.branch);
     calls--;
   }
   if (calls || at != rows.size) {

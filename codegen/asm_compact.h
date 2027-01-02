@@ -69,9 +69,9 @@ static inline unsigned asm_flag_inputs(AsmKey k) {
 }
 
 static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n,
-                               AsmPoint *p, int balance, uint32_t machine,
-                               int division) {
-  AsmRows r = asm_rows(s, n, p, &out->data);
+                               AsmPoint *p, int balance, uint32_t machine, int division,
+                               const uint32_t *continuations) {
+  AsmRows r = asm_rows(s, n, p, &out->data, continuations);
   uint32_t tick = 1 + (out->process ? ASM_START_BLOCKS : 0);
   uint32_t dispatch = tick + (out->threaded ? ASM_SCHEDULE_BLOCKS : 0);
   uint32_t blocks = dispatch + r.count;

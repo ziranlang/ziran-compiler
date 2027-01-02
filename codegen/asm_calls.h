@@ -3,7 +3,8 @@
 
 /* Expand local calls before computing liveness. Each call pushes the same
  * one-based continuation number as the portable assembler. All returns
- * share one pop and a balanced search. Synthetic branches leave flags intact.
+ * share one pop and a continuation table or a balanced search. Synthetic
+ * branches leave flags intact.
  * Their high operand word holds the pivot, the low word the target index. */
 enum { ASM_STACK_EMPTY = 17, ASM_POP_TOKEN, ASM_TOKEN_ABOVE };
 
@@ -30,11 +31,15 @@ static inline uint32_t asm_dispatch(ZiranAsmStep64 *steps, uint32_t at,
 
 static inline ZiranAsmStep64 *asm_expand_calls(const ZiranAsmStep64 *s, size_t n,
                                                uint32_t calls, size_t *length,
-                                               ZiranAsmStep64 *buffer,
-                                               size_t capacity) {
+                                               ZiranAsmStep64 *buffer, size_t capacity,
+                                               uint32_t **continuations) {
   /* One extra push per call, a fallthrough guard, stack test and pop,
-   * calls-1 splits, one jump per leaf, a trap and a final return. */
-  uint64_t total = n + 3ULL * calls + 4;
+   * a trap and a final return. Only the plain layout needs the additional
+   * calls-1 splits and one jump per leaf. Compact uses the target IDs directly. */
+  uint64_t total = (uint64_t)n + calls + 5;
+  if (!continuations) {
+    total += 2ULL * calls - 1;
+  }
   if (total > UINT32_MAX || total > SIZE_MAX / sizeof *s) {
     zx_error("assembly call graph too large");
   }
@@ -79,10 +84,14 @@ static inline ZiranAsmStep64 *asm_expand_calls(const ZiranAsmStep64 *s, size_t n
   steps[at] = asm_branch(ASM_STACK_EMPTY, total - 1, 0);
   steps[at++].reg = process;
   steps[at++] = asm_branch(ASM_POP_TOKEN, total - 2, calls);
-  at = asm_dispatch(steps, at, targets, 1, calls);
+  if (continuations) {
+    *continuations = targets;
+  } else {
+    at = asm_dispatch(steps, at, targets, 1, calls);
+    free(targets);
+  }
   steps[at++] = (ZiranAsmStep64){.op = ASM_BAD_TOKEN};
   steps[at++] = (ZiranAsmStep64){.op = ZIRAN_ASM_RETURN};
-  free(targets);
   free(offset);
   *length = at;
   return steps;

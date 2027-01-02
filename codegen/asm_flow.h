@@ -416,7 +416,7 @@ static inline unsigned asm_undefined_flags(unsigned op) {
 #include "asm_compact.h"
 
 static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t n,
-                                 int calls) {
+                                 int calls, const uint32_t *continuations) {
   AsmOutput *out = context;
   AsmPoint *p = calloc(n, sizeof *p);
   uint32_t *queue = malloc(n * sizeof *queue);
@@ -435,7 +435,11 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
 
   enum { REACHED = 1, FALLTHROUGH = 2 };
 
-  p[0].leader = 1;
+  enum { LEADER = 1, CONTINUATION = 2 };
+
+  uint32_t pop = UINT32_MAX, return_live = 0;
+
+  p[0].leader = LEADER;
   p[0].reached = REACHED;
   /* Push the branch first and fallthrough last. Popping the next step
    * then follows contiguous instructions through each basic block. */
@@ -530,7 +534,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     if (s[i].op == ZIRAN_ASM_JUMP) {
       uint32_t t = s[i].operand;
-      p[t].leader = 1;
+      p[t].leader |= LEADER;
       p[i].site.next = p[t].incoming;
       p[t].incoming = i + 1;
       if (!p[t].reached) {
@@ -538,7 +542,21 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         queue[used++] = t;
       }
       if (i + 1 < n) {
-        p[i + 1].leader = 1;
+        p[i + 1].leader |= LEADER;
+      }
+      if (continuations && s[i].condition == ASM_POP_TOKEN) {
+        /* The compact return table is one multi-way edge. The regular
+         * branch above still reaches the invalid-token trap. */
+        pop = i;
+        for (uint32_t j = s[i].operand >> 32; j; --j) {
+          uint32_t target = continuations[j];
+          p[target].leader |= CONTINUATION;
+          if (!p[target].reached) {
+            p[target].reached = REACHED;
+            queue[used++] = target;
+          }
+        }
+        continue;
       }
     }
     if (asm_falls(s + i)) {
@@ -595,6 +613,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     if (s[i].op == ZIRAN_ASM_JUMP) {
       live |= p[(uint32_t)s[i].operand].live;
+      if (i == pop) {
+        live |= return_live;
+      }
       direction |= p[(uint32_t)s[i].operand].direction;
     }
     live = asm_live_in(s + i, live, balance) & tracked;
@@ -604,6 +625,15 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     p[i].live = live;
     p[i].direction = direction;
+    /* Liveness grows monotonically. Only a new bit at a continuation
+     * changes the union read by the shared pop. Compact state owns DF. */
+    if ((p[i].leader & CONTINUATION) && (live & ~return_live)) {
+      return_live |= live;
+      if (!p[pop].queued) {
+        p[pop].queued = 1;
+        queue[used++] = pop;
+      }
+    }
     if (i && p[i - 1].reached == FALLTHROUGH && !p[i - 1].queued) {
       p[i - 1].queued = 1;
       queue[used++] = i - 1;
@@ -706,7 +736,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   }
   if (compact || out->check_flags) {
     free(queue);
-    asm_compact(out, s, n, p, balance, machine, division);
+    asm_compact(out, s, n, p, balance, machine, division, continuations);
     free(p);
     return 1;
   }
@@ -898,11 +928,15 @@ static inline int asm_flow_emit(void *context, const ZiranAsmStep64 *s, size_t n
     calls += s[i].op == ZIRAN_ASM_CALL;
   }
   if (!calls) {
-    return asm_flow_graph(context, s, n, 0);
+    return asm_flow_graph(context, s, n, 0, NULL);
   }
   size_t length;
-  ZiranAsmStep64 *expanded = asm_expand_calls(s, n, calls, &length, buffer, capacity);
-  int ok = asm_flow_graph(context, expanded, length, 1);
+  uint32_t *continuations = NULL;
+  AsmOutput *out = context;
+  ZiranAsmStep64 *expanded = asm_expand_calls(s, n, calls, &length, buffer, capacity,
+                                              out->compact ? &continuations : NULL);
+  int ok = asm_flow_graph(context, expanded, length, 1, continuations);
+  free(continuations);
   if (expanded != buffer) {
     free(expanded);
   }
