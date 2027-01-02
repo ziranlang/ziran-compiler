@@ -79,7 +79,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     AsmShape *a = r.shape + i;
     a->block = blocks++;
     const ZiranAsmStep64 *t = s + a->first;
-    if (out->check_flags) {
+    if (out->check_flags && !asm_fused(s, *a)) {
       for (uint32_t j = 0; j < a->count; j++) {
         blocks += !!asm_flag_inputs(asm_key(t + j, p + a->first + j, a->count > 1));
       }
@@ -197,10 +197,12 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     AsmShape a = r.shape[i];
     ir_position(&b, a.block);
     AsmLocked lock = {0};
-    for (uint32_t j = 0; j < a.count; j++) {
+    int fused = asm_fused(s, a);
+    uint32_t steps = fused ? 1 : a.count;
+    for (uint32_t j = 0; j < steps; j++) {
       uint32_t index = a.first + j;
-      AsmKey k = asm_key(s + index, p + index, a.count > 1);
-      const ZiranAsmStep64 *t = a.count > 1 ? s + index : &k.step;
+      AsmKey k = asm_key(s + index, p + index, steps > 1);
+      const ZiranAsmStep64 *t = steps > 1 ? s + index : &k.step;
       unsigned op = t->op, off = asm_tag_size(i);
       uint32_t pair = k.registers ? asm_field(&b, row, off, k.registers) : UINT32_MAX;
       off += k.registers;
@@ -348,6 +350,13 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
           asm_thread_store(&b, threads.pool, ASM_BUDGET, asm_ir_const(&b, 0), 0);
         }
         asm_step(w, out, state, stack, t, &lock, machine, trap, k.flags, imm);
+      }
+      if (fused) {
+        uint32_t target = asm_field(&b, row, off + k.bytes, r.branch);
+        uint32_t test = state[16 + s[index + 1].condition];
+        next = asm_choose(&b, ZX01_I32, test, target, next);
+        ir_transfer(&b, UINT32_MAX, (IrEdge){tick, 1, &next}, (IrEdge){0});
+        continue;
       }
       for (unsigned z = 0; z < ASM_STATE_SLOTS; z++) {
         /* Flag cells are normally zero or one. Poison any undefined

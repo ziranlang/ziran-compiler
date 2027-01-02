@@ -125,6 +125,12 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $6,%ecx\nxorl %eax,%eax\n.Lloop: addl $7,%eax\nsubl $1,%ecx\njne .Lloop\nret\n',
         'global main\nmain: mov ecx,6\nxor eax,eax\n.loop: add eax,7\nsub ecx,1\njne .loop\nret\n',
     ))]
+    # The first branches share compare templates with distinct targets. The
+    # final pair must keep carry live on the taken edge and at the join.
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $42,%eax\ncmpl $40,%eax\nje .Lbad\ncmpl $42,%eax\nje .Lgood\n.Lbad: xorl %eax,%eax\nret\n.Lgood: cmpl $43,%eax\njb .Lcheck\ntestl %eax,%eax\n.Lcheck: jnc .Lbad\nret\n',
+        'global main\nmain: mov eax,42\ncmp eax,40\nje .bad\ncmp eax,42\nje .good\n.bad: xor eax,eax\nret\n.good: cmp eax,43\njb .check\ntest eax,eax\n.check: jnc .bad\nret\n',
+    )))
     cases.extend([(42, (
         '.text\n.globl main\nmain: movl $10753,%eax\nmovb %al,%ah\naddb $41,%ah\nmovb %ah,%al\nmovb $0,%ah\nret\n',
         'global main\nmain: mov eax,10753\nmov ah,al\nadd ah,41\nmov al,ah\nmov ah,0\nret\n',

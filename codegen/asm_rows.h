@@ -199,6 +199,22 @@ static inline int asm_rank_shape(const void *left, const void *right) {
   return (a->first > b->first) - (a->first < b->first);
 }
 
+/* A compare and its sole flag consumer share one row when no other
+ * edge can enter at the jump and neither successor observes the flags. */
+static inline int asm_compare_branch(const ZiranAsmStep64 *s, const AsmPoint *p,
+                                     size_t i, size_t n) {
+  if ((s[i].op != ZIRAN_ASM_CMP && s[i].op != ZIRAN_ASM_TEST) || i + 2 >= n ||
+      p[i + 1].leader || s[i + 1].op != ZIRAN_ASM_JUMP || s[i + 1].condition >= 16) {
+    return 0;
+  }
+  uint32_t target = s[i + 1].operand;
+  return !((p[i + 2].live | p[target].live) >> 16);
+}
+
+static inline int asm_fused(const ZiranAsmStep64 *s, AsmShape a) {
+  return a.count == 2 && s[a.first + 1].op == ZIRAN_ASM_JUMP;
+}
+
 /* The predecessor lists are dead after liveness. Reuse incoming for the
  * shape ID and block for the byte offset, retaining the source index. */
 static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
@@ -233,7 +249,7 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
         p[j].reached = 0;
       }
     }
-    uint32_t count = 1;
+    uint32_t count = asm_compare_branch(s, p, i, n) ? 2 : 1;
     if (s[i].op == ZIRAN_ASM_LOAD && s[i].condition == ZIRAN_ASM_LOCKED) {
       for (;;) {
         size_t j = i + count;
@@ -247,18 +263,19 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
         }
       }
     }
+    int locked = count > 1 && s[i].op == ZIRAN_ASM_LOAD;
     uint32_t hash = 0;
     for (uint32_t j = 0; j < count; j++) {
-      hash = hash * 31 + asm_key_hash(asm_key(s + i + j, p + i + j, count > 1));
+      hash = hash * 31 + asm_key_hash(asm_key(s + i + j, p + i + j, locked));
     }
     size_t slot = hash & (capacity - 1);
     while (map[slot]) {
       AsmShape *a = rows.shape + map[slot] - 1;
-      if (a->count == count) {
+      if (a->count == count && s[a->first].op == s[i].op) {
         uint32_t j = 0;
         while (j < count &&
-               asm_same_key(asm_key(s + i + j, p + i + j, count > 1),
-                            asm_key(s + a->first + j, p + a->first + j, count > 1))) {
+               asm_same_key(asm_key(s + i + j, p + i + j, locked),
+                            asm_key(s + a->first + j, p + a->first + j, locked))) {
           j++;
         }
         if (j == count) {
@@ -271,9 +288,9 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       if (rows.count == 65536) {
         zx_error("too many assembly shapes");
       }
-      AsmKey key = asm_key(s + i, p + i, count > 1);
+      AsmKey key = asm_key(s + i, p + i, locked);
       uint32_t length = asm_tag_size(rows.count) + key.registers + key.bytes +
-                        (s[i].op == ZIRAN_ASM_JUMP ? 3 : 0);
+                        (s[i + count - 1].op == ZIRAN_ASM_JUMP ? 3 : 0);
       rows.shape[rows.count] = (AsmShape){i, count, 0, length};
       map[slot] = ++rows.count;
     }
@@ -298,7 +315,7 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
   if (size >= 1u << 24) {
     rows.branch = 4;
     for (uint32_t j = 0; j < rows.count; j++) {
-      if (s[rows.shape[j].first].op == ZIRAN_ASM_JUMP) {
+      if (s[rows.shape[j].first + rows.shape[j].count - 1].op == ZIRAN_ASM_JUMP) {
         rows.shape[j].length++;
       }
     }
@@ -339,7 +356,7 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     }
     uint32_t id = p[i].incoming;
     AsmShape a = rows.shape[id];
-    AsmKey k = asm_key(s + i, p + i, a.count > 1);
+    AsmKey k = asm_key(s + i, p + i, a.count > 1 && !asm_fused(s, a));
     if (id >= 255) {
       asm_row_field(rows.units, &at, 255, 1);
     }
@@ -370,8 +387,9 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       }
       asm_row_field(rows.units, &at, value, k.bytes);
     }
-    if (s[i].op == ZIRAN_ASM_JUMP) {
-      asm_row_field(rows.units, &at, p[(uint32_t)s[i].operand].block, rows.branch);
+    const ZiranAsmStep64 *last = s + i + a.count - 1;
+    if (last->op == ZIRAN_ASM_JUMP) {
+      asm_row_field(rows.units, &at, p[(uint32_t)last->operand].block, rows.branch);
     }
     if (at != p[i].block + a.length) {
       zx_error("inconsistent assembly row length");
