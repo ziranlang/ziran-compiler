@@ -5220,6 +5220,30 @@ static int module_types(Frontend *f, TypeRecorder *records,
   return wrote;
 }
 
+static void attach_application_settings(Frontend *f) {
+  /* Attach after reachability compaction, before the website trailer. An
+     image without a descriptor reads as edition "unknown" with no
+     capabilities (zx/distribution.h), so only a real edition writes one. */
+  if (!zx_image_is_library(f->runtime) && strcmp(distribution_edition(), "unknown")) {
+    ZxProgram *program = &f->runtime->program;
+    char descriptor[128];
+    int length = snprintf(descriptor, sizeof descriptor,
+                          "{\"version\":1,\"edition\":\"%s\",\"waltPay\":%s}",
+                          distribution_edition(),
+                          distribution_capability("waltPay") ? "true" : "false");
+    program->resources = grow(program->resources, program->resource_count + 1,
+                              sizeof *program->resources);
+    ZxResource *resource = &program->resources[program->resource_count++];
+    *resource = (ZxResource){.mime = strdup("application/vnd.ziran.distribution+json"),
+                             .bytes = (unsigned char *)strdup(descriptor),
+                             .length = (size_t)length,
+                             .value = zx_void()};
+  }
+  if (!zx_image_is_library(f->runtime)) {
+    attach_settings(f);
+  }
+}
+
 /* Compiles INPUT into RUNTIME, or returns 0 when a package can give Python dictionaries
  * and PYTHON_MAPS says that none does. */
 static int compile_source(ZxRuntime *runtime, const char *input,
@@ -5467,27 +5491,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
                         f.entry->c99 ? type_count : 0);
   }
   free(types);
-  /* Attach after reachability compaction, before the website trailer. An
-     image without a descriptor reads as edition "unknown" with no
-     capabilities (zx/distribution.h), so only a real edition writes one. */
-  if (!zx_image_is_library(f.runtime) && strcmp(distribution_edition(), "unknown")) {
-    ZxProgram *program = &f.runtime->program;
-    char descriptor[128];
-    int length = snprintf(descriptor, sizeof descriptor,
-                          "{\"version\":1,\"edition\":\"%s\",\"waltPay\":%s}",
-                          distribution_edition(),
-                          distribution_capability("waltPay") ? "true" : "false");
-    program->resources = grow(program->resources, program->resource_count + 1,
-                              sizeof *program->resources);
-    ZxResource *resource = &program->resources[program->resource_count++];
-    *resource = (ZxResource){.mime = strdup("application/vnd.ziran.distribution+json"),
-                             .bytes = (unsigned char *)strdup(descriptor),
-                             .length = (size_t)length,
-                             .value = zx_void()};
-  }
-  if (!zx_image_is_library(f.runtime)) {
-    attach_settings(&f);
-  }
+  attach_application_settings(&f);
   frontend_pack_website(&f);
   languages_wait(&f.arena);
 #ifndef ZIRAN_COMPILER_ZX

@@ -46,6 +46,10 @@ status:
             return subprocess.run([SDK / 'build/ziran-run', image], timeout=10).returncode
 
         assert build(helper) == 37
+        for suffix in ('.h', '.lua', '.pyi', '.d.ts'):
+            view = Path(str(image) + suffix).read_text()
+            assert 'main' in view, view
+        assert 'main(): number' in Path(str(image) + '.d.ts').read_text()
         saved = image.read_bytes()
         build(helper, helper, error=b'repeated NASM source')
         build(error=b'status')

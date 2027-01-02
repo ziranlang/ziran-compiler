@@ -12,13 +12,12 @@ typedef struct AssemblyBody {
 
 typedef struct {
   Frontend *frontend;
-  ZxProgram program;
   AssemblyBody *last;
 } AssemblyImage;
 
 static uint32_t assembly_string(void *context, const uint16_t *units, uint32_t n) {
   AssemblyImage *image = context;
-  ZxProgram *p = &image->program;
+  ZxProgram *p = &image->frontend->runtime->program;
   if (p->string_count == UINT32_MAX) {
     zx_error("too many assembly constants");
   }
@@ -32,17 +31,17 @@ static IrFunction *assembly_function(void *context, IrSignature signature,
                                      uint32_t result, uint32_t *id) {
   AssemblyImage *image = context;
   Arena *arena = &image->frontend->arena;
-  if (image->program.function_count == UINT32_MAX) {
+  if (image->frontend->runtime->program.function_count == UINT32_MAX) {
     zx_error("too many assembly functions");
   }
-  *id = image->program.function_count++;
+  *id = image->frontend->runtime->program.function_count++;
   AssemblyBody *body = source_alloc(arena, sizeof *body);
   *body = (AssemblyBody){.previous = image->last};
   image->last = body;
   ZxFunction *fn = &body->function;
   fn->arity = signature.count;
   if (signature.count) {
-    fn->parameters = source_alloc(arena, signature.count);
+    fn->parameters = grow(NULL, signature.count, sizeof *fn->parameters);
     for (uint32_t i = 0; i < signature.count; ++i) {
       fn->parameters[i] = ZX01_TYPED_TAG | signature.types[i];
     }
@@ -70,21 +69,31 @@ CompilerImage compiler_nasm_image(ZxRuntime *runtime, const char *input,
   Source entry = {.path = path, .arena = &f.arena};
   entry.text = frontend_read_source(&f, path, &entry.length);
   ZiranNasmSource *units = assembly_units(&f, &entry, files, count);
-  ZxExport export = {.name = 1, .descriptor = UINT32_MAX};
-  ZxModule module = {.slots = 1, .export_count = 1, .exports = &export};
+  ZxExport *entry_export = grow(NULL, 1, sizeof *entry_export);
+  ZxModule *module = grow(NULL, 1, sizeof *module);
+  *module = (ZxModule){.slots = 1, .export_count = 1, .exports = entry_export};
   AssemblyImage image = {.frontend = &f};
-  ZxProgram *p = &image.program;
+  ZxProgram *p = &runtime->program;
   *p = (ZxProgram){.module_count = 1,
-                   .modules = &module,
+                   .modules = module,
                    .view = -1,
                    .string_count = 2,
                    .strings = grow(NULL, 2, sizeof *p->strings)};
   p->strings[0] = zx_utf8(runtime, module_id(&f, path));
   p->strings[1] = zx_utf8(runtime, "main");
+  Type number = {.kind = ZX_NUMBER};
+  Type callable = {.kind = ZX_FUNCTION, .result = &number};
+  SourceModule source = {.source = entry};
+  TypeRecorder *records = type_records_start(runtime);
+  *entry_export = (ZxExport){
+      .name = 1,
+      .descriptor = type_records_export(records, &f, &source, &callable, NULL)};
+  type_records_finish(records);
+  attach_application_settings(&f);
   IrWords types = {0};
   IrSignature empty = {0};
   uint32_t main_id;
-  IrFunction *init = assembly_function(&image, empty, ZX01_VOID, &module.init);
+  IrFunction *init = assembly_function(&image, empty, ZX01_VOID, &module->init);
   IrFunction *main = assembly_function(&image, empty, ZX01_I32, &main_id);
   image.last->function.name = 1;
   IrBuilder b = ir_begin(&init->body, &types, ZX01_VOID, &empty, 1);
@@ -119,8 +128,6 @@ CompilerImage compiler_nasm_image(ZxRuntime *runtime, const char *input,
     free(ir[i].lines.words);
   }
   free(ir);
-  free(p->functions);
-  free(p->strings);
   source_free(&f.arena);
   return result;
 }
