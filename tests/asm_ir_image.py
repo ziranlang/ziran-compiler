@@ -51,6 +51,22 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: pushq %rsp\npopq %rsp\nmovl $10752,%eax\nmovb %ah,-1(%rsp)\nxorl %eax,%eax\nmovb -1(%rsp),%al\nret\n',
         'global main\nmain: push rsp\npop rsp\nmov eax,10752\nmov [rsp-1],ah\nxor eax,eax\nmov al,[rsp-1]\nret\n',
     ))])
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $12,%eax\ncall .Louter\ncall .Lplus\nret\n.Louter: pushq %rax\ncall .Lplus\npopq %rcx\naddl %ecx,%eax\nret\n.Lplus: addl $9,%eax\nret\n',
+        'global main\nmain: mov eax,12\ncall outer\ncall plus\nret\nouter: push rax\ncall plus\npop rcx\nadd eax,ecx\nret\nplus: add eax,9\nret\n',
+    )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $6,%ecx\nxorl %eax,%eax\ncall .Lrec\nret\n.Lrec: addl $7,%eax\nsubl $1,%ecx\nje .Lstop\ncall .Lrec\n.Lstop: ret\n',
+        'global main\nmain: mov ecx,6\nxor eax,eax\ncall recurse\nret\nrecurse: add eax,7\nsub ecx,1\nje done\ncall recurse\ndone: ret\n',
+    )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $41,%eax\ncall .Lflag\njne .Lexit\naddl $1,%eax\n.Lexit: ret\n.Lflag: cmpl $41,%eax\nret\n',
+        'global main\nmain: mov eax,41\ncall flag\njne done\nadd eax,1\ndone: ret\nflag: cmp eax,41\nret\n',
+    )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: xorl %eax,%eax\n' + 'call .Lone\n' * 42 + 'ret\n.Lone: addl $1,%eax\nret\n',
+        'global main\nmain: xor eax,eax\n' + 'call one\n' * 42 + 'ret\none: add eax,1\nret\n',
+    )))
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
             cases.append((None, (
@@ -80,13 +96,16 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         assert len(images) == 1, sources
     for body in ('mov rax,0x100000000\nmov eax,[rax]\nxor eax,eax',
                  'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
-                 'push rax', 'mov [rsp],al'):
+                 'push rax', 'mov [rsp],al',
+                 'call bad\nret\nbad: xor eax,eax\nmov [rsp],rax',
+                 'call bad\nret\nbad: mov rax,0x100000001\nmov [rsp],rax',
+                 'call recurse\nret\nrecurse: call recurse'):
         source = f'global main\nmain: {body}\nret\n'
         run(writer, '1', image, '2', input=source.encode())
         run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
-        reason = (b'uncaught undefined value' if body == 'push rax' else
+        reason = (b'uncaught undefined value' if body == 'push rax' or body.startswith('call bad') else
                   b'trap: memory access out of range')
         assert trap.returncode == 1 and reason in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus six traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus nine traps')
