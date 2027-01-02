@@ -543,6 +543,12 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     out->target_bytes = 16;
   }
   balance = balance && returns && !calls && !out->process;
+  /* Compact rows keep all registers and DF in the machine state. Only
+   * arithmetic predicates and R11 (the syscall flags result) influence
+   * row selection. Other register bits cannot feed these in asm_live_in.
+   * Keep full liveness until compact emission is certain. */
+  int compact = out->compact || out->threaded;
+  uint32_t tracked = compact ? UINT32_C(0xffff0000) | asm_bit(11) : UINT32_MAX;
   /* Reached steps are already marked queued. Represent the initial stack
    * by a reverse cursor and store only revisits in the worklist. A changed
    * edge takes priority over the next unseen step, as on a single stack. */
@@ -567,7 +573,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       live |= p[(uint32_t)s[i].operand].live;
       direction |= p[(uint32_t)s[i].operand].direction;
     }
-    live = asm_live_in(s + i, live, balance);
+    live = asm_live_in(s + i, live, balance) & tracked;
+    direction = !compact && direction;
     if (live == p[i].live && direction == p[i].direction) {
       continue;
     }
@@ -599,14 +606,29 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   uint32_t machine = UINT32_MAX;
   out->scheduler = out->identity = out->clock = UINT32_MAX;
   for (size_t i = 0; i < n; ++i) {
-    if (p[i].reached && p[i].leader) {
-      p[i].block = blocks++;
+    if (!p[i].reached) {
+      continue;
     }
-    if (p[i].reached) {
+    /* Compact emission assigns blocks per distinct shape in asm_compact. */
+    if (!compact) {
+      if (p[i].leader) {
+        p[i].block = blocks++;
+      }
       blocks += asm_fp_blocks(s + i);
+      if (s[i].op == ZIRAN_ASM_SYSCALL) {
+        blocks += asm_process_blocks(s + i, NULL, 0, NULL);
+      }
+      if (asm_string_op(s[i].op) && s[i].condition) {
+        blocks += 3;
+      }
+      if (asm_cpu_query(s[i].op)) {
+        blocks += 2;
+      }
+      if (s[i].op == ZIRAN_ASM_DIV) {
+        blocks += asm_div_blocks(s + i);
+      }
     }
-    if (p[i].reached && s[i].op == ZIRAN_ASM_SYSCALL) {
-      blocks += asm_process_blocks(s + i, NULL, 0, NULL);
+    if (s[i].op == ZIRAN_ASM_SYSCALL) {
       unsigned nr = asm_number(s + i);
       if ((nr == 228 || nr == 35) && out->clock == UINT32_MAX) {
         out->clock = asm_start_name(out->strings, "time.clock");
@@ -618,20 +640,14 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         out->identity = asm_start_name(out->strings, "host.identity");
       }
     }
-    if (p[i].reached && asm_string_op(s[i].op) && s[i].condition) {
-      blocks += 3;
+    if (machine == UINT32_MAX && asm_cpu_query(s[i].op)) {
+      static const uint16_t name[] = {'h', 'o', 's', 't', '.', 'm',
+                                      'a', 'c', 'h', 'i', 'n', 'e'};
+      machine =
+          out->strings.intern(out->strings.context, name, sizeof name / sizeof *name);
     }
-    if (p[i].reached && asm_cpu_query(s[i].op)) {
-      if (machine == UINT32_MAX) {
-        static const uint16_t name[] = {'h', 'o', 's', 't', '.', 'm',
-                                        'a', 'c', 'h', 'i', 'n', 'e'};
-        machine =
-            out->strings.intern(out->strings.context, name, sizeof name / sizeof *name);
-      }
-      blocks += 2;
-    }
-    if (p[i].reached && asm_undefined_flags(s[i].op) &&
-        ((p[i + 1].live >> 16) & asm_undefined_flags(s[i].op))) {
+    unsigned undefined = asm_undefined_flags(s[i].op);
+    if (undefined && ((p[i + 1].live >> 16) & undefined)) {
       /* The shared return dispatch joins unrelated callers. Check the
        * actual continuation in compact code instead of rejecting every
        * callee that cannot satisfy the union of all callers' flag reads. */
@@ -643,10 +659,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
       out->check_flags = 1;
     }
-    if (p[i].reached && s[i].op == ZIRAN_ASM_DIV) {
-      division = 1;
-      blocks += asm_div_blocks(s + i);
-    }
+    division |= s[i].op == ZIRAN_ASM_DIV;
   }
   if (out->children) {
     asm_child_function(out);
@@ -668,7 +681,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
     }
   }
-  if (out->compact || out->threaded || out->check_flags) {
+  if (compact || out->check_flags) {
     free(queue);
     asm_compact(out, s, n, p, balance, machine, division);
     free(p);

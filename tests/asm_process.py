@@ -45,6 +45,10 @@ def check_process(writer, work):
         probe('mov eax,39\nsyscall\ntest rax,rax\nsetg al\nmovzx eax,al' + exit_result, 1)
         probe('mov eax,39\nsyscall\nmov eax,ecx' + exit_result, 7)
         probe('xor eax,eax\nstd\nmov eax,39\nsyscall\nmov rax,r11\nshr rax,2' + exit_result, 145)
+        # R11 must retain the syscall's saved flags through a branch and a
+        # back edge, even when the loop replaces DF and arithmetic flags.
+        probe('xor eax,eax\nstd\nmov eax,39\nsyscall\ncld\nmov ecx,3\n'
+              'again: sub ecx,1\njnz again\nmov rax,r11\nshr rax,2' + exit_result, 145)
         from asm_children import check_children
         check_children(probe)
         from asm_threads import check_threads
