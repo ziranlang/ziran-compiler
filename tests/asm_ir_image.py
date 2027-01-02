@@ -27,6 +27,13 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $6,%ecx\nxorl %eax,%eax\n.Lloop: addl $7,%eax\nsubl $1,%ecx\njne .Lloop\nret\n',
         'global main\nmain: mov ecx,6\nxor eax,eax\n.loop: add eax,7\nsub ecx,1\njne .loop\nret\n',
     ))]
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: movl $10753,%eax\nmovb %al,%ah\naddb $41,%ah\nmovb %ah,%al\nmovb $0,%ah\nret\n',
+        'global main\nmain: mov eax,10753\nmov ah,al\nadd ah,41\nmov al,ah\nmov ah,0\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $65535,%eax\naddw $1,%ax\njnc .Ldone\nmovb $127,%ah\naddb $1,%ah\njno .Ldone\nmovw $42,%ax\n.Ldone: ret\n',
+        'global main\nmain: mov eax,65535\nadd ax,1\njnc .done\nmov ah,127\nadd ah,1\njno .done\nmov ax,42\n.done: ret\n',
+    ))])
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
             cases.append((None, (

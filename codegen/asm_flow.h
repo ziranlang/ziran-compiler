@@ -85,6 +85,33 @@ static inline uint32_t asm_condition(IrBuilder *b, unsigned cc, unsigned op, uin
   return asm_compare(b, cc & 1 ? 5 : 2, mask, zero);
 }
 
+/* Only byte registers 16..19 select the high byte. Read both operands
+ * before merging a write, since they can alias the same underlying GPR. */
+static inline uint32_t asm_slice(IrBuilder *b, uint32_t value, unsigned reg,
+                                 unsigned width) {
+  if (width == 32) {
+    return value;
+  }
+  if (reg >= 16) {
+    value = asm_binary(b, ZX01_LSHR, value, asm_ir_const(b, 8));
+  }
+  return asm_binary(b, ZX01_BAND, value, asm_ir_const(b, asm_bit(width) - 1));
+}
+
+static inline uint32_t asm_merge(IrBuilder *b, uint32_t old, uint32_t value,
+                                 unsigned reg, unsigned width) {
+  if (width == 32) {
+    return value;
+  }
+  unsigned shift = reg >= 16 ? 8 : 0;
+  uint32_t keep = ~((asm_bit(width) - 1) << shift);
+  uint32_t other = asm_binary(b, ZX01_BAND, old, asm_ir_const(b, keep));
+  if (shift) {
+    value = asm_binary(b, ZX01_SHL, value, asm_ir_const(b, shift));
+  }
+  return asm_binary(b, ZX01_BOR, other, value);
+}
+
 static inline int asm_falls(const ZiranAsmStep *s) {
   return s->op != ZIRAN_ASM_RETURN && !(s->op == ZIRAN_ASM_JUMP && s->condition == 16);
 }
@@ -96,12 +123,13 @@ static inline uint32_t asm_live_in(const ZiranAsmStep *s, uint32_t out) {
   if (s->op == ZIRAN_ASM_JUMP) {
     return s->condition == 16 ? out : out | asm_bit(16 + s->condition);
   }
+  uint32_t dst = asm_bit(s->reg & 15);
   if (s->op == ZIRAN_ASM_MOV) {
-    out &= ~asm_bit(s->reg);
+    out = s->condition == 32 ? out & ~dst : out | dst;
   } else {
-    out = (out & 65535) | asm_bit(s->reg);
+    out = (out & 65535) | dst;
   }
-  return s->immediate ? out : out | asm_bit(s->operand);
+  return s->immediate ? out : out | asm_bit(s->operand & 15);
 }
 
 static inline IrEdge asm_edge(const AsmPoint *p, const uint32_t *state,
@@ -244,22 +272,36 @@ static inline int asm_flow_emit(void *context, const ZiranAsmStep *s, size_t n) 
         ir_transfer(&b, state[16 + cc], taken, asm_edge(p + i + 1, state, no));
       }
     } else {
-      uint32_t y =
-          s[i].immediate ? asm_ir_const(&b, s[i].operand) : state[s[i].operand];
-      unsigned reg = s[i].reg;
+      unsigned width = s[i].condition, reg = s[i].reg & 15;
+      uint32_t old = state[reg];
+      uint32_t y = s[i].immediate
+                       ? asm_ir_const(&b, s[i].operand & (UINT32_MAX >> (32 - width)))
+                       : asm_slice(&b, state[s[i].operand & 15], s[i].operand, width);
       if (op == ZIRAN_ASM_MOV) {
-        state[reg] = y;
+        state[reg] = asm_merge(&b, old, y, s[i].reg, width);
       } else {
         static const unsigned codes[] = {0,         ZX01_ADD, ZX01_SUB, ZX01_SUB,
                                          ZX01_BAND, ZX01_BOR, ZX01_XOR, ZX01_BAND};
-        uint32_t x = state[reg], r = asm_binary(&b, codes[op], x, y);
+        uint32_t x = asm_slice(&b, old, s[i].reg, width);
+        uint32_t r = asm_slice(&b, asm_binary(&b, codes[op], x, y), 0, width);
         if (op != ZIRAN_ASM_CMP && op != ZIRAN_ASM_TEST) {
-          state[reg] = r;
+          state[reg] = asm_merge(&b, old, r, s[i].reg, width);
         }
-        for (unsigned cc = 0; cc < 16; cc++) {
-          if (p[i + 1].live & asm_bit(16 + cc)) {
-            state[16 + cc] = asm_condition(&b, cc, op, x, y, r);
+        /* Left alignment preserves the carry, signed order and overflow of
+         * narrow arithmetic. Parity always observes the low byte instead. */
+        uint32_t live = p[i + 1].live >> 16;
+        for (unsigned cc = 0; live; cc++, live >>= 1) {
+          if (!(live & 1)) {
+            continue;
           }
+          uint32_t left = x, right = y, result = r;
+          if (width < 32 && cc != 10 && cc != 11) {
+            uint32_t shift = asm_ir_const(&b, 32 - width);
+            left = asm_binary(&b, ZX01_SHL, x, shift);
+            right = asm_binary(&b, ZX01_SHL, y, shift);
+            result = asm_binary(&b, ZX01_SHL, r, shift);
+          }
+          state[16 + cc] = asm_condition(&b, cc, op, left, right, result);
         }
       }
       if (p[i + 1].block) {
@@ -282,7 +324,7 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, char *error,
                               size_t capacity) {
   AsmOutput output = {fn, types};
-  ZiranAsmFlow flow = {1, &output, asm_flow_emit};
+  ZiranAsmFlow flow = {2, &output, asm_flow_emit};
   return ziran_asm_flow_x86_64(source, length, intel, &flow, error, capacity);
 }
 #endif
