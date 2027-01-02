@@ -244,6 +244,11 @@ status:
                     ('mov r0,#42\ncmp r0,#42\nadcsne r0,r0,#1\nmovne r0,#1', 42),
                     ('mov r1,#84\nmov r2,#0\ncmp r2,#1\nadc r0,r2,r1,rrx', 42),
                     ('mov r0,#43\ncmp r0,#44\nsbc r0,#0', 42),
+                    ('mov r1,#40\ncmp r1,#0\nadcs r0,r1,#4,#2\nmovhs r0,#1', 42),
+                    ('mov r1,#43\ncmp r1,#44\nsbc r0,r1,#1,#2', 42),
+                    ('mov r1,#1\ncmp r1,#1\nrsc r0,r1,#172,#2', 42),
+                    ('mov r0,#168,#2\ncmp r0,#42,#0\nmovne r0,#1', 42),
+                    ('mov r0,#1,#30\nadd r0,r0,#152,#2', 42),
                 ])
                 # Shift a bit at a time in the oracle. Check the entire result
                 # and both simple and compound carry tests across the join.
