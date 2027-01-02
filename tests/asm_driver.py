@@ -181,6 +181,9 @@ status:
                     ('mov r0,#21\nmov r1,#257\ncmp r1,#0\nlslne r0,r0,r1\nlsreq r0,r0,#1', 42),
                     ('mov r0,#-1\nmov r1,#32\nlsl r2,r0,r1\nlsr r0,r0,#32\nadd r0,r0,r2', 0),
                     ('mov r0,#-128\nmov r1,#255\nasr r0,r0,r1', 255),
+                    ('mov r0,#63\nbic r0,r0,#21', 42),
+                    ('mov r1,#-43\ncmp r1,r1\nmvneq r0,r1\nmovne r0,#1', 42),
+                    ('mov r1,#-43\norn r0,r0,r1', 42),
                     ('mov r0,#21\nasl r0,#1', 42),
                     ('mov r0,#5\nmov r1,#4\ncmp r0,#5\n1: addsne r0,r0,#1\n'
                      'addeq r0,r0,#3\nsub r1,r1,#1\ncbnz r1,1b\nmovne r0,#1', 17),
@@ -196,6 +199,13 @@ status:
                         (0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1)):
                     cases.append((f'mov w1,#-1\ncmp w1,#1\ntst w1,#0x80000000\ncset x0,{condition}', expected))
                 cases.extend([
+                    ('mov x1,#21\nmvn x0,x1,lsl #1', 213),
+                    ('mov x1,#-1\nmvn w0,wzr\nlsr x0,x0,#32', 0),
+                    ('mov x0,#63\nmov x1,#21\ncmp x1,x1\nbic x0,x0,x1\nb.eq 1f\nmov x0,#1\n1:', 42),
+                    ('mov x1,#-43\norn x0,xzr,x1', 42),
+                    ('mov w1,#21\nmov w0,#-1\neon w0,w0,w1,ror #31', 42),
+                    ('mov x1,#-1\ncmp x1,x1\nbics xzr,x1,x1\nb.ne 1f\nb.hs 1f\nmov x0,#42\n1:', 42),
+                    ('mov w1,#-1\nbics w0,w1,wzr\ncset x0,mi', 1),
                     ('mov x0,#42\ntst x0,#1\nb.eq 1f\nmov x0,#1\n1:', 42),
                     ('mov x0,#-1\nands w0,w0,#15\nlsr x0,x0,#32', 0),
                     ('mov x0,#-1\nmov x1,#21\nands x0,x0,x1,ror #63\nb.gt 1f\nmov x0,#1\n1:', 42),

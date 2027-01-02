@@ -72,7 +72,7 @@ static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t e
       live = 1;
     } else {
       if (r->predicate == ZIRAN_ARM_ALWAYS || r->op == ZIRAN_ASM_CMOV) {
-        if (r->flags) {
+        if (r->flags & ZIRAN_ARM_SET_FLAGS) {
           live &= UINT32_MAX;
         }
         live &= ~arm_slot(r->dst);
@@ -219,6 +219,9 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
                           : asm_literal(&w, count);
     y = arm_shift(&w, r->transform, bits, y, amount);
   }
+  if (r->flags & ZIRAN_ARM_INVERT_RIGHT) {
+    y = asm_binary(&w, ZX01_XOR, y, asm_literal(&w, UINT64_MAX));
+  }
   /* Snapshot the incoming predicate before a conditional flag write. */
   int guarded = r->predicate != ZIRAN_ARM_ALWAYS;
   uint32_t guard = guarded ? state[32 + r->predicate] : UINT32_MAX;
@@ -243,7 +246,7 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
     } else {
       result = asm_binary(&w, ops[r->op], x, y);
     }
-    if (r->flags) {
+    if (r->flags & ZIRAN_ARM_SET_FLAGS) {
       for (unsigned j = 0; j < ZIRAN_ARM_PREDICATES; j++) {
         if (j != ZIRAN_ARM_ALWAYS && ((after >> (32 + j)) & 1)) {
           static const unsigned extra[] = {8, 9, 0, 1};
