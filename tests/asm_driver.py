@@ -195,8 +195,20 @@ status:
                 ('mov R1,#85\nmov R2,#1\nror R0,R1,R2', 42),
                 ('mov R1,#42\nmov R2,#0\nror R0,R1,R2', 42),
             ])
+            width = 32 if reg == 'r' else 64
+            cases.extend([
+                ('mov R0,#0\nclz R0,R0', width),
+                ('mov R1,#42\nb 1f\n1: clz R0,R1', width - 6),
+                ('mov R0,#42\nrev R0,R0\nclz R0,R0', 2),
+                ('mov R1,#42\nrev16 R0,R1\nlsr R0,R0,#8', 42),
+                (f'mov R0,#84\nrbit R0,R0\nlsr R0,R0,#{width - 8}', 42),
+                ('mov R1,#1\ncmp R1,#1\nrbit R1,R1\nclz R0,R1\nBeq 1f\nmov R0,#5\n1:', 0),
+            ])
             if reg == 'r':
                 cases.extend([
+                    ('mov r0,#42\nmov r1,#128\ncmp r1,r1\nrev16ne r0,r1\nrevshne r0,r1', 42),
+                    ('mov r1,#128\nrevsh r0,r1\nlsr r0,r0,#24', 255),
+                    ('mov r1,#127\nrevsh r0,r1\nlsr r0,r0,#24', 0),
                     ('mov r0,#1\nmov r1,#21\nmov r2,#0\nb 1f\n1: add r0,r2,r1,lsl r0', 42),
                     ('mov r1,#21\nmov r0,r1,lsl #1', 42),
                     ('mov r0,#42\nmov r1,#-1\nadd r0,r0,r1,lsr #32', 42),
@@ -227,6 +239,21 @@ status:
                         (0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1)):
                     cases.append((f'mov w1,#-1\ncmp w1,#1\ntst w1,#0x80000000\ncset x0,{condition}', expected))
                 cases.extend([
+                    ('mov x0,#-1\ncls x0,x0', 63),
+                    ('mov x0,#-43\ncls w0,w0', 25),
+                    ('mov x0,#42\ncls x0,x0', 57),
+                    ('ctz x0,xzr', 64),
+                    ('mov w1,#-1\nlsl w1,w1,#31\nctz w0,w1', 31),
+                    ('mov x0,#-1\ncnt x0,x0', 64),
+                    ('mov w1,#85\ncnt w0,w1', 4),
+                    ('mov x0,#-42\nabs x0,x0', 42),
+                    ('mov x0,#1\nlsl x0,x0,#63\nabs x0,x0\nlsr x0,x0,#63', 1),
+                    ('mov x0,#-1\nabs w0,w0\nlsr x0,x0,#32', 0),
+                    ('mov x0,#42\nrev32 x0,x0\nlsr x0,x0,#24', 42),
+                    ('mov x0,#42\nrev64 x0,x0\nlsr x0,x0,#56', 42),
+                    ('mov x1,#21\nmov x0,#1\nb 1f\n1: extr x0,x1,x0,#63', 42),
+                    ('mov x0,#42\nextr x0,xzr,x0,#0', 42),
+                    ('mov w0,#21\nmov w1,#1\nlsl w1,w1,#31\nextr w0,w0,w1,#31', 43),
                     ('mov x1,#21\nmvn x0,x1,lsl #1', 213),
                     ('mov x1,#-1\nmvn w0,wzr\nlsr x0,x0,#32', 0),
                     ('mov x0,#63\nmov x1,#21\ncmp x1,x1\nbic x0,x0,x1\nb.eq 1f\nmov x0,#1\n1:', 42),

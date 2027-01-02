@@ -1,18 +1,16 @@
 #ifndef ZIRAN_ASM_PACKED_H
 #define ZIRAN_ASM_PACKED_H
 
-/* A binary search over halves works at every guest word width. For BSF,
- * isolate the lowest set bit before searching for the highest one. */
-static inline void asm_scan(const AsmWord *w, const ZiranAsmStep64 *s, uint32_t *state,
-                            unsigned flags) {
+/* Binary search over halves. Callers choose the result for zero and
+ * whether the architectural operation writes condition flags. */
+static inline uint32_t asm_bit_index(const AsmWord *w, uint32_t x, unsigned width,
+                                     int lowest, uint32_t zero) {
   IrBuilder *b = w->builder;
-  uint32_t x = asm_slice(w, state[asm_slot(s->operand)], 0, s->width);
-  uint32_t zero = asm_literal(w, 0), empty = asm_compare(w, 0, x, zero);
-  if (!s->condition) {
+  if (lowest) {
     x = asm_binary(w, ZX01_BAND, x, asm_binary(w, ZX01_SUB, zero, x));
   }
   uint32_t pos = zero;
-  for (unsigned n = s->width / 2; n; n >>= 1) {
+  for (unsigned n = width / 2; n; n >>= 1) {
     uint32_t count = asm_literal(w, n), high = asm_binary(w, ZX01_LSHR, x, count);
     uint32_t take = asm_compare(w, 1, high, zero);
     pos = asm_binary(w, ZX01_BOR, pos, asm_choose(b, w->type, take, count, zero));
@@ -20,6 +18,15 @@ static inline void asm_scan(const AsmWord *w, const ZiranAsmStep64 *s, uint32_t 
       x = asm_choose(b, w->type, take, high, x);
     }
   }
+  return pos;
+}
+
+static inline void asm_scan(const AsmWord *w, const ZiranAsmStep64 *s, uint32_t *state,
+                            unsigned flags) {
+  IrBuilder *b = w->builder;
+  uint32_t x = asm_slice(w, state[asm_slot(s->operand)], 0, s->width);
+  uint32_t zero = asm_literal(w, 0), empty = asm_compare(w, 0, x, zero);
+  uint32_t pos = asm_bit_index(w, x, s->width, !s->condition, zero);
   uint32_t old = state[s->reg];
   pos = asm_choose(b, w->type, empty, asm_slice(w, old, 0, s->width), pos);
   state[s->reg] = asm_merge(w, old, pos, s->reg, s->width);

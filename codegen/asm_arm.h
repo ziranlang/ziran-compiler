@@ -216,6 +216,47 @@ static inline uint32_t arm_logical_test(const AsmWord *w, unsigned j, uint32_t r
   return ir_constant(w->builder, ZX01_BOOL, j == 6 || j == 7 || j == 14);
 }
 
+static inline uint32_t arm_bits(const AsmWord *w, unsigned op, uint32_t x) {
+  if (op == ZIRAN_ARM_ABS || op == ZIRAN_ARM_CLS) {
+    /* Invert negative inputs for CLS. Subtracting the sign mask also
+     * completes an absolute value, including signed minimum modulo 2^N. */
+    uint32_t sign = asm_binary(w, ZX01_ASHR, x, asm_literal(w, w->bits - 1));
+    x = asm_binary(w, ZX01_XOR, x, sign);
+    if (op == ZIRAN_ARM_ABS) {
+      return asm_binary(w, ZX01_SUB, x, sign);
+    }
+  }
+  if (op == ZIRAN_ARM_CLZ || op == ZIRAN_ARM_CLS || op == ZIRAN_ARM_CTZ) {
+    unsigned width = w->bits - (op == ZIRAN_ARM_CLS);
+    uint32_t zero = asm_literal(w, 0), empty = asm_compare(w, 0, x, zero);
+    uint32_t pos = asm_bit_index(w, x, w->bits, op == ZIRAN_ARM_CTZ, zero);
+    if (op != ZIRAN_ARM_CTZ) {
+      pos = asm_binary(w, ZX01_SUB, asm_literal(w, width - 1), pos);
+    }
+    return arm_select(w->builder, w->type, empty, asm_literal(w, width), pos);
+  }
+  /* Merge adjacent fields in parallel. CNT adds their populations, while
+   * RBIT and REV swap them up to the selected group size. */
+  unsigned group = op == ZIRAN_ARM_REVSH || op == ZIRAN_ARM_REV16 ? 16
+                   : op == ZIRAN_ARM_REV32                        ? 32
+                                                                  : w->bits;
+  for (unsigned n = op == ZIRAN_ARM_CNT || op == ZIRAN_ARM_RBIT ? 1 : 8; n < group;
+       n *= 2) {
+    uint32_t mask = asm_literal(w, UINT64_MAX / ((UINT64_C(1) << n) + 1));
+    uint32_t shift = asm_literal(w, n);
+    uint32_t low = asm_binary(w, ZX01_BAND, x, mask);
+    uint32_t high = asm_binary(w, ZX01_BAND, asm_binary(w, ZX01_LSHR, x, shift), mask);
+    x = op == ZIRAN_ARM_CNT
+            ? asm_binary(w, ZX01_ADD, low, high)
+            : asm_binary(w, ZX01_BOR, asm_binary(w, ZX01_SHL, low, shift), high);
+  }
+  if (op == ZIRAN_ARM_REVSH) {
+    uint32_t shift = asm_literal(w, 16);
+    x = asm_binary(w, ZX01_ASHR, asm_binary(w, ZX01_SHL, x, shift), shift);
+  }
+  return x;
+}
+
 static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
                                  uint32_t *state, uint64_t after) {
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
@@ -239,6 +280,18 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
       y = asm_binary(&w, ZX01_SHL, y, asm_literal(&w, dst));
     }
     preserve = ~(asm_mask(width) << dst);
+  } else if (r->transform == ZIRAN_ARM_EXTR) {
+    /* Extract from left:y. A zero shift takes y directly and never emits
+     * a shift by the word width. Both operands precede the writeback. */
+    unsigned shift = r->operand >> 32;
+    if (shift) {
+      uint32_t x = arm_read(&w, state, r->left, bits);
+      uint32_t hi = asm_binary(&w, ZX01_SHL, x, asm_literal(&w, w.bits - shift));
+      y = asm_binary(&w, ZX01_BOR, hi,
+                     asm_binary(&w, ZX01_LSHR, y, asm_literal(&w, shift)));
+    }
+  } else if (r->transform >= ZIRAN_ARM_CLZ) {
+    y = arm_bits(&w, r->transform, y);
   } else if (r->transform >= ZIRAN_ARM_UXTB) {
     unsigned width = 8u << ((r->transform - ZIRAN_ARM_UXTB) & 3);
     if (width < w.bits) {
@@ -266,7 +319,7 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
   int guarded = r->predicate != ZIRAN_ARM_ALWAYS;
   uint32_t guard = guarded ? state[32 + r->predicate] : UINT32_MAX;
   uint32_t result = y;
-  if (r->op != ZIRAN_ASM_MOV) {
+  if (r->op != ZIRAN_ASM_MOV && r->transform != ZIRAN_ARM_EXTR) {
     uint32_t x = arm_read(&w, state, r->left, bits);
     if (field) {
       x = asm_binary(&w, ZX01_BAND, x, asm_literal(&w, preserve));
