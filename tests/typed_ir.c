@@ -300,6 +300,12 @@ static void globals(void) {
   invalid_reference(&index, &decl, NULL);
   ops[0].op = ZX01_ARGUMENT;
   invalid_reference(&index, &decl, NULL);
+  words[2] = 1;
+  ir_check_function(&index, &decl);
+  words[2] = 2;
+  ir_check_function(&index, &decl);
+  words[2] = 3;
+  invalid_reference(&index, &decl, NULL);
 }
 
 static void reject_rewrite(IrWords *body, IrWords *lines, IrWords *control,

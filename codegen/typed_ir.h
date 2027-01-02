@@ -291,7 +291,7 @@ static inline void ir_check_function(const IrIndex *index, const IrDeclarations 
         break;
       case ZX01_ARGUMENT:
       case ZX01_REST:
-        if (!(sig[sig[0] + 2] & 1)) {
+        if (sig[sig[0] + 2] != 1 && sig[sig[0] + 2] != 2) {
           zx_error("invalid IR argument pack");
         }
         break;
