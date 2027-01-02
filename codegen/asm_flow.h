@@ -536,6 +536,15 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     out->target_bytes = 16;
   }
   balance = balance && returns && !calls && !out->process;
+  /* Seed the stack in layout order. The first reverse sweep then sees the
+   * live set of every fallthrough successor before processing its predecessor.
+   * The same worklist still revisits changed edges, including back edges. */
+  used = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if (p[i].reached) {
+      queue[used++] = i;
+    }
+  }
   while (used) {
     uint32_t i = queue[--used];
     p[i].queued = 0;
