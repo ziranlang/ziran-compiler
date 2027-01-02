@@ -81,6 +81,19 @@ status:
             return subprocess.run([SDK / 'build/ziran-run', image], timeout=10).returncode
 
         assert build(helper, reused=1) == 37
+        # Exercise multiple batches with fresh per-file macro scopes. Empty
+        # declarations must not affect the saved image or its source order.
+        serial = image.read_bytes()
+        padding = [root / f'unit-{i}.asm' for i in range(18)]
+        for i, path in enumerate(padding):
+            path.write_text(f'%define VALUE {i}\n')
+        assert build(*padding, helper, reused=1) == 37
+        assert image.read_bytes() == serial
+        padding[10].write_text('%include "missing.inc"\n')
+        build(*padding, helper, error=b'source 12 (')
+        padding[4].write_text('broken\n')
+        build(*padding, helper, error=b'source 6 (')
+        assert image.read_bytes() == serial
         for suffix in ('.h', '.lua', '.pyi', '.d.ts'):
             view = Path(str(image) + suffix).read_text()
             assert 'main' in view, view

@@ -2,6 +2,35 @@
 #define ZIRAN_ASSEMBLY_IMAGE_H
 #include "../../codegen/asm_flow.h"
 
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <pthread.h>
+
+typedef struct {
+  ZiranAsmTask consume;
+  void *current;
+} AssemblyWork;
+
+static void *assembly_consume(void *data) {
+  AssemblyWork *work = data;
+  work->consume(work->current);
+  return NULL;
+}
+
+static void assembly_pair(void *host, ZiranAsmTask consume, void *current,
+                          ZiranAsmTask expand, void *next) {
+  (void)host;
+  AssemblyWork work = {consume, current};
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, assembly_consume, &work)) {
+    consume(current);
+    expand(next);
+    return;
+  }
+  expand(next);
+  pthread_join(thread, NULL);
+}
+#endif
+
 /* The assembler can declare another helper while building a body. Keep the
  * builders at stable addresses until the function table is sealed. */
 typedef struct AssemblyBody {
@@ -140,6 +169,11 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
   ZiranNasmSource single = {entry.text, entry.length, &includes};
   const ZiranNasmSource *units =
       count ? assembly_units(&inputs, &entry, files, count) : &single;
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+  if (count >= 3) {
+    output.pair = assembly_pair;
+  }
+#endif
   compiler_profile_leave(&stage);
   compiler_profile_enter(&stage, "assembly.lower", NULL);
   int ok = asm_ir_sources(&output, units, count + 1, mode, error, sizeof error);
