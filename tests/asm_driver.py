@@ -205,6 +205,42 @@ status:
                 ('mov R1,#1\ncmp R1,#1\nrbit R1,R1\nclz R0,R1\nBeq 1f\nmov R0,#5\n1:', 0),
             ])
             if reg == 'r':
+                # Shift a bit at a time in the oracle. Check the entire result
+                # and both simple and compound carry tests across the join.
+                for op in ('lsl', 'lsr', 'asr', 'ror'):
+                    for count in (0, 1, 2, 31, 32, 33, 64, 255, 256, 257):
+                        for initial in (0, 1):
+                            x, c = 0x80000003, initial
+                            for _ in range(count & 255):
+                                if op == 'lsl':
+                                    x, c = x << 1 & 0xffffffff, x >> 31
+                                else:
+                                    top = x & 0x80000000 if op == 'asr' else (x & 1) << 31 if op == 'ror' else 0
+                                    x, c = (x >> 1) | top, x & 1
+                            expected = c + 2 * (not c) + 4 * (c and x != 0) + 8 * (not c or x == 0)
+                            cases.append((f'mov r0,#0\nmov r1,#0x80000003\nmov r2,#{count}\n'
+                                          f'cmp r0,#{1-initial}\nb 1f\n1: {op}s r2,r1,r2\nb 2f\n'
+                                          '2: addhs r0,r0,#1\naddlo r0,r0,#2\naddhi r0,r0,#4\n'
+                                          f'addls r0,r0,#8\nmov r3,#{x}\ncmp r2,r3\nmovne r0,#255', expected))
+                cases.extend([
+                    ('mov r0,#21\nasls r0,#1', 42),
+                    ('mov r0,#1\nlsls r0,r0,#0\nmovlo r0,#42', 42),
+                    ('mov r0,#-1\nlsrs r0,r0,#32\nmovhs r0,#42', 42),
+                    ('mov r0,#1\nasrs r0,r0,#32\nmovlo r0,#42', 42),
+                    ('mov r0,#-1\ncmp r0,#0\nrrx r0,r0\nlsr r0,r0,#31', 1),
+                    ('mov r0,#85\ncmp r0,#86\nb 1f\n1: rrxs r0,r0\nmovlo r0,#1\nmovmi r0,#3', 42),
+                    ('mov r0,#84\ncmp r0,#1\nrrxs r0,r0\nmovhs r0,#1\nmovpl r0,#3', 42),
+                    ('mov r0,#84\ncmp r0,#84\nrrxsne r0,r0\nmoveq r0,#42', 42),
+                    ('mov r1,#84\nmov r0,#0\ncmp r0,#0\nadd r0,r0,r1,rrx\nlsr r0,r0,#31', 1),
+                    ('mov r0,#21\nmovs r0,r0,lsl #1\nmovhs r0,#1', 42),
+                    ('mov r0,#-1\nmvns r0,r0,lsr #1\nmovhi r0,#42', 42),
+                    ('mov r0,#42\nmov r1,#3\ntst r0,r1,lsr #1\nmovlo r0,#1\nmovne r0,#2', 42),
+                    ('mov r0,#42\nmov r1,#85\nteq r0,r1,rrx\nmovlo r0,#1\nmovne r0,#2', 42),
+                    ('mov r0,#-1\nmov r1,#85\nmov r2,#1\nands r0,r0,r1,lsr r2\nmovlo r0,#1', 42),
+                    ('mov r0,#43\nmov r1,#3\nbics r0,r0,r1,lsr #1\nmovlo r0,#1', 42),
+                    ('mov r0,#42\ncmp r0,#42\nlslsne r0,r0,#1\nmovne r0,#1\nmovlo r0,#2', 42),
+                    ('mov r0,#21\ncmp r0,#21\nlslseq r0,r0,#1\nmoveq r0,#1\nmovhs r0,#2', 42),
+                ])
                 # Each condition crosses a block boundary. Some require a
                 # preserved C or V even if no explicit carry/overflow test is live.
                 for setup, carry, overflow in [

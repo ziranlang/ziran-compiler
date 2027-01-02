@@ -42,6 +42,9 @@ static inline int arm_partial_flags(const ZiranArmStep *r, unsigned bits) {
          r->op != ZIRAN_ASM_SUB && r->op != ZIRAN_ASM_CMP;
 }
 
+/* LO, LS, HI and HS are the four predicates that consume carry. */
+enum { ARM_CARRY_TESTS = 15u << 6 };
+
 /* Partial writes need the incoming V for signed comparisons and the
  * incoming C for HI/LS unless the shifter supplied a new carry. */
 static inline uint64_t arm_partial_inputs(const ZiranArmStep *r, uint64_t live) {
@@ -50,7 +53,15 @@ static inline uint64_t arm_partial_inputs(const ZiranArmStep *r, uint64_t live) 
   if (tests & 0x3c) {
     need |= 1u << 13;
   }
-  if (r->immediate != ZIRAN_ARM_ROTATED_IMMEDIATE) {
+  if (arm_shifted(r)) {
+    /* Register counts can wrap to zero, leaving the incoming carry intact. */
+    if ((r->operand >> 32) >= ZIRAN_ARM_COUNT_REG || !(r->operand >> 32)) {
+      if (tests & ARM_CARRY_TESTS) {
+        need |= 1u << 9;
+      }
+    }
+  } else if (r->immediate != ZIRAN_ARM_ROTATED_IMMEDIATE &&
+             r->transform != ZIRAN_ARM_RRX) {
     need |= tests & ((1u << 6) | (1u << 9));
     if (tests & ((1u << 7) | (1u << 8))) {
       need |= 1u << 9;
@@ -108,6 +119,9 @@ static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t e
         }
       }
       live |= preserved;
+      if (r->transform == ZIRAN_ARM_RRX) {
+        live |= UINT64_C(1) << (32 + 9);
+      }
       if (r->predicate != ZIRAN_ARM_ALWAYS) {
         live |= UINT64_C(1) << (32 + r->predicate);
       }
@@ -243,6 +257,26 @@ static inline uint32_t arm_shift(const AsmWord *w, unsigned op, unsigned bits,
   return arm_select(w->builder, w->type, asm_compare(w, 7, low, mask), result, fill);
 }
 
+/* The final outgoing bit is the edge bit after one fewer shift. This
+ * also handles saturation and nonzero multiples of 32 for rotations. */
+static inline uint32_t arm_shift_carry(const AsmWord *w, const ZiranArmStep *r,
+                                       uint32_t x, uint32_t amount, uint32_t incoming) {
+  unsigned count = r->operand >> 32;
+  if (!count) {
+    return incoming;
+  }
+  uint32_t zero = asm_literal(w, 0), one = asm_literal(w, 1);
+  uint32_t low = asm_binary(w, ZX01_BAND, amount, asm_literal(w, 255));
+  uint32_t prior = arm_shift(w, r->transform, 32, x, asm_binary(w, ZX01_SUB, low, one));
+  uint32_t carry = r->transform == ZIRAN_ASM_SHL
+                       ? asm_compare(w, 2, prior, zero)
+                       : asm_compare(w, 1, asm_binary(w, ZX01_BAND, prior, one), zero);
+  return count < ZIRAN_ARM_COUNT_REG
+             ? carry
+             : arm_select(w->builder, ZX01_BOOL, asm_compare(w, 0, low, zero), incoming,
+                          carry);
+}
+
 /* AArch64 ANDS and TST clear carry and overflow. Signed conditions
  * therefore compare the masked result with zero, and LO and LS hold. */
 static inline uint32_t arm_logical_test(const AsmWord *w, unsigned j, uint32_t result) {
@@ -297,7 +331,8 @@ static inline uint32_t arm_bits(const AsmWord *w, unsigned op, uint32_t x) {
 /* Rebuild only live tests. Snapshot the predicate and carry before any
  * writes so a predicated operation observes the old flags throughout. */
 static inline void arm_write_nz(const AsmWord *w, const ZiranArmStep *r,
-                                uint32_t result, uint32_t *state, uint64_t after) {
+                                uint32_t result, uint32_t *state, uint64_t after,
+                                uint32_t shifted_carry) {
   unsigned tests = after >> 32;
   if (!tests) {
     return;
@@ -306,8 +341,9 @@ static inline void arm_write_nz(const AsmWord *w, const ZiranArmStep *r,
   int guarded = r->predicate != ZIRAN_ARM_ALWAYS;
   uint32_t guard = guarded ? state[32 + r->predicate] : UINT32_MAX;
   int rotated = r->immediate == ZIRAN_ARM_ROTATED_IMMEDIATE;
-  uint32_t carry =
-      rotated ? ir_constant(b, ZX01_BOOL, r->operand >> 31) : state[32 + 9];
+  uint32_t carry = shifted_carry != UINT32_MAX ? shifted_carry
+                   : rotated ? ir_constant(b, ZX01_BOOL, r->operand >> 31)
+                             : state[32 + 9];
   uint32_t zero = asm_literal(w, 0);
   for (unsigned j = 0; j <= 12; ++j) {
     if (!(tests & (1u << j)) || j == ZIRAN_ARM_ALWAYS) {
@@ -315,10 +351,10 @@ static inline void arm_write_nz(const AsmWord *w, const ZiranArmStep *r,
     }
     uint32_t test;
     if (j == 6 || j == 9) {
-      if (!rotated) {
+      if (!rotated && shifted_carry == UINT32_MAX) {
         continue;
       }
-      test = j == 9 ? carry : ir_constant(b, ZX01_BOOL, !(r->operand >> 31));
+      test = j == 9 ? carry : ir_append(b, ZX01_NOT, ZX01_BOOL, &carry, 1);
     } else if (j == 7 || j == 8) {
       test = arm_select(b, ZX01_BOOL, carry, asm_compare(w, j == 8, result, zero),
                         ir_constant(b, ZX01_BOOL, j == 7));
@@ -398,7 +434,7 @@ static inline void arm_product(IrBuilder *b, const ZiranArmStep *r, unsigned bit
                                                  (uint32_t[]){2, result}, 2);
   }
   if (r->flags & ZIRAN_ARM_SET_FLAGS) {
-    arm_write_nz(&w, r, full, state, after);
+    arm_write_nz(&w, r, full, state, after, UINT32_MAX);
   }
 }
 
@@ -412,6 +448,8 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
   int field = r->transform == ZIRAN_ARM_FIELD_U || r->transform == ZIRAN_ARM_FIELD_S;
   uint32_t y = r->immediate ? asm_literal(&w, field ? (uint32_t)r->operand : r->operand)
                             : arm_read(&w, state, (uint32_t)r->operand, bits);
+  uint32_t shifted_carry = UINT32_MAX;
+  int need_carry = arm_partial_flags(r, bits) && ((after >> 32) & ARM_CARRY_TESTS);
   uint64_t preserve = 0;
   if (field) {
     unsigned src = (r->operand >> 32) & 255, dst = (r->operand >> 40) & 255;
@@ -439,6 +477,14 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
       y = asm_binary(&w, ZX01_BOR, hi,
                      asm_binary(&w, ZX01_LSHR, y, asm_literal(&w, shift)));
     }
+  } else if (r->transform == ZIRAN_ARM_RRX) {
+    uint32_t one = asm_literal(&w, 1), zero = asm_literal(&w, 0);
+    if (need_carry) {
+      shifted_carry = asm_compare(&w, 1, asm_binary(&w, ZX01_BAND, y, one), zero);
+    }
+    uint32_t top =
+        arm_select(b, w.type, state[32 + 9], asm_literal(&w, UINT32_C(1) << 31), zero);
+    y = asm_binary(&w, ZX01_BOR, top, asm_binary(&w, ZX01_LSHR, y, one));
   } else if (r->transform >= ZIRAN_ARM_CLZ) {
     y = arm_bits(&w, r->transform, y);
   } else if (r->transform >= ZIRAN_ARM_UXTB) {
@@ -459,6 +505,9 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
     uint32_t amount = count >= ZIRAN_ARM_COUNT_REG
                           ? arm_read(&w, state, count - ZIRAN_ARM_COUNT_REG, bits)
                           : asm_literal(&w, count);
+    if (need_carry) {
+      shifted_carry = arm_shift_carry(&w, r, y, amount, state[32 + 9]);
+    }
     y = arm_shift(&w, r->transform, bits, y, amount);
   }
   if (r->flags & ZIRAN_ARM_INVERT_RIGHT) {
@@ -510,7 +559,7 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
     }
   }
   if (arm_partial_flags(r, bits)) {
-    arm_write_nz(&w, r, result, state, after);
+    arm_write_nz(&w, r, result, state, after, shifted_carry);
   }
   if (r->dst != 32) {
     if (guarded && (after & arm_slot(r->dst))) {
