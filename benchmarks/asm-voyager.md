@@ -165,3 +165,24 @@ measurement and passed the independent reader and all five Linux references.
 At 237 ms and 39,744 KiB median peak, compilation was 2.64 times as fast
 as the original build. Seven launches after warm-up measured 11.83 ms for
 version and 62.40 ms for about. The full-build target remains 62.5 ms.
+
+### Shared register builder and NASM line normalization
+
+Compiler `8baacfca` with assembly `c3ad6da` uses the same typed builder
+for scalar and general register import, initializers and direct emission.
+The serializer accepts read-only IR. Two alternating runs of 13 pairs on
+the ordered NASM unit measured 163.03 to 152.31 ms (9 faster) and 152.58
+to 146.61 ms (10 faster) after skipping runs of padding and comment tails.
+The following medians cover all 63 inputs and the complete build.
+
+| Path | Build ms | Peak KiB | Image bytes |
+| --- | ---: | ---: | ---: |
+| Original baseline | 625 | 79792 | 1976920 |
+| Default via C | 377 | 76216 | 1979264 |
+| Direct IR | 232 | 38480 | 1897040 |
+
+Both image hashes stayed unchanged from the previous revision. The independent
+reader and five Linux reference checks passed for both. Direct version and
+about took 11.56 and 61.80 ms over seven measured launches after warm-up.
+Direct compilation reached 2.69 times baseline throughput with 51.8% less
+peak memory. The goal is 62.5 ms per complete build.
