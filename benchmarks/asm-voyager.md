@@ -219,3 +219,17 @@ unit counts. Whole builds had more variation than the isolated improvement.
 The two images retained their respective hashes and passed the independent
 reader and five Linux reference checks. Direct builds reached 2.63 times
 the original throughput. The about workload still favors the default path.
+
+### Repeated scalar instructions
+
+Assembly `59daefb` reuses fully matched scalar instruction text after
+constant folding within a single ordered link. The 13 alternating NASM
+pairs all improved, from 128.00 to 103.16 ms median. Step and section
+counts, initialized bytes and zero-fill totals matched.
+
+Five direct builds took 185, 199, 191, 190 and 194 ms after warm-up.
+Median peak was 40796 KiB. The median of 191 ms is 3.27 times the original
+throughput. The 1897040-byte image retained its hash and passed the
+independent reader and all five Linux references. Seven warm launches
+measured 12.95 ms for version and 64.37 ms for headless about. The cache
+is released before IR construction and never persists across builds.
