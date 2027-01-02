@@ -130,7 +130,22 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $127,%eax\nxorl %edx,%edx\nmovl $3,-4(%rsp)\ndivl -4(%rsp)\nmovl $3,%ecx\ndivw %cx\nmovzwl %dx,%eax\naddl $41,%eax\nret\n',
         'global main\nmain: mov eax,127\nxor edx,edx\nmov dword [rsp-4],3\ndiv dword [rsp-4]\nmov ecx,3\ndiv cx\nmovzx eax,dx\nadd eax,41\nret\n',
     ))])
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: movq $-1,%rax\nmovl $42,-4(%rsp)\nxorl %ecx,%ecx\ncmovnel %ecx,%eax\nshrq $32,%rax\ntestq %rax,%rax\ncmovel -4(%rsp),%eax\nret\n',
+        'global main\nmain: mov rax,-1\nmov dword [rsp-4],42\nxor ecx,ecx\ncmovne eax,ecx\nshr rax,32\ntest rax,rax\ncmove eax,[rsp-4]\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $0,%eax\ncmpl $1,%eax\nsetc -1(%rsp)\nsetb %ah\nnegb -1(%rsp)\njnc .Lbad\nnotb %ah\nmovzbl -1(%rsp),%ecx\nsubb %ah,%cl\nmovzbl %cl,%eax\naddl $41,%eax\nret\n.Lbad: xorl %eax,%eax\nret\n',
+        'global main\nmain: mov eax,0\ncmp eax,1\nsetc [rsp-1]\nsetb ah\nneg byte [rsp-1]\njnc .bad\nnot ah\nmovzx ecx,byte [rsp-1]\nsub cl,ah\nmovzx eax,cl\nadd eax,41\nret\n.bad: xor eax,eax\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movabsq $0x010203042a060708,%rax\nbswapq %rax\nshrq $32,%rax\nbswapl %eax\nshrl $24,%eax\nret\n',
+        'global main\nmain: mov rax,0x010203042a060708\nbswap rax\nshr rax,32\nbswap eax\nshr eax,24\nret\n',
+    ))])
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
+        cond = branch[1:]
+        cases.append((42, (
+            f'.text\n.globl main\nmain: movl $42,%eax\nmovl $11,%edx\ncmpl $43,%eax\nset{cond} %cl\ncmov{cond} %edx,%eax\ntestb %cl,%cl\nje .Ldone\naddl $31,%eax\n.Ldone: ret\n',
+            f'global main\nmain: mov eax,42\nmov edx,11\ncmp eax,43\nset{cond} cl\ncmov{cond} eax,edx\ntest cl,cl\nje .done\nadd eax,31\n.done: ret\n',
+        )))
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3), ('shl', -2147483648, 1), ('shr', -1, 1), ('sar', -3, 1)]:
             cases.append((None, (
                 f'.text\n.globl main\nmain: movl ${left},%ecx\n{op}l ${right},%ecx\nmovl $7,%eax\n{branch} .Lyes\nmovl $11,%eax\njmp .Ldone\n.Lyes: addl $2,%eax\n.Ldone: ret\n',
@@ -222,7 +237,7 @@ int main(void) {
             images.add(image.read_bytes())
         assert len(images) == 1
     for body in ('mov rax,0x100000000\nmov eax,[rax]\nxor eax,eax',
-                 'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
+                 'xor ecx,ecx\ncmovne eax,[rsp]', 'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
                  'push rax', 'mov [rsp],al',
                  'xor edx,edx\ndiv rdx', 'mov edx,1\nmov ecx,1\ndiv ecx',
                  'call bad\nret\nbad: xor eax,eax\nmov [rsp],rax',
@@ -244,4 +259,4 @@ int main(void) {
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
         assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and fourteen traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and fifteen traps')
