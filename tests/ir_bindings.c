@@ -33,16 +33,20 @@ static void check_binding(int prune, int replace) {
                             {.registers = 1, .length = 2, .code = old},
                             {.name = 1, .registers = 3, .length = 4, .code = caller},
                             {0},
-                            {.registers = 1, .length = 2, .code = replacement}};
+                            {.registers = 1, .length = 2, .code = replacement},
+                            {.arity = 1, .parameters = (unsigned char[]){255}}};
+  ZxImageParent parent = {.kind = 128, .initializer = 6};
   ZxProgram program = {.string_count = 2,
                        .strings = strings,
                        .module_count = 1,
                        .modules = &module,
-                       .function_count = 6,
+                       .parent_count = 1,
+                       .parents = &parent,
+                       .function_count = 7,
                        .functions = functions,
                        .entry = 1,
                        .view = -1};
-  IrFunction direct[6] = {0};
+  IrFunction direct[7] = {0};
   IrWords types = {0};
   IrSignature entry = {0};
   IrBuilder b = ir_begin(&direct[4].body, &types, ZX01_DYN, &entry, 1);
@@ -57,17 +61,24 @@ static void check_binding(int prune, int replace) {
   }
   ir_return(&b, value);
   direct[4].values = ir_finish(&b);
+  IrSignature maker = {(uint32_t[]){ZX01_DYN}, 1};
+  b = ir_begin(&direct[6].body, &types, ZX01_DYN, &maker, 1);
+  uint32_t base = ir_position(&b, 0);
+  ir_return(&b, base);
+  direct[6].values = ir_finish(&b);
   CompilerImage image = zx_encode_ir(&program, &runtime, zx_null(), direct);
   ZxRuntime reader = {0};
   zx_load(&reader, image.data, image.length);
-  assert(reader.program.function_count == (prune ? 5u : 6u));
+  assert(reader.program.function_count == (prune ? 6u : 7u));
+  assert(reader.program.parent_count == 1);
+  assert(reader.program.parents[0].initializer == (prune ? 5u : 6u));
   ZxValue result = zx_start(&reader);
   assert(result.type == ZX_NUMBER);
   assert(result.number == (replace ? 42 : 1));
   compiler_dispose(&reader);
   free(image.data);
   free(types.words);
-  for (unsigned i = 0; i < 6; ++i) {
+  for (unsigned i = 0; i < 7; ++i) {
     free(direct[i].body.words);
     free(direct[i].lines.words);
   }

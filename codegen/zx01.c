@@ -764,6 +764,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     link.signature_offsets[i] = offsets[signatures[i]];
   }
   free(offsets);
+  ir_check_parents(p, g->words, link.signature_offsets);
   push(g, link.next);
   Graph body = {0};
   LineTable listing = {0};
@@ -904,9 +905,6 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     push(g, p->parent_count);
     for (uint32_t i = 0; i < p->parent_count; i++) {
       const ZxImageParent *parent = &p->parents[i];
-      if (parent->initializer >= p->function_count) {
-        zx_error("no function makes the parent of kind %u", (unsigned)parent->kind);
-      }
       push(g, parent->kind);
       push(g, parent->initializer);
       push(g, parent->base);

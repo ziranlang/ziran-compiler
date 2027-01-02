@@ -81,10 +81,47 @@ static void ir_check_modules(const ZxProgram *p, IrWords *names) {
   }
   for (uint32_t i = 0; i < p->parent_count; i++) {
     if (p->parents[i].initializer >= p->function_count) {
-      zx_error("invalid IR parent initializer");
+      zx_error("no function makes the parent of kind %u", (unsigned)p->parents[i].kind);
     }
   }
   names->size = 0;
+}
+
+/* Check the actual signatures after pruning and packing have settled. */
+static void ir_check_parents(const ZxProgram *p, const uint32_t *words,
+                             const uint32_t *offsets) {
+  for (uint32_t i = 0; i < p->parent_count; i++) {
+    const ZxImageParent *parent = &p->parents[i];
+    if (!zx_parent_kind_valid(parent->kind) || (i && parent[-1].kind >= parent->kind)) {
+      zx_error("invalid IR parent kind");
+    }
+    if (parent->base) {
+      uint32_t lo = 0, hi = i;
+      while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (p->parents[mid].kind < parent->base) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      if (lo == i || p->parents[lo].kind != parent->base) {
+        zx_error("invalid IR parent base");
+      }
+    }
+    for (uint32_t j = 0; j < parent->name_count; j++) {
+      if (!parent->names || parent->names[j] >= p->string_count ||
+          (j && parent->names[j - 1] >= parent->names[j])) {
+        zx_error("invalid IR parent name");
+      }
+    }
+    uint32_t id = parent->initializer;
+    const uint32_t *sig = words + offsets[id];
+    if (p->functions[id].captures || sig[0] != 1 || sig[1] != ZX01_DYN ||
+        sig[2] != ZX01_DYN || sig[3]) {
+      zx_error("invalid IR parent initializer for kind %u", (unsigned)parent->kind);
+    }
+  }
 }
 
 /* Direct bodies are traced before function IDs are compacted. Module IDs

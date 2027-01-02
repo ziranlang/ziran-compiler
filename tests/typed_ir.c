@@ -428,6 +428,51 @@ static void module_names(void) {
   free(scratch.words);
 }
 
+static void invalid_parent(const ZxProgram *p, const uint32_t *sig) {
+  if (!setjmp(rejected)) {
+    ir_check_parents(p, sig, (uint32_t[]){0});
+    abort();
+  }
+}
+
+static void parent_links(void) {
+  uint32_t names[] = {0, 1}, sig[] = {1, ZX01_DYN, ZX01_DYN, 0};
+  ZxImageParent parents[] = {
+      {.kind = 1},
+      {.kind = 128, .base = 1},
+      {.kind = 130, .base = 128, .names = names, .name_count = 2}};
+  ZxFunction f = {0};
+  ZxProgram p = {.parents = parents,
+                 .parent_count = 3,
+                 .functions = &f,
+                 .function_count = 1,
+                 .string_count = 2};
+  ir_check_parents(&p, sig, (uint32_t[]){0});
+  parents[0].kind = 18;
+  invalid_parent(&p, sig);
+  parents[0].kind = 1;
+  parents[2].kind = 128;
+  invalid_parent(&p, sig);
+  parents[2].kind = 130;
+  parents[2].base = 129;
+  invalid_parent(&p, sig);
+  parents[2].base = 1;
+  names[1] = 0;
+  invalid_parent(&p, sig);
+  names[1] = 2;
+  invalid_parent(&p, sig);
+  names[1] = 1;
+  f.captures = 1;
+  invalid_parent(&p, sig);
+  f.captures = 0;
+  for (unsigned i = 0; i < 4; i++) {
+    sig[i] ^= 1;
+    invalid_parent(&p, sig);
+    sig[i] ^= 1;
+  }
+  ir_check_parents(&p, sig, (uint32_t[]){0});
+}
+
 static void linked_intrinsics(void) {
   IrWords body = {0};
   *ir_reserve(&body, 1) = 1;
@@ -580,6 +625,7 @@ int main(void) {
   globals();
   debug_records();
   module_names();
+  parent_links();
   linked_intrinsics();
   dynamic_values();
   scalars();
