@@ -140,6 +140,7 @@ typedef struct {
    * On success fill the token including its end offset. */
   int (*symbol)(Source *, Token *);
   int allow_leading_zero;
+  int binary_exponents; /* Numbers such as 0x1.8p-3, whose text keeps its prefix. */
 } LexerRules;
 
 typedef struct {

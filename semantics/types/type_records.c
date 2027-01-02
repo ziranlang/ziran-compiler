@@ -723,14 +723,32 @@ static uint32_t application_record(TypeRecorder *r, Frontend *f, Type *t, Node *
     count++;
   }
   uint32_t mark = r->pending_count;
+  Node *use = t->scope->owner;
+  Node *written = use->kind == N_TYPE_NAME ? use->items : NULL;
   emit(r, ZX_TYPE_APPLICATION);
   emit(r, frontend_name(f, name));
   emit(r, count);
   for (Node *p = decl->type_parameters; p; p = p->next) {
-    Symbol *argument = frontend_find(t->scope, p->text, 1);
-    emit(r, describe(r, f, argument ? argument->type : NULL, seen, depth));
+    Symbol *argument = written ? NULL : frontend_find(t->scope, p->text, 1);
+    Type *type = written ? written->type : argument ? argument->type : NULL;
+    written = written ? written->next : NULL;
+    emit(r, describe(r, f, type, seen, depth));
   }
   return intern_at(r, mark);
+}
+
+/* The generic declaration that T applies. T may be an application that nothing has
+ * expanded yet, with an argument for each parameter. */
+static Node *application_of(const Type *t) {
+  Node *owner = t->scope ? t->scope->owner : NULL;
+  if (owner && owner->kind == N_TYPE_NAME && owner->symbol) {
+    Node *decl = owner->symbol->declaration;
+    Node *p = decl ? decl->type_parameters : NULL, *a = owner->items;
+    for (; p && a && a->type; p = p->next, a = a->next) {
+    }
+    owner = p || a ? NULL : decl;
+  }
+  return generic_declaration(owner) ? owner : NULL;
 }
 
 /* One position of a tuple. A rest position holds the list it collects. */
@@ -756,13 +774,12 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
   if (!t) {
     return scalar(r, ZX_TYPE_UNKNOWN);
   }
-  t = frontend_expand_application(f, t);
-  Node *decl = naming_declaration(t);
-  Node *application = t->scope ? t->scope->owner : NULL;
   /* An application of a generic declaration is written out once. Inside itself it
    * keeps only its name, or a list of lists would never end. So does an exported one
-   * inside another: classes that name each other would be written in every order. */
-  if (generic_declaration(application)) {
+   * inside another: classes that name each other would be written in every order.
+   * Only those written out are expanded: each holds the next ones. */
+  Node *application = application_of(t);
+  if (application) {
     for (size_t i = 0; i < depth; i++) {
       Node *around = seen[i]->scope ? seen[i]->scope->owner : NULL;
       if (around == application ||
@@ -775,6 +792,8 @@ static uint32_t describe_type(TypeRecorder *r, Frontend *f, Type *t, Type **seen
       }
     }
   }
+  t = frontend_expand_application(f, t);
+  Node *decl = naming_declaration(t);
   /* A named recursive edge refers to the exported declaration beside the
    * value; anything else keeps the honest unknown. */
   if (depth && t->kind == ZX_OBJECT && decl) {
@@ -1058,9 +1077,8 @@ static uint32_t describe(TypeRecorder *r, Frontend *f, Type *t, Type **seen,
            tag = r->p->descriptors[offset];
   /* A record that omits nothing of the types around it is the same everywhere. A mere
    * reference back to T by its name is not its record. */
-  int reference =
-      (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_APPLICATION) &&
-      (naming_declaration(t) || generic_declaration(t->scope ? t->scope->owner : NULL));
+  int reference = (tag == ZX_TYPE_NAMED || tag == ZX_TYPE_APPLICATION) &&
+                  (naming_declaration(t) || application_of(t));
   if (lasting && r->lowest >= depth && !reference) {
     know(r, t, offset);
   }

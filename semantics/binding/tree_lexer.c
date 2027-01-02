@@ -2,6 +2,7 @@
 #include "../../core/frontend.h"
 #include "../../core/punctuation.h"
 #include <ctype.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -272,6 +273,46 @@ static size_t scan_digits(Source *s, size_t start, int base) {
 
 /* scan_digits has checked the spelling and separators have been removed.
  * Preserve the original token text and round once on both compiler hosts. */
+/* Reads on after the hexadecimal digits from FIRST to I of a number with a binary
+ * exponent, if the text goes on so, and gives its end, else 0. */
+static size_t binary_exponent(Source *s, size_t first, size_t i, double *value) {
+  const char *p = s->text;
+  uint64_t bits = 0;
+  int point = i < s->length && p[i] == '.', digits = 0;
+  long exponent = 0, written = 0;
+  size_t end = point ? scan_digits(s, i + 1, 16) : i;
+  if (end >= s->length || (p[end] != 'p' && p[end] != 'P')) {
+    return 0;
+  }
+  for (size_t j = first; j < end; j++) {
+    if (p[j] == '_' || p[j] == '.') {
+      continue;
+    }
+    digits = 1;
+    exponent -= j > i ? 4 : 0;
+    if (bits >> 58) {
+      /* More digits only tell to which side a value between two doubles goes. */
+      bits |= hex(p[j]) != 0;
+      exponent += 4;
+    } else {
+      bits = bits << 4 | (unsigned)hex(p[j]);
+    }
+  }
+  end++;
+  int negative = end < s->length && p[end] == '-';
+  end += negative || (end < s->length && p[end] == '+');
+  size_t power = end;
+  end = scan_digits(s, end, 10);
+  if (!digits || end == power) {
+    source_syntax_diagnostic(s, end, "TS1124: Digit expected.");
+  }
+  for (size_t j = power; j < end; j++) {
+    written = p[j] == '_' || written > 99999 ? written : written * 10 + (p[j] - '0');
+  }
+  *value = ldexp((double)bits, (int)(exponent + (negative ? -written : written)));
+  return end;
+}
+
 static double decimal_literal(Source *s, size_t start, const char *text) {
   char digits[ZIRAN_DECIMAL_DIGITS + 1];
   size_t used = 0;
@@ -578,7 +619,11 @@ void lex_next(Lexer *l) {
           digits++;
         }
       }
-      if (!digits) {
+      size_t end = base == 16 && l->rules && l->rules->binary_exponents
+                       ? binary_exponent(s, first, i, &value)
+                       : 0;
+      i = end ? end : i;
+      if (!digits && !end) {
         source_syntax_diagnostic(s, i,
                                  base == 2   ? "TS1177: Binary digit expected."
                                  : base == 8 ? "TS1178: Octal digit expected."

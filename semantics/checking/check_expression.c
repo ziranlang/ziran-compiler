@@ -866,6 +866,19 @@ struct Comparison {
 
 static int operands_overlap(Type *, Type *, int, const Comparison *);
 
+/* Whether A and B apply declarations that three comparisons around them apply, too. A
+ * method that gives Box<T[]> has another type at each step, and no step says more. */
+static int nested_applications(Type *a, Type *b, const Comparison *parent) {
+  Node *left = frontend_applied_declaration(a),
+       *right = frontend_applied_declaration(b);
+  int count = 0;
+  for (; left && right && parent && count < 3; parent = parent->parent) {
+    count += frontend_applied_declaration(parent->a) == left &&
+             frontend_applied_declaration(parent->b) == right;
+  }
+  return count == 3;
+}
+
 /* Once the source and target shapes are chosen, every nested required
  * property must be present in that direction. Literal values can still
  * overlap in either direction, e.g. {x: 1, y: number} and {x: number, y: 2}. */
@@ -877,6 +890,9 @@ static int comparable_members(Type *from, Type *to, const Comparison *parent) {
     if (p->a == from && p->b == to) {
       return 1;
     }
+  }
+  if (nested_applications(from, to, parent)) {
+    return 1;
   }
   Comparison pair = {from, to, parent};
   int common = 0;
