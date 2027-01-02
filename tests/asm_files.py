@@ -69,3 +69,35 @@ syscall
     probe(opening(193) + close + finish + name, 0)
     assert path.read_bytes() == b''
     path.unlink()
+    path.write_bytes(b'a\x00bc\xff')
+    output = 'mov edx,eax\nmov edi,1\nmov eax,1\nsyscall'
+    def transfer(nr, length, pos=0, dest='rsp'):
+        return f'mov edi,ebx\nlea rsi,[{dest}]\nmov edx,{length}\nmov r10,{pos}\nmov eax,{nr}\nsyscall\n'
+    read = opening() + 'mov ebx,eax\nsub rsp,16\n'
+    probe(read + transfer(0, 10) + output + finish + name, 5, stdout=b'a\x00bc\xff')
+    probe(read + transfer(0, 2) + transfer(17, 2, 3) + output + '\n' + transfer(0, 1) +
+          output + finish + name, 1, stdout=b'c\xffb')
+    probe(read + transfer(17, 2, 30) + finish + name, 0)
+    probe(read + transfer(17, 2, -1) + finish + name, 234)
+    probe(read + transfer(17, 2, 1 << 53) + finish + name, 181)
+    probe(read + transfer(0, 17) + finish + name, 242)
+    probe(read + transfer(0, 0, dest='0') + finish + name, 0)
+    probe(read + transfer(0, 3, dest='rel name') + finish + name, 242)
+    probe(read + transfer(1, 1) + finish + name, 247)
+    probe('mov ebx,4\n' + transfer(1, 1) + finish + name, 247)
+    probe('mov ebx,2\n' + transfer(1, 1, dest='rel name') + finish + name, 1, stderr=b'/')
+    probe('xor ebx,ebx\nsub rsp,16\n' + transfer(0, 3) + output + finish + name, 3,
+          stdin=b'abc', stdout=b'abc')
+    data = name + '\nbytes: db 255,0,65'
+    write = opening(1) + 'mov ebx,eax\n'
+    probe(write + transfer(0, 1) + finish + name, 247)
+    probe(write + transfer(1, 2, dest='rel bytes') + transfer(18, 1, 4, 'rel bytes+2') +
+          transfer(1, 1, dest='rel bytes+2') + finish + data, 1)
+    assert path.read_bytes() == b'\xff\x00AcA'
+    probe(opening(1026) + 'mov ebx,eax\nsub rsp,16\n' + transfer(1, 3, dest='rel bytes') +
+          transfer(0, 3) + finish + data, 0)
+    assert path.read_bytes() == b'\xff\x00AcA\xff\x00A'
+    path.write_bytes(b'z' * 20000)
+    probe(opening() + 'mov ebx,eax\nsub rsp,20000\n' + transfer(0, 20000) +
+          'shr eax,8' + finish + name, 64)
+    path.unlink()

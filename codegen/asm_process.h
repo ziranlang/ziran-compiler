@@ -28,6 +28,14 @@ static inline AsmFilePlan asm_file_plan(unsigned nr) {
   uint32_t a = asm_bit(7), ab = a | asm_bit(6), abc = ab | asm_bit(2),
            abcd = abc | asm_bit(10);
   switch (nr) {
+  case 0:
+    return (AsmFilePlan){18, abc, 15, 0};
+  case 1:
+    return (AsmFilePlan){20, abc, 12, 0};
+  case 17:
+    return (AsmFilePlan){12, abcd, 9, 0};
+  case 18:
+    return (AsmFilePlan){12, abcd, 6, 0};
   case 3:
   case 74:
     return (AsmFilePlan){5, a, 0, 0};
@@ -55,8 +63,14 @@ static inline unsigned asm_process_blocks(const ZiranAsmStep64 *s, IrSignature *
     return 0;
   }
   AsmFilePlan plan = asm_file_plan(asm_number(s));
-  if (plan.blocks) {
+  if (plan.blocks && !asm_console(s)) {
     if (sig) {
+      if (asm_number(s) <= 1) {
+        sig[at + 1] = sig[at + 3] = sig[at + 4] = (IrSignature){wide, 1};
+        if (asm_number(s) == 1) {
+          sig[at + 18] = (IrSignature){wide, 1};
+        }
+      }
       if (plan.scan) {
         sig[at + plan.scan - 1] = (IrSignature){wide, 1};
       }
@@ -217,7 +231,7 @@ static inline uint32_t asm_console_io(const AsmWord *w, const AsmMemory *m,
                                       const uint32_t *state) {
   IrBuilder *b = w->builder;
   int read = asm_number(s) == 0;
-  if (!!s->reg != asm_number(s)) {
+  if (s->reg <= 2 && !!s->reg != asm_number(s)) {
     return asm_literal(w, 0ULL - 9);
   }
   uint32_t pos = state[6], count = state[2], zero = asm_literal(w, 0),
@@ -233,7 +247,8 @@ static inline uint32_t asm_console_io(const AsmWord *w, const AsmMemory *m,
       b, ZX01_I64, asm_compare(w, 8, pos, asm_literal(w, UINT32_MAX)), fault, zero);
   check = asm_choose(b, ZX01_I64, asm_compare(w, 0, count, zero), empty, check);
   uint32_t fn = asm_builtin(b, ZX_BUILTIN_C_STREAM),
-           channel = asm_box_unsigned(b, asm_ir_const(b, s->reg));
+           channel = asm_box_unsigned(b, s->reg <= 2 ? asm_ir_const(b, s->reg)
+                                                     : asm_truncate(b, state[7]));
   uint32_t loop = b->next, finish = loop + 2, done = loop + 3;
   ir_transfer(b, asm_compare(w, 0, check, one), (IrEdge){loop, 1, &zero},
               (IrEdge){done, 1, &check});

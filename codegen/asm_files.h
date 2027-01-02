@@ -217,12 +217,18 @@ static inline void asm_file_stat(IrBuilder *b, AsmStrings names, uint32_t addr,
   }
 }
 
+#include "asm_transfer.h"
+
 static inline uint32_t asm_file_step(const AsmWord *w, AsmOutput *out, uint32_t stack,
-                                     const uint32_t *state, unsigned nr) {
+                                     const uint32_t *state, const ZiranAsmStep64 *s) {
+  unsigned nr = asm_number(s);
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
   AsmStrings names = out->strings;
   uint32_t done = b->next + asm_file_plan(nr).blocks - 1;
+  if (nr <= 1 || nr == 17 || nr == 18) {
+    return asm_file_transfer(w, out, stack, state, s, done);
+  }
   if (nr == 257) {
     return asm_file_open(w, out, stack, state, done);
   }
