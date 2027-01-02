@@ -467,9 +467,37 @@ static const char *assembly_include(void *context, const char *from, const char 
   return text;
 }
 
-/* Each NASM file is a separate object. Keep its own include origin and
- * macro scope while the assembler resolves global symbols across objects.
- * Only the resulting program goes through the C frontend. */
+/* Keep independent include origins and macro scopes for both NASM producers. */
+static ZiranNasmSource *assembly_units(Frontend *f, const Source *entry,
+                                       const char **files, size_t count) {
+  if (count >= SIZE_MAX / sizeof(ZiranNasmSource) ||
+      count >= SIZE_MAX / sizeof(ZiranAsmIncludes)) {
+    zx_error("too many NASM sources");
+  }
+  ZiranNasmSource *units = source_alloc(&f->arena, (count + 1) * sizeof *units);
+  ZiranAsmIncludes *includes = source_alloc(&f->arena, (count + 1) * sizeof *includes);
+  includes[0] = (ZiranAsmIncludes){f, entry->path, assembly_include};
+  units[0] = (ZiranNasmSource){entry->text, entry->length, includes};
+  for (size_t i = 0; i < count; i++) {
+    char *resolved = host_realpath(files[i]);
+    if (!resolved || !language_package_pair(entry->path, resolved)) {
+      zx_error("cannot resolve NASM source: %s", files[i]);
+    }
+    for (size_t j = 0; j <= i; j++) {
+      if (!strcmp(units[j].includes->path, resolved)) {
+        zx_error("repeated NASM source: %s", files[i]);
+      }
+    }
+    const char *path = source_text(&f->arena, resolved, strlen(resolved));
+    free(resolved);
+    includes[i + 1] = (ZiranAsmIncludes){f, path, assembly_include};
+    ZiranNasmSource *unit = &units[i + 1];
+    unit->includes = &includes[i + 1];
+    unit->source = frontend_read_source(f, path, &unit->length);
+  }
+  return units;
+}
+
 static char *assembly_program(Frontend *f, const Source *entry, const char **files,
                               size_t count) {
   char *text = NULL, error[512] = {0};
@@ -479,30 +507,7 @@ static char *assembly_program(Frontend *f, const Source *entry, const char **fil
     ok = ziran_asm_lower_file(entry->text, entry->length, ends(entry->path, ".asm"),
                               &first, &text, error, sizeof error);
   } else {
-    if (count >= SIZE_MAX / sizeof(ZiranNasmSource) ||
-        count > SIZE_MAX / sizeof(ZiranAsmIncludes)) {
-      zx_error("too many NASM sources");
-    }
-    ZiranNasmSource *units = source_alloc(&f->arena, (count + 1) * sizeof *units);
-    ZiranAsmIncludes *includes = source_alloc(&f->arena, count * sizeof *includes);
-    units[0] = (ZiranNasmSource){entry->text, entry->length, &first};
-    for (size_t i = 0; i < count; i++) {
-      char *resolved = host_realpath(files[i]);
-      if (!resolved || !language_package_pair(entry->path, resolved)) {
-        zx_error("cannot resolve NASM source: %s", files[i]);
-      }
-      for (size_t j = 0; j <= i; j++) {
-        if (!strcmp(units[j].includes->path, resolved)) {
-          zx_error("repeated NASM source: %s", files[i]);
-        }
-      }
-      const char *path = source_text(&f->arena, resolved, strlen(resolved));
-      free(resolved);
-      includes[i] = (ZiranAsmIncludes){f, path, assembly_include};
-      ZiranNasmSource *unit = &units[i + 1];
-      unit->includes = &includes[i];
-      unit->source = frontend_read_source(f, path, &unit->length);
-    }
+    ZiranNasmSource *units = assembly_units(f, entry, files, count);
     ok = ziran_asm_lower_nasm(units, count + 1, &text, error, sizeof error);
   }
   if (!ok) {
@@ -5522,3 +5527,7 @@ void compiler_source_files(ZxRuntime *runtime, const char *input, const char *ro
   compile_source(runtime, input, root, NULL, overlays, flags, NULL, 0, files, count,
                  defines);
 }
+
+#if defined(ZIRAN_NATIVE) && !defined(ZIRAN_WITHOUT_C99)
+#include "assembly_image.h"
+#endif

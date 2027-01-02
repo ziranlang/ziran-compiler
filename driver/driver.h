@@ -56,6 +56,8 @@ char *driver_capture(Driver *);
 char *driver_path(Driver *, const char *, const char *);
 char *driver_read(Driver *, const char *, size_t *);
 void driver_directory(const char *);
+CompilerImage compiler_nasm_image(ZxRuntime *, const char *, const char *,
+                                  SourceOverlay *, const char **, size_t, ZxValue);
 CompilerImage driver_encode_zx01(Driver *);
 const char *driver_project(Driver *, const char *);
 char *driver_build_scratch(Driver *);

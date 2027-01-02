@@ -876,10 +876,22 @@ int main(int argc, char **argv) {
         (!strcmp(command, "run") && !(entry_language && entry_language->read_script)
              ? LINK_MODULE_LINES
              : 0);
-    if (extra_count || defines) {
+#if defined(ZIRAN_NATIVE) && !defined(ZIRAN_WITHOUT_C99)
+    const char *direct = getenv("ZIRAN_NASM_IR");
+    if (direct && *direct && strcmp(direct, "0") && ends(input, ".asm") &&
+        !strcmp(command, "build") && image_target(target)) {
+      if (strcmp(direct, "1") || defines || external_packages) {
+        zx_error("ZIRAN_NASM_IR=1 requires plain NASM inputs");
+      }
+      ZxValue android = package_android_entries(&runtime, &d.arena, d.sdk_lock);
+      image = compiler_nasm_image(&runtime, input, d.root, buffers, extra_files,
+                                  extra_count, android);
+    }
+#endif
+    if (!image.data && (extra_count || defines)) {
       compiler_source_files(&runtime, input, d.root, buffers, flags, extra_files,
                             extra_count, defines);
-    } else {
+    } else if (!image.data) {
       compiler_source(&runtime, script.source.path ? script.source.path : input, d.root,
                       bindings ? stdout : NULL, buffers, flags,
                       script.source.path ? &script : NULL);
