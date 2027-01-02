@@ -427,11 +427,21 @@ char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
 }
 
 #ifndef ZIRAN_WITHOUT_C99
+/* Share immutable bytes within one assembly link. Resolve the path at each
+ * include site and expand it independently in that unit's macro scope. */
+typedef struct {
+  Frontend *frontend;
+  SourceOverlay *headers[64];
+} AssemblyInputs;
+
+static uint32_t import_hash(const char *name);
+
 /* Resolve nested includes beside their caller, then use the project's
  * src/ and include/ layout even for standalone, manifest-free sources. */
 static const char *assembly_include(void *context, const char *from, const char *name,
                                     const char **resolved, size_t *length) {
-  Frontend *f = context;
+  AssemblyInputs *inputs = context;
+  Frontend *f = inputs->frontend;
   char *dir = source_text(&f->arena, from, strlen(from));
   host_parent(dir);
   char *path =
@@ -456,9 +466,23 @@ static const char *assembly_include(void *context, const char *from, const char 
   if (!path) {
     return NULL;
   }
+  size_t buckets = sizeof inputs->headers / sizeof *inputs->headers;
+  SourceOverlay **slot = &inputs->headers[import_hash(path) % buckets];
+  for (SourceOverlay *h = *slot; h; h = h->next) {
+    if (!strcmp(h->path, path)) {
+      free(path);
+      *resolved = h->path;
+      *length = h->length;
+      compiler_profile_count("assembly.includes.reused", 1);
+      return h->text;
+    }
+  }
   *resolved = source_text(&f->arena, path, strlen(path));
   free(path);
   char *text = frontend_read_source(f, *resolved, length);
+  SourceOverlay *snapshot = source_alloc(&f->arena, sizeof *snapshot);
+  *snapshot = (SourceOverlay){*resolved, text, *length, *slot};
+  *slot = snapshot;
   if (f->include_inputs) {
     SourceOverlay *h = source_alloc(&f->arena, sizeof *h);
     *h = (SourceOverlay){*resolved, text, *length, *f->include_inputs};
@@ -468,15 +492,16 @@ static const char *assembly_include(void *context, const char *from, const char 
 }
 
 /* Keep independent include origins and macro scopes for both NASM producers. */
-static ZiranNasmSource *assembly_units(Frontend *f, const Source *entry,
+static ZiranNasmSource *assembly_units(AssemblyInputs *inputs, const Source *entry,
                                        const char **files, size_t count) {
+  Frontend *f = inputs->frontend;
   if (count >= SIZE_MAX / sizeof(ZiranNasmSource) ||
       count >= SIZE_MAX / sizeof(ZiranAsmIncludes)) {
     zx_error("too many NASM sources");
   }
   ZiranNasmSource *units = source_alloc(&f->arena, (count + 1) * sizeof *units);
   ZiranAsmIncludes *includes = source_alloc(&f->arena, (count + 1) * sizeof *includes);
-  includes[0] = (ZiranAsmIncludes){f, entry->path, assembly_include};
+  includes[0] = (ZiranAsmIncludes){inputs, entry->path, assembly_include};
   units[0] = (ZiranNasmSource){entry->text, entry->length, includes};
   for (size_t i = 0; i < count; i++) {
     char *resolved = host_realpath(files[i]);
@@ -490,7 +515,7 @@ static ZiranNasmSource *assembly_units(Frontend *f, const Source *entry,
     }
     const char *path = source_text(&f->arena, resolved, strlen(resolved));
     free(resolved);
-    includes[i + 1] = (ZiranAsmIncludes){f, path, assembly_include};
+    includes[i + 1] = (ZiranAsmIncludes){inputs, path, assembly_include};
     ZiranNasmSource *unit = &units[i + 1];
     unit->includes = &includes[i + 1];
     unit->source = frontend_read_source(f, path, &unit->length);
@@ -501,13 +526,14 @@ static ZiranNasmSource *assembly_units(Frontend *f, const Source *entry,
 static char *assembly_program(Frontend *f, const Source *entry, const char **files,
                               size_t count) {
   char *text = NULL, error[512] = {0};
-  ZiranAsmIncludes first = {f, entry->path, assembly_include};
+  AssemblyInputs inputs = {.frontend = f};
+  ZiranAsmIncludes first = {&inputs, entry->path, assembly_include};
   int ok;
   if (!count) {
     ok = ziran_asm_lower_file(entry->text, entry->length, ends(entry->path, ".asm"),
                               &first, &text, error, sizeof error);
   } else {
-    ZiranNasmSource *units = assembly_units(f, entry, files, count);
+    ZiranNasmSource *units = assembly_units(&inputs, entry, files, count);
     ok = ziran_asm_lower_nasm(units, count + 1, &text, error, sizeof error);
   }
   if (!ok) {

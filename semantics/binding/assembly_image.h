@@ -133,10 +133,11 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
                       .strings = {&image, assembly_string},
                       .functions = {&image, assembly_function},
                       .compact = 1};
-  ZiranAsmIncludes includes = {&f, path, assembly_include};
+  AssemblyInputs inputs = {.frontend = &f};
+  ZiranAsmIncludes includes = {&inputs, path, assembly_include};
   ZiranNasmSource single = {entry.text, entry.length, &includes};
   const ZiranNasmSource *units =
-      count ? assembly_units(&f, &entry, files, count) : &single;
+      count ? assembly_units(&inputs, &entry, files, count) : &single;
   if (!asm_ir_sources(&output, units, count + 1, mode, error, sizeof error)) {
     zx_error("%s: %s", path, *error ? error : "cannot lower assembly to IR");
   }

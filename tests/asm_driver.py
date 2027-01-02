@@ -14,7 +14,8 @@ def main():
         entry = root / 'start.asm'
         helper = root / 'helper.asm'
         image = root / 'result.zx'
-        entry.write_text('''global _start
+        entry.write_text('''%include "./value.inc"
+global _start
 extern status
 section .text
 _start:
@@ -33,7 +34,7 @@ status:
         header = root / 'value.inc'
         header.write_text('%define VALUE 37\n')
 
-        def build(*files, error=None, option='ZIRAN_NASM_IR', target='zx'):
+        def build(*files, error=None, option='ZIRAN_NASM_IR', target='zx', reused=0):
             env = dict(os.environ, ZIRAN_COMPILER_PROFILE='1')
             env.pop('ZIRAN_NASM_IR', None)
             env.pop('ZIRAN_ASM_IR', None)
@@ -58,6 +59,7 @@ status:
             def total(phase, field='count'):
                 return sum(r[field] for r in records if r['phase'] == phase)
 
+            assert total('assembly.includes.reused') == reused, records
             assert total('image.bytes') == image.stat().st_size, records
             assert total('ir.register.functions') == total('encode.lower', 'calls'), records
             through_c = [total('assembly.c99.bytes'), total('c99.lex', 'calls'),
@@ -73,7 +75,7 @@ status:
                            check=True, timeout=10)
             return subprocess.run([SDK / 'build/ziran-run', image], timeout=10).returncode
 
-        assert build(helper) == 37
+        assert build(helper, reused=1) == 37
         for suffix in ('.h', '.lua', '.pyi', '.d.ts'):
             view = Path(str(image) + suffix).read_text()
             assert 'main' in view, view
@@ -83,7 +85,13 @@ status:
         build(error=b'status')
         assert image.read_bytes() == saved
         header.write_text('%define VALUE 19\n')
-        assert build(helper) == 19
+        assert build(helper, reused=1) == 19
+        nested = root / 'nested'
+        nested.mkdir()
+        (nested / 'value.inc').write_text('%define VALUE 41\n')
+        other = nested / helper.name
+        other.write_text(helper.read_text())
+        assert build(other) == 41
         entry.write_text('global _start\nsection .text\n_start:\n mov edi,7\n mov eax,60\n syscall\n')
         assert build() == 7
         assert build(option='ZIRAN_ASM_IR') == 7
