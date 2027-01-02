@@ -53,6 +53,12 @@ static inline AsmServicePlan asm_service_plan(unsigned nr) {
   case 5:
   case 77:
     return (AsmServicePlan){6, ab, 0, 0};
+  case 41:
+    return (AsmServicePlan){10, abc, 4, 0};
+  case 53:
+    return (AsmServicePlan){14, abcd, 5, 8};
+  case 54:
+    return (AsmServicePlan){9, abcd | asm_bit(8), 0, 0};
   case 57:
     return (AsmServicePlan){7, 0, 0, 0};
   case 61:
@@ -68,7 +74,7 @@ static inline AsmServicePlan asm_service_plan(unsigned nr) {
   case 319:
     return (AsmServicePlan){13, ab, 2, 7};
   case 72:
-    return (AsmServicePlan){7, abc, 0, 0};
+    return (AsmServicePlan){12, abc, 0, 0};
   case 157:
     return (AsmServicePlan){4, abcd | asm_bit(8), 0, 0};
   case 272:

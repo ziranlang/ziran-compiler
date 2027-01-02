@@ -7,6 +7,10 @@ enum {
   ASM_FILE = 1,
   ASM_PATH = 2,
   ASM_RULESET = 3,
+  ASM_UNIX = 4,
+  ASM_TCP = 5,
+  ASM_UDP = 6,
+  ASM_PAIR = 7,
   ASM_FD_COUNT = 64,
   ASM_FD_SIZE = 24,
   ASM_FD_BYTES = ASM_FD_COUNT * ASM_FD_SIZE,
@@ -167,13 +171,13 @@ static inline uint32_t asm_file_path(const AsmWord *w, AsmOutput *out, uint32_t 
   return asm_file_name(w, out, stack, pos, done, 0);
 }
 
-static inline uint32_t asm_free_slot(const AsmWord *w, AsmOutput *out, uint32_t done,
-                                     uint32_t *address) {
+static inline uint32_t asm_free_from(const AsmWord *w, AsmOutput *out, uint32_t done,
+                                     uint32_t *address, uint32_t start) {
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
-  uint32_t zero = asm_literal(w, 0), nil = asm_ir_const(b, 0);
+  uint32_t nil = asm_ir_const(b, 0);
   uint32_t scan = b->next;
-  ir_transfer(b, UINT32_MAX, (IrEdge){scan, 1, &zero}, (IrEdge){0});
+  ir_transfer(b, UINT32_MAX, (IrEdge){scan, 1, &start}, (IrEdge){0});
   uint32_t index = ir_position(b, scan);
   asm_file_check(b, asm_compare(w, 6, index, asm_literal(w, ASM_FD_COUNT)), done,
                  asm_literal(w, 0ULL - 24));
@@ -187,9 +191,13 @@ static inline uint32_t asm_free_slot(const AsmWord *w, AsmOutput *out, uint32_t 
   return index;
 }
 
-static inline uint32_t asm_publish_file(const AsmWord *w, uint32_t slot, uint32_t index,
-                                        uint32_t handle, uint32_t kind, uint32_t flags,
-                                        int memory, uint32_t done) {
+static inline uint32_t asm_free_slot(const AsmWord *w, AsmOutput *out, uint32_t done,
+                                     uint32_t *address) {
+  return asm_free_from(w, out, done, address, asm_literal(w, 0));
+}
+
+static inline void asm_set_descriptor(const AsmWord *w, uint32_t slot, uint32_t handle,
+                                      uint32_t kind, uint32_t flags, int memory) {
   IrBuilder *b = w->builder;
   uint32_t zero = asm_literal(w, 0);
   ir_memory(b, ZX01_STORE, ZX_STORE_I32, (uint32_t[]){slot, kind}, 2);
@@ -203,6 +211,13 @@ static inline uint32_t asm_publish_file(const AsmWord *w, uint32_t slot, uint32_
   ir_memory(b, ZX01_STORE, ZX_STORE_I32,
             (uint32_t[]){asm_fd_field(b, slot, ASM_FD_MEMORY), asm_ir_const(b, memory)},
             2);
+}
+
+static inline uint32_t asm_publish_file(const AsmWord *w, uint32_t slot, uint32_t index,
+                                        uint32_t handle, uint32_t kind, uint32_t flags,
+                                        int memory, uint32_t done) {
+  IrBuilder *b = w->builder;
+  asm_set_descriptor(w, slot, handle, kind, flags, memory);
   uint32_t fd = asm_binary(w, ZX01_ADD, index, asm_literal(w, 3));
   ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &fd}, (IrEdge){0});
   return ir_position(b, done);
@@ -231,6 +246,8 @@ static inline uint32_t asm_memfd(const AsmWord *w, AsmOutput *out, uint32_t stac
                           asm_ir_const(b, 2), 1, done);
 }
 
+#include "asm_sockets.h"
+
 static inline uint32_t asm_file_control(const AsmWord *w, AsmOutput *out,
                                         const uint32_t *state, uint32_t done) {
   IrBuilder *b = w->builder;
@@ -239,8 +256,12 @@ static inline uint32_t asm_file_control(const AsmWord *w, AsmOutput *out,
   uint32_t slot = asm_fd_slot(w, out, state[7], 0, done);
   uint32_t op = state[6], add = asm_compare(w, 0, op, asm_literal(w, 1033));
   uint32_t get = asm_compare(w, 0, op, asm_literal(w, 1034));
-  asm_file_check(b, asm_choose(b, ZX01_BOOL, add, add, get), done,
-                 asm_literal(w, 0ULL - 88));
+  uint32_t first = b->next;
+  ir_transfer(b, asm_choose(b, ZX01_BOOL, add, add, get), (IrEdge){first + 5, 0, NULL},
+              (IrEdge){first, 0, NULL});
+  ir_position(b, first);
+  asm_tcp_flags(w, out, slot, state, done);
+  ir_position(b, first + 5);
   uint32_t memory =
       asm_compare(&u, 1, asm_region_word(b, slot, ASM_FD_MEMORY), asm_ir_const(b, 0));
   uint32_t file =
@@ -422,8 +443,12 @@ static inline uint32_t asm_file_step(const AsmWord *w, AsmOutput *out, uint32_t 
     } else if (nr == 3) {
       uint32_t file =
           asm_compare(&u, 0, asm_region_word(b, slot, 0), asm_ir_const(b, ASM_FILE));
-      args[2] = asm_choose(b, ZX01_DYN, file, asm_start_text(b, names, "fd:close"),
-                           asm_start_text(b, names, "sandbox:close"));
+      uint32_t socket_kind =
+          asm_compare(&u, 9, asm_region_word(b, slot, 0), asm_ir_const(b, ASM_UNIX));
+      uint32_t op =
+          asm_choose(b, ZX01_DYN, socket_kind, asm_start_text(b, names, "stream:close"),
+                     asm_start_text(b, names, "sandbox:close"));
+      args[2] = asm_choose(b, ZX01_DYN, file, asm_start_text(b, names, "fd:close"), op);
       uint32_t normal = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, 5);
       args[3] = asm_start_name(names, "handle");
       uint32_t special = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, 5);

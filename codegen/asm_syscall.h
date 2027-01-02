@@ -82,6 +82,11 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
     return asm_sleep(w, out, stack, state);
   case 39:
     return asm_pid(w, out->identity);
+  case 41:
+  case 53:
+    return asm_socket_open(w, out, stack, state, nr);
+  case 54:
+    return asm_tcp_option(w, out, stack, state);
   case 444:
   case 445:
   case 446:
