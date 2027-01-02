@@ -1,6 +1,8 @@
 #ifndef ZIRAN_ASM_STEP_H
 #define ZIRAN_ASM_STEP_H
 
+#include "asm_carry.h"
+
 /* The two graph layouts share instruction semantics. An immediate supplied
  * by a row has already been masked to the guest operand width. */
 static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
@@ -26,6 +28,18 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
     state[0] = asm_number(s) == 39 ? asm_pid(&word, out->identity)
                                    : asm_console_io(&word, &out->data, stack, s, state);
   } else if (op == ZIRAN_ASM_CARRY) {
+    if (s->operand == 2) {
+      if (flags & 0xcc) {
+        uint32_t cf = ir_append(builder, ZX01_NOT, ZX01_BOOL, state + 18, 1);
+        state[19] = state[18];
+        state[18] = cf;
+        if (flags & 0xc0) {
+          state[22] = asm_choose(builder, ZX01_BOOL, cf, cf, state[20]);
+          state[23] = ir_append(builder, ZX01_NOT, ZX01_BOOL, state + 22, 1);
+        }
+      }
+      return;
+    }
     state[18] = ir_constant(builder, ZX01_BOOL, s->operand);
     state[19] = ir_constant(builder, ZX01_BOOL, !s->operand);
     state[22] = s->operand ? state[18] : state[20];
@@ -91,6 +105,20 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
       uint32_t empty = asm_literal(&word, 0);
       state[18] = asm_compare(&word, 1, set, empty);
       state[19] = asm_compare(&word, 0, set, empty);
+      if (s->condition) {
+        unsigned code = s->condition == ZIRAN_ASM_BIT_SET     ? ZX01_BOR
+                        : s->condition == ZIRAN_ASM_BIT_RESET ? ZX01_BAND
+                                                              : ZX01_XOR;
+        if (code == ZX01_BAND) {
+          bit = asm_binary(&word, ZX01_XOR, bit, asm_literal(&word, UINT64_MAX));
+        }
+        uint32_t value = asm_binary(&word, code, old, bit);
+        state[reg] =
+            asm_merge(&word, old, asm_slice(&word, value, 0, width), dst, width);
+      }
+    } else if ((op == ZIRAN_ASM_ADD || op == ZIRAN_ASM_SUB) &&
+               s->condition == ZIRAN_ASM_USE_CARRY) {
+      asm_with_carry(&word, s, state, y, flags);
     } else if (op == ZIRAN_ASM_IMUL) {
       uint32_t x = asm_slice(&word, old, dst, width);
       uint32_t product = asm_binary(&word, ZX01_MUL, x, y);

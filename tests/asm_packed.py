@@ -127,6 +127,8 @@ xor eax,eax
 mov [rsp+62],ax''', patterns)
     from asm_rotate import check_rotates
     check_rotates(compare)
+    from asm_carry import check_carry
+    check_carry(compare)
     for mode in ('2', '6'):
         for body in ('movdqu xmm0,[rsp-15]', 'movdqu [rsp-15],xmm0',
                      'movdqu [rel bytes],xmm0', 'movups xmm0,[rel bytes+1]',

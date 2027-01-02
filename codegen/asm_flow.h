@@ -224,6 +224,11 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   if (s->op == ZIRAN_ASM_CARRY) {
     /* JBE/JA reduce to ZF/!ZF after CLC and to constants after STC. */
     uint32_t combined = out & (asm_bit(22) | asm_bit(23));
+    if (s->operand == 2) {
+      uint32_t changed = out & (asm_bit(18) | asm_bit(19) | combined);
+      return (out & ~changed) | (changed ? asm_bit(18) : 0) |
+             (combined ? asm_bit(20) : 0);
+    }
     return (out & ~(asm_bit(18) | asm_bit(19) | combined)) |
            (s->operand ? 0 : combined >> 2);
   }
@@ -305,9 +310,14 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     out = s->width >= 32 ? out & ~dst : out | dst;
   } else {
     /* INC/DEC preserve CF. JBE and JA also need the new zero flag. */
-    uint32_t carry = s->condition == ZIRAN_ASM_KEEP_CARRY
+    uint32_t carry = (s->op == ZIRAN_ASM_ADD || s->op == ZIRAN_ASM_SUB) &&
+                             s->condition == ZIRAN_ASM_KEEP_CARRY
                          ? (out | (out >> 4)) & (asm_bit(18) | asm_bit(19))
                          : 0;
+    if ((s->op == ZIRAN_ASM_ADD || s->op == ZIRAN_ASM_SUB) &&
+        s->condition == ZIRAN_ASM_USE_CARRY) {
+      carry = asm_bit(18);
+    }
     out = (out & 65535) | dst | carry;
   }
   return (s->reg & ZIRAN_ASM_IMMEDIATE) || s->operand >= ZIRAN_ASM_TEMP
@@ -705,7 +715,7 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
-  ZiranAsmUnit unit = {18, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {19, &output, asm_unit_emit};
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
@@ -714,7 +724,7 @@ static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
-  ZiranAsmUnit unit = {18, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {19, &output, asm_unit_emit};
   return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
 }
 #endif
