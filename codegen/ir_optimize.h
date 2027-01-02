@@ -346,18 +346,12 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
     zx_error("invalid IR block count");
   }
   uint32_t blocks = body->words[0], value = 0, count = 0;
-  /* Control-flow analysis is finished. Its allocation starts at malloc
-   * alignment and can hold the pointer-bearing records first, then edges.
-   * Each instruction consumes at least one word. Initialize only used rows. */
-  uint64_t bytes = (uint64_t)body->size * sizeof(CleanOp) +
-                   (uint64_t)blocks * (sizeof(CleanBlock) + sizeof(ZxSsaBlock));
-  if (bytes > (UINT32_MAX & ~3u)) {
-    zx_error("ZX01 cleanup records too large");
-  }
-  control->size = 0;
-  CleanOp *ops = (CleanOp *)ir_reserve(control, (bytes + 3) / 4);
-  CleanBlock *bs = (CleanBlock *)(ops + body->size);
-  ZxSsaBlock *cfg = (ZxSsaBlock *)(bs + blocks);
+  /* Keep blocks first and grow the operation index by each block's actual
+   * instruction count. Long operand lists need no extra index records.
+   * The edge table occupies the tail only after the final growth. */
+  uint64_t fixed = (uint64_t)blocks * (sizeof(CleanBlock) + sizeof(ZxSsaBlock));
+  CleanBlock *bs = NULL;
+  CleanOp *ops = NULL;
   /* Lowering has finished. Reuse its buffer for the parallel SSA tables.
      The alias fixed point finishes before the live queue starts. */
   uint64_t words = 5ULL * values + 9ULL * blocks + ((uint64_t)values + blocks + 3) / 4;
@@ -382,9 +376,21 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
   int debug = 0;
   IrCursor cursor = {body->words + 1, body->words + body->size};
   for (uint32_t b = 0; b < blocks; b++) {
+    uint32_t params, instructions;
+    const uint32_t *types = ir_read_block(&cursor, &params, &instructions);
+    uint64_t bytes = fixed + ((uint64_t)count + instructions) * sizeof(CleanOp);
+    if (bytes > (UINT32_MAX & ~3u)) {
+      zx_error("ZX01 cleanup records too large");
+    }
+    control->size = 0;
+    bs = (CleanBlock *)ir_reserve(control, (bytes + 3) / 4);
+    ops = (CleanOp *)(bs + blocks);
     CleanBlock *block = &bs[b];
-    block->types = ir_read_block(&cursor, &block->params, &block->count);
-    block->first = value;
+    *block = (CleanBlock){.types = types,
+                          .params = params,
+                          .count = instructions,
+                          .first = value,
+                          .start = count};
     if (block->params > values - value) {
       zx_error("ZX01 excess block parameters");
     }
@@ -396,7 +402,6 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
       defs[value] = UINT32_MAX;
       owner[value] = b;
     }
-    block->start = count;
     for (uint32_t j = 0; j < block->count; j++) {
       CleanOp *op = &ops[count++];
       op->live = 0;
@@ -437,6 +442,7 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
   if (verify_only && lines->size != count) {
     zx_error("IR line count does not match rewritten instructions");
   }
+  ZxSsaBlock *cfg = (ZxSsaBlock *)(ops + count);
   IrIndex index = {bs, ops, defs, owner, blocks, values};
   if (decl) {
     ir_check_function(&index, decl);

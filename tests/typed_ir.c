@@ -597,6 +597,48 @@ static void rewritten(void) {
   free(control.words);
 }
 
+static void index_storage(void) {
+  if (setjmp(rejected)) {
+    abort();
+  }
+  IrWords body = {0}, lines = {0}, scratch = {0}, control = {0};
+  *ir_reserve(&body, 1) = 2;
+  size_t entry = ir_block(&body, 0);
+  ir_emit(&body, entry, ZX01_DEBUG_INFO, ZX01_VOID, (uint32_t[]){0, 1}, 2);
+  ir_emit(&body, entry, ZX01_UNDEFINED, ZX01_DYN, NULL, 0);
+  ir_emit(&body, entry, ZX01_NEW, ZX01_CELL, (uint32_t[]){0}, 1);
+  uint32_t n = UINT16_MAX + 1u;
+  uint32_t *args = ir_operands(&body, entry, ZX01_DEBUG_SCOPE, ZX01_VOID, n);
+  memset(args, 0, n * sizeof *args);
+  for (uint32_t i = 3; i < n; i += 2) {
+    args[i] = 1;
+  }
+  ir_emit(&body, entry, ZX01_JUMP, ZX01_VOID, (uint32_t[]){1, 0}, 2);
+  size_t second = ir_block(&body, 0);
+  ir_emit(&body, second, ZX01_RETURN, ZX01_VOID, NULL, 0);
+  ir_optimize(&body, &lines, &control, &scratch, 2, NULL);
+  assert(lines.size == 6 && control.capacity < n);
+  /* Grow across a block boundary. Earlier definition and edge records
+   * must still address the same SSA value after the allocation moves. */
+  body.size = 0;
+  *ir_reserve(&body, 1) = 2;
+  entry = ir_block(&body, 0);
+  ir_emit(&body, entry, ZX01_CONST, ZX01_I32, (uint32_t[]){42}, 1);
+  ir_emit(&body, entry, ZX01_JUMP, ZX01_VOID, (uint32_t[]){1, 0}, 2);
+  second = ir_block(&body, 0);
+  for (unsigned i = 0; i < 1024; i++) {
+    ir_emit(&body, second, ZX01_CONST, ZX01_I32, (uint32_t[]){i}, 1);
+  }
+  ir_emit(&body, second, ZX01_RETURN, ZX01_VOID, (uint32_t[]){0}, 1);
+  lines.size = 0;
+  ir_optimize(&body, &lines, &control, &scratch, 1025, NULL);
+  assert(lines.size == 2 && body.words[body.size - 1] == 0);
+  free(body.words);
+  free(lines.words);
+  free(scratch.words);
+  free(control.words);
+}
+
 static void transfer_sizes(void) {
   IrWords body = {0};
   for (uint32_t n = UINT16_MAX - 1u; n <= UINT16_MAX + 1u; n++) {
@@ -633,6 +675,7 @@ int main(void) {
   vector();
   edges();
   transfer_sizes();
+  index_storage();
   inferred_blocks();
   builder();
   IrWords body = {0};
