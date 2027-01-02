@@ -5,29 +5,72 @@
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <pthread.h>
 
+/* One consumer per link. The caller owns include resolution and waits for
+ * each batch before reusing its storage. Only one side waits at a time. */
 typedef struct {
+  pthread_t thread;
+  pthread_mutex_t lock;
+  pthread_cond_t changed;
   ZiranAsmTask consume;
   void *current;
+  int started, stop;
 } AssemblyWork;
 
 static void *assembly_consume(void *data) {
   AssemblyWork *work = data;
-  work->consume(work->current);
+  pthread_mutex_lock(&work->lock);
+  for (;;) {
+    while (!work->consume && !work->stop) {
+      pthread_cond_wait(&work->changed, &work->lock);
+    }
+    if (work->stop) {
+      break;
+    }
+    pthread_mutex_unlock(&work->lock);
+    work->consume(work->current);
+    pthread_mutex_lock(&work->lock);
+    work->consume = NULL;
+    pthread_cond_signal(&work->changed);
+  }
+  pthread_mutex_unlock(&work->lock);
   return NULL;
 }
 
 static void assembly_pair(void *host, ZiranAsmTask consume, void *current,
                           ZiranAsmTask expand, void *next) {
-  (void)host;
-  AssemblyWork work = {consume, current};
-  pthread_t thread;
-  if (pthread_create(&thread, NULL, assembly_consume, &work)) {
-    consume(current);
-    expand(next);
-    return;
+  AssemblyWork *work = host;
+  if (!work->started) {
+    if (pthread_create(&work->thread, NULL, assembly_consume, work)) {
+      consume(current);
+      expand(next);
+      return;
+    }
+    work->started = 1;
   }
+  pthread_mutex_lock(&work->lock);
+  work->consume = consume;
+  work->current = current;
+  pthread_cond_signal(&work->changed);
+  pthread_mutex_unlock(&work->lock);
   expand(next);
-  pthread_join(thread, NULL);
+  pthread_mutex_lock(&work->lock);
+  while (work->consume) {
+    pthread_cond_wait(&work->changed, &work->lock);
+  }
+  pthread_mutex_unlock(&work->lock);
+}
+
+static void assembly_stop(void *host) {
+  AssemblyWork *work = host;
+  if (work->started) {
+    pthread_mutex_lock(&work->lock);
+    work->stop = 1;
+    pthread_cond_signal(&work->changed);
+    pthread_mutex_unlock(&work->lock);
+    pthread_join(work->thread, NULL);
+  }
+  pthread_cond_destroy(&work->changed);
+  pthread_mutex_destroy(&work->lock);
 }
 #endif
 
@@ -170,9 +213,16 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
   const ZiranNasmSource *units =
       count ? assembly_units(&inputs, &entry, files, count) : &single;
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-  if (count >= 3) {
-    output.pair = assembly_pair;
-    inputs.lookahead = 1;
+  AssemblyWork work = {0};
+  if (count >= 3 && !pthread_mutex_init(&work.lock, NULL)) {
+    if (!pthread_cond_init(&work.changed, NULL)) {
+      output.pair = assembly_pair;
+      output.finish_pairs = assembly_stop;
+      output.pair_host = &work;
+      inputs.lookahead = 1;
+    } else {
+      pthread_mutex_destroy(&work.lock);
+    }
   }
 #endif
   compiler_profile_leave(&stage);

@@ -387,6 +387,7 @@ typedef struct {
   AsmFunctions functions;
   AsmMemory data;
   ZiranAsmPair pair;
+  ZiranAsmTask finish_pairs;
   void *pair_host;
   int compact, process;
   char diagnostic[512];
@@ -932,9 +933,21 @@ static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n
   return asm_unit_graph(context, s, n, NULL, 0, sections, count);
 }
 
+/* Release the preprocessing worker before building the graph, or on a
+ * failed link that never reached the emitter. */
+static inline void asm_finish_pairs(AsmOutput *out) {
+  if (out->finish_pairs) {
+    out->finish_pairs(out->pair_host);
+    out->finish_pairs = NULL;
+    out->pair = NULL;
+    out->pair_host = NULL;
+  }
+}
+
 static inline int asm_unit_edit(void *context, ZiranAsmStep64 *s, size_t n,
                                 size_t capacity, const ZiranAsmSection *sections,
                                 size_t count) {
+  asm_finish_pairs(context);
   return asm_unit_graph(context, s, n, s, capacity, sections, count);
 }
 
@@ -951,6 +964,7 @@ static inline int asm_ir_sources(AsmOutput *out, const ZiranNasmSource *sources,
                                  size_t capacity) {
   if (!out->functions.declare || !out->strings.intern || !sources || !count ||
       (mode != ASM_LINK_NASM && count != 1)) {
+    asm_finish_pairs(out);
     return 0;
   }
   ZiranAsmUnit unit = {31, out, asm_unit_emit};
@@ -961,6 +975,7 @@ static inline int asm_ir_sources(AsmOutput *out, const ZiranNasmSource *sources,
           : ziran_asm_direct_file(sources->source, sources->length, mode == ASM_INTEL,
                                   sources->includes, &unit, asm_arm_emit, error,
                                   capacity);
+  asm_finish_pairs(out);
   if (!ok && error && capacity && out->diagnostic[0]) {
     snprintf(error, capacity, "%s", out->diagnostic);
   }
