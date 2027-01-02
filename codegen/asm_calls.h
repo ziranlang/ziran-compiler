@@ -62,7 +62,8 @@ static inline ZiranAsmStep64 *asm_expand_calls(const ZiranAsmStep64 *s, size_t n
     } else if (s[i].op == ZIRAN_ASM_RETURN) {
       steps[j] = asm_branch(16, dispatch, 0);
     } else if (s[i].op == ZIRAN_ASM_JUMP) {
-      steps[j].operand = offset[s[i].operand];
+      steps[j].operand =
+          (s[i].operand & (UINT64_MAX << 32)) | offset[(uint32_t)s[i].operand];
     }
   }
   steps[at++] = (ZiranAsmStep64){.op = ASM_FALL_OFF};

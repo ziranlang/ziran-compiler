@@ -9,7 +9,10 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
                             uint32_t immediate) {
   IrBuilder *builder = word.builder;
   unsigned bits = word.bits, type = word.type, op = s->op;
-  if (op == ZIRAN_ASM_X87) {
+  if (op == ZIRAN_ASM_TARGET) {
+    ir_memory(builder, ZX01_STORE, ZX_STORE_I64,
+              (uint32_t[]){out->target, state[asm_slot(s->reg)]}, 2);
+  } else if (op == ZIRAN_ASM_X87) {
     asm_x87(&word, out->fp, &out->data, state, stack, s);
   } else if (op == ZIRAN_ASM_XMM) {
     asm_xmm(&word, out->vectors, state, s, flags, &out->data, stack);
@@ -141,8 +144,8 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
 }
 
 static inline uint32_t asm_branch_test(AsmWord word, const ZiranAsmStep64 *s,
-                                       uint32_t *state, uint32_t stack,
-                                       uint32_t *token) {
+                                       uint32_t *state, uint32_t stack, uint32_t *token,
+                                       uint32_t target, uint32_t pivot) {
   unsigned cc = s->condition;
   uint32_t test;
   if (cc == ASM_STACK_EMPTY) {
@@ -154,6 +157,12 @@ static inline uint32_t asm_branch_test(AsmWord word, const ZiranAsmStep64 *s,
     /* One unsigned range check rejects both zero and oversized tokens. */
     uint32_t index = asm_binary(&word, ZX01_SUB, *token, asm_literal(&word, 1));
     test = asm_compare(&word, 9, index, asm_literal(&word, s->operand >> 32));
+  } else if (cc == ZIRAN_ASM_TARGET_EQ || cc == ZIRAN_ASM_TARGET_ABOVE) {
+    uint32_t saved = ir_memory(word.builder, ZX01_LOAD, ZX_LOAD_I64, &target, 1);
+    if (pivot == UINT32_MAX) {
+      pivot = asm_literal(&word, s->operand >> 32);
+    }
+    test = asm_compare(&word, cc == ZIRAN_ASM_TARGET_EQ ? 0 : 8, saved, pivot);
   } else if (cc == ASM_TOKEN_ABOVE) {
     test = asm_compare(&word, 8, *token, asm_literal(&word, s->operand >> 32));
   } else {

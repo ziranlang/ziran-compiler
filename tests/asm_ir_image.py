@@ -28,6 +28,8 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
     check_xmm(writer, work)
     from asm_packed import check_packed
     check_packed(writer, work)
+    from asm_targets import check_targets
+    check_targets(writer, work)
     from asm_x87 import check_x87
     check_x87(writer, work)
     # Hold the set of operations fixed while varying register pairs and literals.

@@ -112,16 +112,21 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   AsmWord w = {&b, ZX01_I64, 64}, small = {&b, ZX01_I32, 32};
   ir_position(&b, 0);
   uint32_t tail, units = (r.size + 1) / 2;
-  uint32_t stack = asm_allocate(
-      &b, &out->data, out->strings,
-      out->vector_bytes + out->fp_bytes + ASM_STATE_BYTES + 2ULL * units, &tail);
+  uint32_t stack = asm_allocate(&b, &out->data, out->strings,
+                                out->vector_bytes + out->fp_bytes + out->target_bytes +
+                                    ASM_STATE_BYTES + 2ULL * units,
+                                &tail);
   if (out->vector_bytes) {
     out->vectors = asm_plus(&b, stack, tail);
   }
   if (out->fp_bytes) {
     out->fp = asm_plus(&b, stack, tail + out->vector_bytes);
   }
-  uint32_t regs = asm_plus(&b, stack, tail + out->vector_bytes + out->fp_bytes),
+  if (out->target_bytes) {
+    out->target = asm_plus(&b, stack, tail + out->vector_bytes + out->fp_bytes);
+  }
+  uint32_t regs = asm_plus(
+               &b, stack, tail + out->vector_bytes + out->fp_bytes + out->target_bytes),
            table = asm_plus(&b, regs, ASM_STATE_BYTES);
   uint32_t sp = asm_plus(&b, regs, 32), top = asm_literal(&w, ASM_STACK_BYTES);
   ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){sp, top}, 2);
@@ -212,12 +217,12 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
       }
       uint32_t next = asm_plus(&b, pc, a.length);
       if (op == ZIRAN_ASM_JUMP) {
-        uint32_t target = asm_field(&b, row, off, r.branch);
+        uint32_t target = asm_field(&b, row, off + k.bytes, r.branch);
         if (t->condition == 16) {
           next = target;
         } else {
           uint32_t token = UINT32_MAX;
-          uint32_t test = asm_branch_test(w, t, state, stack, &token);
+          uint32_t test = asm_branch_test(w, t, state, stack, &token, out->target, imm);
           if (t->condition == ASM_POP_TOKEN) {
             /* Both SELECT arms execute. Clamp invalid tokens before computing
              * the address, then let the original edge deliver the trap. */

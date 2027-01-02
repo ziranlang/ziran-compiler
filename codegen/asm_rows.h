@@ -39,6 +39,10 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
   }
   if (op == ZIRAN_ASM_JUMP) {
     key.step.operand &= UINT64_MAX << 32;
+    if (s->condition == ZIRAN_ASM_TARGET_EQ || s->condition == ZIRAN_ASM_TARGET_ABOVE) {
+      key.step.operand = 0;
+      key.bytes = 4;
+    }
   }
   /* Preserve direct section resolution for fixed loads and stores. Dynamic
    * addressing shares the base, index, scale and address width in the key. */
@@ -232,7 +236,8 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p) {
                     1);
     }
     if (k.bytes) {
-      uint64_t value = asm_has_displacement(s[i].op)
+      uint64_t value = s[i].op == ZIRAN_ASM_JUMP ? s[i].operand >> 32
+                       : asm_has_displacement(s[i].op)
                            ? (uint32_t)s[i].operand
                            : s[i].operand & asm_mask(s[i].width);
       asm_row_field(rows.units, &at, value, k.bytes);
