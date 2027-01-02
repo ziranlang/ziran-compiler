@@ -288,6 +288,9 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     return asm_rotate_live(s, out) | dst;
   }
   if (asm_is_shift(s->op)) {
+    if (s->condition & ZIRAN_ASM_DOUBLE_SHIFT) {
+      dst |= asm_bit(s->condition & 15);
+    }
     if (!(s->reg & ZIRAN_ASM_IMMEDIATE)) {
       return out | dst | asm_bit(1);
     }
@@ -724,7 +727,7 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
-  ZiranAsmUnit unit = {23, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {24, &output, asm_unit_emit};
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
@@ -733,7 +736,7 @@ static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
-  ZiranAsmUnit unit = {23, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {24, &output, asm_unit_emit};
   return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
 }
 #endif

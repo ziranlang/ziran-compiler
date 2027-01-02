@@ -20,6 +20,21 @@ static inline void asm_shift(const AsmWord *w, const ZiranAsmStep64 *s, uint32_t
     x = asm_binary(w, ZX01_SUB, asm_binary(w, ZX01_XOR, x, sign), sign);
   }
   uint32_t r = asm_slice(w, asm_binary(w, code, x, count), 0, width);
+  if ((s->condition & ZIRAN_ASM_DOUBLE_SHIFT) && (!fixed || s->operand)) {
+    uint32_t other = asm_slice(w, state[s->condition & 15], 0, width);
+    uint32_t inverse = asm_binary(w, ZX01_SUB, asm_literal(w, width), count);
+    /* At count zero the complementary shift can equal the IR word size.
+     * Keep both SELECT arms defined and discard the incoming bits. */
+    inverse = asm_binary(w, ZX01_BAND, inverse, asm_literal(w, w->bits - 1));
+    uint32_t incoming = asm_binary(w, left ? ZX01_LSHR : ZX01_SHL, other, inverse);
+    if (!fixed) {
+      uint32_t zero = asm_literal(w, 0);
+      incoming =
+          ir_append(w->builder, ZX01_SELECT, w->type,
+                    (uint32_t[]){asm_compare(w, 0, count, zero), zero, incoming}, 3);
+    }
+    r = asm_slice(w, asm_binary(w, ZX01_BOR, r, incoming), 0, width);
+  }
   state[reg] = asm_merge(w, old, r, dst, width);
   if (!live || (fixed && !s->operand)) {
     return;
