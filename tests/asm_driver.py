@@ -205,7 +205,42 @@ status:
                 ('mov R1,#1\ncmp R1,#1\nrbit R1,R1\nclz R0,R1\nBeq 1f\nmov R0,#5\n1:', 0),
             ])
             if reg == 'r':
+                # Each condition crosses a block boundary. Some require a
+                # preserved C or V even if no explicit carry/overflow test is live.
+                for setup, carry, overflow in [
+                        ('mov r3,#0\ncmp r3,#1', False, False),
+                        ('mov r3,#1\ncmp r3,#1', True, False),
+                        ('mov r3,#2147483647\nadds r3,r3,#1', False, True),
+                        ('mov r3,#-2147483648\ncmp r3,#1', True, True)]:
+                    for value in (-1, 0, 1):
+                        neg, zero = value < 0, value == 0
+                        lt = neg != overflow
+                        expected = (zero, not zero, lt, lt or zero, not lt and not zero,
+                                    not lt, not carry, not carry or zero, carry and not zero,
+                                    carry, neg, not neg, overflow, not overflow)
+                        for cc, truth in zip('eq ne lt le gt ge lo ls hi hs mi pl vs vc'.split(), expected):
+                            cases.append((f'mov r0,#0\nmov r1,#{value}\nmov r2,#1\n{setup}\n'
+                                          f'b 1f\n1: muls r1,r1,r2\nb 2f\n2: mov{cc} r0,#1', int(truth)))
                 cases.extend([
+                    ('mov r0,#-1\nmov r1,#1\ncmp r1,#0\nmlas r0,r1,r1,r0\nmoveq r0,#42', 42),
+                    ('mov r0,#65536\nmov r1,#1\ncmp r1,#0\nmlas r0,r0,r0,r1\nmovne r0,#42', 42),
+                    ('mov r2,#65536\numulls r0,r1,r2,r2\nmovne r0,#42', 42),
+                    ('mov r2,#-1\nmov r3,#3\nsmulls r0,r1,r2,r3\nmovmi r0,#42', 42),
+                    ('mov r0,#-1\nmov r1,#-1\nmov r2,#1\numlals r0,r1,r2,r2\nmoveq r0,#42', 42),
+                    ('mov r0,#1\nmov r1,#0\nmov r2,#-1\nsmlals r0,r1,r2,r0\nmoveq r0,#42', 42),
+                    ('mov r0,#21\nmov r1,#2\ncmp r1,#2\nmulseq r0,r1\nmoveq r0,#0', 42),
+                    ('mov r0,#40\nmov r1,#2\ncmp r0,r0\nb 1f\n1: umlalsne r0,r1,r0,r1\naddeq r0,r0,r1', 42),
+                    ('mov r0,#0\ncmp r0,#0\nmovs r0,#4,#2\nmovlo r0,#42', 42),
+                    ('mov r0,#0\ncmp r0,#0\nmovs r0,#1\nmovhs r0,#42', 42),
+                    ('mov r0,#0\ncmp r0,#1\nmvns r0,#2,#2\nmovhi r0,#42', 42),
+                    ('mov r0,#42\ncmp r0,#0\ntst r0,#128\nmovne r0,#1', 42),
+                    ('mov r0,#42\nteq r0,#42\nmovne r0,#1', 42),
+                    ('mov r0,#42\nands r0,r0,#0\nmoveq r0,#42', 42),
+                    ('mov r0,#42\neors r0,r0,r0\nmoveq r0,#42', 42),
+                    ('mov r0,#40\norrs r0,r0,#2\nmoveq r0,#1', 42),
+                    ('mov r0,#43\nbics r0,r0,#1\nmoveq r0,#1', 42),
+                    ('mov r0,#0\norns r0,r0,r0\nmovmi r0,#42', 42),
+                    ('.thumb\nmov r0,#42\ncmp r0,#0\ntst r0,#0x01010101\nmovlo r0,#1', 42),
                     ('mov r0,#2\nmov r1,#14\nmov r2,#14\nb 1f\n1: mla r0,r0,r1,r2', 42),
                     ('mov r0,#50\nmov r1,#4\nmov r2,#2\nmls r0,r1,r2,r0', 42),
                     ('mov r0,#-1\nmov r1,#43\numull r0,r1,r0,r1\nmov r0,r1', 42),
