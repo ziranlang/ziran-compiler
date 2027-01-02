@@ -219,9 +219,27 @@ static inline uint32_t arm_logical_test(const AsmWord *w, unsigned j, uint32_t r
 static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
                                  uint32_t *state, uint64_t after) {
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
-  uint32_t y = r->immediate ? asm_literal(&w, r->operand)
+  int field = r->transform == ZIRAN_ARM_FIELD_U || r->transform == ZIRAN_ARM_FIELD_S;
+  uint32_t y = r->immediate ? asm_literal(&w, field ? (uint32_t)r->operand : r->operand)
                             : arm_read(&w, state, (uint32_t)r->operand, bits);
-  if (r->transform >= ZIRAN_ARM_UXTB) {
+  uint64_t preserve = 0;
+  if (field) {
+    unsigned src = (r->operand >> 32) & 255, dst = (r->operand >> 40) & 255;
+    unsigned width = r->operand >> 48;
+    if (src) {
+      y = asm_binary(&w, ZX01_LSHR, y, asm_literal(&w, src));
+    }
+    if (r->transform == ZIRAN_ARM_FIELD_S && width < w.bits) {
+      uint32_t offset = asm_literal(&w, w.bits - width);
+      y = asm_binary(&w, ZX01_ASHR, asm_binary(&w, ZX01_SHL, y, offset), offset);
+    } else if (!r->immediate) {
+      y = asm_slice(&w, y, 0, width);
+    }
+    if (dst) {
+      y = asm_binary(&w, ZX01_SHL, y, asm_literal(&w, dst));
+    }
+    preserve = ~(asm_mask(width) << dst);
+  } else if (r->transform >= ZIRAN_ARM_UXTB) {
     unsigned width = 8u << ((r->transform - ZIRAN_ARM_UXTB) & 3);
     if (width < w.bits) {
       if (r->transform >= ZIRAN_ARM_SXTB) {
@@ -250,6 +268,9 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
   uint32_t result = y;
   if (r->op != ZIRAN_ASM_MOV) {
     uint32_t x = arm_read(&w, state, r->left, bits);
+    if (field) {
+      x = asm_binary(&w, ZX01_BAND, x, asm_literal(&w, preserve));
+    }
     static const uint32_t ops[] = {
         [ZIRAN_ASM_ADD] = ZX01_ADD,  [ZIRAN_ASM_SUB] = ZX01_SUB,
         [ZIRAN_ASM_AND] = ZX01_BAND, [ZIRAN_ASM_OR] = ZX01_BOR,
