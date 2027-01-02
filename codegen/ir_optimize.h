@@ -316,7 +316,7 @@ static void check_uses(const IrIndex *index, const ZxSsaDominator *dom,
       } else if (decl && (op->op == ZX01_CALL || op->op == ZX01_CLOSURE)) {
         ir_check_call(index, decl, op);
       } else {
-        ir_check_scalar(index, op);
+        ir_check_value(index, op);
       }
       for (uint32_t k = 0; k < op->n; ++k) {
         if (!CLEAN_VALUE(op, k)) {

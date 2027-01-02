@@ -119,11 +119,69 @@ static void memory(void) {
   }
 }
 
-static void malformed_scalar(const IrIndex *index, IrOp op) {
+static void malformed_value(const IrIndex *index, IrOp op) {
   if (!setjmp(rejected)) {
-    ir_check_scalar(index, &op);
+    ir_check_value(index, &op);
     abort();
   }
+}
+
+static void dynamic_values(void) {
+  uint32_t defs[] = {0, 1, 2, 3, 4, 5}, args[] = {0, 1}, source = 0;
+  IrOp ops[] = {{.type = ZX01_TEXT},
+                {.op = ZX01_BOX, .type = ZX01_DYN, .a = &source, .n = 1},
+                {.op = ZX01_CAPTURE, .type = ZX01_CELL},
+                {.op = ZX01_NEW, .type = ZX01_CELL},
+                {.type = ZX01_I64},
+                {.op = ZX01_NULL, .type = ZX01_DYN}};
+  IrIndex index = {.ops = ops, .defs = defs, .values = 6};
+  IrOp op = {.op = ZX01_BOX, .type = ZX01_DYN, .a = args, .n = 1};
+  ir_check_value(&index, &op);
+  for (args[0] = 1; args[0] <= 4; args[0]++) {
+    malformed_value(&index, op);
+  }
+  op.op = ZX01_UNBOX;
+  op.type = ZX01_TEXT;
+  malformed_value(&index, op);
+  args[0] = 1;
+  ir_check_value(&index, &op);
+  op.type = ZX01_BYTES;
+  malformed_value(&index, op);
+  ops[1].op = ZX01_INTRINSIC;
+  source = ZX01_COMPAT_ARRAY;
+  op.type = ZX01_ARRAY;
+  ir_check_value(&index, &op);
+  op.type = ZX01_OBJECT;
+  malformed_value(&index, op);
+  op.type = ZX01_BOOL;
+  ir_check_value(&index, &op);
+  args[0] = 2;
+  op.op = ZX01_SET;
+  op.n = 2;
+  op.type = ZX01_VOID;
+  ir_check_value(&index, &op);
+  op.op = ZX01_RENEW;
+  malformed_value(&index, op);
+  args[0] = 3;
+  ir_check_value(&index, &op);
+  args[1] = 4;
+  malformed_value(&index, op);
+  op.op = ZX01_ARGUMENT;
+  op.type = ZX01_DYN;
+  malformed_value(&index, op);
+  args[0] = 0;
+  ir_check_value(&index, &op);
+  op.op = ZX01_NULL;
+  malformed_value(&index, op);
+  op.op = ZX01_INTRINSIC;
+  args[0] = ZX01_COMPAT_OBJECT;
+  malformed_value(&index, op);
+  args[0] = ZX01_COMPAT_ARRAY;
+  malformed_value(&index, op);
+  args[1] = 1;
+  ir_check_value(&index, &op);
+  op.n = 0;
+  malformed_value(&index, op);
 }
 
 static void scalars(void) {
@@ -133,33 +191,33 @@ static void scalars(void) {
   IrIndex index = {&block, NULL, defs, owner, 1, 4};
   uint32_t args[] = {0, 0, 0};
   IrOp op = {.op = ZX01_ADD, .type = ZX01_I32, .a = args, .n = 2};
-  ir_check_scalar(&index, &op);
+  ir_check_value(&index, &op);
   args[1] = 1;
-  malformed_scalar(&index, op);
+  malformed_value(&index, op);
   op.op = ZX01_DIV;
   args[1] = 0;
-  malformed_scalar(&index, op);
+  malformed_value(&index, op);
   op.op = ZX01_COMPARE;
   op.n = 3;
   op.type = ZX01_BOOL;
   args[0] = 10;
-  malformed_scalar(&index, op);
+  malformed_value(&index, op);
   args[1] = args[2] = 3;
-  ir_check_scalar(&index, &op);
+  ir_check_value(&index, &op);
   op.op = ZX01_CONST;
   op.n = 1;
-  malformed_scalar(&index, op);
+  malformed_value(&index, op);
   op.type = ZX01_F64;
-  malformed_scalar(&index, op);
+  malformed_value(&index, op);
   op.op = ZX01_CONVERT;
   op.n = 2;
   args[0] = 9;
   args[1] = 1;
-  malformed_scalar(&index, op);
+  malformed_value(&index, op);
   args[0] = 4;
-  ir_check_scalar(&index, &op);
+  ir_check_value(&index, &op);
   op.n = 0;
-  malformed_scalar(&index, op);
+  malformed_value(&index, op);
 }
 
 static void invalid_reference(const IrIndex *index, const IrDeclarations *decl,
@@ -272,6 +330,7 @@ int main(void) {
   reserved_ids();
   rewritten();
   references();
+  dynamic_values();
   scalars();
   memory();
   vector();

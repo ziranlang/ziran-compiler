@@ -1,7 +1,7 @@
 #ifndef ZIRAN_TYPED_IR_H
 #define ZIRAN_TYPED_IR_H
 #include "../core/compiler_image.h"
-#include "../../zx/wire.h"
+#include "../../zx/intrinsics01.h"
 #include <string.h>
 
 static inline int ir_type(uint32_t type) {
@@ -266,7 +266,32 @@ static inline int ir_conversion(uint32_t mode, uint32_t from, uint32_t to) {
   }
 }
 
-static inline void ir_check_scalar(const IrIndex *index, const IrOp *op) {
+/* The reader only accepts a non-Boolean, non-f64 unbox when the producer
+ * proves the exact tag. A block parameter carries no such proof. */
+static inline int ir_boxable(uint32_t type) {
+  return type && type != ZX01_CELL && type != ZX01_DYN && type != ZX01_I64;
+}
+
+static inline int ir_unbox(const IrIndex *index, uint32_t id, uint32_t type) {
+  if (ir_value_type(index, id) != ZX01_DYN) {
+    return 0;
+  }
+  if (type == ZX01_BOOL || type == ZX01_F64) {
+    return 1;
+  }
+  uint32_t def = index->defs[id];
+  if (def == UINT32_MAX) {
+    return 0;
+  }
+  const IrOp *box = index->ops + def;
+  if (box->op == ZX01_INTRINSIC && box->n && type) {
+    return zx_wire_intrinsic_type(box->a[0], box->n > 1 ? box->a[1] : 0) == type;
+  }
+  return box->op == ZX01_BOX && box->n == 1 && ir_boxable(type) &&
+         ir_value_type(index, box->a[0]) == type;
+}
+
+static inline void ir_check_value(const IrIndex *index, const IrOp *op) {
   uint32_t code = op->op, type = op->type, n = op->n;
   const uint32_t *a = op->a;
   int integer = type == ZX01_I32 || type == ZX01_I64;
@@ -283,6 +308,59 @@ static inline void ir_check_scalar(const IrIndex *index, const IrOp *op) {
          ir_value_type(index, a[0]) == type;
   } else {
     switch (code) {
+    case ZX01_INTRINSIC: {
+      ZxWireIntrinsic schema;
+      ok = n && zx_wire_intrinsic(a[0], &schema) &&
+           zx_wire_intrinsic_shape(schema, n, type, n > 1 ? a[1] : 0);
+      for (uint32_t k = 1; ok && k < n; k++) {
+        if (zx_wire_intrinsic_role(schema, k - 1) == 'v') {
+          ok = ir_value_type(index, a[k]) == ZX01_DYN;
+        }
+      }
+      break;
+    }
+    case ZX01_UNDEFINED:
+    case ZX01_NULL:
+      ok = !n && type == ZX01_DYN;
+      break;
+    case ZX01_STRING:
+      ok = n == 1 && type == ZX01_TEXT;
+      break;
+    case ZX01_RESOURCE:
+      ok = n == 1 && type == ZX01_BYTES;
+      break;
+    case ZX01_HOST_BIND:
+      ok = n == 1 && type == ZX01_FN;
+      break;
+    case ZX01_BOX:
+      ok = n == 1 && type == ZX01_DYN && ir_boxable(ir_value_type(index, a[0]));
+      break;
+    case ZX01_UNBOX:
+      ok = n == 1 && ir_unbox(index, a[0], type);
+      break;
+    case ZX01_NEW:
+      ok = n == 1 && type == ZX01_CELL && ir_value_type(index, a[0]) == ZX01_DYN;
+      break;
+    case ZX01_GET:
+      ok = n == 1 && type == ZX01_DYN && ir_value_type(index, a[0]) == ZX01_CELL;
+      break;
+    case ZX01_SET:
+    case ZX01_RENEW:
+      ok = n == 2 && !type && ir_value_type(index, a[0]) == ZX01_CELL &&
+           ir_value_type(index, a[1]) == ZX01_DYN &&
+           (code != ZX01_RENEW || index->defs[a[0]] == UINT32_MAX ||
+            index->ops[index->defs[a[0]]].op != ZX01_CAPTURE);
+      break;
+    case ZX01_ENV_CELL:
+      ok = !n && type == ZX01_CELL;
+      break;
+    case ZX01_CAPTURE:
+      ok = n == 1 && type == ZX01_CELL;
+      break;
+    case ZX01_ARGUMENT:
+    case ZX01_REST:
+      ok = n == 2 && type == ZX01_DYN && !a[0];
+      break;
     case ZX01_CONST:
       ok = zx01_scalar(type) && n == 1u + (type == ZX01_I64 || type == ZX01_F64) &&
            (type != ZX01_BOOL || a[0] < 2);
@@ -317,7 +395,7 @@ static inline void ir_check_scalar(const IrIndex *index, const IrOp *op) {
     }
   }
   if (!ok) {
-    zx_error("invalid IR scalar operation %u", code);
+    zx_error("invalid IR value operation %u", code);
   }
 }
 
