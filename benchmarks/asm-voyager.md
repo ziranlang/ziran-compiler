@@ -271,3 +271,16 @@ Five direct builds took 173, 171, 168, 169 and 170 ms, median 170 ms and
 all five Linux comparisons. Seven warm launches gave 13.28 ms for version
 and 68.47 ms for headless about. The identical image hash rules out a
 change in generated instructions as the cause of the launch time variation.
+
+Assembly `b1333ae` uses the expanded line boundary to skip repeated label
+scans and tests quote characters directly during constant folding. The
+63-source ordered unit took 95.90 ms before and 92.57 ms after across 27
+alternating pairs, with 24 faster pairs. Both produced 271364 steps and
+110 sections. Fixed references to text literals above 2 GiB also preserve
+the full guest address in both layouts.
+
+Five full direct builds took 172, 174, 172, 176 and 167 ms. Median peak
+RSS was 42280 KiB and the largest peak was 42856 KiB. The unchanged
+1897040-byte image passed the structural reader and all five Linux
+comparisons. Seven warm launches gave medians of 12.34 ms for version
+and 61.55 ms for headless about.

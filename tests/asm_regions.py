@@ -48,3 +48,24 @@ def check_regions(run, writer, work):
         result = subprocess.run(['build/ziran-run', image], capture_output=True,
                                 timeout=10, env=env, cwd=root)
         assert result.returncode == 3, (mode, result)
+    # Text literals start above INT32_MAX. A fixed address must survive
+    # relocation, with the same bounds and write checks as ordinary data.
+    for op, expected in (('mov eax,[rel .pool]', 42), ('mov eax,[rel .pool+1]', None),
+                         ('mov [rel .pool],eax', None), ('lock inc dword [rel .pool]', None)):
+        entry.write_text(f'global main\nmain: {op}\nret\n.pool: db 42,0,0,0\n')
+        for layout in (0, 4):
+            mode = str(layout | (2 if expected is None else 0))
+            result = run(writer, '1', image, mode, entry, capture_output=True, env=env)
+            run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+            if expected is not None:
+                assert int(result.stdout) == expected, (op, mode, result)
+            else:
+                trap = subprocess.run(['build/ziran-run', image], cwd=root, env=env,
+                                      capture_output=True, timeout=5)
+                assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (op, mode, trap)
+    # Truncating a 64-bit register sum would silently alias the pool.
+    entry.write_text('global main\nmain: mov rsi,4294967296\nmov eax,[rsi+.pool]\n'
+                     'ret\n.pool: db 42,0,0,0\n')
+    rejected = subprocess.run([writer, '1', image, '2', entry], cwd=root, env=env,
+                              capture_output=True, timeout=5)
+    assert rejected.returncode == 1 and b'displacement out of range' in rejected.stderr, rejected
