@@ -126,3 +126,20 @@ syscall
           finish + name, 0)
     (path / 'entry').unlink()
     path.rmdir()
+
+    memory = 'lea rdi,[rel name]\nmov esi,3\nmov eax,319\nsyscall\n'
+    probe(memory + close + finish + 'db 0', 0)
+    probe(memory + finish + 'times 249 db 65\ndb 0', 3)
+    probe(memory + finish + 'times 250 db 65\ndb 0', 234)
+    probe(memory.replace('esi,3', 'esi,4') + finish + name, 234)
+    probe(memory + finish + 'db 65', 242)
+    seal = 'mov edi,3\nmov esi,1033\nmov edx,6\nmov eax,72\nsyscall\n'
+    query = seal.replace('1033', '1034')
+    probe(memory + seal + query + finish + name, 6)
+    probe(memory + seal.replace('edx,6', 'edx,8') + finish + name, 234)
+    probe(memory + seal + 'mov edi,3\nmov esi,8\nmov eax,77\nsyscall' + finish + name, 255)
+    probe(memory + 'mov ebx,eax\nsub rsp,16\n' + transfer(1, 3, dest='rel bytes') +
+          transfer(17, 3) + output + finish + data, 3, stdout=b'\xff\x00A')
+    path.touch()
+    probe(memory + close + opening() + query + finish + name, 234)
+    path.unlink()
