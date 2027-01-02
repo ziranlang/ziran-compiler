@@ -62,6 +62,12 @@ static inline uint32_t asm_slot_address(const AsmWord *w, uint32_t base, unsigne
 
 #include "asm_threads.h"
 
+static inline unsigned asm_flag_inputs(AsmKey k) {
+  return asm_live_in(&k.step, k.step.op == ZIRAN_ASM_SYSCALL ? k.flags : k.flags << 16,
+                     0) >>
+         16;
+}
+
 static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n,
                                AsmPoint *p, int balance, uint32_t machine,
                                int division) {
@@ -73,6 +79,11 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     AsmShape *a = r.shape + i;
     a->block = blocks++;
     const ZiranAsmStep64 *t = s + a->first;
+    if (out->check_flags) {
+      for (uint32_t j = 0; j < a->count; j++) {
+        blocks += !!asm_flag_inputs(asm_key(t + j, p + a->first + j, a->count > 1));
+      }
+    }
     blocks += asm_process_blocks(t, NULL, 0, NULL) + asm_fp_blocks(t);
     if (t->op == ZIRAN_ASM_DIV) {
       blocks += asm_div_blocks(t);
@@ -87,7 +98,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   uint32_t done = blocks;
   blocks += balance;
   uint32_t trap = blocks;
-  blocks += division || balance;
+  blocks += division || balance || out->check_flags;
   IrSignature *sig = calloc(blocks, sizeof *sig);
   if (!sig) {
     zx_error("cannot allocate compact signatures");
@@ -106,7 +117,11 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   for (uint32_t i = 0; i < r.count; i++) {
     AsmShape a = r.shape[i];
     const ZiranAsmStep64 *t = s + a.first;
-    asm_process_blocks(t, sig, a.block + 1, wide);
+    asm_process_blocks(
+        t, sig,
+        a.block + 1 +
+            (out->check_flags && asm_flag_inputs(asm_key(t, p + a.first, a.count > 1))),
+        wide);
     if (t->op == ZIRAN_ASM_DIV && t->width == 64) {
       sig[a.block + 3] = (IrSignature){wide, 3};
       sig[a.block + 4] = (IrSignature){wide, 2};
@@ -205,6 +220,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
       uint32_t state[ASM_STATE_SLOTS], before[ASM_STATE_SLOTS],
           live = asm_live_in(t, op == ZIRAN_ASM_SYSCALL ? k.flags : k.flags << 16,
                              balance);
+      uint32_t checked = UINT32_MAX;
       for (unsigned z = 0; z < ASM_STATE_SLOTS; z++) {
         int load = z < 32   ? (live & asm_bit(z)) != 0
                    : z < 34 ? ((t->reg & 31) == z - 32 + ZIRAN_ASM_TEMP ||
@@ -214,11 +230,29 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
         if (load) {
           uint32_t addr = asm_slot_address(&small, regs, z, pair);
           v = asm_field(&b, addr, 0, 8);
+          if (out->check_flags && z >= 16 && z < 32) {
+            checked = checked == UINT32_MAX ? v : asm_binary(&w, ZX01_BOR, checked, v);
+          }
           if (asm_bool_slot(z)) {
             v = asm_compare(&w, 1, v, asm_literal(&w, 0));
           }
         }
         state[z] = before[z] = v;
+      }
+      if (checked != UINT32_MAX) {
+        uint32_t valid = asm_compare(&w, 7, checked, asm_literal(&w, 1));
+        if (asm_is_shift(op) && !(t->reg & ZIRAN_ASM_IMMEDIATE)) {
+          uint32_t count = asm_binary(&w, ZX01_BAND, state[1],
+                                      asm_literal(&w, t->width == 64 ? 63 : 31));
+          uint32_t moving = asm_compare(&w, 1, count, asm_literal(&w, 0));
+          valid = asm_choose(&b, ZX01_BOOL, moving, moving, valid);
+        }
+        ir_transfer(&b, valid, (IrEdge){b.next, 0, NULL}, (IrEdge){trap, 0, NULL});
+        ir_position(&b, b.next);
+        /* The successful guard preserves the locked address and cannot yield. */
+        if (lock.load) {
+          lock.block = b.next;
+        }
       }
       if (out->threaded && op == ZIRAN_ASM_SYSCALL && asm_number(t) == 60) {
         asm_thread_exit(&w, out, &threads, stack, state[7], tick);
@@ -292,6 +326,15 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
         asm_step(w, out, state, stack, t, &lock, machine, trap, k.flags, imm);
       }
       for (unsigned z = 0; z < ASM_STATE_SLOTS; z++) {
+        /* Flag cells are normally zero or one. Poison any undefined
+         * predicate that could reach a consumer via the return table. */
+        if (z >= 16 && z < 32 &&
+            (asm_undefined_flags(op) & k.flags & asm_bit(z - 16))) {
+          uint32_t at = asm_plus(&b, regs, z * 8);
+          ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){at, asm_literal(&w, 2)},
+                    2);
+          continue;
+        }
         if ((z == 32 && asm_string_op(op)) || state[z] == before[z] ||
             state[z] == UINT32_MAX ||
             (z >= 16 && z < 32 && !(k.flags & asm_bit(z - 16)))) {
@@ -317,7 +360,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     asm_release_stack(&b, &out->data, stack);
     ir_return(&b, value);
   }
-  if (division || balance) {
+  if (division || balance || out->check_flags) {
     ir_position(&b, trap);
     asm_release_stack(&b, &out->data, stack);
     uint32_t invalid = ir_append(&b, ZX01_UNDEFINED, ZX01_DYN, NULL, 0);

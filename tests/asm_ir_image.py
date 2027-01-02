@@ -397,6 +397,15 @@ int main(void) {
             run('build/ziran-run', image)
             images.add(image.read_bytes())
         assert len(images) == 1
+    # Only the second caller needs ZF. The first callee returns with just
+    # CF defined and must not inherit the other continuation's requirement.
+    for body in ('bt eax,1', 'imul eax,1', 'xor edx,edx\nmov ecx,1\ndiv ecx'):
+        source = ('global main\nmain: mov eax,42\ncall first\ncall second\njnz bad\nret\n'
+                  'bad: xor eax,eax\nret\nfirst: ' + body + '\nret\nsecond: cmp eax,42\nret\n')
+        for mode in ('0', '4'):
+            result = run(writer, '1', image, mode, input=source.encode(), stdout=subprocess.PIPE)
+            assert int(result.stdout) == 42
+            run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
     for body in ('mov rax,0x100000000\nmov eax,[rax]\nxor eax,eax',
                  'xor ecx,ecx\ncmovne eax,[rsp]', 'mov rdi,rsp\nmov ecx,1\nrep stosb', 'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
                  'push rax', 'mov [rsp],al',
@@ -405,6 +414,9 @@ int main(void) {
                  'xor eax,eax\ncdq\nidiv edx',
                  'xor edx,edx\ndiv rdx', 'mov edx,1\nmov ecx,1\ndiv ecx',
                  'call bad\nret\nbad: xor eax,eax\nmov [rsp],rax',
+                 'call bad\njz bad\nret\nbad: bt eax,1',
+                 'call bad\njz bad\nret\nbad: imul eax,1',
+                 'call bad\njz bad\nret\nbad: xor edx,edx\nmov ecx,1\ndiv ecx',
                  'call bad\nret\nbad: mov rax,0x100000001\nmov [rsp],rax',
                  'call recurse\nret\nrecurse: call recurse'):
         source = f'global main\nmain: {body}\nret\n'
@@ -424,4 +436,4 @@ int main(void) {
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
         assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and twenty-three traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and twenty-six traps')

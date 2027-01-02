@@ -369,7 +369,7 @@ typedef struct {
   int compact, process;
   char diagnostic[512];
   uint32_t files, file_bytes, service, child_lookup;
-  int children, polling, endpoints, threaded, pcm;
+  int children, polling, endpoints, threaded, pcm, check_flags;
   uint32_t scheduler, identity, clock, vectors, vector_bytes, fp, fp_bytes, target,
       target_bytes;
 } AsmOutput;
@@ -378,6 +378,17 @@ typedef struct {
 #include "asm_files.h"
 #include "asm_children.h"
 #include "asm_step.h"
+
+static inline unsigned asm_undefined_flags(unsigned op) {
+  if (op == ZIRAN_ASM_BT) {
+    return 0xfff3;
+  }
+  if (op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_PRODUCT) {
+    return 0xfff0;
+  }
+  return op == ZIRAN_ASM_DIV ? 0xffff : 0;
+}
+
 #include "asm_compact.h"
 
 static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t n,
@@ -601,26 +612,20 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
       blocks += 2;
     }
-    if (p[i].reached && s[i].op == ZIRAN_ASM_BT && ((p[i + 1].live >> 16) & ~12u)) {
-      snprintf(out->diagnostic, sizeof out->diagnostic,
-               "expanded line %u (step %u): undefined flags after bit test", s[i].line,
-               i);
-      goto invalid;
-    }
-    if (p[i].reached && (s[i].op == ZIRAN_ASM_IMUL || s[i].op == ZIRAN_ASM_PRODUCT) &&
-        (p[i + 1].live >> 20)) {
-      snprintf(out->diagnostic, sizeof out->diagnostic,
-               "expanded line %u (step %u): undefined flags after multiplication",
-               s[i].line, i);
-      goto invalid; /* Only CF and OF are defined by multiplication. */
+    if (p[i].reached && asm_undefined_flags(s[i].op) &&
+        ((p[i + 1].live >> 16) & asm_undefined_flags(s[i].op))) {
+      /* The shared return dispatch joins unrelated callers. Check the
+       * actual continuation in compact code instead of rejecting every
+       * callee that cannot satisfy the union of all callers' flag reads. */
+      if (!calls) {
+        snprintf(out->diagnostic, sizeof out->diagnostic,
+                 "expanded line %u (step %u): undefined arithmetic flags", s[i].line,
+                 (unsigned)i);
+        goto invalid;
+      }
+      out->check_flags = 1;
     }
     if (p[i].reached && s[i].op == ZIRAN_ASM_DIV) {
-      if (p[i + 1].live >> 16) {
-        snprintf(out->diagnostic, sizeof out->diagnostic,
-                 "expanded line %u (step %u): undefined flags after division",
-                 s[i].line, i);
-        goto invalid; /* DIV leaves flags undefined. */
-      }
       division = 1;
       blocks += asm_div_blocks(s + i);
     }
@@ -645,7 +650,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
     }
   }
-  if (out->compact || out->threaded) {
+  if (out->compact || out->threaded || out->check_flags) {
     free(queue);
     asm_compact(out, s, n, p, balance, machine, division);
     free(p);
