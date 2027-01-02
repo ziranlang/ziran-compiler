@@ -2425,10 +2425,10 @@ static void lower_function(Lower *l) {
 /* A short sequence of scalar definitions already gives an SSA block once
    register reads are replaced by their defining IDs. Keep the same constant
    folding, dead-code elimination and source-line handling as larger graphs.
-   Commit the scratch sizes only after proving every input through the return. */
+   The caller discards partial output when the general importer is needed. */
 static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
                               const uint32_t *packs, Graph *graph, Graph *locations,
-                              int *clean, uint32_t *values) {
+                              Graph *value_types, int *clean, uint32_t *values) {
 
   enum { LIMIT = 32 };
 
@@ -2437,19 +2437,17 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
       f->length > LIMIT - f->arity || !zx01_scalar(typed_result(f))) {
     return 0;
   }
-  uint32_t ids[LIMIT], types[LIMIT] = {0};
-  uint32_t *body = reserve(graph, 3 + f->arity + f->length * (3 + f->arity));
-  uint32_t *lines = reserve(locations, f->length);
-  graph->size = locations->size = 0;
-  body[0] = 1;
-  body[1] = f->arity;
+  uint32_t ids[LIMIT], types[LIMIT] = {0}, parameters[LIMIT], out[LIMIT + 1];
   for (uint32_t i = 0; i < f->arity; i++) {
-    body[i + 2] = typed_parameter(f, i);
-    if (!zx01_scalar(body[i + 2])) {
+    parameters[i] = typed_parameter(f, i);
+    if (!zx01_scalar(parameters[i])) {
       return 0;
     }
   }
-  uint32_t *count = body + 2 + f->arity, *out = count + 1;
+  IrSignature entry = {parameters, f->arity};
+  IrBuilder builder = ir_begin(graph, value_types, typed_result(f), &entry, 1);
+  ir_position(&builder, 0);
+  uint32_t *lines = reserve(locations, f->length);
   /* One bit per SSA value, including arguments. In a straight block every
      definition is live if every result has a later use. Defer possible
      folds to ir_optimize, which may expose further dead definitions. */
@@ -2461,15 +2459,14 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
     if (!op->count || a[0] >= f->registers) {
       return 0;
     }
-    uint32_t dst = a[0], *start = out++, type, code, n;
+    uint32_t dst = a[0], type, code, n;
     switch (op->op) {
     case ZX_OP_LOCAL_GET:
       if (op->count != 2 || a[1] >= f->arity) {
         return 0;
       }
       ids[dst] = a[1];
-      types[dst] = body[2 + a[1]];
-      out = start;
+      types[dst] = parameters[a[1]];
       continue;
     case ZX_OP_MOVE:
       if (op->count != 2 || a[1] >= f->registers || !types[a[1]]) {
@@ -2477,7 +2474,6 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
       }
       ids[dst] = ids[a[1]];
       types[dst] = types[a[1]];
-      out = start;
       continue;
     case ZX_OP_TYPED_CONST:
       if (op->count != 4 || !zx01_scalar(a[1])) {
@@ -2549,40 +2545,37 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
       if (op->count != 1 || types[dst] != typed_result(f)) {
         return 0;
       }
-      *start = ir_header(ZX01_RETURN, ZX01_VOID, 1);
-      *out++ = ids[dst];
+      ir_return(&builder, ids[dst]);
       lines[made] = 0;
-      *values = f->arity + made;
+      *values = ir_finish(&builder);
       *clean = !fold && !(unused & ~(1u << ids[dst]));
-      *count = made + 1;
       /* The shared verifier checks one line slot per instruction. */
       locations->size = made + 1;
-      graph->size = out - body;
       return 1;
     default:
       return 0;
     }
-    *start = ir_header(code, type, n);
     types[dst] = type;
     /* An exact match needs the same opcode and first operand. A bit
      * collision only costs a search, always followed by the full check. */
     uint32_t bit = 1u << ((code + out[0]) & 31);
     if ((seen & bit) && reusable(code, type)) {
-      const uint32_t *prev = count + 1;
+      const uint32_t *prev = graph->words + builder.current + 1;
+      const uint32_t *start = graph->words + graph->size;
+      uint32_t header = ir_header(code, type, n);
       uint32_t j = 0;
       while (prev < start &&
-             (*prev != *start || prev[1] != out[0] || (n == 2 && prev[2] != out[1]))) {
+             (*prev != header || prev[1] != out[0] || (n == 2 && prev[2] != out[1]))) {
         prev += 1 + (*prev >> 16);
         j++;
       }
       if (prev < start) {
         ids[dst] = f->arity + j;
-        out = start;
         continue;
       }
     }
     seen |= bit;
-    ids[dst] = f->arity + made;
+    ids[dst] = ir_append(&builder, code, type, out, n);
     unused |= 1u << ids[dst];
     if (code == ZX01_CONST) {
       constants |= 1u << ids[dst];
@@ -2595,7 +2588,6 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
     } else {
       lines[made++] = 0;
     }
-    out += n;
   }
   return 0;
 }
@@ -2609,9 +2601,11 @@ static uint32_t ir_import_registers(Linkage *link, uint32_t id, int init,
   const ZxFunction *fn = &link->program->functions[id];
   uint32_t values;
   if (!init && !packs[id] &&
-      lower_scalar_block(fn, link->program, packs, body, lines, clean, &values)) {
+      lower_scalar_block(fn, link->program, packs, body, lines, &link->operands, clean,
+                         &values)) {
     return values;
   }
+  body->size = lines->size = 0;
   *clean = 0;
   Lower lower = {.fn = fn,
                  .out = body,
