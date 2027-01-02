@@ -59,10 +59,10 @@ static inline uint32_t asm_start_slot(const AsmWord *u, uint32_t base, uint32_t 
  * position and relocate only the pointer slots. Both vector terminators
  * and the upper halves of the guest words start zeroed. */
 static inline uint32_t asm_start_stack(const AsmWord *w, AsmStrings strings,
-                                       uint32_t stack) {
+                                       uint32_t stack, uint32_t service) {
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
-  uint32_t fn = ir_host_bind(b, 2, asm_start_name(strings, "process"));
+  uint32_t fn = ir_host_bind(b, 2, service);
   fn = ir_append(b, ZX01_BOX, ZX01_DYN, &fn, 1);
   uint32_t args = asm_start_call(b, fn, ir_append(b, ZX01_NULL, ZX01_DYN, NULL, 0));
   uint32_t fact = asm_start_name(strings, "fact"),

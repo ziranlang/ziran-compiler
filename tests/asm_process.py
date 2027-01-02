@@ -81,7 +81,9 @@ complete:''' + exit_result, 42)
         for fd, address, count, status in ((0, 'rsp', 1, 247), (1, 'rsp-1', 2, 242),
                                            (1, 'rsp', 65537, 234), (1, 'rsp', 0, 0)):
             probe(f'mov eax,1\nmov edi,{fd}\nlea rsi,[{address}]\nmov edx,{count}\nsyscall' + exit_result, status)
-        for body in ('mov eax,39\nmov ah,0', 'mov eax,1\nmov edi,4', 'mov eax,257'):
+        from asm_files import check_files
+        check_files(probe, work)
+        for body in ('mov eax,39\nmov ah,0', 'mov eax,1\nmov edi,4', 'mov eax,258'):
             result = subprocess.run([writer, '1', image, mode], cwd=root, env=env,
                                     input=f'global main\nmain: {body}\nsyscall\nret\n'.encode(),
                                     capture_output=True, timeout=10)

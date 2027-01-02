@@ -39,7 +39,9 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
       state[11] = asm_saved_flags(&word, state);
     }
     state[1] = asm_literal(&word, (uint32_t)s->operand);
-    state[0] = asm_number(s) == 228
+    state[0] = asm_number(s) == 257 ? asm_file_open(&word, out, stack, state)
+               : asm_number(s) == 3 ? asm_file_close(&word, out, state[7])
+               : asm_number(s) == 228
                    ? asm_clock_read(&word, &out->data, stack, out->clock, state)
                : asm_number(s) == 39
                    ? asm_pid(&word, out->identity)

@@ -118,7 +118,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   uint32_t tail, units = (r.size + 1) / 2;
   uint32_t stack = asm_allocate(&b, &out->data, out->strings,
                                 out->vector_bytes + out->fp_bytes + out->target_bytes +
-                                    ASM_STATE_BYTES + 2ULL * units,
+                                    out->file_bytes + ASM_STATE_BYTES + 2ULL * units,
                                 &tail);
   if (out->vector_bytes) {
     out->vectors = asm_plus(&b, stack, tail);
@@ -129,11 +129,16 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   if (out->target_bytes) {
     out->target = asm_plus(&b, stack, tail + out->vector_bytes + out->fp_bytes);
   }
-  uint32_t regs = asm_plus(
-               &b, stack, tail + out->vector_bytes + out->fp_bytes + out->target_bytes),
+  if (out->file_bytes) {
+    out->files = asm_plus(&b, stack,
+                          tail + out->vector_bytes + out->fp_bytes + out->target_bytes);
+  }
+  uint32_t regs = asm_plus(&b, stack,
+                           tail + out->vector_bytes + out->fp_bytes +
+                               out->target_bytes + out->file_bytes),
            table = asm_plus(&b, regs, ASM_STATE_BYTES);
   uint32_t sp = asm_plus(&b, regs, 32),
-           top = out->process ? asm_start_stack(&w, out->strings, stack)
+           top = out->process ? asm_start_stack(&w, out->strings, stack, out->service)
                               : asm_literal(&w, ASM_STACK_BYTES);
   ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){sp, top}, 2);
   uint32_t id = out->strings.intern(out->strings.context, r.units, units);

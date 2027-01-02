@@ -215,7 +215,9 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   if (s->op == ZIRAN_ASM_SYSCALL) {
     uint32_t flags = out & asm_bit(11) ? 0x05150000u : 0;
     return (out & ~(3u | asm_bit(11))) | flags |
-           (asm_console(s)         ? asm_bit(2) | asm_bit(6)
+           (asm_number(s) == 257   ? asm_bit(7) | asm_bit(6) | asm_bit(2) | asm_bit(10)
+            : asm_number(s) == 3   ? asm_bit(7)
+            : asm_console(s)       ? asm_bit(2) | asm_bit(6)
             : asm_number(s) == 228 ? asm_bit(7) | asm_bit(6)
                                    : 0);
   }
@@ -366,9 +368,11 @@ typedef struct {
   AsmMemory data;
   int compact, process;
   char diagnostic[160];
+  uint32_t files, file_bytes, service;
   uint32_t identity, clock, vectors, vector_bytes, fp, fp_bytes, target, target_bytes;
 } AsmOutput;
 
+#include "asm_files.h"
 #include "asm_step.h"
 #include "asm_compact.h"
 
@@ -384,7 +388,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
    * A fallthrough predecessor is always the immediately preceding step. */
   uint32_t used = 1;
   unsigned bits = out->process ? 64 : 32;
-  out->vector_bytes = out->fp_bytes = out->target_bytes = 0;
+  out->file_bytes = out->vector_bytes = out->fp_bytes = out->target_bytes = 0;
   int memory = out->process, balance = 0, returns = 0;
   queue[0] = 0;
   p[0].leader = p[0].reached = 1;
@@ -394,6 +398,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     unsigned op = s[i].op;
     if (op == ZIRAN_ASM_SYSCALL &&
         (!s[i].condition || (!asm_terminates(s + i) && !asm_console(s + i) &&
+                             asm_number(s + i) != 3 && asm_number(s + i) != 257 &&
                              asm_number(s + i) != 39 && asm_number(s + i) != 228))) {
       if (s[i].condition) {
         snprintf(out->diagnostic, sizeof out->diagnostic,
@@ -405,6 +410,12 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
                  s[i].line);
       }
       goto invalid;
+    }
+    if (op == ZIRAN_ASM_SYSCALL &&
+        (asm_number(s + i) == 257 || asm_number(s + i) == 3)) {
+      out->file_bytes = ASM_FD_BYTES;
+      memory = 1;
+      bits = 64;
     }
     if (op == ASM_FALL_OFF) {
       goto invalid;
@@ -502,6 +513,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   /* Incoming arithmetic flags have no defined value at function entry. */
   if (p[0].live >> 16) {
     goto invalid;
+  }
+  if (out->process || out->file_bytes) {
+    out->service = asm_start_name(out->strings, "process");
   }
   uint32_t first_block = 1 + (out->process ? ASM_START_BLOCKS : 0);
   uint32_t blocks = first_block;
@@ -623,8 +637,13 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   uint32_t stack = UINT32_MAX, token = UINT32_MAX;
   if (memory) {
     uint32_t tail;
-    stack = asm_allocate(&b, &out->data, out->strings,
-                         out->vector_bytes + out->fp_bytes + out->target_bytes, &tail);
+    stack = asm_allocate(
+        &b, &out->data, out->strings,
+        out->vector_bytes + out->fp_bytes + out->target_bytes + out->file_bytes, &tail);
+    if (out->file_bytes) {
+      out->files = asm_plus(
+          &b, stack, tail + out->vector_bytes + out->fp_bytes + out->target_bytes);
+    }
     if (out->target_bytes) {
       out->target = asm_plus(&b, stack, tail + out->vector_bytes + out->fp_bytes);
     }
@@ -643,7 +662,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     state[ASM_DIRECTION_SLOT] = ir_constant(&b, ZX01_BOOL, 0);
   }
   if (out->process) {
-    state[4] = asm_start_stack(&word, out->strings, stack);
+    state[4] = asm_start_stack(&word, out->strings, stack, out->service);
   } else if (p[0].live & asm_bit(4)) {
     state[4] = asm_literal(&word, ASM_STACK_BYTES);
   }

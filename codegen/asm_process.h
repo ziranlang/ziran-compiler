@@ -23,6 +23,17 @@ static inline unsigned asm_process_blocks(const ZiranAsmStep64 *s, IrSignature *
   if (s->op != ZIRAN_ASM_SYSCALL || asm_terminates(s)) {
     return 0;
   }
+  if (asm_number(s) == 257 || asm_number(s) == 3) {
+    int open = asm_number(s) == 257;
+    unsigned blocks = open ? 15 : 5;
+    if (sig) {
+      if (open) {
+        sig[at + 1] = sig[at + 8] = (IrSignature){wide, 1};
+      }
+      sig[at + blocks - 1] = (IrSignature){wide, 1};
+    }
+    return blocks;
+  }
   if (asm_number(s) == 228) {
     if (sig) {
       sig[at + 2] = (IrSignature){wide, 1};
