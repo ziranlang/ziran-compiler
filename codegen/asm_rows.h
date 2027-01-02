@@ -27,7 +27,8 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
   unsigned op = s->op;
   if ((op >= ZIRAN_ASM_ADD && op <= ZIRAN_ASM_TEST) || asm_is_shift(op) ||
       op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_NEG || op == ZIRAN_ASM_CARRY ||
-      op == ZIRAN_ASM_BT) {
+      op == ZIRAN_ASM_BT ||
+      (op == ZIRAN_ASM_XMM && (s->condition & ZIRAN_XMM_KIND) == ZIRAN_XMM_COMPARE)) {
     key.flags = p[1].live >> 16;
   }
   if (op == ZIRAN_ASM_SYSCALL && !asm_terminates(s)) {

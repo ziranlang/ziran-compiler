@@ -113,8 +113,12 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   ir_position(&b, 0);
   uint32_t tail, units = (r.size + 1) / 2;
   uint32_t stack =
-      asm_allocate(&b, &out->data, out->strings, ASM_STATE_BYTES + 2ULL * units, &tail);
-  uint32_t regs = asm_plus(&b, stack, tail),
+      asm_allocate(&b, &out->data, out->strings,
+                   out->vector_bytes + ASM_STATE_BYTES + 2ULL * units, &tail);
+  if (out->vector_bytes) {
+    out->vectors = asm_plus(&b, stack, tail);
+  }
+  uint32_t regs = asm_plus(&b, stack, tail + out->vector_bytes),
            table = asm_plus(&b, regs, ASM_STATE_BYTES);
   uint32_t sp = asm_plus(&b, regs, 32), top = asm_literal(&w, ASM_STACK_BYTES);
   ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){sp, top}, 2);

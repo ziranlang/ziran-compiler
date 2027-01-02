@@ -9,7 +9,9 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
                             uint32_t immediate) {
   IrBuilder *builder = word.builder;
   unsigned bits = word.bits, type = word.type, op = s->op;
-  if (op == ZIRAN_ASM_SYSCALL) {
+  if (op == ZIRAN_ASM_XMM) {
+    asm_xmm(&word, out->vectors, state, s, flags);
+  } else if (op == ZIRAN_ASM_SYSCALL) {
     if (flags) {
       state[11] = asm_saved_flags(&word, state);
     }
