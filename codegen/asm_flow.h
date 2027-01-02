@@ -218,7 +218,7 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
            (asm_console(s) ? asm_bit(2) | asm_bit(6)
             : asm_number(s) == 228 || asm_number(s) == 11
                 ? asm_bit(7) | asm_bit(6)
-                : asm_file_plan(asm_number(s)).inputs);
+                : asm_service_plan(asm_number(s)).inputs);
   }
   if (s->op == ASM_BAD_TOKEN) {
     return 0;
@@ -368,12 +368,14 @@ typedef struct {
   AsmMemory data;
   int compact, process;
   char diagnostic[160];
-  uint32_t files, file_bytes, service;
+  uint32_t files, file_bytes, service, child_lookup;
+  int children;
   uint32_t identity, clock, vectors, vector_bytes, fp, fp_bytes, target, target_bytes;
 } AsmOutput;
 
 #include "asm_mapping.h"
 #include "asm_files.h"
+#include "asm_children.h"
 #include "asm_step.h"
 #include "asm_compact.h"
 
@@ -400,7 +402,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (op == ZIRAN_ASM_SYSCALL &&
         (!s[i].condition ||
          (!asm_terminates(s + i) && !asm_console(s + i) &&
-          !asm_file_plan(asm_number(s + i)).blocks && asm_number(s + i) != 39 &&
+          !asm_service_plan(asm_number(s + i)).blocks && asm_number(s + i) != 39 &&
           asm_number(s + i) != 228 && asm_number(s + i) != 11))) {
       if (s[i].condition) {
         snprintf(out->diagnostic, sizeof out->diagnostic,
@@ -414,8 +416,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       goto invalid;
     }
     if (op == ZIRAN_ASM_SYSCALL && !asm_console(s + i) &&
-        asm_file_plan(asm_number(s + i)).blocks) {
-      out->file_bytes = ASM_FD_BYTES;
+        asm_service_plan(asm_number(s + i)).blocks) {
+      out->children |= asm_child_call(asm_number(s + i));
+      out->file_bytes = ASM_FD_BYTES + (out->children ? ASM_CHILD_BYTES : 0);
       memory = 1;
       bits = 64;
     }
@@ -577,6 +580,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       division = 1;
       blocks += asm_div_blocks(s + i);
     }
+  }
+  if (out->children) {
+    asm_child_function(out);
   }
   if (out->data.directory_bytes) {
     asm_unmap_function(&out->data);

@@ -18,46 +18,52 @@ static inline int asm_console(const ZiranAsmStep64 *s) {
          s->reg <= 2;
 }
 
-/* File routines are emitted inline in either graph. Keep their input
+/* Service routines are emitted inline in either graph. Keep their input
  * register masks and block layouts together, including path scan loops. */
 typedef struct {
   unsigned blocks, inputs, scan, second;
-} AsmFilePlan;
+} AsmServicePlan;
 
-static inline AsmFilePlan asm_file_plan(unsigned nr) {
+static inline AsmServicePlan asm_service_plan(unsigned nr) {
   uint32_t a = asm_bit(7), ab = a | asm_bit(6), abc = ab | asm_bit(2),
            abcd = abc | asm_bit(10);
   switch (nr) {
   case 0:
-    return (AsmFilePlan){18, abc, 15, 0};
+    return (AsmServicePlan){18, abc, 15, 0};
   case 1:
-    return (AsmFilePlan){20, abc, 12, 0};
+    return (AsmServicePlan){20, abc, 12, 0};
   case 8:
-    return (AsmFilePlan){11, abc, 0, 0};
+    return (AsmServicePlan){11, abc, 0, 0};
   case 217:
-    return (AsmFilePlan){10, abc, 7, 0};
+    return (AsmServicePlan){10, abc, 7, 0};
   case 17:
-    return (AsmFilePlan){12, abcd, 9, 0};
+    return (AsmServicePlan){12, abcd, 9, 0};
   case 18:
-    return (AsmFilePlan){12, abcd, 6, 0};
+    return (AsmServicePlan){12, abcd, 6, 0};
   case 3:
   case 74:
-    return (AsmFilePlan){5, a, 0, 0};
+    return (AsmServicePlan){5, a, 0, 0};
   case 4:
-    return (AsmFilePlan){10, ab, 1, 0};
+    return (AsmServicePlan){10, ab, 1, 0};
   case 5:
   case 77:
-    return (AsmFilePlan){6, ab, 0, 0};
+    return (AsmServicePlan){6, ab, 0, 0};
+  case 57:
+    return (AsmServicePlan){7, 0, 0, 0};
+  case 61:
+    return (AsmServicePlan){12, abcd, 0, 0};
+  case 62:
+    return (AsmServicePlan){5, ab, 0, 0};
   case 257:
-    return (AsmFilePlan){15, abcd, 2, 9};
+    return (AsmServicePlan){15, abcd, 2, 9};
   case 258:
-    return (AsmFilePlan){10, abc, 2, 0};
+    return (AsmServicePlan){10, abc, 2, 0};
   case 263:
-    return (AsmFilePlan){11, abc, 2, 0};
+    return (AsmServicePlan){11, abc, 2, 0};
   case 264:
-    return (AsmFilePlan){17, abcd, 2, 9};
+    return (AsmServicePlan){17, abcd, 2, 9};
   default:
-    return (AsmFilePlan){0};
+    return (AsmServicePlan){0};
   }
 }
 
@@ -66,7 +72,7 @@ static inline unsigned asm_process_blocks(const ZiranAsmStep64 *s, IrSignature *
   if (s->op != ZIRAN_ASM_SYSCALL || asm_terminates(s)) {
     return 0;
   }
-  AsmFilePlan plan = asm_file_plan(asm_number(s));
+  AsmServicePlan plan = asm_service_plan(asm_number(s));
   if (plan.blocks && !asm_console(s)) {
     if (sig) {
       if (asm_number(s) <= 1) {

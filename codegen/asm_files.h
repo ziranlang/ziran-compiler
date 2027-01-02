@@ -228,7 +228,7 @@ static inline uint32_t asm_file_step(const AsmWord *w, AsmOutput *out, uint32_t 
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
   AsmStrings names = out->strings;
-  uint32_t done = b->next + asm_file_plan(nr).blocks - 1;
+  uint32_t done = b->next + asm_service_plan(nr).blocks - 1;
   if (nr <= 1 || nr == 17 || nr == 18) {
     return asm_file_transfer(w, out, stack, state, s, done);
   }

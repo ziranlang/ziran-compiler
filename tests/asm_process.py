@@ -41,6 +41,8 @@ def check_process(writer, work):
         probe('mov eax,39\nsyscall\ntest rax,rax\nsetg al\nmovzx eax,al' + exit_result, 1)
         probe('mov eax,39\nsyscall\nmov eax,ecx' + exit_result, 7)
         probe('xor eax,eax\nstd\nmov eax,39\nsyscall\nmov rax,r11\nshr rax,2' + exit_result, 145)
+        from asm_children import check_children
+        check_children(probe)
         arena = 1 << 32
         for address, size, expected in ((arena, 1, 0), (arena, arena, 0),
                                         (2 * arena - 4096, 4096, 0), (arena + 1, 1, 234),

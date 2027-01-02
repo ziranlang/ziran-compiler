@@ -40,7 +40,9 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
     }
     state[1] =
         immediate == UINT32_MAX ? asm_literal(&word, (uint32_t)s->operand) : immediate;
-    state[0] = !asm_console(s) && asm_file_plan(asm_number(s)).blocks
+    state[0] = asm_child_call(asm_number(s))
+                   ? asm_child_step(&word, out, stack, state, asm_number(s))
+               : !asm_console(s) && asm_service_plan(asm_number(s)).blocks
                    ? asm_file_step(&word, out, stack, state, s)
                : asm_number(s) == 11
                    ? ir_append(builder, ZX01_CALL, ZX01_I64,
