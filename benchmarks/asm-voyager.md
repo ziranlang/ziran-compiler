@@ -145,3 +145,23 @@ about medians also reached 66.11 ms on the same image. Keep direct IR
 opt-in pending runtime parity. The independent reader counted 106,082
 instructions in 11 functions. All five Linux references passed. The
 image SHA-256 is `0e87751bce642c9a3431573dcdb14bf7bd523788b6e83647b94e36efa14e4082`.
+
+### Reusing template keys and classifying scalar instructions early
+
+Compiler `e12373a3` reuses the normalized first step of each compact
+shape. In 13 alternating direct writer pairs with equal image hashes,
+median time fell from 208.19 to 204.23 ms, with 12 faster pairs. Assembly
+`54b035c` routes scalar instructions using the native encoder's mnemonic
+classification. In a separate 13-pair test of just the NASM unit, median
+time fell from 161.26 to 152.21 ms, with all pairs faster.
+
+| Direct path | Build ms | Peak KiB per build |
+| --- | --- | --- |
+| Reused keys | 250, 246, 249, 257, 246 | 38680, 39252, 38416, 38848, 38280 |
+| With scalar classification | 237, 237, 240, 237, 237 | 39892, 40104, 39124, 39744, 39192 |
+
+Both full builds produced the same 1,897,040-byte image as the preceding
+measurement and passed the independent reader and all five Linux references.
+At 237 ms and 39,744 KiB median peak, compilation was 2.64 times as fast
+as the original build. Seven launches after warm-up measured 11.83 ms for
+version and 62.40 ms for about. The full-build target remains 62.5 ms.
