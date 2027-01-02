@@ -220,6 +220,33 @@ static void reject_rewrite(IrWords *body, IrWords *lines, IrWords *control,
   }
 }
 
+static void reserved_ids(void) {
+  IrWords body = {0}, lines = {0}, scratch = {0}, control = {0};
+  *ir_reserve(&body, 1) = 1;
+  size_t entry = ir_block(&body, 1);
+  body.words[entry - 1] = ZX01_I32;
+  ir_emit(&body, entry, ZX01_RETURN, ZX01_VOID, (uint32_t[]){0}, 1);
+  *ir_reserve(&lines, 1) = 0;
+  ir_graph_pass(&body, &lines, &control, &scratch, 1, NULL, 1);
+  body.words[entry - 1] = ZX01_VOID;
+  reject_rewrite(&body, &lines, &control, &scratch);
+  body.words[entry - 1] = 3;
+  reject_rewrite(&body, &lines, &control, &scratch);
+  body.size = 0;
+  *ir_reserve(&body, 1) = 1;
+  entry = ir_block(&body, 0);
+  ir_emit(&body, entry, 3, ZX01_I32, NULL, 0);
+  ir_emit(&body, entry, ZX01_RETURN, ZX01_VOID, (uint32_t[]){0}, 1);
+  *ir_reserve(&lines, 1) = 0;
+  reject_rewrite(&body, &lines, &control, &scratch);
+  body.words[entry + 1] = ir_header(ZX01_UNDEFINED, 3, 0);
+  reject_rewrite(&body, &lines, &control, &scratch);
+  free(body.words);
+  free(lines.words);
+  free(scratch.words);
+  free(control.words);
+}
+
 static void rewritten(void) {
   IrWords body = {0}, lines = {0}, scratch = {0}, control = {0};
   *ir_reserve(&body, 1) = 1;
@@ -242,6 +269,7 @@ static void rewritten(void) {
 }
 
 int main(void) {
+  reserved_ids();
   rewritten();
   references();
   scalars();

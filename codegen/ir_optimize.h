@@ -387,6 +387,9 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
       zx_error("ZX01 excess block parameters");
     }
     for (uint32_t k = 0; k < block->params; k++, value++) {
+      if (!block->types[k] || !ir_type(block->types[k])) {
+        zx_error("invalid IR type %u in block %u parameter %u", block->types[k], b, k);
+      }
       alias[value] = value;
       defs[value] = UINT32_MAX;
       owner[value] = b;
@@ -396,6 +399,10 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
       CleanOp *op = &ops[count++];
       op->live = 0;
       op->a = ir_read_op(&cursor, &op->op, &op->type, &op->n);
+      if (!ir_opcode(op->op) || !ir_type(op->type)) {
+        zx_error("invalid IR instruction %u type %u in block %u operation %u", op->op,
+                 op->type, b, j);
+      }
       if (!op->n && (op->op == ZX01_CONVERT || op->op == ZX01_INTRINSIC)) {
         zx_error("missing IR selector");
       }

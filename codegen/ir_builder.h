@@ -17,17 +17,6 @@ typedef struct {
   size_t current;
 } IrBuilder;
 
-static inline int ir_type(uint32_t type) {
-  switch (type) {
-#define IR_TYPE(name, id, text) case ZX01_##name:
-    ZX01_TYPES(IR_TYPE)
-#undef IR_TYPE
-    return 1;
-  default:
-    return 0;
-  }
-}
-
 static inline IrBuilder ir_begin(IrWords *body, IrWords *types, uint32_t result,
                                  const IrSignature *signatures, uint32_t blocks) {
   if (!blocks || !signatures || !ir_type(result) || body == types || body->size) {
@@ -64,7 +53,7 @@ static inline void ir_expect(const IrBuilder *b, uint32_t value, uint32_t type) 
 
 static inline uint32_t ir_append(IrBuilder *b, uint32_t op, uint32_t type,
                                  const uint32_t *args, uint32_t n) {
-  if (!b->current || !ir_type(type) || (op >= ZX01_JUMP && type)) {
+  if (!b->current || !ir_opcode(op) || !ir_type(type) || (op >= ZX01_JUMP && type)) {
     zx_error("invalid IR emission");
   }
   ir_emit(b->body, b->current, op, type, args, n);

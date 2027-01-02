@@ -4,6 +4,26 @@
 #include "../../zx/wire.h"
 #include <string.h>
 
+static inline int ir_type(uint32_t type) {
+  switch (type) {
+#define IR_TYPE(name, id, text) case ZX01_##name:
+    ZX01_TYPES(IR_TYPE)
+#undef IR_TYPE
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+/* Use the wire declarations so reserved IDs cannot enter optimization,
+ * including through bodies that bypass the typed builder. */
+static inline int ir_opcode(uint32_t op) {
+#define IR_OPCODE(name, id, text) [id] = 1,
+  static const unsigned char known[] = {ZX01_OPERATIONS(IR_OPCODE)};
+#undef IR_OPCODE
+  return op < sizeof known && known[op];
+}
+
 /* Compiler-owned SSA. A function starts with its block count. A block holds
  * parameter types followed by counted operations. Parameters and non-void
  * results receive consecutive value IDs in definition order. Keep offsets
