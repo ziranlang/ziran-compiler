@@ -51,11 +51,10 @@ static inline size_t ir_block(IrWords *body, uint32_t params) {
   return body->size - 1;
 }
 
-/* Operands belong to the producer and must not alias the growing body. */
-static inline void ir_emit(IrWords *body, size_t block, uint32_t op, uint32_t type,
-                           const uint32_t *args, size_t n) {
+static inline uint32_t *ir_operands(IrWords *body, size_t block, uint32_t op,
+                                    uint32_t type, size_t n) {
   if (block >= body->size || op > UINT8_MAX || type > UINT8_MAX ||
-      n > UINT32_MAX / 4 - 2 || (n && !args)) {
+      n > UINT32_MAX / 4 - 2) {
     zx_error("invalid IR instruction");
   }
   size_t prefix = 1 + (n >= UINT16_MAX);
@@ -65,8 +64,18 @@ static inline void ir_emit(IrWords *body, size_t block, uint32_t op, uint32_t ty
   if (prefix == 2) {
     out[1] = (uint32_t)n;
   }
+  return out + prefix;
+}
+
+/* Operands belong to the producer and must not alias the growing body. */
+static inline void ir_emit(IrWords *body, size_t block, uint32_t op, uint32_t type,
+                           const uint32_t *args, size_t n) {
+  if (n && !args) {
+    zx_error("missing IR operands");
+  }
+  uint32_t *out = ir_operands(body, block, op, type, n);
   if (n) {
-    memcpy(out + prefix, args, n * sizeof *args);
+    memcpy(out, args, n * sizeof *args);
   }
 }
 

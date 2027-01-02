@@ -2,7 +2,7 @@
  * Branches split blocks. Short-lived temporaries cross edges as explicit
  * arguments. Within a block moves are SSA aliases, never copies. */
 #include "encode.h"
-#include "typed_ir.h"
+#include "ir_builder.h"
 #include "../../zx/image.h"
 #include "../../zx/ops01.h"
 #include "../../zx/ssa.h"
@@ -4142,17 +4142,15 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
           push(g, p->modules[i].id);
           push(g, access_signature(g, sig_count, set, type));
           push(g, 0);
-          push(&body, 1);
-          size_t block = ir_block(&body, set);
-          if (set) {
-            body.words[block - 1] = type;
-          }
-          uint32_t args[] = {i, k, 0};
-          ir_emit(&body, block, set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
-                  set ? ZX01_VOID : type, args, 2 + set);
-          ir_emit(&body, block, ZX01_RETURN, ZX01_VOID, args + 2, !set);
-          /* One setter parameter or one getter result. */
-          finish_body(g, &body, &listing, &link, 1);
+          IrSignature entry = {&type, (uint32_t)set};
+          IrBuilder builder =
+              ir_begin(&body, &link.operands, set ? ZX01_VOID : type, &entry, 1);
+          uint32_t param = ir_position(&builder, 0);
+          uint32_t args[] = {i, k, param};
+          uint32_t value = ir_append(&builder, set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
+                                     set ? ZX01_VOID : type, args, 2 + set);
+          ir_return(&builder, value);
+          finish_body(g, &body, &listing, &link, ir_finish(&builder));
         }
       }
       free(map);

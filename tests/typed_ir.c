@@ -1,6 +1,6 @@
 /* The optimizer and writer must agree at both sides of the long count escape.
  * Build with cc -std=c11 tests/typed_ir.c and run the resulting executable. */
-#include "../codegen/typed_ir.h"
+#include "../codegen/ir_builder.h"
 #include <assert.h>
 #include <setjmp.h>
 
@@ -57,8 +57,28 @@ static void edges(void) {
   }
 }
 
+static void builder(void) {
+  IrWords body = {0}, types = {0};
+  uint32_t params[] = {ZX01_I32, ZX01_I32};
+  IrSignature sig[] = {{params, 2}, {params, 2}, {params, 1}};
+  IrBuilder b = ir_begin(&body, &types, ZX01_I32, sig, 3);
+  uint32_t x = ir_position(&b, 0);
+  uint32_t sum = ir_arithmetic(&b, ZX01_ADD, x, x + 1);
+  uint32_t test = ir_constant(&b, ZX01_BOOL, 1);
+  ir_transfer(&b, UINT32_MAX, (IrEdge){1, 2, (uint32_t[]){sum, x}}, (IrEdge){0});
+  uint32_t y = ir_position(&b, 1);
+  ir_transfer(&b, test, (IrEdge){1, 2, (uint32_t[]){y + 1, y}}, (IrEdge){2, 1, &y});
+  uint32_t z = ir_position(&b, 2);
+  ir_return(&b, z);
+  assert(ir_finish(&b) == 7);
+  assert(body.words[0] == 3 && types.words[z] == ZX01_I32);
+  free(body.words);
+  free(types.words);
+}
+
 int main(void) {
   edges();
+  builder();
   IrWords body = {0};
   *ir_reserve(&body, 1) = 2;
   size_t first = ir_block(&body, 1);
