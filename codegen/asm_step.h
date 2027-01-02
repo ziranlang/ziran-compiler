@@ -2,6 +2,7 @@
 #define ZIRAN_ASM_STEP_H
 
 #include "asm_carry.h"
+#include "asm_product.h"
 
 /* The two graph layouts share instruction semantics. An immediate supplied
  * by a row has already been masked to the guest operand width. */
@@ -55,6 +56,8 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
         asm_div_sign(&word, asm_slice(&word, state[0], 0, s->width), s->width);
     state[2] =
         asm_merge(&word, state[2], asm_slice(&word, mask, 0, s->width), 2, s->width);
+  } else if (op == ZIRAN_ASM_PRODUCT) {
+    asm_product(&word, s, state, flags);
   } else if (op == ZIRAN_ASM_DIV) {
     asm_divide(&word, s, state, trap);
   } else if (asm_is_rotate(op)) {

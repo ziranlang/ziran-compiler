@@ -40,3 +40,29 @@ cmc
 setbe [rsp+20]
 seta [rsp+21]''', rows)
     print(count+len(rows), 'native carry, borrow and bit updates passed both layouts')
+
+
+def check_products(compare):
+    import random
+    import struct
+    rng = random.Random(712)
+    count = 0
+    for width, rhs, size in [(8, 'ah', 'byte'), (16, 'dx', 'word'),
+                             (32, 'edx', 'dword'), (64, 'rdx', 'qword')]:
+        sign = 1 << (width - 1)
+        edges = [0, 1, sign-1, sign, sign+1, 2*sign-1]
+        rows = [struct.pack('<QQ', x, y) + bytes(48) for x in edges for y in edges]
+        rows += [rng.randbytes(64) for _ in range(12)]
+        for op in ('mul', 'imul'):
+            for operand in (rhs, f'{size} [rsp+8]'):
+                compare(f'''mov rax,[rsp]
+mov rdx,[rsp+8]
+{op} {operand}
+mov [rsp+16],rax
+mov [rsp+24],rdx
+setc [rsp+32]
+setnc [rsp+33]
+seto [rsp+34]
+setno [rsp+35]''', rows)
+                count += len(rows)
+    print(count, 'native full-width products passed both layouts')
