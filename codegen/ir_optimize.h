@@ -310,6 +310,9 @@ static void check_uses(const IrIndex *index, const ZxSsaDominator *dom) {
     uint32_t available = block->first + block->params;
     for (uint32_t j = 0; j < block->count; ++j) {
       const IrOp *op = index->ops + block->start + j;
+      if (op->op == ZX01_LOAD || op->op == ZX01_STORE || op->op == ZX01_MEMORY) {
+        ir_check_memory(index, op);
+      }
       for (uint32_t k = 0; k < op->n; ++k) {
         if (!CLEAN_VALUE(op, k)) {
           continue;

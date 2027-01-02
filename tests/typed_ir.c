@@ -95,7 +95,31 @@ static void vector(void) {
   free(body.words);
 }
 
+static void memory(void) {
+  IrWords body = {0}, types = {0};
+  IrSignature sig = {0};
+  IrBuilder b = ir_begin(&body, &types, ZX01_I64, &sig, 1);
+  ir_position(&b, 0);
+  uint32_t bytes = ir_constant(&b, ZX01_I32, 8);
+  uint32_t addr = ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_ALLOC, &bytes, 1);
+  uint32_t value = ir_constant(&b, ZX01_I64, UINT64_MAX);
+  ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){addr, value}, 2);
+  uint32_t loaded = ir_memory(&b, ZX01_LOAD, ZX_LOAD_I64, &addr, 1);
+  ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &addr, 1);
+  ir_return(&b, loaded);
+  uint32_t count = ir_finish(&b);
+  assert(count == 4 && types.words[loaded] == ZX01_I64);
+  free(body.words);
+  free(types.words);
+  if (!setjmp(rejected)) {
+    uint32_t args[3];
+    ir_memory_shape(ZX01_LOAD, ZX_LOAD_KINDS, 1, args);
+    abort();
+  }
+}
+
 int main(void) {
+  memory();
   vector();
   edges();
   builder();

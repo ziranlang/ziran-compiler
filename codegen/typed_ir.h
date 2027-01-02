@@ -155,6 +155,37 @@ static inline uint32_t ir_value_type(const IrIndex *index, uint32_t id) {
   return block->types[id - block->first];
 }
 
+/* The operand vector starts with a memory selector. Derive its complete
+ * signature for both direct construction and legacy producer verification. */
+static inline uint32_t ir_memory_shape(uint32_t op, uint32_t kind, uint32_t count,
+                                       uint32_t types[3]) {
+  uint32_t result;
+  types[0] = ZX01_I32;
+  if (op == ZX01_LOAD && kind < ZX_LOAD_KINDS && count == 1) {
+    return zx01_load_type(kind);
+  }
+  if (op == ZX01_STORE && kind < ZX_STORE_KINDS && count == 2) {
+    types[1] = zx01_store_type(kind);
+    return ZX01_VOID;
+  }
+  if (op == ZX01_MEMORY && count && zx01_memory_shape(kind, types, &result) == count) {
+    return result;
+  }
+  zx_error("invalid IR memory operation %u selector %u", op, kind);
+}
+
+static inline void ir_check_memory(const IrIndex *index, const IrOp *op) {
+  uint32_t types[3];
+  if (!op->n || ir_memory_shape(op->op, op->a[0], op->n - 1, types) != op->type) {
+    zx_error("wrong IR memory result type");
+  }
+  for (uint32_t i = 1; i < op->n; ++i) {
+    if (ir_value_type(index, op->a[i]) != types[i - 1]) {
+      zx_error("wrong IR memory operand type at %u", i);
+    }
+  }
+}
+
 static inline void ir_check_edge(const IrIndex *index, const uint32_t *edge) {
   if (!edge[0] || edge[0] >= index->block_count) {
     zx_error("invalid IR target %u", edge[0]);

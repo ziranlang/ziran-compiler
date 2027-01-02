@@ -88,6 +88,20 @@ static inline uint32_t ir_constant(IrBuilder *b, uint32_t type, uint64_t bits) {
   return ir_append(b, ZX01_CONST, type, words, 1 + wide);
 }
 
+static inline uint32_t ir_memory(IrBuilder *b, uint32_t op, uint32_t kind,
+                                 const uint32_t *values, uint32_t count) {
+  uint32_t types[3], args[4] = {kind};
+  uint32_t result = ir_memory_shape(op, kind, count, types);
+  if (!values || count > 3) {
+    zx_error("invalid IR memory inputs");
+  }
+  for (uint32_t i = 0; i < count; ++i) {
+    ir_expect(b, values[i], types[i]);
+    args[i + 1] = values[i];
+  }
+  return ir_append(b, op, result, args, count + 1);
+}
+
 static inline uint32_t ir_arithmetic(IrBuilder *b, uint32_t op, uint32_t x,
                                      uint32_t y) {
   if (x >= b->types->size || (op != ZX01_ADD && op != ZX01_SUB && op != ZX01_MUL)) {
