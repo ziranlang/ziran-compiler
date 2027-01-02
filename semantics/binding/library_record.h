@@ -267,7 +267,7 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   C99 *c = m->c99;
   char source_digest[65];
   zx_sha256_hex(m->source.text, m->source.length, source_digest);
-  uint32_t magic = r->program ? 0x5a435001 : 0x5a4c5206;
+  uint32_t magic = r->program ? 0x5a435002 : 0x5a4c5206;
   if (record_word(r, magic) != magic ||
       strcmp(record_name(r, source_digest), source_digest) ||
       strcmp(record_name(r, strrchr(m->path, '/') + 1), strrchr(m->path, '/') + 1) ||
@@ -450,13 +450,18 @@ static int read_library(Frontend *f, SourceModule *m) {
   r->frontend = f;
   r->reading = 1;
   r->program = ((ModuleEntry *)m)->part_read ? m->next->c99 : NULL;
+  CompilerProfile io;
+  compiler_profile_enter(&io, "library.input", m->path);
   r->data = frontend_read_source(f, path, &r->size);
+  compiler_profile_leave(&io);
   char digest[65];
   if (r->size < sizeof digest) {
     zx_error("short library record");
   }
   r->size -= sizeof digest;
+  compiler_profile_enter(&io, "library.digest", m->path);
   zx_sha256_hex(r->data, r->size, digest);
+  compiler_profile_leave(&io);
   if (memcmp(digest, r->data + r->size, sizeof digest)) {
     zx_error("damaged library record");
   }
@@ -634,7 +639,9 @@ static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
   }
   if (r->reading) {
     fn->parameters = grow(NULL, fn->arity + 1, sizeof *fn->parameters);
-    fn->code = grow(NULL, fn->length + 1, sizeof *fn->code);
+    if (!r->program) {
+      fn->code = grow(NULL, fn->length + 1, sizeof *fn->code);
+    }
   }
   record_bytes(r, fn->parameters, fn->arity);
   if (record_word(r, fn->signature != NULL)) {
@@ -654,19 +661,59 @@ static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
     if (r->reading) {
       fn->code_lines = grow(NULL, fn->length, sizeof *fn->code_lines);
     }
-    record_bytes(r, fn->code_lines, fn->length * sizeof *fn->code_lines);
+    if (r->program) {
+      uint32_t line = 0;
+      for (uint32_t j = 0; j < fn->length; j++) {
+        line ^= part_integer(r, r->reading ? 0 : line ^ fn->code_lines[j]);
+        fn->code_lines[j] = line;
+      }
+    } else {
+      record_bytes(r, fn->code_lines, fn->length * sizeof *fn->code_lines);
+    }
+  }
+  uint32_t *args = NULL, remaining = 0;
+  if (r->program) {
+    if (!r->reading) {
+      for (uint32_t j = 0; j < fn->length; j++) {
+        remaining += fn->code[j].count;
+      }
+    }
+    remaining = record_word(r, remaining);
+    if (r->reading) {
+      size_t bytes =
+          (size_t)fn->length * sizeof *fn->code + (size_t)remaining * sizeof *args;
+      fn->code = grow(NULL, bytes + 1, 1);
+      fn->packed_operands = 1;
+      args = (uint32_t *)(fn->code + fn->length);
+    }
   }
   for (uint32_t j = 0; j < fn->length; j++) {
     ZxInstruction *op = fn->code + j;
     if (r->reading) {
       *op = (ZxInstruction){0};
     }
-    op->op = record_word(r, op->op);
-    op->count = record_word(r, op->count);
-    if (r->reading && op->count) {
-      op->args = grow(NULL, op->count, sizeof *op->args);
+    if (r->program) {
+      op->op = part_integer(r, op->op);
+      op->count = part_integer(r, op->count);
+      if (op->count > remaining) {
+        zx_error("invalid C part operand count");
+      }
+      remaining -= op->count;
+      if (r->reading) {
+        op->args = args;
+        args += op->count;
+      }
+      for (uint32_t k = 0; k < op->count; k++) {
+        op->args[k] = part_integer(r, r->reading ? 0 : op->args[k]);
+      }
+    } else {
+      op->op = record_word(r, op->op);
+      op->count = record_word(r, op->count);
+      if (r->reading && op->count) {
+        op->args = grow(NULL, op->count, sizeof *op->args);
+      }
+      record_bytes(r, op->args, op->count * sizeof *op->args);
     }
-    record_bytes(r, op->args, op->count * sizeof *op->args);
     if (op->op == ZX_OP_RESOURCE) {
       zx_error("unsupported library resource");
     }
@@ -803,6 +850,21 @@ static void library_body(LibraryRecord *r, SourceModule *m) {
     }
     tail = &s->next;
   }
+#ifdef ZIRAN_NATIVE
+  if (r->program) {
+    compiler_c_part = (CPartCode){.program = p,
+                                  .base = r->base,
+                                  .count = r->count,
+                                  .init = z->init,
+                                  .reading = r->reading};
+    if (r->reading) {
+      CompilerImage *code = &compiler_c_part.code;
+      code->length = record_word(r, 0);
+      code->data = grow(NULL, code->length, 1);
+      record_bytes(r, code->data, code->length);
+    }
+  }
+#endif
   if (r->reading && r->at != r->size) {
     zx_error("trailing library data");
   }
@@ -818,21 +880,11 @@ static void start_recording(Frontend *f, struct LibraryStrings *log) {
   f->string_pool->recording = log;
 }
 
-static void save_recording(Frontend *f, SourceModule *m, const char *path) {
-  LibraryRecord r = {.frontend = f,
-                     .base = ((C99 *)m->c99)->function_base,
-                     .count = ((ModuleEntry *)m)->reserved};
-  r.program = ((ModuleEntry *)m)->part_write ? m->next->c99 : NULL;
-  library_declarations(&r, m);
-  if (r.program) {
-    part_data(&r, m->c99);
-  }
-  library_body(&r, m);
-  f->string_pool->recording = NULL;
+static void publish_record(LibraryRecord r, const char *path) {
   char digest[65];
   zx_sha256_hex(r.data, r.at, digest);
   record_bytes(&r, digest, sizeof digest);
-  char *temp = source_alloc(&f->arena, strlen(path) + 8);
+  char *temp = grow(NULL, strlen(path) + 8, 1);
   sprintf(temp, "%s.XXXXXX", path);
   FILE *out = host_temp_file(temp);
   if (!out) {
@@ -844,5 +896,43 @@ static void save_recording(Frontend *f, SourceModule *m, const char *path) {
     host_unlink(temp);
     zx_error("cannot publish library record %s", path);
   }
+  free(temp);
+}
+
+#ifdef ZIRAN_NATIVE
+static LibraryRecord pending_part;
+
+void publish_c_part(void) {
+  CPartCode *part = &compiler_c_part;
+  if (!part->reading) {
+    record_word(&pending_part, part->code.length);
+    record_bytes(&pending_part, part->code.data, part->code.length);
+    publish_record(pending_part, getenv("ZIRAN_C_PART_WRITE"));
+    pending_part = (LibraryRecord){0};
+  }
+  free(part->original);
+  free(part->code.data);
+  *part = (CPartCode){0};
+}
+#endif
+
+static void save_recording(Frontend *f, SourceModule *m, const char *path) {
+  LibraryRecord r = {.frontend = f,
+                     .base = ((C99 *)m->c99)->function_base,
+                     .count = ((ModuleEntry *)m)->reserved};
+  r.program = ((ModuleEntry *)m)->part_write ? m->next->c99 : NULL;
+  library_declarations(&r, m);
+  if (r.program) {
+    part_data(&r, m->c99);
+  }
+  library_body(&r, m);
+  f->string_pool->recording = NULL;
+#ifdef ZIRAN_NATIVE
+  if (r.program) {
+    pending_part = (LibraryRecord){.data = r.data, .size = r.size, .at = r.at};
+    return;
+  }
+#endif
+  publish_record(r, path);
 }
 #endif

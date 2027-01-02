@@ -1287,6 +1287,15 @@ static void compact(Link *link, int library) {
     }
   }
   uint32_t nm = 0, nf = 0;
+#ifdef ZIRAN_NATIVE
+  CPartCode *part = &compiler_c_part;
+  if (part->program == p) {
+    part->original = calloc(p->function_count, sizeof *part->original);
+    if (!part->original) {
+      zx_error("out of memory");
+    }
+  }
+#endif
   const uint32_t *order = initialization_order(link);
   ZxModule *ordered = source_alloc(arena, p->module_count * sizeof *ordered);
   for (uint32_t n = 0; n < p->module_count; n++) {
@@ -1345,9 +1354,21 @@ static void compact(Link *link, int library) {
       compiler_dispose_function(fn);
       continue;
     }
+#ifdef ZIRAN_NATIVE
+    /* Only whole, untrimmed bodies have a stable identity across links. */
+    if (part->program == p && i - part->base < part->count && i != part->init &&
+        !link->omitted[i]) {
+      part->original[nf] = i - part->base + 1;
+    }
+#endif
     functions.items[i] = nf;
     p->functions[nf++] = *fn;
   }
+#ifdef ZIRAN_NATIVE
+  if (part->program == p) {
+    part->linked = nf;
+  }
+#endif
   p->function_count = nf;
   register_methods(link, &p->functions[linked_index(functions, p->modules[0].init)]);
   relocate(arena, p, modules, functions);

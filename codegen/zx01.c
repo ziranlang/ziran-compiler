@@ -2733,6 +2733,18 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
       args += op->count;
     }
   }
+#ifdef ZIRAN_NATIVE
+  if (compiler_c_part.program == p) {
+    CPartCode *part = &compiler_c_part;
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < part->linked; i++) {
+      if (remap[i] != NONE) {
+        part->original[out++] = part->original[i];
+      }
+    }
+    part->linked = out;
+  }
+#endif
   free(words);
   for (uint32_t m = 0; m < p->module_count; m++) {
     modules[m] = p->modules[m];
@@ -3866,7 +3878,18 @@ static uint32_t access_signature(Graph *g, size_t count, int set, uint32_t type)
   return set ? signature(g, count, set_shape, 4) : signature(g, count, get_shape, 3);
 }
 
+#ifdef ZIRAN_NATIVE
+#include "c_part.h"
+#endif
+
 CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue android) {
+#ifdef ZIRAN_NATIVE
+  CPartCode *part = compiler_c_part.program == p ? &compiler_c_part : NULL;
+  PartFrames cache = {0};
+  if (part) {
+    part_frames_begin(&cache, part);
+  }
+#endif
   ENCODE_BEGIN(prune);
   PrunedProgram *pruned = prune_program(p);
   ENCODE_END(prune);
@@ -4087,6 +4110,14 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     frame[2] = fn->name;
     frame[3] = signatures[i];
     frame[4] = init ? 0 : fn->captures;
+#ifdef ZIRAN_NATIVE
+    uint32_t id = part ? part_references(&cache, part, &link, i) : 0;
+    if (id && part->reading && part_restore_frame(&cache, id, g, &listing)) {
+      continue;
+    }
+    size_t start = g->size, before = listing.length;
+    uint32_t line = listing.line;
+#endif
     ENCODE_BEGIN(lower);
     int clean = 0;
     uint32_t values;
@@ -4108,7 +4139,20 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     ENCODE_BEGIN(emit);
     emit_body(g, &body, &listing, clean ? NULL : &link, values);
     ENCODE_END(emit);
+#ifdef ZIRAN_NATIVE
+    if (id && !part->reading) {
+      part_save_frame(&cache, id, g, start, &listing, before, line);
+    }
+#endif
   }
+#ifdef ZIRAN_NATIVE
+  if (part) {
+    free(cache.references.words);
+    part->code.data = (unsigned char *)cache.frames.words;
+    part->code.length = cache.frames.size * 4;
+    compiler_profile_count("library.frames.restored", cache.hits);
+  }
+#endif
   for (int set = 0; set < 2; set++) {
     for (uint32_t i = 0; i < p->module_count; i++) {
       uint32_t *map = link.accessors[set][i];

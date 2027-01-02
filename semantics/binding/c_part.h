@@ -2,6 +2,24 @@
  * parsed on every invocation. Check the actual C declarations across that
  * boundary, not their much less specific host-value export descriptors. */
 #include "../../frontends/c99/scope_lookup.h"
+#include "../../../zx/wire.h"
+
+/* Most registers and instruction counts fit in a byte. Keep the same bounded
+ * integer representation as the final image, including for source lines. */
+static uint32_t part_integer(LibraryRecord *r, uint32_t value) {
+  if (r->reading) {
+    size_t n = zx01_read_u32((unsigned char *)r->data + r->at, r->size - r->at, &value);
+    if (!n) {
+      zx_error("invalid C part operand");
+    }
+    r->at += n;
+  } else {
+    unsigned char bytes[5];
+    size_t n = zx01_write_u32(bytes, value);
+    record_bytes(r, bytes, n);
+  }
+  return value;
+}
 
 static void part_shape(LibraryRecord *r, CType *t, CRecord **parents, unsigned depth) {
   if (depth >= 128 || t->length || t->lengths) {

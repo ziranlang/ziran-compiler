@@ -188,6 +188,11 @@ CompilerImage driver_encode_zx01(Driver *d) {
   compiler_profile_enter(&phase, "encode", NULL);
   ZxValue android = package_android_entries(d->runtime, &d->arena, d->sdk_lock);
   CompilerImage image = zx_encode_graph(&d->runtime->program, d->runtime, android);
+#ifdef ZIRAN_NATIVE
+  if (compiler_c_part.program == &d->runtime->program) {
+    publish_c_part();
+  }
+#endif
   compiler_profile_count("image.bytes", image.length);
   compiler_profile_leave(&phase);
   return image;

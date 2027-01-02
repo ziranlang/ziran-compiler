@@ -11,13 +11,17 @@ ROOT = Path(__file__).resolve().parents[3]
 HEADER = '''typedef struct { int x, y; } Pair;
 extern int seed, bias;
 Pair adjust(Pair);
+int extra(int);
+int increment(int);
 int callback(int);
 '''
 LIBRARY = '''#include "shared.h"
-int seed = 7;
+int seed = 6;
+int increment(int n) { return n + 1; }
+int extra(int n) { return n + 9; }
 int (*hook)(int) = callback;
 Pair adjust(Pair p) {
-  p.x = callback(p.x + seed);
+  p.x = callback(increment(p.x) + seed);
   p.y = hook(p.y) + bias;
   return p;
 }
@@ -66,6 +70,8 @@ def check(folder, sources):
         counts = {r['phase']: r['count'] for r in profile['records']}
         assert counts['c99.modules.parsed'] == (1 if mode == 'READ' else 2)
         assert counts.get('library.records.read', 0) == int(mode == 'READ')
+        if mode == 'READ':
+            assert counts['library.frames.restored'] > 0
         return image.read_bytes()
 
     def execute(expected):
@@ -85,6 +91,10 @@ def check(folder, sources):
     fresh = build()
     assert build('READ') == fresh
     execute(b'24 15\n')
+    # Change the set of reachable library functions and renumber local calls.
+    program.write_text(edited.replace('p = adjust(p);', 'p.x = extra(p.x); p = adjust(p);'))
+    assert build() == build('READ')
+    execute(b'51 15\n')
     program.write_text(edited.replace('x * 3', 'triple(x)'))
     build('READ', 'changed C part calling convention')
     program.write_text(PROGRAM.replace('#include "shared.h"', HEADER.replace('int x, y', 'long x, y')))
