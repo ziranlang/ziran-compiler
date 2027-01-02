@@ -155,7 +155,8 @@ typedef struct {
 
 static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
                                    uint32_t *state, uint32_t stack,
-                                   const ZiranAsmStep64 *s, AsmLocked *locked) {
+                                   const ZiranAsmStep64 *s, AsmLocked *locked,
+                                   uint32_t immediate) {
   IrBuilder *b = w->builder;
   unsigned reg = asm_slot(s->reg & 31), width = s->width;
   int push = s->op == ZIRAN_ASM_PUSH, pop = s->op == ZIRAN_ASM_POP;
@@ -195,7 +196,8 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
     *locked = (AsmLocked){s, b->next, addr};
   }
   if (push || s->op == ZIRAN_ASM_STORE) {
-    uint32_t value = s->reg & ZIRAN_ASM_IMMEDIATE
+    uint32_t value = immediate != UINT32_MAX ? immediate
+                     : s->reg & ZIRAN_ASM_IMMEDIATE
                          ? asm_literal(w, s->operand)
                          : asm_slice(w, state[reg], s->reg, width);
     unsigned kind = width == 8    ? ZX_STORE_I8

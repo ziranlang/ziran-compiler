@@ -46,14 +46,14 @@ static inline void asm_string(const AsmWord *w, const AsmMemory *m, uint32_t *st
                            .reg = load ? 0 : ZIRAN_ASM_TEMP,
                            .width = s->width,
                            .operand = asm_string_address(6, address)};
-    asm_memory_step(w, m, state, stack, &read, &unlocked);
+    asm_memory_step(w, m, state, stack, &read, &unlocked, UINT32_MAX);
   }
   if (!load) {
     ZiranAsmStep64 write = {.op = ZIRAN_ASM_STORE,
                             .reg = store ? 0 : ZIRAN_ASM_TEMP,
                             .width = s->width,
                             .operand = asm_string_address(7, address)};
-    asm_memory_step(w, m, state, stack, &write, &unlocked);
+    asm_memory_step(w, m, state, stack, &write, &unlocked, UINT32_MAX);
   }
   for (unsigned reg = store ? 7 : 6; reg <= (load ? 6u : 7u); ++reg) {
     state[reg] = asm_slice(w, asm_binary(w, ZX01_ADD, state[reg], step), 0, address);
