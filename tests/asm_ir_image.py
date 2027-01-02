@@ -212,6 +212,29 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $-2,-4(%rsp)\nimull $-3,-4(%rsp),%ecx\nimulw $7,%cx,%ax\nmovzwl %ax,%eax\nret\n',
         'global main\nmain: mov dword [rsp-4],-2\nimul ecx,[rsp-4],-3\nimul ax,cx,7\nmovzx eax,ax\nret\n',
     )))
+    for dividend, divisor in [(-127, 3), (127, -3), (-127, -3), (-2**63, 1),
+                               (-2**64, 5), (-2**110+7, -2**60), (2**90+19, -2**63)]:
+        q = abs(dividend) // abs(divisor)
+        if (dividend < 0) != (divisor < 0):
+            q = -q
+        r = dividend - divisor*q
+        hi, lo = divmod(dividend, 2**64)
+        gas = 'cqto' if -2**63 <= dividend < 2**63 else f'movabsq ${hi},%rdx'
+        intel = 'cqo' if -2**63 <= dividend < 2**63 else f'mov rdx,{hi}'
+        cases.append((42, (
+            f'.text\n.globl main\nmain: movabsq ${lo},%rax\n{gas}\nmovabsq ${divisor},%rcx\nidivq %rcx\nmovabsq ${q},%rcx\ncmpq %rcx,%rax\njne .Lbad\nmovabsq ${r},%rcx\ncmpq %rcx,%rdx\njne .Lbad\nmovl $42,%eax\nret\n.Lbad: xorl %eax,%eax\nret\n',
+            f'global main\nmain: mov rax,{lo}\n{intel}\nmov rcx,{divisor}\nidiv rcx\nmov rcx,{q}\ncmp rax,rcx\njne .bad\nmov rcx,{r}\ncmp rdx,rcx\njne .bad\nmov eax,42\nret\n.bad: xor eax,eax\nret\n',
+        )))
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: movl $-127,%eax\ncbtw\nmovl $-3,%ecx\nidivb %cl\nmovzbl %al,%eax\nret\n',
+        'global main\nmain: mov eax,-127\ncbw\nmov ecx,-3\nidiv cl\nmovzx eax,al\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $-127,%eax\ncwtd\nmovl $-3,%ecx\nidivw %cx\ncwtl\ncltq\nret\n',
+        'global main\nmain: mov eax,-127\ncwd\nmov ecx,-3\nidiv cx\ncwde\ncdqe\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $-127,%eax\ncltd\nmovl $-3,-4(%rsp)\nidivl -4(%rsp)\naddl %edx,%eax\nincl %eax\nret\n',
+        'global main\nmain: mov eax,-127\ncdq\nmov dword [rsp-4],-3\nidiv dword [rsp-4]\nadd eax,edx\ninc eax\nret\n',
+    ))])
     for hi, lo, divisor in [(0, 127, 3), (1, 13, 7), (2**64-2, 2**64-1, 2**64-1),
                             (2**63+5, 0xdeadbeef01234567, 2**63+19)]:
         q, r = divmod((hi << 64) | lo, divisor)
@@ -348,6 +371,9 @@ int main(void) {
     for body in ('mov rax,0x100000000\nmov eax,[rax]\nxor eax,eax',
                  'xor ecx,ecx\ncmovne eax,[rsp]', 'mov rdi,rsp\nmov ecx,1\nrep stosb', 'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
                  'push rax', 'mov [rsp],al',
+                 'mov eax,128\nmov ecx,1\nidiv cl', 'mov eax,-129\nmov ecx,1\nidiv cl',
+                 'mov rax,0x8000000000000000\ncqo\nmov rcx,-1\nidiv rcx',
+                 'xor eax,eax\ncdq\nidiv edx',
                  'xor edx,edx\ndiv rdx', 'mov edx,1\nmov ecx,1\ndiv ecx',
                  'call bad\nret\nbad: xor eax,eax\nmov [rsp],rax',
                  'call bad\nret\nbad: mov rax,0x100000001\nmov [rsp],rax',
@@ -357,7 +383,7 @@ int main(void) {
         run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
-        reason = (b'uncaught undefined value' if body == 'push rax' or body.startswith('call bad') or '\ndiv ' in body else
+        reason = (b'uncaught undefined value' if body == 'push rax' or body.startswith('call bad') or '\ndiv ' in body or '\nidiv ' in body else
                   b'trap: memory access out of range')
         assert trap.returncode == 1 and reason in trap.stderr, (source, trap)
     for operation in ('mov [rel item],al', 'mov eax,[rel item+1]',
@@ -369,4 +395,4 @@ int main(void) {
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
         assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and nineteen traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and twenty-three traps')

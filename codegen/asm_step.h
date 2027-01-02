@@ -31,6 +31,11 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
     asm_string(&word, &out->data, state, stack, s);
   } else if (asm_cpu_query(op)) {
     asm_cpu(&word, state, machine, op, stack);
+  } else if (op == ZIRAN_ASM_SIGN_HIGH) {
+    uint32_t mask =
+        asm_div_sign(&word, asm_slice(&word, state[0], 0, s->width), s->width);
+    state[2] =
+        asm_merge(&word, state[2], asm_slice(&word, mask, 0, s->width), 2, s->width);
   } else if (op == ZIRAN_ASM_DIV) {
     asm_divide(&word, s, state, trap);
   } else if (asm_is_shift(op)) {
