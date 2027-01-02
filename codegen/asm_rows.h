@@ -22,6 +22,12 @@ static inline int asm_has_displacement(unsigned op) {
   return op >= ZIRAN_ASM_LOAD && op <= ZIRAN_ASM_LEA;
 }
 
+static inline int asm_fixed_access(const ZiranAsmStep64 *s) {
+  return (s->op == ZIRAN_ASM_LOAD || s->op == ZIRAN_ASM_STORE) &&
+         !(s->condition & ZIRAN_ASM_BIT_STRING) && ziran_asm_base(s->operand) < 0 &&
+         ziran_asm_index(s->operand) < 0;
+}
+
 static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int group) {
   AsmKey key = {.step = *s};
   unsigned op = s->op;
@@ -45,11 +51,14 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
       key.bytes = 4;
     }
   }
-  /* Preserve direct section resolution for fixed loads and stores. Dynamic
-   * addressing shares the base, index, scale and address width in the key. */
-  if (asm_has_displacement(op) &&
-      (op == ZIRAN_ASM_LEA || ziran_asm_base(s->operand) >= 0 ||
-       ziran_asm_index(s->operand) >= 0)) {
+  /* Resolve fixed addresses while packing the rows. Bit strings still
+   * need their signed register index at run time. */
+  if (asm_fixed_access(s)) {
+    key.bytes = 4;
+    key.step.operand &= UINT64_MAX << 32;
+  } else if (asm_has_displacement(op) &&
+             (op == ZIRAN_ASM_LEA || ziran_asm_base(s->operand) >= 0 ||
+              ziran_asm_index(s->operand) >= 0)) {
     uint32_t disp = s->operand;
     if (disp) {
       key.bytes = disp <= INT16_MAX || disp >= UINT32_MAX - INT16_MAX ? 2 : 4;
@@ -105,7 +114,8 @@ static inline void asm_row_field(uint16_t *units, uint32_t *at, uint64_t v,
 
 /* The predecessor lists are dead after liveness. Reuse incoming for the
  * shape ID and block for the byte offset, retaining the source index. */
-static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p) {
+static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
+                               const AsmMemory *memory) {
   size_t limit = n < 65536 ? n : 65536, capacity = 2;
   while (capacity < 2 * limit) {
     capacity *= 2;
@@ -241,6 +251,10 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p) {
                        : asm_has_displacement(s[i].op)
                            ? (uint32_t)s[i].operand
                            : s[i].operand & asm_mask(s[i].width);
+      if (asm_fixed_access(s + i)) {
+        value = asm_static_offset(memory, s[i].operand, s[i].width / 8,
+                                  s[i].op == ZIRAN_ASM_STORE);
+      }
       asm_row_field(rows.units, &at, value, k.bytes);
     }
     if (s[i].op == ZIRAN_ASM_JUMP) {

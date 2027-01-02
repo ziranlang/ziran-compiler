@@ -125,28 +125,39 @@ static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
 
 /* Static RIP-relative accesses already have an exact guest offset. Resolve
  * once while building the graph instead of emitting a test per section. */
+static inline uint32_t asm_static_offset(const AsmMemory *m, uint64_t descriptor,
+                                         unsigned bytes, int store) {
+  uint32_t at = (uint32_t)descriptor;
+  if (ziran_asm_address_bits(descriptor) == 64 && at > INT32_MAX) {
+    return UINT32_MAX;
+  }
+  if (at <= ASM_STACK_BYTES - bytes) {
+    return at;
+  }
+  uint64_t offset = ASM_STACK_BYTES;
+  for (size_t i = 0; i < m->count; ++i) {
+    const ZiranAsmSection *section = m->sections + i;
+    if (at >= section->base && section->size >= bytes &&
+        at - section->base <= section->size - bytes) {
+      if (store && !section->writable) {
+        break;
+      }
+      offset += at - section->base;
+      return offset < UINT32_MAX ? (uint32_t)offset : UINT32_MAX;
+    }
+    offset += (section->size + 1ULL) & ~1ULL;
+  }
+  return UINT32_MAX;
+}
+
 static inline uint32_t asm_static_address(IrBuilder *b, const AsmMemory *m,
                                           uint32_t stack, uint64_t descriptor,
                                           unsigned bytes, int store) {
-  uint32_t at = (uint32_t)descriptor;
-  if (ziran_asm_address_bits(descriptor) == 64 && at > INT32_MAX) {
+  uint32_t at = asm_static_offset(m, descriptor, bytes, store);
+  if (at == UINT32_MAX) {
     return asm_ir_const(b, UINT32_MAX);
   }
-  if (at <= ASM_STACK_BYTES - bytes) {
-    return ir_arithmetic(b, ZX01_ADD, stack, asm_ir_const(b, at));
-  }
-  for (size_t i = 0; i < m->count; ++i) {
-    const ZiranAsmSection *section = m->sections + i;
-    if (at < section->base || section->size < bytes ||
-        at - section->base > section->size - bytes) {
-      continue;
-    }
-    if (store && !section->writable) {
-      break;
-    }
-    return ir_arithmetic(b, ZX01_ADD, m->bases[i], asm_ir_const(b, at - section->base));
-  }
-  return asm_ir_const(b, UINT32_MAX);
+  return ir_arithmetic(b, ZX01_ADD, stack, asm_ir_const(b, at));
 }
 
 /* ZX allocates private linear memory for this invocation. No other thread
@@ -182,7 +193,17 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
     locked->load = NULL;
   } else if (!push && !pop && !bit_string && s->op != ZIRAN_ASM_LEA &&
              ziran_asm_base(s->operand) < 0 && ziran_asm_index(s->operand) < 0) {
-    addr = asm_static_address(b, m, stack, s->operand, width / 8, store || atomic);
+    if (immediate == UINT32_MAX) {
+      addr = asm_static_address(b, m, stack, s->operand, width / 8, store || atomic);
+    } else {
+      /* Compact rows carry a checked allocation offset. Keep an invalid
+       * row invalid even when the allocation base is nonzero. */
+      AsmWord small = {b, ZX01_I32, 32};
+      uint32_t at = asm_truncate(b, immediate), bad = asm_ir_const(b, UINT32_MAX);
+      uint32_t valid = asm_compare(&small, 1, at, bad);
+      uint32_t ptr = ir_arithmetic(b, ZX01_ADD, stack, at);
+      addr = ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){valid, ptr, bad}, 3);
+    }
   } else {
     offset = push || pop ? state[4] : asm_effective(w, state, s->operand, immediate);
     if (bit_string) {

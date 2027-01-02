@@ -75,6 +75,19 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         assert int(result.stdout) == 42
         offsets.append(int(result.stderr))
     assert offsets[0] == offsets[1], offsets
+    # Static guest addresses share code even across odd-sized sections.
+    fixed = []
+    for count in (2, 258):
+        program.write_text('global main\nmain: mov eax,41\n' + ''.join(
+            f'mov [rel data+{i*4}],eax\nmov eax,[rel data+{i*4}]\n' for i in range(count)) +
+            'add eax,[rel one]\nret\nsection .rodata\npad: db 3\nsection .data\n'
+            f'data: times {count} dd 0\none: dd 1\n')
+        result = run(writer, '1', image, '12', program, capture_output=True)
+        assert int(result.stdout) == 42
+        run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+        fixed.append(int(result.stderr))
+    assert fixed[0] == fixed[1], fixed
+    print('2 and 258 pairs of fixed data accesses, compact IR values', fixed, flush=True)
     # Cross the one-byte tag boundary, including an extended final return.
     program.write_text('global main\nmain: mov eax,42\n' + ''.join(
         f'shl r{reg},{shift}\n' for reg in range(8, 13) for shift in range(1, 64)) + 'ret\n')

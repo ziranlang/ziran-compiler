@@ -63,7 +63,7 @@ static inline uint32_t asm_slot_address(const AsmWord *w, uint32_t base, unsigne
 static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n,
                                AsmPoint *p, int balance, uint32_t machine,
                                int division) {
-  AsmRows r = asm_rows(s, n, p);
+  AsmRows r = asm_rows(s, n, p, &out->data);
   uint32_t dispatch = 1 + (out->process ? ASM_START_BLOCKS : 0);
   uint32_t blocks = dispatch + 1 + (r.count - 1) + 2 * (r.count > 255);
   for (uint32_t i = 0; i < r.count; i++) {
