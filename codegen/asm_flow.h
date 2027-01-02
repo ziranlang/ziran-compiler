@@ -188,6 +188,8 @@ static inline IrEdge asm_edge(const AsmPoint *p, const uint32_t *state,
 typedef struct {
   IrFunction *fn;
   IrWords *types;
+  AsmStrings strings;
+  AsmMemory data;
 } AsmOutput;
 
 static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t n,
@@ -311,8 +313,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   uint32_t state[32] = {0}, yes[32], no[32];
   uint32_t stack = UINT32_MAX, token = UINT32_MAX;
   if (memory) {
-    uint32_t bytes = asm_ir_const(&b, ASM_STACK_BYTES), one = asm_ir_const(&b, 1);
-    stack = ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_ZEROED, (uint32_t[]){one, bytes}, 2);
+    stack = asm_allocate(&b, &out->data, out->strings);
   }
   uint32_t zero = asm_literal(&word, 0);
   for (unsigned j = 0; j < 16; j++) {
@@ -379,7 +380,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
     } else {
       if (op >= ZIRAN_ASM_LOAD) {
-        asm_memory_step(&word, state, stack, s + i);
+        asm_memory_step(&word, &out->data, state, stack, s + i);
       } else {
         unsigned width = s[i].width, dst = s[i].reg & 31, reg = dst & 15;
         uint32_t old = state[reg];
@@ -453,11 +454,25 @@ static inline int asm_flow_emit(void *context, const ZiranAsmStep64 *s, size_t n
   return ok;
 }
 
+static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n,
+                                const ZiranAsmSection *sections, size_t count) {
+  AsmOutput *out = context;
+  out->data = (AsmMemory){sections, count, calloc(count, sizeof(uint32_t))};
+  if (count && !out->data.bases) {
+    zx_error("cannot allocate assembly section addresses");
+  }
+  int ok = asm_flow_emit(out, s, n);
+  free(out->data.bases);
+  out->data = (AsmMemory){0};
+  return ok;
+}
+
 static inline int asm_ir_flow(const char *source, size_t length, int intel,
-                              IrFunction *fn, IrWords *types, char *error,
-                              size_t capacity) {
-  AsmOutput output = {fn, types};
-  ZiranAsmFlow64 flow = {3, &output, asm_flow_emit};
-  return ziran_asm_flow64_x86_64(source, length, intel, &flow, error, capacity);
+                              IrFunction *fn, IrWords *types, AsmStrings strings,
+                              char *error, size_t capacity) {
+  AsmOutput output = {.fn = fn, .types = types, .strings = strings};
+  ZiranAsmUnit unit = {1, &output, asm_unit_emit};
+  return strings.intern &&
+         ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
 #endif

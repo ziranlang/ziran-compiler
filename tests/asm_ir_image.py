@@ -67,6 +67,14 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: xorl %eax,%eax\n' + 'call .Lone\n' * 42 + 'ret\n.Lone: addl $1,%eax\nret\n',
         'global main\nmain: xor eax,eax\n' + 'call one\n' * 42 + 'ret\none: add eax,1\nret\n',
     )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: movq addr(%rip),%rdx\nmovl (%rdx),%eax\nmovl %eax,buf+4(%rip)\nxorl %eax,%eax\nmovl buf+4(%rip),%eax\nret\n.data\naddr: .quad item\n.section .rodata\nitem: .long 42\n.bss\nbuf: .zero 16\n',
+        'global main\nmain: mov rdx,[rel addr]\nmov eax,[rdx]\nmov [rel buf+4],eax\nxor eax,eax\nmov eax,[rel buf+4]\nret\nsection .data\naddr: dq item\nsection .rodata\nitem: dd 42\nsection .bss\nbuf: resb 16\n',
+    )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: leaq item(%rip),%rdx\nxorl %eax,%eax\nmovb 4(%rdx),%al\nret\n.section .rodata\nitem: .byte 255,0,0,216,42\n',
+        'global main\nmain: lea rdx,[rel item]\nxor eax,eax\nmov al,[rdx+4]\nret\nsection .rodata\nitem: db 255,0,0,216,42\n',
+    )))
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
             cases.append((None, (
@@ -108,4 +116,12 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         reason = (b'uncaught undefined value' if body == 'push rax' or body.startswith('call bad') else
                   b'trap: memory access out of range')
         assert trap.returncode == 1 and reason in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus nine traps')
+    for operation in ('mov [rel item],al', 'mov eax,[rel item+1]',
+                      'mov al,[rel item-1]'):
+        source = f'global main\nmain: {operation}\nret\nsection .rodata\nitem: dd 42\n'
+        run(writer, '1', image, '2', input=source.encode())
+        run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+        trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
+                              capture_output=True, timeout=5)
+        assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus twelve traps')

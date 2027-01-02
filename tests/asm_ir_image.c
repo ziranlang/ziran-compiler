@@ -5,10 +5,28 @@
 #include <assert.h>
 #include <stdio.h>
 
+typedef struct {
+  ZxRuntime *runtime;
+  ZxProgram *program;
+} StringTable;
+
+static uint32_t intern(void *context, const uint16_t *units, uint32_t count) {
+  StringTable *table = context;
+  ZxProgram *p = table->program;
+  uint32_t index = p->string_count++;
+  p->strings = realloc(p->strings, p->string_count * sizeof *p->strings);
+  assert(p->strings);
+  p->strings[index] = zx_string(table->runtime, units, count);
+  return index;
+}
+
 int main(int argc, char **argv) {
   assert(argc == 4);
   ZxRuntime runtime = {0};
-  ZxValue strings[] = {zx_utf8(&runtime, "scalar"), zx_utf8(&runtime, "main")};
+  ZxValue *strings = malloc(2 * sizeof *strings);
+  assert(strings);
+  strings[0] = zx_utf8(&runtime, "scalar");
+  strings[1] = zx_utf8(&runtime, "main");
   ZxExport e = {.name = 1, .slot = 0, .descriptor = UINT32_MAX};
   ZxModule module = {.slots = 1, .export_count = 1, .exports = &e};
   ZxFunction fn[4] = {{0},
@@ -48,7 +66,9 @@ int main(int argc, char **argv) {
   char source[1024], error[512] = {0};
   size_t n = fread(source, 1, sizeof source, stdin);
   assert(feof(stdin));
-  if (!asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types, error, sizeof error)) {
+  StringTable table = {&runtime, &p};
+  if (!asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types,
+                   (AsmStrings){&table, intern}, error, sizeof error)) {
     fprintf(stderr, "%s\n", error);
     return 1;
   }
@@ -71,6 +91,7 @@ int main(int argc, char **argv) {
     free(f[i].lines.words);
   }
   free(types.words);
+  free(p.strings);
   compiler_dispose(&runtime);
   return 0;
 }

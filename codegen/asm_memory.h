@@ -5,6 +5,60 @@
  * byte span has been checked. ZX linear memory uses 32-bit addresses. */
 enum { ASM_STACK_BYTES = 32768 };
 
+typedef struct {
+  void *context;
+  uint32_t (*intern)(void *, const uint16_t *, uint32_t);
+} AsmStrings;
+
+typedef struct {
+  const ZiranAsmSection *sections;
+  size_t count;
+  uint32_t *bases;
+} AsmMemory;
+
+/* Pack adjacent bytes into the existing ZX string table. Guest section
+ * addresses retain their alignment gaps. The private allocation only needs
+ * one padding byte per odd-sized initializer, inaccessible to the guest. */
+static inline uint32_t asm_allocate(IrBuilder *b, AsmMemory *m, AsmStrings strings) {
+  uint64_t size = ASM_STACK_BYTES;
+  for (size_t i = 0; i < m->count; i++) {
+    size += (m->sections[i].size + 1u) & ~1u;
+  }
+  if (size > UINT32_MAX) {
+    zx_error("assembly static storage too large");
+  }
+  uint32_t bytes = asm_ir_const(b, size), one = asm_ir_const(b, 1);
+  uint32_t stack =
+      ir_memory(b, ZX01_MEMORY, ZX_MEMORY_ZEROED, (uint32_t[]){one, bytes}, 2);
+  uint32_t offset = ASM_STACK_BYTES;
+  for (size_t i = 0; i < m->count; i++) {
+    const ZiranAsmSection *s = m->sections + i;
+    uint32_t base = ir_arithmetic(b, ZX01_ADD, stack, asm_ir_const(b, offset));
+    m->bases[i] = base;
+    uint32_t count = (s->size + 1) / 2;
+    offset += 2 * count;
+    if (!s->bytes) {
+      continue;
+    }
+    uint16_t *units = malloc(count * sizeof *units);
+    if (!units) {
+      zx_error("cannot pack assembly section");
+    }
+    for (uint32_t j = 0; j < count; ++j) {
+      uint32_t k = 2 * j;
+      units[j] = s->bytes[k] | ((k + 1 < s->size ? s->bytes[k + 1] : 0) << 8);
+    }
+    uint32_t id = strings.intern(strings.context, units, count);
+    free(units);
+    uint32_t text = ir_append(b, ZX01_STRING, ZX01_TEXT, &id, 1);
+    uint32_t data = ir_append(b, ZX01_BOX, ZX01_DYN, &text, 1);
+    uint32_t capacity = asm_ir_const(b, count);
+    ir_memory(b, ZX01_MEMORY, ZX_MEMORY_UNIT_DATA, (uint32_t[]){base, data, capacity},
+              3);
+  }
+  return stack;
+}
+
 static inline uint32_t asm_truncate(IrBuilder *b, uint32_t value) {
   return ir_append(b, ZX01_CONVERT, ZX01_I32, (uint32_t[]){0, value}, 2);
 }
@@ -48,7 +102,25 @@ static inline uint32_t asm_stack_address(const AsmWord *w, uint32_t stack,
   return ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){valid, addr, invalid}, 3);
 }
 
-static inline void asm_memory_step(const AsmWord *w, uint32_t *state, uint32_t stack,
+static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
+                                     uint32_t addr, uint32_t offset, unsigned width,
+                                     int store) {
+  IrBuilder *b = w->builder;
+  for (size_t i = 0; i < m->count; i++) {
+    const ZiranAsmSection *s = m->sections + i;
+    if ((store && !s->writable) || s->size < width / 8) {
+      continue;
+    }
+    uint32_t delta = asm_binary(w, ZX01_SUB, offset, asm_literal(w, s->base));
+    uint32_t valid = asm_compare(w, 7, delta, asm_literal(w, s->size - width / 8));
+    uint32_t at = ir_arithmetic(b, ZX01_ADD, m->bases[i], asm_truncate(b, delta));
+    addr = ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){valid, at, addr}, 3);
+  }
+  return addr;
+}
+
+static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
+                                   uint32_t *state, uint32_t stack,
                                    const ZiranAsmStep64 *s) {
   IrBuilder *b = w->builder;
   unsigned reg = s->reg & 15, width = s->width;
@@ -63,6 +135,9 @@ static inline void asm_memory_step(const AsmWord *w, uint32_t *state, uint32_t s
     offset = asm_binary(w, ZX01_SUB, offset, asm_literal(w, 8));
   }
   uint32_t addr = asm_stack_address(w, stack, offset, width, push || pop);
+  if (!push && !pop) {
+    addr = asm_translate(w, m, addr, offset, width, s->op == ZIRAN_ASM_STORE);
+  }
   if (push || s->op == ZIRAN_ASM_STORE) {
     uint32_t value = s->reg & ZIRAN_ASM_IMMEDIATE
                          ? asm_literal(w, s->operand)
