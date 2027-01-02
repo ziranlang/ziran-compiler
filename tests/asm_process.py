@@ -18,7 +18,7 @@ def check_process(writer, work):
     (work / 'include').mkdir(exist_ok=True)
     (work / 'include' / 'result.inc').write_text('%define RESULT 42\n')
     entry = work / 'includes.asm'
-    entry.write_text('%include "result.inc"\nglobal main\nmain: mov eax,RESULT\nret\n')
+    entry.write_text('%include "result.inc"\nglobal main\nmain: endbr64\nnop\nmov eax,RESULT\nret\n')
     for mode in ('0', '4'):
         result = subprocess.run([writer.resolve(), '1', image.resolve(), mode, entry.name],
                                 cwd=work, check=True, env=env, capture_output=True, timeout=10)
