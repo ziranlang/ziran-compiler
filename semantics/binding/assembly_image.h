@@ -154,6 +154,24 @@ static uint32_t assembly_entry(AssemblyImage *image, IrWords *types, uint32_t ca
   return id;
 }
 
+/* Read directly into the expander's mutable storage. Report any size change
+ * through the ordered link so the preceding consumer always gets joined. */
+static int assembly_read_unit(const ZiranAsmIncludes *includes, char *bytes,
+                              size_t length) {
+  AssemblyInputs *inputs = includes->context;
+  FILE *in = frontend_open(inputs->frontend, includes->path);
+  if (!in) {
+    return 0;
+  }
+  int ok = fread(bytes, 1, length, in) == length && fgetc(in) == EOF && !ferror(in);
+  if (fclose(in) || !ok) {
+    return 0;
+  }
+  compiler_profile_count("assembly.stream.units", 1);
+  compiler_profile_count("assembly.stream.bytes", length);
+  return 1;
+}
+
 CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
                                       const char *root, SourceOverlay *overlays,
                                       const char **files, size_t count,
@@ -212,9 +230,10 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
                       .types = &types,
                       .strings = {&image, assembly_string},
                       .functions = {&image, assembly_function},
+                      .read_unit = assembly_read_unit,
                       .release_sources = assembly_release_sources,
                       .compact = 1};
-  AssemblyInputs inputs = {.frontend = &f};
+  AssemblyInputs inputs = {.frontend = &f, .stream = !overlays};
   ZiranAsmIncludes includes = {&inputs, path, assembly_include};
   ZiranNasmSource single = {entry.text, entry.length, &includes};
   const ZiranNasmSource *units =

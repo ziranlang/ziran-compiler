@@ -59,6 +59,9 @@ status:
             def total(phase, field='count'):
                 return sum(r[field] for r in records if r['phase'] == phase)
 
+            streamed = files if option else ()
+            assert total('assembly.stream.units') == len(streamed), records
+            assert total('assembly.stream.bytes') == sum(p.stat().st_size for p in streamed), records
             assert total('assembly.includes.reused') == reused, records
             assert total('image.bytes') == image.stat().st_size, records
             assert total('ir.register.functions') == total('encode.lower', 'calls'), records
@@ -87,11 +90,16 @@ status:
         padding = [root / f'unit-{i}.asm' for i in range(18)]
         for i, path in enumerate(padding):
             path.write_text(f'%define VALUE {i}\n')
+        padding[0].write_bytes(b'')
+        padding[8].write_bytes(b'; comment\n' * 27000)
         assert build(*padding, helper, reused=1) == 37
         assert image.read_bytes() == serial
         # Failure after the last pair must also close the worker, even though
         # the linker never calls the graph emitter.
         build(*padding, error=b'unresolved extern: status')
+        assert image.read_bytes() == serial
+        padding[10].write_bytes(b'; invalid\x00source\n')
+        build(*padding, helper, error=b'invalid NASM source')
         assert image.read_bytes() == serial
         padding[10].write_text('%include "missing.inc"\n')
         build(*padding, helper, error=b'source 12 (')

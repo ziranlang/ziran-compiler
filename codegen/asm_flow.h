@@ -387,6 +387,7 @@ typedef struct {
   AsmFunctions functions;
   AsmMemory data;
   ZiranAsmPair pair;
+  ZiranNasmRead read_unit;
   ZiranAsmTask finish_pairs, release_sources;
   void *pair_host;
   int compact, process;
@@ -975,13 +976,13 @@ static inline int asm_ir_sources(AsmOutput *out, const ZiranNasmSource *sources,
     return 0;
   }
   ZiranAsmUnit unit = {33, out, asm_unit_emit};
-  int ok =
-      mode == ASM_LINK_NASM
-          ? ziran_asm_pipeline_nasm(sources, count, unit.version, out, asm_unit_edit,
-                                    out->pair, out->pair_host, error, capacity)
-          : ziran_asm_direct_file(sources->source, sources->length, mode == ASM_INTEL,
-                                  sources->includes, &unit, asm_arm_emit, error,
-                                  capacity);
+  int ok = mode == ASM_LINK_NASM
+               ? ziran_asm_stream_nasm(sources, count, unit.version, out, asm_unit_edit,
+                                       out->pair, out->pair_host, out->read_unit, error,
+                                       capacity)
+               : ziran_asm_direct_file(sources->source, sources->length,
+                                       mode == ASM_INTEL, sources->includes, &unit,
+                                       asm_arm_emit, error, capacity);
   asm_finish_pairs(out);
   if (!ok && error && capacity && out->diagnostic[0]) {
     snprintf(error, capacity, "%s", out->diagnostic);

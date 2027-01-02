@@ -448,7 +448,7 @@ char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
 typedef struct {
   Frontend *frontend;
   SourceOverlay *headers[64];
-  int lookahead;
+  int lookahead, stream;
 } AssemblyInputs;
 
 static uint32_t import_hash(const char *name);
@@ -548,6 +548,17 @@ static ZiranNasmSource *assembly_units(AssemblyInputs *inputs, const Source *ent
     includes[i + 1] = (ZiranAsmIncludes){inputs, path, assembly_include};
     ZiranNasmSource *unit = &units[i + 1];
     unit->includes = &includes[i + 1];
+#ifdef ZIRAN_NATIVE
+    if (inputs->stream) {
+      HostFileInfo info;
+      if (host_stat(path, 1, &info) || info.kind != HOST_FILE || info.size > SIZE_MAX) {
+        zx_error("cannot size NASM source: %s", path);
+      }
+      unit->length = (size_t)info.size;
+      unit->source = NULL;
+      continue;
+    }
+#endif
     unit->source = frontend_read_source(f, path, &unit->length);
   }
   return units;
