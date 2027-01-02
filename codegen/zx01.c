@@ -176,38 +176,12 @@ static void require_import(uint32_t **imports, uint32_t *interfaces, uint32_t *c
   }
 }
 
-/* Collect only reachable direct bodies, alongside the register producer.
- * Record word offsets so relocation touches only HOST_BIND operands. */
-static void ir_imports(IrWords *body, uint32_t fn, IrWords *sites, uint32_t **imports,
-                       uint32_t *interfaces, uint32_t *count, uint32_t strings) {
-  IrCursor cursor = {body->words + 1, body->words + body->size};
-  for (uint32_t block = 0; block < body->words[0]; ++block) {
-    uint32_t params, ops;
-    ir_read_block(&cursor, &params, &ops);
-    for (uint32_t i = 0; i < ops; ++i) {
-      uint32_t op, type, n;
-      uint32_t *a = ir_read_op(&cursor, &op, &type, &n);
-      if (op != ZX01_HOST_BIND) {
-        continue;
-      }
-      if (n != 1 || type != ZX01_FN) {
-        zx_error("invalid IR host binding");
-      }
-      require_import(imports, interfaces, count, *a >> 30, *a & 0x3fffffff, strings);
-      uint32_t *site = ir_reserve(sites, 2);
-      site[0] = fn;
-      site[1] = (uint32_t)(a - body->words);
-    }
-  }
-  if (cursor.at != cursor.end) {
-    zx_error("trailing IR words");
-  }
-}
-
 /* Every module initializer runs for its side effects, including imports
  * that only register stylesheets. Module numbers and entry/view slots stay
  * fixed. Only functions unreachable from initializers can be removed. */
-static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct) {
+static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct,
+                                    IrWords *hosts) {
+  IrWords references = {0};
   uint32_t n = p->function_count;
   if (!n) {
     return NULL;
@@ -234,12 +208,15 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct) {
       pending[discovered++] = init;
     }
   }
-  /* Each function enters the queue once. As soon as all have been found,
-   * scanning the remaining bodies cannot change the result. */
-  for (uint32_t next = 0; next < discovered && discovered < n; next++) {
+  /* Each reachable direct body supplies function and host sites in one
+   * walk. Even when every function is live, host bindings are still needed. */
+  for (uint32_t next = 0; next < discovered && (direct || discovered < n); next++) {
     uint32_t id = pending[next];
     if (direct && direct[id].body.size) {
-      ir_functions(&direct[id].body, n, keep, pending, &discovered);
+      ir_trace_body(direct, id, n, keep, pending, &discovered, &references, hosts);
+      continue;
+    }
+    if (discovered == n) {
       continue;
     }
     const ZxFunction *f = &p->functions[id];
@@ -266,6 +243,7 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct) {
     }
   }
   if (discovered == n) {
+    free(references.words);
     free(keep);
     free(pending);
     free(words);
@@ -277,6 +255,8 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct) {
     remap[i] = keep[i] ? kept++ : NONE;
   }
   free(keep);
+  ir_remap_sites(direct, &references, hosts, remap);
+  free(references.words);
   PrunedProgram *owned = malloc(sizeof *owned);
   ZxFunction *functions = malloc((kept ? kept : 1) * sizeof *functions);
   ZxModule *modules = malloc((p->module_count ? p->module_count : 1) * sizeof *modules);
@@ -294,9 +274,6 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct) {
     ZxFunction *f = &functions[remap[i]];
     *f = p->functions[i];
     if (direct) {
-      if (direct[i].body.size) {
-        ir_functions(&direct[i].body, n, NULL, remap, NULL);
-      }
       IrFunction moved = direct[i];
       direct[i] = direct[remap[i]];
       direct[remap[i]] = moved;
@@ -559,7 +536,8 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
       zx_error("duplicate function body");
     }
   }
-  PrunedProgram *pruned = prune_program(p, direct);
+  IrWords sites = {0};
+  PrunedProgram *pruned = prune_program(p, direct, &sites);
   ENCODE_END(prune);
   if (pruned) {
     p = &pruned->program;
@@ -597,13 +575,13 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     link.bindings[i] = private_bindings(p, i);
   }
   uint32_t *packs = slots(p->function_count);
-  IrWords sites = {0};
+  for (size_t i = 0; i < sites.size; i += 2) {
+    uint32_t symbol = direct[sites.words[i]].body.words[sites.words[i + 1]];
+    require_import(imports, interface, &import_count, symbol >> 30, symbol & 0x3fffffff,
+                   p->string_count);
+  }
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
-    if (direct && direct[i].body.size) {
-      ir_imports(&direct[i].body, i, &sites, imports, interface, &import_count,
-                 p->string_count);
-    }
     if (fn->result == ZX_RESULT_PACK) {
       packs[i] = 1;
     }

@@ -342,10 +342,20 @@ static void linked_intrinsics(void) {
   ir_emit(&body, block, ZX01_INTRINSIC, ZX01_DYN, binary, 5);
   unsigned char keep[5] = {1};
   uint32_t queue[5] = {0}, count = 1;
-  ir_functions(&body, 5, keep, queue, &count);
+  uint32_t host = 4;
+  ir_emit(&body, block, ZX01_HOST_BIND, ZX01_FN, &host, 1);
+  IrFunction direct[5] = {0};
+  direct[3].body = body;
+  IrWords functions = {0}, hosts = {0};
+  ir_trace_body(direct, 3, 5, keep, queue, &count, &functions, &hosts);
+  assert(functions.size == 4 && hosts.size == 2 && hosts.words[0] == 3);
   assert(count == 3 && queue[1] == 3 && queue[2] == 4);
   uint32_t map[] = {0, UINT32_MAX, UINT32_MAX, 1, 2};
-  ir_functions(&body, 5, NULL, map, NULL);
+  ir_remap_sites(direct, &functions, &hosts, map);
+  assert(hosts.words[0] == 1 && hosts.words[1] == body.size - 1);
+  assert(body.words[hosts.words[1]] == host);
+  free(functions.words);
+  free(hosts.words);
   assert(body.words[first - 1] == 3);
   assert(body.words[first + 2] == 3 && body.words[first + 3] == 3 &&
          body.words[first + 4] == 1);
