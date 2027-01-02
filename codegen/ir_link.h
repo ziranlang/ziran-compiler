@@ -2,6 +2,91 @@
 #define ZIRAN_IR_LINK_H
 #include "encode.h"
 
+/* Names are exact UTF-16 sequences. Distinct producers can provide the
+ * same name at different text indices, so compare the full contents. */
+static void ir_link_name(const ZxProgram *p, uint32_t id, IrWords *names) {
+  if (id >= p->string_count || p->strings[id].type != ZX_STRING) {
+    zx_error("invalid IR link name");
+  }
+  const ZxHeap *key = p->strings[id].heap;
+  if (!key || !key->length || !key->text || key->length > UINT32_MAX / 2) {
+    zx_error("invalid IR link name");
+  }
+  uint32_t hash = 0;
+  for (size_t i = 0; i < key->length; i++) {
+    if (!key->text[i]) {
+      zx_error("NUL in IR link name");
+    }
+    hash = hash * 33 + key->text[i];
+  }
+  size_t at = hash % names->size;
+  while (names->words[at]) {
+    const ZxHeap *other = p->strings[names->words[at] - 1].heap;
+    if (other->length == key->length &&
+        !memcmp(other->text, key->text, key->length * sizeof *key->text)) {
+      zx_error("duplicate IR link name");
+    }
+    if (++at == names->size) {
+      at = 0;
+    }
+  }
+  names->words[at] = id + 1;
+}
+
+static void ir_link_names(IrWords *names, uint32_t count) {
+  if (count > UINT32_MAX / 8) {
+    zx_error("IR name table too large");
+  }
+  names->size = 0;
+  uint32_t *table = ir_reserve(names, 2 * count);
+  memset(table, 0, names->size * sizeof *table);
+}
+
+/* Verify roots before pruning can move IDs or use an invalid owner as a
+ * table index. Each module has its own export namespace. */
+static void ir_check_modules(const ZxProgram *p, IrWords *names) {
+  if (p->root >= p->module_count || !p->modules || !p->functions || !p->strings ||
+      (p->parent_count && !p->parents)) {
+    zx_error("invalid IR program tables");
+  }
+  uint32_t slots = p->modules[p->root].slots;
+  if ((p->entry != -1 && (uint32_t)p->entry >= slots) ||
+      (p->view != -1 && (uint32_t)p->view >= slots)) {
+    zx_error("invalid IR entry slot");
+  }
+  ir_link_names(names, p->module_count);
+  for (uint32_t i = 0; i < p->module_count; i++) {
+    const ZxModule *m = p->modules + i;
+    ir_link_name(p, m->id, names);
+    if (m->init >= p->function_count || p->functions[m->init].module != i) {
+      zx_error("invalid IR module initializer");
+    }
+  }
+  for (uint32_t i = 0; i < p->module_count; i++) {
+    const ZxModule *m = p->modules + i;
+    if (!m->export_count) {
+      continue;
+    }
+    if (!m->exports) {
+      zx_error("missing IR export table");
+    }
+    ir_link_names(names, m->export_count);
+    for (uint32_t j = 0; j < m->export_count; j++) {
+      const ZxExport *e = m->exports + j;
+      if (e->slot >= m->slots) {
+        zx_error("invalid IR export slot");
+      }
+      ir_link_name(p, e->name, names);
+    }
+  }
+  for (uint32_t i = 0; i < p->parent_count; i++) {
+    if (p->parents[i].initializer >= p->function_count) {
+      zx_error("invalid IR parent initializer");
+    }
+  }
+  names->size = 0;
+}
+
 /* Direct bodies are traced before function IDs are compacted. Module IDs
  * and slot numbers survive compaction, so record those for the register
  * inliner. A foreign entry invalidates every private binding in its module. */

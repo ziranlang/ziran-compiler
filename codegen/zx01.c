@@ -195,7 +195,7 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct,
   uint32_t discovered = 0;
   for (uint32_t m = 0; m < p->module_count; m++) {
     uint32_t init = p->modules[m].init;
-    if (init < n && !keep[init]) {
+    if (!keep[init]) {
       keep[init] = 1;
       pending[discovered++] = init;
     }
@@ -203,7 +203,7 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct,
   /* The table of parents names the functions that make them. */
   for (uint32_t i = 0; i < p->parent_count; i++) {
     uint32_t init = p->parents[i].initializer;
-    if (init < n && !keep[init]) {
+    if (!keep[init]) {
       keep[init] = 1;
       pending[discovered++] = init;
     }
@@ -318,9 +318,7 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct,
   free(words);
   for (uint32_t m = 0; m < p->module_count; m++) {
     modules[m] = p->modules[m];
-    if (modules[m].init < n) {
-      modules[m].init = remap[modules[m].init];
-    }
+    modules[m].init = remap[modules[m].init];
   }
   owned->program = *p;
   owned->program.function_count = kept;
@@ -334,9 +332,7 @@ static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct,
     }
     memcpy(owned->parents, p->parents, p->parent_count * sizeof *owned->parents);
     for (uint32_t i = 0; i < p->parent_count; i++) {
-      if (owned->parents[i].initializer < n) {
-        owned->parents[i].initializer = remap[owned->parents[i].initializer];
-      }
+      owned->parents[i].initializer = remap[owned->parents[i].initializer];
     }
     owned->program.parents = owned->parents;
   }
@@ -537,6 +533,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     }
   }
   IrLinkEffects effects = {0};
+  ir_check_modules(p, &effects.bindings);
   PrunedProgram *pruned = prune_program(p, direct, &effects);
   ENCODE_END(prune);
   if (pruned) {
@@ -588,6 +585,9 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   }
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
+    if (fn->module >= p->module_count) {
+      zx_error("invalid IR function owner");
+    }
     if (fn->result == ZX_RESULT_PACK) {
       packs[i] = 1;
     }

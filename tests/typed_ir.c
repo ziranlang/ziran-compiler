@@ -371,6 +371,63 @@ static void globals(void) {
   invalid_reference(&index, &decl, NULL);
 }
 
+static void invalid_modules(const ZxProgram *p, IrWords *scratch) {
+  if (!setjmp(rejected)) {
+    ir_check_modules(p, scratch);
+    abort();
+  }
+}
+
+static void module_names(void) {
+  /* Equal low bits force collisions. Two distinct slots may share a name
+   * only if the slots belong to different modules. */
+  uint16_t a[] = {'a'}, b[] = {'e'}, duplicate[] = {'a'}, nul[] = {'a', 0};
+  ZxHeap heaps[] = {{.text = a, .length = 1},
+                    {.text = b, .length = 1},
+                    {.text = duplicate, .length = 1},
+                    {.text = nul, .length = 2}};
+  ZxValue strings[4];
+  for (unsigned i = 0; i < 4; i++) {
+    strings[i] = (ZxValue){.type = ZX_STRING, .heap = heaps + i};
+  }
+  ZxExport exports[] = {{.name = 0}, {.name = 1, .slot = 1}};
+  ZxModule modules[] = {
+      {.slots = 2, .exports = exports, .export_count = 2},
+      {.id = 1, .init = 1, .slots = 1, .exports = exports, .export_count = 1}};
+  ZxFunction functions[] = {{0}, {.module = 1}};
+  ZxProgram p = {.functions = functions,
+                 .function_count = 2,
+                 .modules = modules,
+                 .module_count = 2,
+                 .strings = strings,
+                 .string_count = 4};
+  IrWords scratch = {0};
+  ir_check_modules(&p, &scratch);
+  assert(!scratch.size);
+  modules[1].id = 2;
+  invalid_modules(&p, &scratch);
+  modules[1].id = 1;
+  for (unsigned i = 2; i <= 4; i++) {
+    exports[1].name = i;
+    invalid_modules(&p, &scratch);
+  }
+  exports[1].name = 1;
+  exports[1].slot = 2;
+  invalid_modules(&p, &scratch);
+  exports[1].slot = 1;
+  modules[1].init = 0;
+  invalid_modules(&p, &scratch);
+  modules[1].init = 2;
+  invalid_modules(&p, &scratch);
+  modules[1].init = 1;
+  p.entry = 2;
+  invalid_modules(&p, &scratch);
+  p.entry = -1;
+  p.view = -1;
+  ir_check_modules(&p, &scratch);
+  free(scratch.words);
+}
+
 static void linked_intrinsics(void) {
   IrWords body = {0};
   *ir_reserve(&body, 1) = 1;
@@ -522,6 +579,7 @@ int main(void) {
   references();
   globals();
   debug_records();
+  module_names();
   linked_intrinsics();
   dynamic_values();
   scalars();
