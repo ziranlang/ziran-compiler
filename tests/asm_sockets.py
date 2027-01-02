@@ -42,6 +42,7 @@ def check_sockets(probe, finish):
         probe(ready + 'mov eax,[rsp]\n' + close + read + finish, 0)
         probe(ready + 'mov eax,[rsp+4]\n' + close + write + finish + data, 224)
     check_endpoints(probe, finish, opening, write, data)
+    check_poll(probe, finish, pair, write, data)
 
 
 def check_endpoints(probe, finish, opening, write, data):
@@ -100,3 +101,24 @@ def check_endpoints(probe, finish, opening, write, data):
         probe(opening(2, 2) + sendto + recvfrom + 'mov edx,eax\nmov edi,1\nmov eax,1\nsyscall'
               + finish + address(ipv4(listener.getsockname()[1])), 5, stdout=payload[::-1])
         assert received.result() == payload
+
+
+def check_poll(probe, finish, pair, write, data):
+    poll = 'mov esi,1\nxor edx,edx\nmov eax,7\nsyscall\n'
+    probe('xor edi,edi\n' + poll + finish, 242)
+    probe('xor edi,edi\n' + poll.replace('esi,1', 'esi,0') + finish, 0)
+    probe('xor edi,edi\n' + poll.replace('esi,1', 'esi,65') + finish, 234)
+    setup = 'sub rsp,24\nmov rdi,rsp\nmov dword [rdi],4\nmov dword [rdi+4],-65535\n'
+    probe(pair + setup + poll + 'movzx eax,word [rdi+6]' + finish, 0)
+    probe(pair + write + setup + poll + 'movzx eax,word [rdi+6]' + finish + data, 1)
+    rows = (setup + 'mov dword [rdi+8],-1\nmov dword [rdi+12],-1\n'
+            'mov dword [rdi+16],67\nmov dword [rdi+20],1\n')
+    many = poll.replace('esi,1', 'esi,3').replace('xor edx,edx', 'mov edx,-1')
+    probe(pair + write + rows + many + finish + data, 2)
+    probe(pair + rows + many + 'movzx eax,word [rdi+22]' + finish, 32)
+    probe(pair + rows + many + 'movzx eax,word [rdi+14]' + finish, 0)
+    mapped = ('mov esi,8192\nmov edx,3\nmov r10d,34\nxor r9d,r9d\nmov eax,9\nsyscall\n'
+              'lea rdi,[rax+4090]\nmov dword [rdi],3\nmov dword [rdi+4],4\n')
+    probe(pair + mapped + poll + 'movzx eax,word [rdi+6]' + finish, 4)
+    probe(pair + mapped + 'mov rdi,rax\nmov esi,8192\nmov edx,2\nmov eax,10\nsyscall\n'
+          'add rdi,4090\n' + poll + finish, 242)

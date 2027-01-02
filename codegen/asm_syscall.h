@@ -2,6 +2,7 @@
 #define ZIRAN_ASM_SYSCALL_H
 #include "asm_entropy.h"
 #include "asm_endpoint.h"
+#include "asm_poll.h"
 #include "asm_sandbox.h"
 
 static inline uint32_t asm_yield(const AsmWord *w, uint32_t scheduler) {
@@ -63,6 +64,8 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
                                    const uint32_t *state, const ZiranAsmStep64 *s) {
   unsigned nr = asm_number(s);
   switch (nr) {
+  case 7:
+    return asm_poll(w, out, stack, state);
   case 9:
     return ir_append(w->builder, ZX01_CALL, ZX01_I64,
                      (uint32_t[]){out->data.reserve, out->data.directory, state[6],

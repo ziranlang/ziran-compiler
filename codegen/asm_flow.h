@@ -369,7 +369,7 @@ typedef struct {
   int compact, process;
   char diagnostic[512];
   uint32_t files, file_bytes, service, child_lookup;
-  int children;
+  int children, polling;
   uint32_t scheduler, identity, clock, vectors, vector_bytes, fp, fp_bytes, target,
       target_bytes;
 } AsmOutput;
@@ -421,7 +421,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         memory = 1;
       } else if (asm_service_plan(nr).blocks) {
         out->children |= asm_child_call(nr);
-        out->file_bytes = ASM_FD_BYTES + (out->children ? ASM_CHILD_BYTES : 0);
+        out->polling |= nr == 7;
+        out->file_bytes = ASM_FD_BYTES + (out->children ? ASM_CHILD_BYTES : 0) +
+                          (out->polling ? ASM_POLL_BYTES : 0);
         memory = 1;
       } else if (nr != 39 && nr != 24) {
         /* Continue the reachability walk so one diagnostic covers the
