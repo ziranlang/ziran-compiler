@@ -41,7 +41,8 @@ enum { ASM_VECTOR_BANK = 17 };
 /* Validate the complete span before the first guest vector transfer. */
 static inline void asm_packed_memory(const AsmWord *w, uint32_t base,
                                      const uint32_t *state, const ZiranAsmStep64 *s,
-                                     const AsmMemory *memory, uint32_t stack) {
+                                     const AsmMemory *memory, uint32_t stack,
+                                     uint32_t displacement) {
   IrBuilder *b = w->builder;
   int store = (s->condition & ZIRAN_XMM_KIND) == ZIRAN_XMM_STORE;
   int aligned = s->condition & ZIRAN_XMM_ALIGNED;
@@ -52,7 +53,7 @@ static inline void asm_packed_memory(const AsmWord *w, uint32_t base,
                ? asm_ir_const(b, UINT32_MAX)
                : asm_static_address(b, memory, stack, s->operand, bytes, store);
   } else {
-    uint32_t pos = asm_effective(w, state, s->operand, UINT32_MAX);
+    uint32_t pos = asm_effective(w, state, s->operand, displacement);
     addr = asm_stack_address(w, stack, pos, bytes * 8, 0);
     addr = asm_translate(w, memory, addr, pos, bytes * 8, store);
     if (aligned) {
@@ -100,7 +101,7 @@ static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t *state,
   IrBuilder *b = w->builder;
   unsigned dst = s->reg, src = s->operand & 255, kind = s->condition & ZIRAN_XMM_KIND;
   if (kind == ZIRAN_XMM_LOAD || kind == ZIRAN_XMM_STORE) {
-    asm_packed_memory(w, base, state, s, memory, stack);
+    asm_packed_memory(w, base, state, s, memory, stack, UINT32_MAX);
     return;
   }
   if (kind == ZIRAN_XMM_EXTENDED) {

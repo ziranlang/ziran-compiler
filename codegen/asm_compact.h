@@ -206,7 +206,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
       off += k.registers;
       uint32_t imm = UINT32_MAX;
       if (k.bytes) {
-        int displacement = asm_has_displacement(op);
+        int displacement = asm_has_displacement(t);
         if (displacement && k.bytes == 2) {
           uint32_t addr = asm_plus(&b, row, off);
           imm = ir_memory(&b, ZX01_LOAD, ZX_LOAD_S16, &addr, 1);
@@ -311,6 +311,17 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
           next =
               ir_append(&b, ZX01_SELECT, ZX01_I32, (uint32_t[]){test, target, next}, 3);
         }
+      } else if (k.registers && asm_vector_access(t)) {
+        /* Register 16 is the assembler's private vector temporary and
+         * keeps its fixed slot. A real register uses the row's low nibble. */
+        uint32_t vectors = out->vectors;
+        if (t->reg < 16) {
+          uint32_t index = asm_binary(&small, ZX01_BAND, pair, asm_ir_const(&b, 15));
+          vectors =
+              asm_binary(&small, ZX01_ADD, vectors,
+                         asm_binary(&small, ZX01_SHL, index, asm_ir_const(&b, 4)));
+        }
+        asm_packed_memory(&w, vectors, state, t, &out->data, stack, imm);
       } else if (op == ZIRAN_ASM_SYSCALL &&
                  (asm_number(t) == 56 || asm_number(t) == 202)) {
         if (k.flags) {

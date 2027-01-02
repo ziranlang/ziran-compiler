@@ -81,7 +81,7 @@ static inline void asm_ymm(const AsmWord *w, uint32_t base, uint32_t *state,
   IrBuilder *b = w->builder;
   unsigned kind = s->condition;
   if (kind == ZIRAN_XMM_LOAD || kind == ZIRAN_XMM_STORE) {
-    asm_packed_memory(w, base, state, s, memory, stack);
+    asm_packed_memory(w, base, state, s, memory, stack, UINT32_MAX);
     return;
   }
   /* Every supported operation is lane-local. Read all inputs to a lane

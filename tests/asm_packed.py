@@ -106,6 +106,12 @@ call html_scan_byte
 mov [rsp],al''', rows, SCANNER)
     patterns = [bytes((i * x + 128) & 255 for i in range(64)) for x in (0, 1, 17, 127, 128, 255)]
     patterns += [bytes(1 << j if i == j else 0 for i in range(64)) for j in range(8)]
+    compare('''lea r8,[rsp+24]
+mov r9d,2
+movdqu xmm15,[r8+r9*4-32]
+movdqu xmm7,[r8+r9*4-16]
+movdqu [r8+r9*4+16],xmm15
+movdqu [r8+r9*4],xmm7''', patterns)
     compare('''movdqu xmm0,[rsp+1]
 pshufd xmm0,xmm0,27
 movups [rsp+33],xmm0
@@ -149,4 +155,4 @@ mov [rsp+62],ax''', patterns)
                            check=True, timeout=10)
             trap = subprocess.run(['build/ziran-run', image], cwd=root, capture_output=True, timeout=5)
             assert trap.returncode == 1 and b'memory access out of range' in trap.stderr, (body, trap)
-    print(len(rows), 'HTML scans,', len(patterns), 'packed cases and 10 traps passed both layouts')
+    print(len(rows), 'HTML scans,', 2 * len(patterns), 'packed cases and 10 traps passed both layouts')
