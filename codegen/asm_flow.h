@@ -425,7 +425,10 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         }
       } else if (nr >= 9 && nr <= 11) {
         out->data.maps |= nr == 9;
-        out->data.protections |= nr == 10;
+        out->data.protections |= nr == 10 || nr == 9;
+        if (nr == 9 && !out->file_bytes) {
+          out->file_bytes = ASM_FD_BYTES;
+        }
         out->data.needs_unmap |= nr == 11;
         out->data.directory_bytes = out->data.maps ? ASM_MAP_BYTES : ASM_MAP_DIRECTORY;
         memory = 1;

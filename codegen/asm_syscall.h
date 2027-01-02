@@ -5,6 +5,7 @@
 #include "asm_poll.h"
 #include "asm_message.h"
 #include "asm_pcm.h"
+#include "asm_file_map.h"
 #include "asm_sandbox.h"
 
 static inline uint32_t asm_yield(const AsmWord *w, uint32_t scheduler) {
@@ -69,10 +70,7 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
   case 7:
     return asm_poll(w, out, stack, state);
   case 9:
-    return ir_append(w->builder, ZX01_CALL, ZX01_I64,
-                     (uint32_t[]){out->data.reserve, out->data.directory, state[6],
-                                  state[2], state[10], state[9]},
-                     6);
+    return asm_file_map(w, out, state);
   case 10:
     return ir_append(w->builder, ZX01_CALL, ZX01_I64,
                      (uint32_t[]){out->data.protect, out->data.directory, state[7],

@@ -27,6 +27,23 @@ syscall
     probe(opening(2050) + 'mov edi,eax\nmov rdx,rsp\nmov esi,0x80044100\nmov eax,16\nsyscall'
           + finish + name, 242)
     close = 'mov edi,eax\nmov eax,3\nsyscall\n'
+    def private(length, prot=1, offset=0):
+        return (f'mov r8d,eax\nmov esi,{length}\nmov edx,{prot}\nmov r10d,2\n'
+                f'mov r9,{offset}\nmov eax,9\nsyscall\n')
+
+    probe(opening() + private(5) + 'mov rbx,rax\nmov eax,r8d\n' + close
+          + 'movzx eax,byte [rbx+4]' + finish + name, ord('o'))
+    probe(opening() + private(5, 3) + 'mov byte [rax],42\nmovzx eax,byte [rax]'
+          + finish + name, 42)
+    assert path.read_bytes() == b'hello'
+    probe(opening() + private(5) + 'mov byte [rax],42' + finish + name,
+          1, trap=b'memory access out of range')
+    probe(opening() + private(1, offset=1) + finish + name, 234)
+    probe(opening(1) + private(1) + finish + name, 243)
+    snapshot = work / 'snapshot.bin'
+    snapshot.write_bytes(bytes(4096 + 65536) + b'\xfe\xff')
+    probe(opening() + private(65538, offset=4096) + 'mov eax,[rax+65536]\nshr eax,8'
+          + finish + f'db "{snapshot.resolve()}",0', 255)
     probe(opening() + close + finish + name, 0)
     probe(opening() + close + opening() + finish + name, 3)
     probe(opening() + close + 'mov edi,3\nmov eax,3\nsyscall' + finish + name, 247)
