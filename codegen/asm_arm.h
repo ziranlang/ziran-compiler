@@ -2,7 +2,7 @@
 #define ZIRAN_ASM_ARM_H
 
 /* Bits 0..30 are guest registers, 32..41 are the ten branch predicates.
- * W and X views share a slot. Only the compare itself knows its operand
+ * W and X views share a slot. Only the flag producer knows its operand
  * width, so carry the live boolean results across joins and back edges. */
 typedef struct {
   uint64_t live;
@@ -62,7 +62,10 @@ static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t e
     } else if (r->op == ZIRAN_ASM_RETURN) {
       live = 1;
     } else {
-      live &= r->op == ZIRAN_ASM_CMP ? UINT32_MAX : ~arm_slot(r->dst);
+      if (r->flags) {
+        live &= UINT32_MAX;
+      }
+      live &= ~arm_slot(r->dst);
       if (r->op != ZIRAN_ASM_MOV) {
         live |= arm_slot(r->left);
       }
@@ -105,6 +108,21 @@ static inline uint32_t arm_read(const AsmWord *w, const uint32_t *state, unsigne
   return ir_append(w->builder, ZX01_CONVERT, ZX01_I32, (uint32_t[]){0, state[reg]}, 2);
 }
 
+/* Signed addition comparisons depend on N xor V. The unsigned ARM tests
+ * use carry set for HS and carry clear for LO, including the zero result. */
+static inline uint32_t arm_add_test(const AsmWord *w, unsigned j, uint32_t x,
+                                    uint32_t y, uint32_t sum) {
+  static const unsigned cc[] = {4, 5, 12, 14, 15, 13, 3, 0, 0, 2};
+  if (j != 7 && j != 8) {
+    return asm_condition(w, cc[j], ZIRAN_ASM_ADD, x, y, sum);
+  }
+  uint32_t carry = asm_compare(w, 6, sum, x);
+  uint32_t test = asm_compare(w, j == 8, sum, asm_literal(w, 0));
+  uint32_t absent = ir_constant(w->builder, ZX01_BOOL, j == 7);
+  return ir_append(w->builder, ZX01_SELECT, ZX01_BOOL,
+                   (uint32_t[]){carry, test, absent}, 3);
+}
+
 static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
                                  uint32_t *state, uint64_t after) {
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
@@ -113,19 +131,21 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
   uint32_t result = y;
   if (r->op != ZIRAN_ASM_MOV) {
     uint32_t x = arm_read(&w, state, r->left, bits);
-    if (r->op == ZIRAN_ASM_CMP) {
-      for (unsigned j = 0; j < 10; j++) {
-        if ((after >> (32 + j)) & 1) {
-          state[32 + j] = asm_compare(&w, j, x, y);
-        }
-      }
-      return;
-    }
     static const uint32_t ops[] = {
         [ZIRAN_ASM_ADD] = ZX01_ADD,  [ZIRAN_ASM_SUB] = ZX01_SUB,
         [ZIRAN_ASM_AND] = ZX01_BAND, [ZIRAN_ASM_OR] = ZX01_BOR,
         [ZIRAN_ASM_XOR] = ZX01_XOR,  [ZIRAN_ASM_IMUL] = ZX01_MUL};
-    result = asm_binary(&w, ops[r->op], x, y);
+    if (r->op != ZIRAN_ASM_CMP) {
+      result = asm_binary(&w, ops[r->op], x, y);
+    }
+    if (r->flags) {
+      for (unsigned j = 0; j < 10; j++) {
+        if ((after >> (32 + j)) & 1) {
+          state[32 + j] = r->op == ZIRAN_ASM_ADD ? arm_add_test(&w, j, x, y, result)
+                                                 : asm_compare(&w, j, x, y);
+        }
+      }
+    }
   }
   if (r->dst != 32) {
     state[r->dst] = r->width == bits ? result

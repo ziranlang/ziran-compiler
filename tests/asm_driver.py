@@ -96,6 +96,15 @@ status:
                      ('mov R0,#13\nmov R1,#7\neor R0,R0,R1\norr R0,R0,#4\n'
                       'and R0,R0,#12\nb 1f\nmov R0,#2\n1:', 12),
                      ('mov R0,#-1\nadd R0,R0,#1\ncmp R0,#0\nBne 1f\nmov R0,#37\n1:', 37)]
+            maximum = (1 << (63 if reg == 'x' else 31)) - 1
+            cases.extend([
+                ('mov R0,#0\nmov R1,#9\n1: add R0,R0,R1\nsubs R1,R1,#1\nBne 1b', 45),
+                ('mov R1,#-1\nadds R1,R1,#1\nmov R0,#1\nBhi 1f\nBlo 1f\n'
+                 'Bne 1f\nmov R0,#43\n1:', 43),
+                ('mov R1,#-1\ncmn R1,#2\nmov R0,#1\nBls 1f\nBlo 1f\nmov R0,#44\n1:', 44),
+                (f'mov R1,#{maximum}\nadds R1,R1,#1\nmov R0,#1\nBle 1f\nBhs 1f\n'
+                 'mov R0,#46\n1:', 46),
+            ])
             if reg == 'x':
                 cases.append(('mov x0,#-1\nmov w0,#1\nadd x0,x0,xzr\ncmp x0,#1\n'
                               'b.ne 1f\nmov x0,#53\n1:', 53))
