@@ -4,6 +4,9 @@
 /* Descriptors 3..66 are local to this invocation. Only the process
  * service sees its handles. Each row holds kind, handle, flags and cursor. */
 enum {
+  ASM_FILE = 1,
+  ASM_PATH = 2,
+  ASM_RULESET = 3,
   ASM_FD_COUNT = 64,
   ASM_FD_SIZE = 24,
   ASM_FD_BYTES = ASM_FD_COUNT * ASM_FD_SIZE,
@@ -33,12 +36,11 @@ static inline uint32_t asm_file_integer(IrBuilder *b, uint32_t value) {
 
 /* The service returns {error:{errno:negative}} or {value:...}. Emit an
  * error edge before a successful reply is allowed to change guest state. */
-static inline uint32_t asm_file_request(AsmOutput *out, IrBuilder *b, uint32_t *args,
-                                        unsigned count, uint32_t done) {
+static inline uint32_t asm_send_request(AsmOutput *out, IrBuilder *b, uint32_t request,
+                                        uint32_t done) {
   AsmStrings names = out->strings;
   uint32_t fn = ir_host_bind(b, 2, out->service);
   uint32_t call = ir_append(b, ZX01_BOX, ZX01_DYN, &fn, 1);
-  uint32_t request = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, count);
   uint32_t reply = asm_start_call(b, call, request);
   uint32_t error = asm_start_get(b, reply, asm_start_text(b, names, "error"));
   uint32_t truth = asm_start_call(b, asm_builtin(b, ZX_BUILTIN_BOOLEAN), error);
@@ -53,6 +55,12 @@ static inline uint32_t asm_file_request(AsmOutput *out, IrBuilder *b, uint32_t *
   return asm_start_get(b, reply, asm_start_text(b, names, "value"));
 }
 
+static inline uint32_t asm_file_request(AsmOutput *out, IrBuilder *b, uint32_t *args,
+                                        unsigned count, uint32_t done) {
+  uint32_t request = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, count);
+  return asm_send_request(out, b, request, done);
+}
+
 static inline void asm_file_check(IrBuilder *b, uint32_t ok, uint32_t done,
                                   uint32_t error) {
   ir_transfer(b, ok, (IrEdge){b->next, 0, NULL}, (IrEdge){done, 1, &error});
@@ -60,8 +68,8 @@ static inline void asm_file_check(IrBuilder *b, uint32_t ok, uint32_t done,
 }
 
 /* Check the unsigned low word before computing a slot address. */
-static inline uint32_t asm_file_slot(const AsmWord *w, AsmOutput *out, uint32_t fd,
-                                     uint32_t done) {
+static inline uint32_t asm_fd_slot(const AsmWord *w, AsmOutput *out, uint32_t fd,
+                                   unsigned expected, uint32_t done) {
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
   uint32_t index = ir_arithmetic(b, ZX01_SUB, asm_truncate(b, fd), asm_ir_const(b, 3));
@@ -70,8 +78,14 @@ static inline uint32_t asm_file_slot(const AsmWord *w, AsmOutput *out, uint32_t 
                  bad);
   uint32_t slot = asm_fd_address(b, out->files, index);
   uint32_t kind = ir_memory(b, ZX01_LOAD, ZX_LOAD_I32, &slot, 1);
-  asm_file_check(b, asm_compare(&u, 0, kind, asm_ir_const(b, 1)), done, bad);
+  asm_file_check(b, asm_compare(&u, expected ? 0 : 1, kind, asm_ir_const(b, expected)),
+                 done, bad);
   return slot;
+}
+
+static inline uint32_t asm_file_slot(const AsmWord *w, AsmOutput *out, uint32_t fd,
+                                     uint32_t done) {
+  return asm_fd_slot(w, out, fd, ASM_FILE, done);
 }
 
 /* Limit the scan to one region, even if another section immediately follows
@@ -128,6 +142,26 @@ static inline uint32_t asm_file_path(const AsmWord *w, AsmOutput *out, uint32_t 
   return path;
 }
 
+static inline uint32_t asm_free_slot(const AsmWord *w, AsmOutput *out, uint32_t done,
+                                     uint32_t *address) {
+  IrBuilder *b = w->builder;
+  AsmWord u = {b, ZX01_I32, 32};
+  uint32_t zero = asm_literal(w, 0), nil = asm_ir_const(b, 0);
+  uint32_t scan = b->next;
+  ir_transfer(b, UINT32_MAX, (IrEdge){scan, 1, &zero}, (IrEdge){0});
+  uint32_t index = ir_position(b, scan);
+  asm_file_check(b, asm_compare(w, 6, index, asm_literal(w, ASM_FD_COUNT)), done,
+                 asm_literal(w, 0ULL - 24));
+  uint32_t slot = asm_fd_address(b, out->files, asm_truncate(b, index));
+  uint32_t kind = ir_memory(b, ZX01_LOAD, ZX_LOAD_I32, &slot, 1);
+  uint32_t next = asm_binary(w, ZX01_ADD, index, asm_literal(w, 1));
+  ir_transfer(b, asm_compare(&u, 0, kind, nil), (IrEdge){scan + 2, 0, NULL},
+              (IrEdge){scan, 1, &next});
+  ir_position(b, scan + 2);
+  *address = slot;
+  return index;
+}
+
 static inline uint32_t asm_file_open(const AsmWord *w, AsmOutput *out, uint32_t stack,
                                      const uint32_t *state, uint32_t done) {
   IrBuilder *b = w->builder;
@@ -151,18 +185,15 @@ static inline uint32_t asm_file_open(const AsmWord *w, AsmOutput *out, uint32_t 
   error = asm_choose(b, ZX01_I64, asm_compare(&u, 0, access, asm_ir_const(b, 3)),
                      invalid, error);
   error = asm_choose(b, ZX01_I64, asm_compare(&u, 1, extra, nil), invalid, error);
+  uint32_t is_path = asm_compare(
+      &u, 1, asm_binary(&u, ZX01_BAND, flags, asm_ir_const(b, 0x200000)), nil);
+  uint32_t other =
+      asm_binary(&u, ZX01_BAND, flags, asm_ir_const(b, ~(0x200000u | 524288u)));
+  uint32_t path_error =
+      asm_choose(b, ZX01_I64, asm_compare(&u, 0, other, nil), zero, invalid);
+  error = asm_choose(b, ZX01_I64, is_path, path_error, error);
   asm_file_check(b, asm_compare(w, 0, error, zero), done, error);
-  uint32_t scan = b->next;
-  ir_transfer(b, UINT32_MAX, (IrEdge){scan, 1, &zero}, (IrEdge){0});
-  uint32_t index = ir_position(b, scan);
-  asm_file_check(b, asm_compare(w, 6, index, asm_literal(w, ASM_FD_COUNT)), done,
-                 asm_literal(w, 0ULL - 24));
-  uint32_t slot = asm_fd_address(b, out->files, asm_truncate(b, index));
-  uint32_t kind = ir_memory(b, ZX01_LOAD, ZX_LOAD_I32, &slot, 1);
-  uint32_t next = asm_binary(w, ZX01_ADD, index, asm_literal(w, 1));
-  ir_transfer(b, asm_compare(&u, 0, kind, nil), (IrEdge){scan + 2, 0, NULL},
-              (IrEdge){scan, 1, &next});
-  ir_position(b, scan + 2);
+  uint32_t slot, index = asm_free_slot(w, out, done, &slot);
   AsmStrings names = out->strings;
   uint32_t mode =
       asm_binary(&u, ZX01_BAND, asm_truncate(b, state[10]), asm_ir_const(b, 511));
@@ -175,10 +206,16 @@ static inline uint32_t asm_file_open(const AsmWord *w, AsmOutput *out, uint32_t 
                      asm_box_unsigned(b, flags),
                      asm_start_name(names, "mode"),
                      asm_box_unsigned(b, mode)};
-  uint32_t result = asm_file_request(out, b, args, 9, done);
+  uint32_t file = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, 9);
+  args[2] = asm_start_text(b, names, "sandbox:path");
+  uint32_t reference = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, 5);
+  uint32_t result =
+      asm_send_request(out, b, asm_choose(b, ZX01_DYN, is_path, reference, file), done);
   uint32_t handle = asm_file_integer(b, result);
   asm_file_check(b, asm_compare(w, 5, handle, zero), done, handle);
-  ir_memory(b, ZX01_STORE, ZX_STORE_I32, (uint32_t[]){slot, asm_ir_const(b, 1)}, 2);
+  uint32_t kind = asm_choose(b, ZX01_I32, is_path, asm_ir_const(b, ASM_PATH),
+                             asm_ir_const(b, ASM_FILE));
+  ir_memory(b, ZX01_STORE, ZX_STORE_I32, (uint32_t[]){slot, kind}, 2);
   ir_memory(b, ZX01_STORE, ZX_STORE_I32,
             (uint32_t[]){asm_fd_field(b, slot, ASM_FD_HANDLE), asm_truncate(b, handle)},
             2);
@@ -272,7 +309,7 @@ static inline uint32_t asm_file_step(const AsmWord *w, AsmOutput *out, uint32_t 
       count = 7;
     }
   } else {
-    uint32_t slot = asm_file_slot(w, out, state[7], done);
+    uint32_t slot = asm_fd_slot(w, out, state[7], nr == 3 ? 0 : ASM_FILE, done);
     uint32_t field = asm_fd_field(b, slot, ASM_FD_HANDLE);
     uint32_t handle = ir_memory(b, ZX01_LOAD, ZX_LOAD_I32, &field, 1);
     args[3] = asm_start_name(names, "fd");
@@ -282,8 +319,18 @@ static inline uint32_t asm_file_step(const AsmWord *w, AsmOutput *out, uint32_t 
     } else if (nr == 217) {
       return asm_directory_read(w, out, stack, args[4], state, done);
     } else if (nr == 3) {
-      args[2] = asm_start_text(b, names, "fd:close");
+      uint32_t file =
+          asm_compare(&u, 0, asm_region_word(b, slot, 0), asm_ir_const(b, ASM_FILE));
+      args[2] = asm_choose(b, ZX01_DYN, file, asm_start_text(b, names, "fd:close"),
+                           asm_start_text(b, names, "sandbox:close"));
+      uint32_t normal = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, 5);
+      args[3] = asm_start_name(names, "handle");
+      uint32_t special = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, 5);
       ir_memory(b, ZX01_STORE, ZX_STORE_I32, (uint32_t[]){slot, nil}, 2);
+      uint32_t request = asm_choose(b, ZX01_DYN, file, normal, special);
+      asm_send_request(out, b, request, done);
+      ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &zero}, (IrEdge){0});
+      return ir_position(b, done);
     } else if (nr == 5) {
       args[2] = asm_start_text(b, names, "fd:fstat");
     } else if (nr == 74) {

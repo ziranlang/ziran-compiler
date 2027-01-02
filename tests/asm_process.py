@@ -44,7 +44,7 @@ def check_process(writer, work):
         from asm_children import check_children
         check_children(probe)
         from asm_sandbox import check_sandbox
-        check_sandbox(probe)
+        check_sandbox(probe, work)
         probe('mov eax,24\nsyscall' + exit_result, 0)
         probe('mov edi,0\nxor esi,esi\nmov eax,35\nsyscall' + exit_result, 242)
         for seconds, nanos, expected in ((0, 0, 0), (0, 10000, 0), (-1, 0, 234),

@@ -71,6 +71,10 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
     return asm_sleep(w, out, stack, state);
   case 39:
     return asm_pid(w, out->identity);
+  case 444:
+  case 445:
+  case 446:
+    return asm_landlock(w, out, stack, state, nr);
   case 157:
   case 272:
   case 317:
