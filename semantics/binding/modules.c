@@ -3841,6 +3841,7 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       char *text = assembly_program(f, &m->source, files, count);
       count = 0; /* Already linked, no additional C translation units. */
       m->source.length = strlen(text);
+      compiler_profile_count("assembly.c99.bytes", m->source.length);
       m->source.text = source_text(&f->arena, text, m->source.length);
       free(text);
 #endif

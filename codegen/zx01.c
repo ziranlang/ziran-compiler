@@ -756,6 +756,9 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   push(g, link.next);
   Graph body = {0};
   LineTable listing = {0};
+#ifdef ZIRAN_NATIVE
+  uint32_t direct_count = 0, register_count = 0;
+#endif
   for (uint32_t i = 0; i < p->function_count; i++) {
     const ZxFunction *fn = &p->functions[i];
     int init = initializer(p, i);
@@ -766,6 +769,9 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     frame[3] = signatures[i];
     frame[4] = init ? 0 : fn->captures;
     if (direct && direct[i].body.size) {
+#ifdef ZIRAN_NATIVE
+      ++direct_count;
+#endif
       IrWords saved = listing.lines;
       listing.lines = direct[i].lines;
       finish_body(g, &direct[i].body, &listing, &link, direct[i].values, i, 0);
@@ -779,6 +785,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
       verified[i] = 1;
       continue;
     }
+    ++register_count;
     size_t start = g->size, before = listing.length;
     uint32_t line = listing.line;
 #endif
@@ -797,6 +804,8 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
 #endif
   }
 #ifdef ZIRAN_NATIVE
+  compiler_profile_count("ir.direct.functions", direct_count);
+  compiler_profile_count("ir.register.functions", register_count);
   if (part) {
     free(cache.references.words);
     part->code.data = (unsigned char *)cache.frames.words;

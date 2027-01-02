@@ -233,3 +233,9 @@ throughput. The 1897040-byte image retained its hash and passed the
 independent reader and all five Linux references. Seven warm launches
 measured 12.95 ms for version and 64.37 ms for headless about. The cache
 is released before IR construction and never persists across builds.
+
+With `ZIRAN_COMPILER_PROFILE=1`, the default Voyager build generated
+3664497 bytes of C, lexed 183562 tokens in one lexer invocation, parsed
+one C module and reconstructed 179 functions from registers. With
+`ZIRAN_ASM_IR=1` all five counts were zero and all 11 functions entered
+the encoder as typed bodies. Both image hashes matched the unprofiled runs.

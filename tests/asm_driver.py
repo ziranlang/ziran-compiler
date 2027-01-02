@@ -1,4 +1,5 @@
 """Check direct assembly image publication through the SDK driver."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -46,9 +47,28 @@ status:
                 assert result.returncode > 0 and error in result.stderr, result
                 return
             result.check_returncode()
-            phase = b'"phase":"nasm"' if entry.suffix == '.asm' else b'"phase":"assembly"'
+            profiles = [json.loads(line) for line in result.stderr.splitlines()
+                        if line.startswith(b'{"compiler_profile":')]
+            # The SDK may rebuild its own tools before compiling this entry.
+            profiles = [p for p in profiles if any(r['module'] == str(entry)
+                                                   for r in p['records'])]
+            assert len(profiles) == 1 and not profiles[0]['incomplete'], result.stderr
+            records = profiles[0]['records']
+
+            def total(phase, field='count'):
+                return sum(r[field] for r in records if r['phase'] == phase)
+
+            assert total('image.bytes') == image.stat().st_size, records
+            assert total('ir.register.functions') == total('encode.lower', 'calls'), records
+            through_c = [total('assembly.c99.bytes'), total('c99.lex', 'calls'),
+                         total('c99.tokens.lexed'), total('c99.parse', 'calls'),
+                         total('c99.modules.parsed'), total('ir.register.functions')]
             if option:
-                assert phase in result.stderr, result.stderr
+                phase = 'nasm' if entry.suffix == '.asm' else 'assembly'
+                assert total(phase, 'calls') == 1 and total('ir.direct.functions') > 0, records
+                assert not any(through_c), records
+            else:
+                assert all(through_c), records
             subprocess.run([SDK / 'spec/zx-spec/build/zx01-check', image],
                            check=True, timeout=10)
             return subprocess.run([SDK / 'build/ziran-run', image], timeout=10).returncode
