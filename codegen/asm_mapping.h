@@ -22,6 +22,78 @@ static inline void asm_map_store(IrBuilder *b, uint32_t at, uint32_t value) {
   ir_memory(b, ZX01_STORE, ZX_STORE_I32, (uint32_t[]){at, value}, 2);
 }
 
+/* Both range operations branch to block 9 on bad arguments and enter
+ * block 1 with the half-open page range. Only mprotect permits length zero. */
+static inline uint32_t asm_page_range(IrBuilder *b, uint32_t pos, uint32_t n,
+                                      int protect, uint32_t prot, uint32_t *end) {
+  AsmWord u = {b, ZX01_I32, 32}, w = {b, ZX01_I64, 64};
+  uint32_t size = asm_literal(&w, 1ULL << 32), zero = asm_literal(&w, 0);
+  uint32_t delta = asm_binary(&w, ZX01_SUB, pos, size);
+  uint32_t remaining = asm_binary(&w, ZX01_SUB, size, delta);
+  uint32_t low = asm_binary(&w, ZX01_BAND, delta, asm_literal(&w, 4095));
+  uint32_t no = ir_constant(b, ZX01_BOOL, 0);
+  uint32_t ok = asm_compare(&w, 6, delta, size);
+  ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 0, low, zero), ok, no);
+  if (protect) {
+    ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 7, prot, asm_literal(&w, 3)), ok, no);
+  } else {
+    ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 1, n, zero), ok, no);
+  }
+  ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 7, n, remaining), ok, no);
+  ir_transfer(b, ok, (IrEdge){1, 0, NULL}, (IrEdge){9, 0, NULL});
+  ir_position(b, 1);
+  uint32_t start =
+      asm_binary(&u, ZX01_LSHR, asm_truncate(b, delta), asm_literal(&u, 12));
+  uint32_t rounded = asm_binary(&w, ZX01_ADD, n, asm_literal(&w, 4095));
+  uint32_t pages =
+      asm_truncate(b, asm_binary(&w, ZX01_LSHR, rounded, asm_literal(&w, 12)));
+  *end = asm_binary(&u, ZX01_ADD, start, pages);
+  return start;
+}
+
+/* Validate every page before changing any permission. Data and backing
+ * ownership survive PROT_NONE. Guest data is never executable. */
+static inline void asm_protect_function(AsmMemory *m) {
+  uint32_t args[] = {ZX01_I32, ZX01_I64, ZX01_I64, ZX01_I64};
+  IrSignature sig[10] = {{args, 4}, {0}, {args, 1}, {0}, {0}, {args, 1}};
+  IrFunction *fn =
+      m->functions.declare(m->functions.context, sig[0], ZX01_I64, &m->protect);
+  IrWords scratch = {0};
+  IrBuilder builder = ir_begin(&fn->body, &scratch, ZX01_I64, sig, 10), *b = &builder;
+  AsmWord u = {b, ZX01_I32, 32}, w = {b, ZX01_I64, 64};
+  uint32_t dir = ir_position(b, 0), pos = dir + 1, n = dir + 2, prot = dir + 3, end;
+  uint32_t start = asm_page_range(b, pos, n, 1, prot, &end), nil = asm_literal(&u, 0);
+  uint32_t tag = asm_binary(&u, ZX01_BOR, asm_truncate(b, prot), asm_literal(&u, 4));
+  ir_transfer(b, UINT32_MAX, (IrEdge){2, 1, &start}, (IrEdge){0});
+  uint32_t scan = ir_position(b, 2);
+  ir_transfer(b, asm_compare(&u, 6, scan, end), (IrEdge){3, 0, NULL},
+              (IrEdge){5, 1, &start});
+  ir_position(b, 3);
+  uint32_t table = asm_region_word(b, asm_map_entry(&u, dir, scan), 0);
+  IrEdge hole = {8, 0, NULL};
+  ir_transfer(b, asm_compare(&u, 1, table, nil), (IrEdge){4, 0, NULL}, hole);
+  ir_position(b, 4);
+  uint32_t old = asm_region_word(b, asm_map_slot(&u, table, scan), 0);
+  uint32_t next = asm_binary(&u, ZX01_ADD, scan, asm_literal(&u, 1));
+  ir_transfer(b, asm_compare(&u, 1, old, nil), (IrEdge){2, 1, &next}, hole);
+  uint32_t page = ir_position(b, 5);
+  ir_transfer(b, asm_compare(&u, 6, page, end), (IrEdge){6, 0, NULL},
+              (IrEdge){7, 0, NULL});
+  ir_position(b, 6);
+  uint32_t leaf = asm_region_word(b, asm_map_entry(&u, dir, page), 0);
+  asm_map_store(b, asm_map_slot(&u, leaf, page), tag);
+  uint32_t step = asm_binary(&u, ZX01_ADD, page, asm_literal(&u, 1));
+  ir_transfer(b, UINT32_MAX, (IrEdge){5, 1, &step}, (IrEdge){0});
+  ir_position(b, 7);
+  ir_return(b, asm_literal(&w, 0));
+  ir_position(b, 8);
+  ir_return(b, asm_literal(&w, 0ULL - 12));
+  ir_position(b, 9);
+  ir_return(b, asm_literal(&w, 0ULL - 22));
+  fn->values = ir_finish(b);
+  free(scratch.words);
+}
+
 /* Holes are valid. Skip a missing leaf in one step even for a request
  * spanning the full arena. Release the last page's directory entry too. */
 static inline void asm_unmap_function(AsmMemory *m) {
@@ -33,23 +105,8 @@ static inline void asm_unmap_function(AsmMemory *m) {
   IrBuilder builder = ir_begin(&fn->body, &types, ZX01_I64, sig, 10), *b = &builder;
   AsmWord u = {b, ZX01_I32, 32}, w = {b, ZX01_I64, 64};
   uint32_t dir = ir_position(b, 0), pos = dir + 1, n = dir + 2;
-  uint32_t size = asm_literal(&w, 1ULL << 32), zero = asm_literal(&w, 0);
-  uint32_t delta = asm_binary(&w, ZX01_SUB, pos, size);
-  uint32_t remaining = asm_binary(&w, ZX01_SUB, size, delta);
-  uint32_t low = asm_binary(&w, ZX01_BAND, delta, asm_literal(&w, 4095));
-  uint32_t no = ir_constant(b, ZX01_BOOL, 0);
-  uint32_t ok = asm_compare(&w, 6, delta, size);
-  ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 0, low, zero), ok, no);
-  ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 1, n, zero), ok, no);
-  ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 7, n, remaining), ok, no);
-  ir_transfer(b, ok, (IrEdge){1, 0, NULL}, (IrEdge){9, 0, NULL});
-  ir_position(b, 1);
-  uint32_t start =
-      asm_binary(&u, ZX01_LSHR, asm_truncate(b, delta), asm_literal(&u, 12));
-  uint32_t rounded = asm_binary(&w, ZX01_ADD, n, asm_literal(&w, 4095));
-  uint32_t pages =
-      asm_truncate(b, asm_binary(&w, ZX01_LSHR, rounded, asm_literal(&w, 12)));
-  uint32_t end = asm_binary(&u, ZX01_ADD, start, pages);
+  uint32_t zero = asm_literal(&w, 0), end;
+  uint32_t start = asm_page_range(b, pos, n, 0, 0, &end);
   uint32_t first = asm_region_word(b, dir, 0), nil = asm_literal(&u, 0);
   asm_map_store(
       b, dir, asm_choose(b, ZX01_I32, asm_compare(&u, 6, start, first), start, first));

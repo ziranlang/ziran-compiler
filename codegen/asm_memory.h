@@ -24,7 +24,8 @@ typedef struct {
   uint32_t table, slots, stack, lookup;
   AsmFunctions functions;
   uint32_t directory_bytes, directory, unmap, reserve, page, access, flush;
-  int maps;
+  int maps, protections, needs_unmap;
+  uint32_t protect;
 } AsmMemory;
 
 /* A padded, sorted directory permits a fixed-depth search without branches.

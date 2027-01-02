@@ -66,6 +66,11 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
                      (uint32_t[]){out->data.reserve, out->data.directory, state[6],
                                   state[2], state[10], state[9]},
                      6);
+  case 10:
+    return ir_append(w->builder, ZX01_CALL, ZX01_I64,
+                     (uint32_t[]){out->data.protect, out->data.directory, state[7],
+                                  state[6], state[2]},
+                     5);
   case 11:
     return ir_append(
         w->builder, ZX01_CALL, ZX01_I64,

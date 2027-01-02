@@ -409,8 +409,10 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         if (!dynamic_line) {
           dynamic_line = s[i].line ? s[i].line : 1;
         }
-      } else if (nr == 11 || nr == 9) {
+      } else if (nr >= 9 && nr <= 11) {
         out->data.maps |= nr == 9;
+        out->data.protections |= nr == 10;
+        out->data.needs_unmap |= nr == 11;
         out->data.directory_bytes = out->data.maps ? ASM_MAP_BYTES : ASM_MAP_DIRECTORY;
         memory = 1;
       } else if (asm_console(s + i) || nr == 35 || nr == 228 || nr == 318) {
@@ -601,7 +603,12 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     asm_child_function(out);
   }
   if (out->data.directory_bytes) {
-    asm_unmap_function(&out->data);
+    if (out->data.protections) {
+      asm_protect_function(&out->data);
+    }
+    if (out->data.maps || out->data.needs_unmap) {
+      asm_unmap_function(&out->data);
+    }
     if (out->data.maps) {
       asm_reserve_function(&out->data);
       asm_page_function(&out->data);
