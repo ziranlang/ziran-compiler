@@ -125,6 +125,19 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $1,%eax\nmovb $255,-1(%rsp)\nlock xaddb %al,-1(%rsp)\njnc .Lbad\njne .Lbad\naddb $43,%al\nret\n.Lbad: xorl %eax,%eax\nret\n',
         'global main\nmain: mov eax,1\nmov byte [rsp-1],255\nlock xadd [rsp-1],al\njnc .bad\njne .bad\nadd al,43\nret\n.bad: xor eax,eax\nret\n',
     ))])
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: pushq $42\nmovq %rsp,%rsi\nleaq 1(%rsp),%rdi\nmovl $7,%ecx\ncld\nrep movsb\nmovzbl -1(%rdi),%eax\npopq %rdx\nret\n',
+        'global main\nmain: push 42\nmov rsi,rsp\nlea rdi,[rsp+1]\nmov ecx,7\ncld\nrep movsb\nmovzx eax,byte [rdi-1]\npop rdx\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: pushq $0\nmovb $42,7(%rsp)\nleaq 7(%rsp),%rsi\nleaq 6(%rsp),%rdi\nmovl $7,%ecx\nstd\njmp .Lcopy\n.Lcopy: rep movsb\ncld\npopq %rax\nmovzbl %al,%eax\nret\n',
+        'global main\nmain: push 0\nmov byte [rsp+7],42\nlea rsi,[rsp+7]\nlea rdi,[rsp+6]\nmov ecx,7\nstd\njmp .copy\n.copy: rep movsb\ncld\npop rax\nmovzx eax,al\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: leaq -8(%rsp),%rdi\nmovq %rdi,%rsi\nmovl $42,%eax\nmovl $2,%ecx\nrep stosl\nxorl %eax,%eax\nmovl $2,%ecx\nrep lodsl\naddl %ecx,%eax\nret\n',
+        'global main\nmain: lea rdi,[rsp-8]\nmov rsi,rdi\nmov eax,42\nmov ecx,2\nrep stosd\nxor eax,eax\nmov ecx,2\nrep lodsd\nadd eax,ecx\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: xorq %rcx,%rcx\nmovq $-1,%rsi\nmovq $-1,%rdi\nmovl $42,%eax\nrep movsq\nrep stosq\nrep lodsq\njne .Lbad\nret\n.Lbad: xorl %eax,%eax\nret\n',
+        'global main\nmain: xor rcx,rcx\nmov rsi,-1\nmov rdi,-1\nmov eax,42\nrep movsq\nrep stosq\nrep lodsq\njne .bad\nret\n.bad: xor eax,eax\nret\n',
+    ))])
     for x, y in [(-2**63, -1), (-2**63, 1), (2**62, 2), (-2**63, 0), (-7, -6)]:
         branch = 'jno' if not -2**63 <= x*y < 2**63 else 'jc'
         cases.append((42, (
@@ -256,7 +269,7 @@ int main(void) {
             images.add(image.read_bytes())
         assert len(images) == 1
     for body in ('mov rax,0x100000000\nmov eax,[rax]\nxor eax,eax',
-                 'xor ecx,ecx\ncmovne eax,[rsp]', 'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
+                 'xor ecx,ecx\ncmovne eax,[rsp]', 'mov rdi,rsp\nmov ecx,1\nrep stosb', 'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
                  'push rax', 'mov [rsp],al',
                  'xor edx,edx\ndiv rdx', 'mov edx,1\nmov ecx,1\ndiv ecx',
                  'call bad\nret\nbad: xor eax,eax\nmov [rsp],rax',
@@ -279,4 +292,4 @@ int main(void) {
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
         assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and seventeen traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and eighteen traps')
