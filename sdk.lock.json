@@ -35,10 +35,10 @@
   },
   "runtime": {
     "repository": "https://git.waozi.xyz/ziran/zx-runtime.git",
-    "revision": "88843d64fc5f7d6668341b9b109bac76866abdc8"
+    "revision": "defe6b155fe41d9dbfe86ff727e8f90a351d2acf"
   },
   "runner": {
     "repository": "https://git.waozi.xyz/ziran/zx-runner.git",
-    "revision": "c42535a77e6e6ad41c1639ceba08d1588a5b3ede"
+    "revision": "b3fec61807386022567f3a6fb865a10694d57d6c"
   }
 }
