@@ -363,6 +363,7 @@ typedef struct {
   IrFunction *fn;
   IrWords *types;
   AsmStrings strings;
+  AsmFunctions functions;
   AsmMemory data;
   int compact, process;
   char diagnostic[160];
@@ -775,6 +776,7 @@ static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n
                  s[0].reg == ZIRAN_ASM_PROCESS_ENTRY;
   out->data = (AsmMemory){
       .sections = sections, .count = count, .bases = calloc(count, sizeof(uint32_t))};
+  out->data.functions = out->functions;
   if (count && !out->data.bases) {
     zx_error("cannot allocate assembly section addresses");
   }
@@ -786,10 +788,15 @@ static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n
 
 static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
-                              int compact, char *error, size_t capacity) {
-  AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
+                              AsmFunctions functions, int compact, char *error,
+                              size_t capacity) {
+  AsmOutput output = {.fn = fn,
+                      .types = types,
+                      .strings = strings,
+                      .functions = functions,
+                      .compact = compact};
   ZiranAsmUnit unit = {27, &output, asm_unit_emit};
-  int ok = strings.intern &&
+  int ok = functions.declare && strings.intern &&
            ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
   if (!ok && error && capacity && output.diagnostic[0]) {
     snprintf(error, capacity, "%s", output.diagnostic);
@@ -799,11 +806,16 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
 
 static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
-                              int compact, char *error, size_t capacity) {
-  AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
+                              AsmFunctions functions, int compact, char *error,
+                              size_t capacity) {
+  AsmOutput output = {.fn = fn,
+                      .types = types,
+                      .strings = strings,
+                      .functions = functions,
+                      .compact = compact};
   ZiranAsmUnit unit = {27, &output, asm_unit_emit};
-  int ok =
-      strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
+  int ok = functions.declare && strings.intern &&
+           ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
   if (!ok && error && capacity && output.diagnostic[0]) {
     snprintf(error, capacity, "%s", output.diagnostic);
   }

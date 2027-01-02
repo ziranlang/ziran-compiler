@@ -76,6 +76,30 @@ static const char *read_include(void *context, const char *from, const char *nam
   return NULL;
 }
 
+enum { FUNCTION_CAPACITY = 16 };
+
+typedef struct {
+  ZxProgram *program;
+  IrFunction *ir;
+} FunctionTable;
+
+static IrFunction *declare_helper(void *context, IrSignature entry, uint32_t result,
+                                  uint32_t *id) {
+  FunctionTable *table = context;
+  ZxProgram *p = table->program;
+  assert(p->function_count < FUNCTION_CAPACITY);
+  *id = p->function_count++;
+  ZxFunction *fn = p->functions + *id;
+  fn->arity = entry.count;
+  fn->parameters = malloc(entry.count ? entry.count : 1);
+  assert(fn->parameters);
+  for (uint32_t i = 0; i < entry.count; ++i) {
+    fn->parameters[i] = ZX01_TYPED_TAG | entry.types[i];
+  }
+  fn->result = ZX01_TYPED_TAG | result;
+  return table->ir + *id;
+}
+
 int main(int argc, char **argv) {
   assert(argc >= 4);
   ZxRuntime runtime = {0};
@@ -85,10 +109,10 @@ int main(int argc, char **argv) {
   strings[1] = zx_utf8(&runtime, "main");
   ZxExport e = {.name = 1, .slot = 0, .descriptor = UINT32_MAX};
   ZxModule module = {.slots = 1, .export_count = 1, .exports = &e};
-  ZxFunction fn[4] = {{0},
-                      {0},
-                      {.name = 1, .result = ZX01_TYPED_TAG | ZX01_I32},
-                      {.name = 1, .result = ZX01_TYPED_TAG | ZX01_I32}};
+  ZxFunction fn[FUNCTION_CAPACITY] = {{0},
+                                      {0},
+                                      {.name = 1, .result = ZX01_TYPED_TAG | ZX01_I32},
+                                      {.name = 1, .result = ZX01_TYPED_TAG | ZX01_I32}};
   ZxProgram p = {.string_count = 2,
                  .strings = strings,
                  .module_count = 1,
@@ -96,7 +120,7 @@ int main(int argc, char **argv) {
                  .function_count = 4,
                  .functions = fn,
                  .view = -1};
-  IrFunction f[4] = {0};
+  IrFunction f[FUNCTION_CAPACITY] = {0};
   IrWords types = {0};
   IrSignature entry = {0};
   IrBuilder b = ir_begin(&f[0].body, &types, ZX01_VOID, &entry, 1);
@@ -122,6 +146,8 @@ int main(int argc, char **argv) {
   char error[512] = {0};
   StringTable table = {&runtime, &p};
   AsmStrings pool = {&table, intern};
+  FunctionTable helpers = {&p, f};
+  AsmFunctions functions = {&helpers, declare_helper};
   int compact = (atoi(argv[3]) & 4) || getenv("ZIRAN_TEST_ASM_COMPACT");
   int ok;
   if (argc > 4) {
@@ -136,7 +162,8 @@ int main(int argc, char **argv) {
       assert(sources[i].source);
       sources[i].includes = &includes[i];
     }
-    ok = asm_ir_nasm(sources, count, &f[3], &types, pool, compact, error, sizeof error);
+    ok = asm_ir_nasm(sources, count, &f[3], &types, pool, functions, compact, error,
+                     sizeof error);
     for (size_t i = 0; i < count; i++) {
       free((void *)sources[i].source);
     }
@@ -153,20 +180,25 @@ int main(int argc, char **argv) {
     char source[1024];
     size_t n = fread(source, 1, sizeof source, stdin);
     assert(feof(stdin));
-    ok = asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types, pool, compact, error,
-                     sizeof error);
+    ok = asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types, pool, functions, compact,
+                     error, sizeof error);
   }
   if (!ok) {
     fprintf(stderr, "%s\n", error);
     return 1;
   }
   if (atoi(argv[3]) & 8) {
-    fprintf(stderr, "%u\n", f[3].values);
+    uint32_t values = 0;
+    for (uint32_t i = 3; i < p.function_count; ++i) {
+      values += f[i].values;
+    }
+    fprintf(stderr, "%u\n", values);
   }
   CompilerImage image = zx_encode_ir(&p, &runtime, zx_null(), f);
   ZxRuntime reader = {0};
   zx_load(&reader, image.data, image.length);
-  assert(reader.program.function_count == 3);
+  assert(reader.program.function_count >= 3 &&
+         reader.program.function_count < p.function_count);
   if (!(atoi(argv[3]) & 2)) {
     ZxValue result = zx_start(&reader);
     assert(result.type == ZX_NUMBER);
@@ -177,7 +209,10 @@ int main(int argc, char **argv) {
   assert(out && fwrite(image.data, 1, image.length, out) == image.length &&
          !fclose(out));
   free(image.data);
-  for (int i = 0; i < 4; i++) {
+  for (uint32_t i = 0; i < p.function_count; i++) {
+    if (i >= 4) {
+      free(fn[i].parameters);
+    }
     free(f[i].body.words);
     free(f[i].lines.words);
   }

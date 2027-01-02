@@ -10,11 +10,19 @@ typedef struct {
   uint32_t (*intern)(void *, const uint16_t *, uint32_t);
 } AsmStrings;
 
+/* The owning module reserves stable function slots. Each generated body
+ * has its own builder scratch so emitting it cannot invalidate caller IDs. */
+typedef struct {
+  void *context;
+  IrFunction *(*declare)(void *, IrSignature, uint32_t, uint32_t *);
+} AsmFunctions;
+
 typedef struct {
   const ZiranAsmSection *sections;
   size_t count;
   uint32_t *bases;
-  uint32_t table, slots, stack;
+  uint32_t table, slots, stack, lookup;
+  AsmFunctions functions;
 } AsmMemory;
 
 /* A padded, sorted directory permits a fixed-depth search without branches.
@@ -60,6 +68,8 @@ static inline void asm_region_table(IrBuilder *b, AsmMemory *m, AsmStrings strin
   ir_memory(b, ZX01_MEMORY, ZX_MEMORY_UNIT_DATA,
             (uint32_t[]){m->table, data, asm_ir_const(b, m->slots * 8)}, 3);
 }
+
+static inline void asm_region_function(AsmMemory *m);
 
 /* Pack adjacent bytes into the existing ZX string table. Guest section
  * addresses retain their alignment gaps. The private allocation only needs
@@ -117,6 +127,7 @@ static inline uint32_t asm_allocate(IrBuilder *b, AsmMemory *m, AsmStrings strin
   }
   if (m->slots) {
     asm_region_table(b, m, strings, stack, offset);
+    asm_region_function(m);
   }
   return stack;
 }
@@ -172,12 +183,19 @@ static inline uint32_t asm_region_word(IrBuilder *b, uint32_t row, unsigned offs
 
 /* Only the comparison used for table traversal may discard the high word.
  * Validate the full guest offset and span before selecting a private address. */
-static inline uint32_t asm_region_lookup(const AsmWord *w, const AsmMemory *m,
-                                         uint32_t addr, uint32_t pos, uint32_t count,
-                                         int store, uint32_t *room) {
-  IrBuilder *b = w->builder;
+static inline void asm_region_function(AsmMemory *m) {
+  uint32_t params[] = {ZX01_I32, ZX01_I32, ZX01_I64, ZX01_I64, ZX01_I32, ZX01_I32};
+  IrSignature entry = {params, 6};
+  IrFunction *fn =
+      m->functions.declare(m->functions.context, entry, ZX01_I64, &m->lookup);
+  IrWords types = {0};
+  IrBuilder builder = ir_begin(&fn->body, &types, ZX01_I64, &entry, 1), *b = &builder;
+  uint32_t row = ir_position(b, 0), stack = row + 1, pos = row + 2, count = row + 3,
+           length_field = row + 4, addr = row + 5;
+  AsmWord word = {b, ZX01_I64, 64};
+  const AsmWord *w = &word;
   AsmWord u = {b, ZX01_I32, 32};
-  uint32_t key = asm_truncate(b, pos), row = m->table;
+  uint32_t key = asm_truncate(b, pos);
   for (uint32_t step = m->slots / 2; step; step /= 2) {
     uint32_t next = ir_arithmetic(b, ZX01_ADD, row, asm_ir_const(b, 16 * step));
     uint32_t take = asm_compare(&u, 7, asm_region_word(b, next, 0), key);
@@ -185,9 +203,9 @@ static inline uint32_t asm_region_lookup(const AsmWord *w, const AsmMemory *m,
   }
   uint32_t base = ir_append(b, ZX01_CONVERT, ZX01_I64,
                             (uint32_t[]){2, asm_region_word(b, row, 0)}, 2);
-  uint32_t size =
-      ir_append(b, ZX01_CONVERT, ZX01_I64,
-                (uint32_t[]){2, asm_region_word(b, row, store ? 12 : 8)}, 2);
+  uint32_t field = ir_arithmetic(b, ZX01_ADD, row, length_field);
+  uint32_t size = ir_append(b, ZX01_CONVERT, ZX01_I64,
+                            (uint32_t[]){2, asm_region_word(b, field, 0)}, 2);
   uint32_t delta = asm_binary(w, ZX01_SUB, pos, base);
   uint32_t left = asm_binary(w, ZX01_SUB, size, delta);
   uint32_t inside = asm_compare(w, 6, delta, size);
@@ -197,11 +215,33 @@ static inline uint32_t asm_region_lookup(const AsmWord *w, const AsmMemory *m,
                              3);
   uint32_t offset =
       ir_arithmetic(b, ZX01_ADD, asm_region_word(b, row, 4), asm_truncate(b, delta));
-  uint32_t at = ir_arithmetic(b, ZX01_ADD, m->stack, offset);
+  uint32_t at = ir_arithmetic(b, ZX01_ADD, stack, offset);
+  uint32_t low = ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){valid, at, addr}, 3);
+  uint32_t high = ir_append(b, ZX01_SELECT, ZX01_I64,
+                            (uint32_t[]){valid, left, asm_literal(w, 0)}, 3);
+  uint32_t address = ir_append(b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){2, low}, 2);
+  ir_return(b, asm_binary(w, ZX01_BOR, address,
+                          asm_binary(w, ZX01_SHL, high, asm_literal(w, 32))));
+  fn->values = ir_finish(b);
+  free(types.words);
+}
+
+/* The low word includes the caller's checked stack address on a miss.
+ * A zero high word leaves the caller's stack path limit intact. */
+static inline uint32_t asm_region_lookup(const AsmWord *w, const AsmMemory *m,
+                                         uint32_t addr, uint32_t pos, uint32_t count,
+                                         int store, uint32_t *room) {
+  IrBuilder *b = w->builder;
+  uint32_t result = ir_append(b, ZX01_CALL, ZX01_I64,
+                              (uint32_t[]){m->lookup, m->table, m->stack, pos, count,
+                                           asm_ir_const(b, store ? 12 : 8), addr},
+                              7);
   if (room) {
-    *room = ir_append(b, ZX01_SELECT, ZX01_I64, (uint32_t[]){valid, left, *room}, 3);
+    uint32_t left = asm_binary(w, ZX01_LSHR, result, asm_literal(w, 32));
+    uint32_t found = asm_compare(w, 1, left, asm_literal(w, 0));
+    *room = ir_append(b, ZX01_SELECT, ZX01_I64, (uint32_t[]){found, left, *room}, 3);
   }
-  return ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){valid, at, addr}, 3);
+  return asm_truncate(b, result);
 }
 
 static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,

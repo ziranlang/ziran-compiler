@@ -23,7 +23,7 @@ def check_regions(run, writer, work):
         assert int(result.stdout) == sum(range(1, 111)), result
         run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
         counts.append(int(result.stderr))
-    assert counts[0] < 10000 and counts[1] < 1100, counts
+    assert counts[0] < 4000 and counts[1] < 1100, counts
     print('110 linked data sections, plain and compact IR values', counts, flush=True)
     # A high-word alias, write to constant bytes, or access crossing a section
     # must be rejected before an input call can consume bytes.
