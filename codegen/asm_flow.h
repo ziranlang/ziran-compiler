@@ -387,7 +387,7 @@ typedef struct {
   AsmFunctions functions;
   AsmMemory data;
   ZiranAsmPair pair;
-  ZiranAsmTask finish_pairs;
+  ZiranAsmTask finish_pairs, release_sources;
   void *pair_host;
   int compact, process;
   char diagnostic[512];
@@ -947,7 +947,14 @@ static inline void asm_finish_pairs(AsmOutput *out) {
 static inline int asm_unit_edit(void *context, ZiranAsmStep64 *s, size_t n,
                                 size_t capacity, const ZiranAsmSection *sections,
                                 size_t count) {
-  asm_finish_pairs(context);
+  AsmOutput *out = context;
+  asm_finish_pairs(out);
+  /* The ordered NASM linker has resolved all symbols and transfers only
+   * the step buffer and section bytes. Drop the source arena before the
+   * graph worklist and per-instruction records are allocated. */
+  if (out->release_sources) {
+    out->release_sources(out->functions.context);
+  }
   return asm_unit_graph(context, s, n, s, capacity, sections, count);
 }
 

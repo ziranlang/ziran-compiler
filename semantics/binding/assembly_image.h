@@ -84,8 +84,14 @@ typedef struct AssemblyBody {
 
 typedef struct {
   Frontend *frontend;
+  Arena bodies;
   AssemblyBody *last;
 } AssemblyImage;
+
+static void assembly_release_sources(void *context) {
+  AssemblyImage *image = context;
+  source_free(&image->frontend->arena);
+}
 
 static uint32_t assembly_string(void *context, const uint16_t *units, uint32_t n) {
   AssemblyImage *image = context;
@@ -102,7 +108,7 @@ static uint32_t assembly_string(void *context, const uint16_t *units, uint32_t n
 static IrFunction *assembly_function(void *context, IrSignature signature,
                                      uint32_t result, uint32_t *id) {
   AssemblyImage *image = context;
-  Arena *arena = &image->frontend->arena;
+  Arena *arena = &image->bodies;
   if (image->frontend->runtime->program.function_count == UINT32_MAX) {
     zx_error("too many assembly functions");
   }
@@ -206,6 +212,7 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
                       .types = &types,
                       .strings = {&image, assembly_string},
                       .functions = {&image, assembly_function},
+                      .release_sources = assembly_release_sources,
                       .compact = 1};
   AssemblyInputs inputs = {.frontend = &f};
   ZiranAsmIncludes includes = {&inputs, path, assembly_include};
@@ -251,8 +258,8 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
     p->functions[i - 1] = body->function;
     ir[i - 1] = body->ir;
   }
-  /* The sealed tables own the parameters and IR buffers. Source files,
-   * includes and the linked builder records can expire before verification. */
+  /* The sealed tables now own the parameters and IR buffers. */
+  source_free(&image.bodies);
   source_free(&f.arena);
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "encode", NULL);
