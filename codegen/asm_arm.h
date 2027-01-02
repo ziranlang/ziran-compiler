@@ -151,6 +151,32 @@ static inline uint32_t arm_alternate(const AsmWord *w, unsigned transform, uint3
   }
 }
 
+/* Mask before each ZX shift, even for the unselected arm of a select.
+ * AArch64 wraps counts at the operand width. ARM32 uses the low byte and
+ * saturates non-rotating shifts at 32, replicating the sign for ASR. */
+static inline uint32_t arm_shift(const AsmWord *w, unsigned op, unsigned bits,
+                                 uint32_t x, uint32_t y) {
+  uint32_t mask = asm_literal(w, w->bits - 1);
+  uint32_t count = asm_binary(w, ZX01_BAND, y, mask);
+  if (op == ZIRAN_ASM_ROR) {
+    uint32_t back = asm_binary(w, ZX01_SUB, asm_literal(w, 0), count);
+    back = asm_binary(w, ZX01_BAND, back, mask);
+    return asm_binary(w, ZX01_BOR, asm_binary(w, ZX01_LSHR, x, count),
+                      asm_binary(w, ZX01_SHL, x, back));
+  }
+  uint32_t shift = op == ZIRAN_ASM_SHL   ? ZX01_SHL
+                   : op == ZIRAN_ASM_SHR ? ZX01_LSHR
+                                         : ZX01_ASHR;
+  uint32_t result = asm_binary(w, shift, x, count);
+  if (bits == 64) {
+    return result;
+  }
+  uint32_t low = asm_binary(w, ZX01_BAND, y, asm_literal(w, 255));
+  uint32_t fill =
+      op == ZIRAN_ASM_SAR ? asm_binary(w, ZX01_ASHR, x, mask) : asm_literal(w, 0);
+  return arm_select(w->builder, w->type, asm_compare(w, 7, low, mask), result, fill);
+}
+
 static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
                                  uint32_t *state, uint64_t after) {
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
@@ -171,6 +197,8 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
                    ? arm_select(b, w.type, guard, x, arm_alternate(&w, r->transform, y))
                    : x;
       guarded = 0;
+    } else if (asm_is_shift(r->op) || r->op == ZIRAN_ASM_ROR) {
+      result = arm_shift(&w, r->op, bits, x, y);
     } else if (r->op == ZIRAN_ASM_CMP) {
       if (after >> (33 + ZIRAN_ARM_ALWAYS)) {
         result = asm_binary(&w, ZX01_SUB, x, y);

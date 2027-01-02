@@ -131,8 +131,18 @@ status:
                 (f'mov R1,#{maximum}\nadds R1,R1,#1\nmov R0,#1\nBvc 1f\nBpl 1f\n'
                  'cmp R1,#1\nBmi 1f\nBvc 1f\nmov R0,#54\n1:', 54),
             ])
+            cases.extend([
+                ('mov R0,#21\nlsl R0,R0,#3\nlsr R0,R0,#2', 42),
+                ('mov R1,#-84\nasr R0,R1,#1', 214),
+                ('mov R1,#85\nmov R2,#1\nror R0,R1,R2', 42),
+                ('mov R1,#42\nmov R2,#0\nror R0,R1,R2', 42),
+            ])
             if reg == 'r':
                 cases.extend([
+                    ('mov r0,#21\nmov r1,#257\ncmp r1,#0\nlslne r0,r0,r1\nlsreq r0,r0,#1', 42),
+                    ('mov r0,#-1\nmov r1,#32\nlsl r2,r0,r1\nlsr r0,r0,#32\nadd r0,r0,r2', 0),
+                    ('mov r0,#-128\nmov r1,#255\nasr r0,r0,r1', 255),
+                    ('mov r0,#21\nasl r0,#1', 42),
                     ('mov r0,#5\nmov r1,#4\ncmp r0,#5\n1: addsne r0,r0,#1\n'
                      'addeq r0,r0,#3\nsub r1,r1,#1\ncbnz r1,1b\nmovne r0,#1', 17),
                     ('mov r0,#12\ncmp r0,#12\naddsne r0,r0,#3\nmoveq r1,#7\n'
@@ -142,6 +152,11 @@ status:
                 ])
             if reg == 'x':
                 cases.extend([
+                    ('mov x0,#21\nmov x1,#65\nlslv x0,x0,x1', 42),
+                    ('mov w0,#84\nmov w1,#33\nlsrv w0,w0,w1', 42),
+                    ('mov x0,#-84\nmov x1,#65\nasrv x0,x0,x1', 214),
+                    ('mov w0,#21\nmov w1,#63\nrorv w0,w0,w1', 42),
+                    ('mov x0,#-1\nlsl w0,w0,#31\nlsr x0,x0,#32', 0),
                     ('mov x1,#-1\nmov w0,#1\ntbz x1,#63,1f\ntbnz w1,#31,2f\n'
                      '1: ret\n2: mov w1,#2\ntbnz x1,#32,3f\nmov x0,#58\n3:', 58),
                     ('mov x0,#-1\ncmp x0,#0\ncset w0,mi\ncsetm x1,lt\n'
