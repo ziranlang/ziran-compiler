@@ -1,7 +1,7 @@
 #ifndef ZIRAN_ASM_ROWS_H
 #define ZIRAN_ASM_ROWS_H
 
-/* First-use IDs select local regions of the generated function. Only fields
+/* Shape IDs select local regions of the generated function. Only fields
  * removed from the key are read from the private, little-endian row table. */
 typedef struct {
   ZiranAsmStep64 step;
@@ -142,6 +142,17 @@ static inline void asm_row_field(uint16_t *units, uint32_t *at, uint64_t v,
   }
 }
 
+/* Give the 255 shortest tags to the most frequent templates. Ties use
+ * source order so the emitted bytes do not depend on the sort algorithm.
+ * The block field is available as a use counter until graph layout. */
+static inline int asm_rank_shape(const void *left, const void *right) {
+  const AsmShape *a = left, *b = right;
+  if (a->block != b->block) {
+    return a->block > b->block ? -1 : 1;
+  }
+  return (a->first > b->first) - (a->first < b->first);
+}
+
 /* The predecessor lists are dead after liveness. Reuse incoming for the
  * shape ID and block for the byte offset, retaining the source index. */
 static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
@@ -221,10 +232,23 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       map[slot] = ++rows.count;
     }
     p[i].incoming = map[slot] - 1;
-    size += rows.shape[p[i].incoming].length;
+    rows.shape[p[i].incoming].block++;
     i += count;
   }
-  free(map);
+  if (rows.count > 255) {
+    qsort(rows.shape, rows.count, sizeof *rows.shape, asm_rank_shape);
+    for (uint32_t j = 0; j < rows.count; j++) {
+      AsmShape *a = rows.shape + j;
+      uint32_t old = p[a->first].incoming;
+      map[old] = j;
+      a->length = a->length - asm_tag_size(old) + asm_tag_size(j);
+      size += (uint64_t)a->block * a->length;
+    }
+  } else {
+    for (uint32_t j = 0; j < rows.count; j++) {
+      size += (uint64_t)rows.shape[j].block * rows.shape[j].length;
+    }
+  }
   if (size >= 1u << 24) {
     rows.branch = 4;
     for (uint32_t j = 0; j < rows.count; j++) {
@@ -239,6 +263,9 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       i++;
       continue;
     }
+    if (rows.count > 255) {
+      p[i].incoming = map[p[i].incoming];
+    }
     AsmShape a = rows.shape[p[i].incoming];
     p[i].block = size;
     size += a.length;
@@ -247,6 +274,7 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     }
     i += a.count;
   }
+  free(map);
   rows.returns = size;
   size += (uint64_t)calls * rows.branch;
   if (size > UINT32_MAX - 1) {
