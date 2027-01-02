@@ -112,11 +112,11 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         sites.append(int(result.stderr))
     assert sites[0] == sites[1], sites
     print('2 and 258 syscall sites, compact IR values', sites, flush=True)
-    # Vary the opcode because register numbers share a template. MOV and RET
-    # add two shapes. Exercise zero, one and several extended leaves.
+    # Vary the opcode because register numbers share a template. The entry jump, MOV and RET
+    # add three shapes. Exercise zero, one and several extended leaves.
     shifts = [f'{op} r8,{shift}\n' for op in ('shl', 'shr', 'sar', 'rol', 'ror')
               for shift in range(1, 64)]
-    for count in (253, 254, 315):
+    for count in (252, 253, 254, 315):
         program.write_text('global main\nmain: mov eax,42\n' + ''.join(shifts[:count]) + 'ret\n')
         result = run(writer, '1', image, '4', program, stdout=subprocess.PIPE)
         assert int(result.stdout) == 42
