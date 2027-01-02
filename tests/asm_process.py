@@ -47,6 +47,8 @@ def check_process(writer, work):
         probe('xor eax,eax\nstd\nmov eax,39\nsyscall\nmov rax,r11\nshr rax,2' + exit_result, 145)
         from asm_children import check_children
         check_children(probe)
+        from asm_threads import check_threads
+        check_threads(probe, exit_result)
         from asm_sandbox import check_sandbox
         check_sandbox(probe, work)
         probe('mov eax,24\nsyscall' + exit_result, 0)

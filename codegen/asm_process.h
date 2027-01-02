@@ -80,6 +80,10 @@ static inline AsmServicePlan asm_service_plan(unsigned nr) {
     return (AsmServicePlan){14, abcd, 5, 8};
   case 54:
     return (AsmServicePlan){9, abcd | asm_bit(8), 0, 0};
+  case 56:
+    return (AsmServicePlan){6, abcd, 0, 0};
+  case 202:
+    return (AsmServicePlan){8, abcd, 0, 0};
   case 57:
     return (AsmServicePlan){7, 0, 0, 0};
   case 61:

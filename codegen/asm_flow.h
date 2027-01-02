@@ -369,7 +369,7 @@ typedef struct {
   int compact, process;
   char diagnostic[512];
   uint32_t files, file_bytes, service, child_lookup;
-  int children, polling, endpoints;
+  int children, polling, endpoints, threaded;
   uint32_t scheduler, identity, clock, vectors, vector_bytes, fp, fp_bytes, target,
       target_bytes;
 } AsmOutput;
@@ -418,6 +418,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         out->data.directory_bytes = out->data.maps ? ASM_MAP_BYTES : ASM_MAP_DIRECTORY;
         memory = 1;
       } else if (asm_console(s + i) || nr == 35 || nr == 228 || nr == 318) {
+        memory = 1;
+      } else if (nr == 56 || nr == 202) {
+        out->threaded = 1;
         memory = 1;
       } else if (asm_service_plan(nr).blocks) {
         out->children |= asm_child_call(nr);
@@ -625,7 +628,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
     }
   }
-  if (out->compact) {
+  if (out->compact || out->threaded) {
     free(queue);
     asm_compact(out, s, n, p, balance, machine, division);
     free(p);
