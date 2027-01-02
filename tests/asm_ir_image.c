@@ -1,0 +1,75 @@
+/* Exercise the whole image writer without linking a language frontend. */
+#include "../codegen/asm_ir.h"
+#include "../codegen/encode.h"
+#include "../../zx/ops01.h"
+#include <assert.h>
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+  assert(argc == 4);
+  ZxRuntime runtime = {0};
+  ZxValue strings[] = {zx_utf8(&runtime, "scalar"), zx_utf8(&runtime, "main")};
+  ZxExport e = {.name = 1, .slot = 0, .descriptor = UINT32_MAX};
+  ZxModule module = {.slots = 1, .export_count = 1, .exports = &e};
+  ZxFunction fn[4] = {{0},
+                      {0},
+                      {.name = 1, .result = ZX01_TYPED_TAG | ZX01_I32},
+                      {.name = 1, .result = ZX01_TYPED_TAG | ZX01_I32}};
+  ZxProgram p = {.string_count = 2,
+                 .strings = strings,
+                 .module_count = 1,
+                 .modules = &module,
+                 .function_count = 4,
+                 .functions = fn,
+                 .view = -1};
+  IrFunction f[4] = {0};
+  IrWords types = {0};
+  IrSignature entry = {0};
+  IrBuilder b = ir_begin(&f[0].body, &types, ZX01_VOID, &entry, 1);
+  ir_position(&b, 0);
+  uint32_t closure = ir_append(&b, ZX01_CLOSURE, ZX01_FN, (uint32_t[]){2}, 1);
+  uint32_t dyn = ir_append(&b, ZX01_BOX, ZX01_DYN, &closure, 1);
+  ir_append(&b, ZX01_GLOBAL_SET, ZX01_VOID, (uint32_t[]){0, 0, dyn}, 3);
+  ir_return(&b, UINT32_MAX);
+  f[0].values = ir_finish(&b);
+  ZxInstruction wrapper[] = {{ZX_OP_DIRECT, 2, (uint32_t[]){0, 3}},
+                             {ZX_OP_RETURN, 1, (uint32_t[]){0}}};
+  if (atoi(argv[3])) {
+    fn[2].registers = 1;
+    fn[2].length = 2;
+    fn[2].code = wrapper;
+  } else {
+    b = ir_begin(&f[2].body, &types, ZX01_I32, &entry, 1);
+    ir_position(&b, 0);
+    uint32_t value = ir_append(&b, ZX01_CALL, ZX01_I32, (uint32_t[]){3}, 1);
+    ir_return(&b, value);
+    f[2].values = ir_finish(&b);
+  }
+  char source[1024], error[512] = {0};
+  size_t n = fread(source, 1, sizeof source, stdin);
+  assert(feof(stdin));
+  if (!asm_ir_scalar(source, n, atoi(argv[1]), &f[3].body, &types, &f[3].values, error,
+                     sizeof error)) {
+    fprintf(stderr, "%s\n", error);
+    return 1;
+  }
+  CompilerImage image = zx_encode_ir(&p, &runtime, zx_null(), f);
+  ZxRuntime reader = {0};
+  zx_load(&reader, image.data, image.length);
+  assert(reader.program.function_count == 3);
+  ZxValue result = zx_start(&reader);
+  assert(result.type == ZX_NUMBER);
+  printf("%.0f\n", result.number);
+  compiler_dispose(&reader);
+  FILE *out = fopen(argv[2], "wb");
+  assert(out && fwrite(image.data, 1, image.length, out) == image.length &&
+         !fclose(out));
+  free(image.data);
+  for (int i = 0; i < 4; i++) {
+    free(f[i].body.words);
+    free(f[i].lines.words);
+  }
+  free(types.words);
+  compiler_dispose(&runtime);
+  return 0;
+}

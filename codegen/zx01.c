@@ -2579,10 +2579,43 @@ typedef struct PrunedProgram {
   ZxImageParent *parents;
 } PrunedProgram;
 
+/* Only calls and closures carry function IDs. Never relocate a scalar,
+ * block ID or value ID just because it has the same bits as a function. */
+static void ir_functions(IrWords *body, uint32_t limit, unsigned char *keep,
+                         uint32_t *queue, uint32_t *count) {
+  IrCursor cursor = {body->words + 1, body->words + body->size};
+  for (uint32_t b = 0; b < body->words[0]; ++b) {
+    uint32_t params, ops;
+    ir_read_block(&cursor, &params, &ops);
+    for (uint32_t i = 0; i < ops; ++i) {
+      uint32_t op, type, n;
+      uint32_t *a = ir_read_op(&cursor, &op, &type, &n);
+      if (op != ZX01_CALL && op != ZX01_CLOSURE) {
+        continue;
+      }
+      if (!n || a[0] >= limit) {
+        zx_error("invalid IR function reference");
+      }
+      if (!keep) {
+        if (queue[a[0]] == NONE) {
+          zx_error("unlinked IR function");
+        }
+        a[0] = queue[a[0]];
+      } else if (!keep[a[0]]) {
+        keep[a[0]] = 1;
+        queue[(*count)++] = a[0];
+      }
+    }
+  }
+  if (cursor.at != cursor.end) {
+    zx_error("trailing IR words");
+  }
+}
+
 /* Every module initializer runs for its side effects, including imports
  * that only register stylesheets. Module numbers and entry/view slots stay
  * fixed. Only functions unreachable from initializers can be removed. */
-static PrunedProgram *prune_program(const ZxProgram *p) {
+static PrunedProgram *prune_program(const ZxProgram *p, IrFunction *direct) {
   uint32_t n = p->function_count;
   if (!n) {
     return NULL;
@@ -2613,6 +2646,10 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
    * scanning the remaining bodies cannot change the result. */
   for (uint32_t next = 0; next < discovered && discovered < n; next++) {
     uint32_t id = pending[next];
+    if (direct && direct[id].body.size) {
+      ir_functions(&direct[id].body, n, keep, pending, &discovered);
+      continue;
+    }
     const ZxFunction *f = &p->functions[id];
     for (uint32_t j = 0; j < f->length; j++) {
       const ZxInstruction *op = &f->code[j];
@@ -2664,6 +2701,14 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
     }
     ZxFunction *f = &functions[remap[i]];
     *f = p->functions[i];
+    if (direct) {
+      if (direct[i].body.size) {
+        ir_functions(&direct[i].body, n, NULL, remap, NULL);
+      }
+      IrFunction moved = direct[i];
+      direct[i] = direct[remap[i]];
+      direct[remap[i]] = moved;
+    }
     if (!words[i]) {
       continue;
     }
@@ -2690,7 +2735,7 @@ static PrunedProgram *prune_program(const ZxProgram *p) {
     }
   }
 #ifdef ZIRAN_NATIVE
-  if (compiler_c_part.program == p) {
+  if (!direct && compiler_c_part.program == p) {
     CPartCode *part = &compiler_c_part;
     uint32_t out = 0;
     for (uint32_t i = 0; i < part->linked; i++) {
@@ -3068,8 +3113,13 @@ static uint32_t access_signature(Graph *g, size_t count, int set, uint32_t type)
 #endif
 
 CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue android) {
+  return zx_encode_ir(p, runtime, android, NULL);
+}
+
+CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue android,
+                           IrFunction *direct) {
 #ifdef ZIRAN_NATIVE
-  CPartCode *part = compiler_c_part.program == p ? &compiler_c_part : NULL;
+  CPartCode *part = !direct && compiler_c_part.program == p ? &compiler_c_part : NULL;
   PartFrames cache = {0};
   unsigned char *verified = NULL;
   if (part) {
@@ -3083,7 +3133,12 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   }
 #endif
   ENCODE_BEGIN(prune);
-  PrunedProgram *pruned = prune_program(p);
+  for (uint32_t i = 0; direct && i < p->function_count; ++i) {
+    if (direct[i].body.size && p->functions[i].length) {
+      zx_error("duplicate function body");
+    }
+  }
+  PrunedProgram *pruned = prune_program(p, direct);
   ENCODE_END(prune);
   if (pruned) {
     p = &pruned->program;
@@ -3302,6 +3357,14 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     frame[2] = fn->name;
     frame[3] = signatures[i];
     frame[4] = init ? 0 : fn->captures;
+    if (direct && direct[i].body.size) {
+      IrWords saved = listing.lines;
+      listing.lines = direct[i].lines;
+      finish_body(g, &direct[i].body, &listing, &link, direct[i].values);
+      direct[i].lines = listing.lines;
+      listing.lines = saved;
+      continue;
+    }
 #ifdef ZIRAN_NATIVE
     uint32_t id = part ? part_references(&cache, part, &link, i) : 0;
     if (id && part->reading && part_restore_frame(&cache, id, g, &listing)) {
