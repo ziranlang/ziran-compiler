@@ -18,11 +18,11 @@ static inline uint32_t asm_map_plus(IrBuilder *b, uint32_t base, uint32_t bytes)
 /* Page number is bounds checked by the caller. Zero denotes a fault. */
 static inline void asm_page_function(AsmMemory *m) {
   uint32_t args[] = {ZX01_I32, ZX01_I32, ZX01_I32};
-  IrSignature sig[8] = {{args, 3}};
+  IrSignature sig[11] = {{args, 3}, {0}, {0}, {0}, {0}, {0}, {args, 1}};
   IrFunction *fn =
       m->functions.declare(m->functions.context, sig[0], ZX01_I32, &m->page);
   IrWords scratch = {0};
-  IrBuilder builder = ir_begin(&fn->body, &scratch, ZX01_I32, sig, 8), *b = &builder;
+  IrBuilder builder = ir_begin(&fn->body, &scratch, ZX01_I32, sig, 11), *b = &builder;
   AsmWord u = {b, ZX01_I32, 32};
   uint32_t dir = ir_position(b, 0), page = dir + 1, permission = dir + 2,
            nil = asm_literal(&u, 0);
@@ -30,11 +30,16 @@ static inline void asm_page_function(AsmMemory *m) {
   IrEdge fail = {7, 0, NULL};
   ir_transfer(b, asm_compare(&u, 1, leaf, nil), (IrEdge){1, 0, NULL}, fail);
   ir_position(b, 1);
-  uint32_t slot = asm_map_slot(&u, leaf, page), tag = asm_region_word(b, slot, 0);
+  uint32_t tag = asm_map_tag(&u, leaf, page);
   uint32_t allowed = asm_binary(&u, ZX01_BAND, tag, permission);
   ir_transfer(b, asm_compare(&u, 0, allowed, permission), (IrEdge){2, 0, NULL}, fail);
   ir_position(b, 2);
-  uint32_t data = asm_region_word(b, slot, 4);
+  uint32_t table = asm_region_word(b, leaf, 4);
+  uint32_t backed = asm_compare(&u, 1, table, nil);
+  /* The zero page is also a read-only all-zero pointer table. */
+  uint32_t empty = asm_map_plus(b, dir, ASM_MAP_ZERO);
+  uint32_t lookup = asm_choose(b, ZX01_I32, backed, table, empty);
+  uint32_t data = asm_region_word(b, asm_map_backing(&u, lookup, page), 0);
   ir_transfer(b, asm_compare(&u, 1, data, nil), (IrEdge){3, 0, NULL},
               (IrEdge){4, 0, NULL});
   ir_position(b, 3);
@@ -42,16 +47,25 @@ static inline void asm_page_function(AsmMemory *m) {
   ir_position(b, 4);
   uint32_t one = asm_literal(&u, 1);
   ir_transfer(b, asm_compare(&u, 0, permission, one), (IrEdge){5, 0, NULL},
-              (IrEdge){6, 0, NULL});
+              (IrEdge){8, 0, NULL});
   ir_position(b, 5);
   ir_return(b, asm_map_plus(b, dir, ASM_MAP_ZERO));
-  ir_position(b, 6);
+  uint32_t pointers = ir_position(b, 6);
   uint32_t fresh = ir_memory(b, ZX01_MEMORY, ZX_MEMORY_ZEROED,
                              (uint32_t[]){one, asm_literal(&u, 4096)}, 2);
-  asm_map_store(b, asm_map_plus(b, slot, 4), fresh);
+  asm_map_store(b, asm_map_backing(&u, pointers, page), fresh);
   ir_return(b, fresh);
   ir_position(b, 7);
   ir_return(b, nil);
+  ir_position(b, 8);
+  ir_transfer(b, backed, (IrEdge){6, 1, &table}, (IrEdge){9, 0, NULL});
+  ir_position(b, 9);
+  uint32_t new_table = ir_memory(b, ZX01_MEMORY, ZX_MEMORY_ZEROED,
+                                 (uint32_t[]){one, asm_literal(&u, 4096)}, 2);
+  ir_transfer(b, asm_compare(&u, 1, new_table, nil), (IrEdge){10, 0, NULL}, fail);
+  ir_position(b, 10);
+  asm_map_store(b, asm_map_plus(b, leaf, 4), new_table);
+  ir_transfer(b, UINT32_MAX, (IrEdge){6, 1, &new_table}, (IrEdge){0});
   fn->values = ir_finish(b);
   free(scratch.words);
 }

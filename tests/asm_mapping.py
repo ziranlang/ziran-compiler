@@ -48,3 +48,12 @@ def check_mapping(probe, exit_result):
     probe(base + 'inc rdi\n' + protect(4096, 3) + exit_result, 234)
     probe('mov rdi,4294967296\n' + protect(1, 3) + exit_result, 244)
     probe('mov rdi,4294967296\n' + protect(0, 3) + exit_result, 0)
+    # Reserve every guest page, touch only the edges and reuse the final page.
+    full = reserve(2**32) + 'mov byte [rax],42\nadd rax,rsi\nmov byte [rax-1],43\n'
+    probe(full + reserve(1) + exit_result, 244)
+    probe(full + 'lea rdi,[rax-4096]\nmov esi,4096\nmov eax,11\nsyscall\n'
+          + reserve(1) + 'movzx eax,byte [rax+4095]' + exit_result, 0)
+    probe(full + 'mov eax,[rax-1]' + exit_result, 1, trap=b'memory access out of range')
+    probe(reserve(8192) + 'mov byte [rax],42\nmov byte [rax+4096],43\nmov rdi,rax\n'
+          'mov esi,1\nmov eax,11\nsyscall\n' + reserve(1)
+          + 'movzx eax,byte [rax+4096]' + exit_result, 43)

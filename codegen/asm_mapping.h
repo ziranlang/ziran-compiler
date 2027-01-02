@@ -3,8 +3,8 @@
 
 /* Guest addresses [4 GiB,8 GiB) use ten directory and ten leaf bits.
  * The first word is the first possibly free page. A leaf starts with a
- * live count, followed by 1024 (permissions, private backing) pairs. */
-enum { ASM_MAP_DIRECTORY = 4 + 1024 * 4, ASM_MAP_LEAF = 4 + 1024 * 8 };
+ * live count and optional backing table pointer, then 1024 byte tags. */
+enum { ASM_MAP_DIRECTORY = 4 + 1024 * 4, ASM_MAP_LEAF = 8 + 1024 };
 
 static inline uint32_t asm_map_entry(const AsmWord *u, uint32_t dir, uint32_t page) {
   uint32_t index = asm_binary(u, ZX01_LSHR, page, asm_literal(u, 10));
@@ -14,8 +14,32 @@ static inline uint32_t asm_map_entry(const AsmWord *u, uint32_t dir, uint32_t pa
 
 static inline uint32_t asm_map_slot(const AsmWord *u, uint32_t leaf, uint32_t page) {
   uint32_t index = asm_binary(u, ZX01_BAND, page, asm_literal(u, 1023));
-  return asm_binary(u, ZX01_ADD, asm_binary(u, ZX01_ADD, leaf, asm_literal(u, 4)),
-                    asm_binary(u, ZX01_SHL, index, asm_literal(u, 3)));
+  return asm_binary(u, ZX01_ADD, asm_binary(u, ZX01_ADD, leaf, asm_literal(u, 8)),
+                    index);
+}
+
+static inline uint32_t asm_map_backing(const AsmWord *u, uint32_t table,
+                                       uint32_t page) {
+  uint32_t index = asm_binary(u, ZX01_BAND, page, asm_literal(u, 1023));
+  return asm_binary(u, ZX01_ADD, table,
+                    asm_binary(u, ZX01_SHL, index, asm_literal(u, 2)));
+}
+
+static inline uint32_t asm_map_tag(const AsmWord *u, uint32_t leaf, uint32_t page) {
+  uint32_t slot = asm_map_slot(u, leaf, page);
+  return ir_memory(u->builder, ZX01_LOAD, ZX_LOAD_U8, &slot, 1);
+}
+
+static inline uint32_t asm_map_fill(const AsmWord *u, uint32_t leaf, uint32_t page,
+                                    uint32_t end, uint32_t tag) {
+  IrBuilder *b = u->builder;
+  uint32_t room = asm_binary(u, ZX01_SUB, asm_literal(u, 1024),
+                             asm_binary(u, ZX01_BAND, page, asm_literal(u, 1023)));
+  uint32_t left = asm_binary(u, ZX01_SUB, end, page);
+  uint32_t n = asm_choose(b, ZX01_I32, asm_compare(u, 6, left, room), left, room);
+  ir_memory(b, ZX01_MEMORY, ZX_MEMORY_FILL,
+            (uint32_t[]){asm_map_slot(u, leaf, page), tag, n}, 3);
+  return n;
 }
 
 static inline void asm_map_store(IrBuilder *b, uint32_t at, uint32_t value) {
@@ -73,7 +97,7 @@ static inline void asm_protect_function(AsmMemory *m) {
   IrEdge hole = {8, 0, NULL};
   ir_transfer(b, asm_compare(&u, 1, table, nil), (IrEdge){4, 0, NULL}, hole);
   ir_position(b, 4);
-  uint32_t old = asm_region_word(b, asm_map_slot(&u, table, scan), 0);
+  uint32_t old = asm_map_tag(&u, table, scan);
   uint32_t next = asm_binary(&u, ZX01_ADD, scan, asm_literal(&u, 1));
   ir_transfer(b, asm_compare(&u, 1, old, nil), (IrEdge){2, 1, &next}, hole);
   uint32_t page = ir_position(b, 5);
@@ -81,8 +105,8 @@ static inline void asm_protect_function(AsmMemory *m) {
               (IrEdge){7, 0, NULL});
   ir_position(b, 6);
   uint32_t leaf = asm_region_word(b, asm_map_entry(&u, dir, page), 0);
-  asm_map_store(b, asm_map_slot(&u, leaf, page), tag);
-  uint32_t step = asm_binary(&u, ZX01_ADD, page, asm_literal(&u, 1));
+  uint32_t chunk = asm_map_fill(&u, leaf, page, end, tag);
+  uint32_t step = asm_binary(&u, ZX01_ADD, page, chunk);
   ir_transfer(b, UINT32_MAX, (IrEdge){5, 1, &step}, (IrEdge){0});
   ir_position(b, 7);
   ir_return(b, asm_literal(&w, 0));
@@ -98,11 +122,11 @@ static inline void asm_protect_function(AsmMemory *m) {
  * spanning the full arena. Release the last page's directory entry too. */
 static inline void asm_unmap_function(AsmMemory *m) {
   uint32_t args[] = {ZX01_I32, ZX01_I64, ZX01_I64};
-  IrSignature sig[10] = {{args, 3}, {0}, {args, 1}};
+  IrSignature sig[14] = {{args, 3}, {0}, {args, 1}};
   IrFunction *fn =
       m->functions.declare(m->functions.context, sig[0], ZX01_I64, &m->unmap);
   IrWords types = {0};
-  IrBuilder builder = ir_begin(&fn->body, &types, ZX01_I64, sig, 10), *b = &builder;
+  IrBuilder builder = ir_begin(&fn->body, &types, ZX01_I64, sig, 14), *b = &builder;
   AsmWord u = {b, ZX01_I32, 32}, w = {b, ZX01_I64, 64};
   uint32_t dir = ir_position(b, 0), pos = dir + 1, n = dir + 2;
   uint32_t zero = asm_literal(&w, 0), end;
@@ -123,21 +147,28 @@ static inline void asm_unmap_function(AsmMemory *m) {
   ir_transfer(b, asm_compare(&u, 1, leaf, nil), (IrEdge){4, 0, NULL},
               (IrEdge){2, 1, &skip});
   ir_position(b, 4);
-  uint32_t slot = asm_map_slot(&u, leaf, page), tag = asm_region_word(b, slot, 0);
-  uint32_t data = asm_region_word(b, slot, 4);
-  ir_transfer(b, asm_compare(&u, 1, data, nil), (IrEdge){5, 0, NULL},
-              (IrEdge){6, 0, NULL});
+  uint32_t table = asm_region_word(b, leaf, 4);
+  uint32_t backed = asm_compare(&u, 1, table, nil);
+  uint32_t whole =
+      asm_compare(&u, 0, asm_binary(&u, ZX01_BAND, page, asm_literal(&u, 1023)), nil);
+  whole = asm_choose(b, ZX01_BOOL, whole, asm_compare(&u, 7, skip, end), whole);
+  ir_transfer(b, backed, (IrEdge){10, 0, NULL}, (IrEdge){11, 0, NULL});
   ir_position(b, 5);
+  uint32_t backing = asm_map_backing(&u, table, page);
+  uint32_t data = asm_region_word(b, backing, 0);
   ir_memory(b, ZX01_MEMORY, ZX_MEMORY_FREE, &data, 1);
+  asm_map_store(b, backing, nil);
   ir_transfer(b, UINT32_MAX, (IrEdge){6, 0, NULL}, (IrEdge){0});
   ir_position(b, 6);
-  ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){slot, zero}, 2);
+  uint32_t slot = asm_map_slot(&u, leaf, page);
+  uint32_t tag = ir_memory(b, ZX01_LOAD, ZX_LOAD_U8, &slot, 1);
+  ir_memory(b, ZX01_STORE, ZX_STORE_I8, (uint32_t[]){slot, nil}, 2);
   uint32_t used = asm_region_word(b, leaf, 0);
   uint32_t dec =
       asm_choose(b, ZX01_I32, asm_compare(&u, 1, tag, nil), asm_literal(&u, 1), nil);
   uint32_t left = asm_binary(&u, ZX01_SUB, used, dec);
   asm_map_store(b, leaf, left);
-  ir_transfer(b, asm_compare(&u, 0, left, nil), (IrEdge){7, 0, NULL},
+  ir_transfer(b, asm_compare(&u, 0, left, nil), (IrEdge){12, 0, NULL},
               (IrEdge){2, 1, &next});
   ir_position(b, 7);
   ir_memory(b, ZX01_MEMORY, ZX_MEMORY_FREE, &leaf, 1);
@@ -147,6 +178,17 @@ static inline void asm_unmap_function(AsmMemory *m) {
   ir_return(b, zero);
   ir_position(b, 9);
   ir_return(b, asm_literal(&w, 0ULL - 22));
+  ir_position(b, 10);
+  uint32_t at = asm_map_backing(&u, table, page);
+  ir_transfer(b, asm_compare(&u, 1, asm_region_word(b, at, 0), nil),
+              (IrEdge){5, 0, NULL}, (IrEdge){6, 0, NULL});
+  ir_position(b, 11);
+  ir_transfer(b, whole, (IrEdge){7, 0, NULL}, (IrEdge){6, 0, NULL});
+  ir_position(b, 12);
+  ir_transfer(b, backed, (IrEdge){13, 0, NULL}, (IrEdge){7, 0, NULL});
+  ir_position(b, 13);
+  ir_memory(b, ZX01_MEMORY, ZX_MEMORY_FREE, &table, 1);
+  ir_transfer(b, UINT32_MAX, (IrEdge){7, 0, NULL}, (IrEdge){0});
   fn->values = ir_finish(b);
   free(types.words);
 }
@@ -209,7 +251,7 @@ static inline void asm_reserve_function(AsmMemory *m) {
   ir_transfer(b, asm_compare(&u, 0, table, nil),
               (IrEdge){2, 2, (uint32_t[]){start, skip}}, (IrEdge){5, 0, NULL});
   ir_position(b, 5);
-  uint32_t busy = asm_region_word(b, asm_map_slot(&u, table, scan), 0);
+  uint32_t busy = asm_map_tag(&u, table, scan);
   uint32_t next = asm_binary(&u, ZX01_ADD, scan, one);
   uint32_t candidate =
       asm_choose(b, ZX01_I32, asm_compare(&u, 1, busy, nil), next, start);
@@ -235,11 +277,11 @@ static inline void asm_reserve_function(AsmMemory *m) {
   ir_transfer(b, asm_compare(&u, 0, fresh, nil), (IrEdge){13, 0, NULL},
               (IrEdge){10, 1, &fresh});
   uint32_t leaf = ir_position(b, 10);
-  asm_map_store(b, asm_map_slot(&u, leaf, page), tag);
-  asm_map_store(b, leaf, asm_binary(&u, ZX01_ADD, asm_region_word(b, leaf, 0), one));
+  uint32_t chunk = asm_map_fill(&u, leaf, page, end, tag);
+  asm_map_store(b, leaf, asm_binary(&u, ZX01_ADD, asm_region_word(b, leaf, 0), chunk));
   ir_transfer(b, UINT32_MAX, (IrEdge){11, 0, NULL}, (IrEdge){0});
   ir_position(b, 11);
-  uint32_t step = asm_binary(&u, ZX01_ADD, page, one);
+  uint32_t step = asm_binary(&u, ZX01_ADD, page, chunk);
   ir_transfer(b, UINT32_MAX, (IrEdge){7, 1, &step}, (IrEdge){0});
   ir_position(b, 12);
   asm_map_store(b, dir,
