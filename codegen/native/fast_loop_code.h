@@ -134,14 +134,19 @@ static void fast_helpers(FILE *out) {
           FIELD_SLOT_SEARCH);
   fprintf(out,
           "define internal ptr @zx_field_place(i32 %%tag, i64 %%payload, ptr %%name, "
-          "ptr %%cache) alwaysinline {\nentry:\n"
+          "ptr %%cache, i1 %%store) alwaysinline {\nentry:\n"
           "  %%h = inttoptr i64 %%payload to ptr\n"
           "  %%record = icmp eq i32 %%tag, %u\n"
           "  br i1 %%record, label %%shape, label %%miss\n"
           "shape:\n"
           "  %%dp = getelementptr %%Record, ptr %%h, i32 0, i32 6\n"
           "  %%data = load ptr, ptr %%dp, !tbaa !10\n"
-          "  %%plain = icmp eq ptr %%data, null\n"
+          "  %%none = icmp eq ptr %%data, null\n"
+          "  %%bp = getelementptr %%Record, ptr %%h, i32 0, i32 2\n"
+          "  %%kind = load i16, ptr %%bp, !tbaa !10\n"
+          "  %%numbers = icmp sge i16 %%kind, %u\n"
+          "  %%holds = and i1 %%numbers, %%store\n"
+          "  %%plain = select i1 %%holds, i1 false, i1 %%none\n"
           "  br i1 %%plain, label %%probe, label %%miss\n"
           "probe:\n"
           "  %%lp = getelementptr %%Record, ptr %%h, i32 0, i32 4\n"
@@ -167,7 +172,7 @@ static void fast_helpers(FILE *out) {
           "  %%slot = getelementptr %%Value, ptr %%items, i64 %%at\n"
           "  ret ptr %%slot\n"
           "miss:\n  ret ptr null\n}\n",
-          ZX_OBJECT);
+          ZX_OBJECT, ZX_NUMBER_KINDS);
   /* Whether a record has the class and the names of fields that LAST has. */
   fprintf(out,
           "define internal i1 @zx_same_class(i32 %%tag, i64 %%payload, ptr %%last) "
@@ -673,6 +678,16 @@ static void fast_view(FastLoop *l, const FastWeb *w) {
   }
 }
 
+/* Whether the loop stores into a field NAME of any record. */
+static int fast_stored(const FastLoop *l, uint32_t name) {
+  for (uint32_t pc = l->head; pc < l->end; pc++) {
+    if (l->f->code[pc].op == ZX_OP_SET && fast_text(l, pc, 1) == name) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* The place of field N, or the function that method N runs. Null when there is
  * none, or only the runner can tell. */
 static FastText fast_place(FastLoop *l, uint32_t n) {
@@ -685,9 +700,10 @@ static FastText fast_place(FastLoop *l, uint32_t n) {
   }
   return fast_emit(l,
                    "call ptr @zx_field_place(i32 %s, i64 %s, ptr %s, ptr "
-                   "@%s_field_%u_%u_%u)%s",
+                   "@%s_field_%u_%u_%u, i1 %s)%s",
                    v.tag.s, v.payload.s, key.s, l->leaf ? "leaf" : "fast", l->e->id,
-                   l->head, n, fast_apart(l));
+                   l->head, n, fast_stored(l, l->names_of[n]) ? "true" : "false",
+                   fast_apart(l));
 }
 
 /* What the loop keeps at hand of an array, a text or a record. A leaf looks when

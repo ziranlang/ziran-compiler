@@ -16,7 +16,8 @@ static void field_slot(FILE *out) {
                      offsetof(ZxHeap, keys) == 5 * sizeof(void *) + 8,
                  "update the LLVM record prefix for this heap layout");
   fputs("%Record = type {ptr, i16, i16, i32, ptr, ptr, ptr, ptr, ptr}\n"
-        "define internal ptr @zx_field_slot(ptr %base, ptr %key, ptr %cache) "
+        "define internal ptr @zx_field_slot(ptr %base, ptr %key, ptr %cache, "
+        "i1 %store) "
         "alwaysinline {\n"
         "entry:\n"
         "  %tag = load i32, ptr %base\n"
@@ -34,7 +35,12 @@ static void field_slot(FILE *out) {
           "  %%h = load ptr, ptr %%hp\n"
           "  %%dp = getelementptr %%Record, ptr %%h, i32 0, i32 6\n"
           "  %%data = load ptr, ptr %%dp\n"
-          "  %%plain = icmp eq ptr %%data, null\n"
+          "  %%none = icmp eq ptr %%data, null\n"
+          "  %%bp = getelementptr %%Record, ptr %%h, i32 0, i32 2\n"
+          "  %%kind = load i16, ptr %%bp\n"
+          "  %%numbers = icmp sge i16 %%kind, %u\n"
+          "  %%holds = and i1 %%numbers, %%store\n"
+          "  %%plain = select i1 %%holds, i1 false, i1 %%none\n"
           "  br i1 %%plain, label %%probe, label %%miss\n"
           "probe:\n"
           "  %%kp = getelementptr %%Value, ptr %%key, i32 0, i32 1\n"
@@ -81,7 +87,7 @@ static void field_slot(FILE *out) {
           "miss:\n"
           "  ret ptr null\n"
           "}\n",
-          FIELD_SLOT_SEARCH);
+          ZX_NUMBER_KINDS, FIELD_SLOT_SEARCH);
   /* GET is (result, record, key) and SET (record, key, value). */
   for (int read = 1; read >= 0; read--) {
     fprintf(out,
@@ -97,7 +103,7 @@ static void field_slot(FILE *out) {
             "  %%r0 = getelementptr %%Value, ptr %%regs, i32 %%w0\n"
             "  %%r1 = getelementptr %%Value, ptr %%regs, i32 %%w1\n"
             "  %%r2 = getelementptr %%Value, ptr %%regs, i32 %%w2\n"
-            "  %%slot = call ptr @zx_field_slot(ptr %%%s, ptr %%%s, ptr %%cache)\n"
+            "  %%slot = call ptr @zx_field_slot(ptr %%%s, ptr %%%s, ptr %%cache, i1 %s)\n"
             "  %%ok = icmp ne ptr %%slot, null\n"
             "  br i1 %%ok, label %%hit, label %%general\n"
             "hit:\n"
@@ -108,6 +114,7 @@ static void field_slot(FILE *out) {
             "  ret void\n"
             "}\n",
             read ? "get" : "set", read ? "r1" : "r0", read ? "r2" : "r1",
+            read ? "false" : "true",
             read ? "r0" : "slot", read ? "slot" : "r2", read ? "GET" : "SET");
   }
 }
