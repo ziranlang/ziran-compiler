@@ -1,6 +1,8 @@
-/* Link with modules/asm/ziran_asm.c, modules/elf/ziran_elf.c and -lm.
- * This executable deliberately links no C frontend. */
+/* Compile with -O2 and link with modules/asm/ziran_asm.c, modules/elf/ziran_elf.c and
+ * -lm. This executable deliberately links no C frontend. */
 #include "../codegen/asm_ir.h"
+#include "../codegen/ir_optimize.h"
+#include "../codegen/ir_pack.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -37,6 +39,22 @@ static void check(const char *source, int intel, int valid) {
       assert(type == (i == count ? ZX01_VOID : ZX01_I32));
     }
     assert(c.at == c.end);
+    IrWords lines = {0}, control = {0}, scratch = {0};
+    ir_optimize(&body, &lines, &control, &scratch, count);
+    c = (IrCursor){body.words + 1, body.words + body.size};
+    ir_read_block(&c, &params, &ops);
+    assert(!params && ops == 2);
+    const uint32_t *a = ir_read_op(&c, &op, &type, &n);
+    assert(op == ZX01_CONST && type == ZX01_I32 && n == 1 && a[0] == UINT32_MAX);
+    a = ir_read_op(&c, &op, &type, &n);
+    assert(op == ZX01_RETURN && !type && n == 1 && !a[0] && c.at == c.end);
+    IrWords image = {0};
+    ir_pack(&image, &body);
+    assert(image.size == 4 && image.words[0] == 1);
+    free(image.words);
+    free(lines.words);
+    free(control.words);
+    free(scratch.words);
   }
   free(body.words);
   free(types.words);

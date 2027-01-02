@@ -1,6 +1,7 @@
 /* The optimizer and writer must agree at both sides of the long count escape.
  * Build with cc -std=c11 tests/typed_ir.c and run the resulting executable. */
 #include "../codegen/ir_builder.h"
+#include "../codegen/ir_pack.h"
 #include <assert.h>
 #include <setjmp.h>
 
@@ -76,7 +77,26 @@ static void builder(void) {
   free(types.words);
 }
 
+/* Independent 12-byte add block from docs/zx/image.md. */
+static void vector(void) {
+  IrWords body = {0}, types = {0}, packed = {0};
+  uint32_t params[] = {ZX01_I32, ZX01_I32};
+  IrSignature sig = {params, 2};
+  IrBuilder b = ir_begin(&body, &types, ZX01_I32, &sig, 1);
+  ir_position(&b, 0);
+  ir_return(&b, ir_arithmetic(&b, ZX01_ADD, 0, 1));
+  uint32_t values = ir_finish(&b);
+  assert(values == 3);
+  ir_pack(&packed, &body);
+  const uint32_t expected[] = {1, 0x02040402, 0x0001820c, 0x00024052};
+  assert(packed.size == 4 && !memcmp(packed.words, expected, sizeof expected));
+  free(packed.words);
+  free(types.words);
+  free(body.words);
+}
+
 int main(void) {
+  vector();
   edges();
   builder();
   IrWords body = {0};
