@@ -168,6 +168,21 @@ status:
                 ])
             if reg == 'x':
                 cases.extend([
+                    ('mov x0,#44\nmov w1,#255\nadd x0,x0,w1,sxtb #1', 42),
+                    ('mov x1,#-1\nmov x2,#0\nadd x0,x2,w1,uxtb\nlsr x0,x0,#8', 0),
+                    ('mov w1,#65535\nmov x2,#0\nadd x0,x2,w1,sxth #4\nlsr x0,x0,#60', 15),
+                    ('mov x1,#-1\nmov x2,#0\nsub x0,x2,w1,uxth\nasr x0,x0,#16', 255),
+                    ('mov w1,#-1\nmov x2,#0\nadd x0,x2,w1,uxtw #4\nlsr x0,x0,#32', 15),
+                    ('mov x0,#4\nmov w1,#-1\nadds x0,x0,w1,sxtw #2\nb.ne 1f\nb.lo 1f\nmov x0,#42\n1:', 42),
+                    ('mov x0,#-2\nmov w1,#255\ncmp x0,w1,sxtb #1\ncset x0,eq', 1),
+                    ('mov x1,#21\nmov x2,#0\nadd x0,x2,x1,sxtx #1', 42),
+                    ('mov x1,#21\nmov x2,#0\nadd x0,x2,x1,uxtx #1', 42),
+                    ('mov w1,#128\nsxtb w0,w1\nlsr x0,x0,#24', 255),
+                    ('mov w1,#32768\nsxth x0,w1\nlsr x0,x0,#48', 255),
+                    ('mov w1,#-1\nsxtw x0,w1\nlsr x0,x0,#32', 255),
+                    ('mov w1,#-1\nuxtw x0,w1\nlsr x0,x0,#32', 0),
+                    ('mov w1,#-1\nuxth w0,w1\nlsr w0,w0,#12', 15),
+                    ('mov w1,#-1\nuxtb w0,w1\nlsr w0,w0,#4', 15),
                     ('mov x1,#0\nadd x0,x1,#1,lsl #12\nlsr x0,x0,#12', 1),
                     ('mov x0,#-1\nadd w0,w0,w0,lsl #1\nlsr x0,x0,#32', 0),
                     ('mov x0,#21\nmov x1,#65\nlslv x0,x0,x1', 42),

@@ -17,7 +17,7 @@ static inline uint64_t arm_slot(unsigned reg) {
 }
 
 static inline int arm_shifted(const ZiranArmStep *r) {
-  return r->op != ZIRAN_ASM_CMOV && r->transform;
+  return r->op != ZIRAN_ASM_CMOV && r->transform && r->transform < ZIRAN_ARM_UXTB;
 }
 
 static inline int arm_falls(const ZiranArmStep *r) {
@@ -189,7 +189,20 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
   uint32_t y = r->immediate ? asm_literal(&w, r->operand)
                             : arm_read(&w, state, (uint32_t)r->operand, bits);
-  if (arm_shifted(r)) {
+  if (r->transform >= ZIRAN_ARM_UXTB) {
+    unsigned width = 8u << ((r->transform - ZIRAN_ARM_UXTB) & 3);
+    if (width < w.bits) {
+      if (r->transform >= ZIRAN_ARM_SXTB) {
+        uint32_t offset = asm_literal(&w, w.bits - width);
+        y = asm_binary(&w, ZX01_ASHR, asm_binary(&w, ZX01_SHL, y, offset), offset);
+      } else {
+        y = asm_slice(&w, y, 0, width);
+      }
+    }
+    if (r->operand >> 32) {
+      y = asm_binary(&w, ZX01_SHL, y, asm_literal(&w, r->operand >> 32));
+    }
+  } else if (arm_shifted(r)) {
     unsigned count = r->operand >> 32;
     uint32_t amount = count >= ZIRAN_ARM_COUNT_REG
                           ? arm_read(&w, state, count - ZIRAN_ARM_COUNT_REG, bits)
