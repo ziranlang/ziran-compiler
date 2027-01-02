@@ -57,3 +57,19 @@ def check_mapping(probe, exit_result):
     probe(reserve(8192) + 'mov byte [rax],42\nmov byte [rax+4096],43\nmov rdi,rax\n'
           'mov esi,1\nmov eax,11\nsyscall\n' + reserve(1)
           + 'movzx eax,byte [rax+4096]' + exit_result, 43)
+
+    # A short read must leave its suffix alone. Bad trailing pages must not
+    # consume any input, even when earlier bytes are valid.
+    io = reserve(12288) + 'mov rbx,rax\nlea rsi,[rbx+4094]\nmov byte [rsi+5],90\n'
+    read = 'xor edi,edi\nmov edx,4100\nxor eax,eax\nsyscall\n'
+    send = 'mov edi,1\nmov edx,6\nmov eax,1\nsyscall\n'
+    probe(io + read + send + exit_result, 6, stdin=b'ab\x00\xffc', stdout=b'ab\x00\xffcZ')
+    probe(io + 'lea rdi,[rbx+8192]\n' + protect(1, 1) + 'lea rsi,[rbx+4094]\n'
+          + read + 'cmp eax,-14\njne failed\nmov edx,5\nxor eax,eax\nsyscall\n'
+          + send + 'failed:' + exit_result, 6, stdin=b'hello', stdout=b'helloZ')
+    probe(io + 'lea rdi,[rbx+8192]\n' + protect(1, 0) + 'lea rsi,[rbx+4094]\n'
+          'mov edi,1\nmov edx,4100\nmov eax,1\nsyscall' + exit_result, 242)
+    probe(io + 'mov rdi,rsi\nmov esi,4100\nxor edx,edx\nmov eax,318\nsyscall' + exit_result, 4)
+    probe(io + 'xor edi,edi\nmov eax,228\nsyscall\nmov rax,[rsi]\ntest rax,rax\nsetg al' + exit_result, 1)
+    probe(io + 'mov byte [rsi+5],0\nmov rdi,rsi\nxor esi,esi\nmov eax,35\nsyscall' + exit_result, 0)
+    probe(io + 'mov rdi,1\nmov rdx,-1\nmov eax,1\nsyscall' + exit_result, 234)

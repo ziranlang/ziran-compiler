@@ -47,6 +47,19 @@ syscall
               'mov edi,1\nmov edx,144\nmov eax,1\nsyscall\ndone:' + finish + name,
               144, stdout=expected)
         probe(setup + '\nlea rsi,[rsp-143]\nsyscall' + finish + name, 242)
+    # Split a UTF-8 name, the stat record and the data transfer at separate
+    # page boundaries. A path ending at the last byte needs no next page.
+    mapped = ('mov esi,12288\nmov edx,3\nmov r10d,34\nxor r9d,r9d\nmov eax,9\nsyscall\n'
+              'mov rbx,rax\nlea rsi,[rel name]\ncld\n')
+    size = len(str(path).encode()) + 1
+    for start in (4096 - size, 4096 - size + 4, 12288 - size):
+        copy = mapped + f'lea rdi,[rbx+{start}]\nmov ecx,{size}\nrep movsb\n'
+        probe(copy + opening(pointer=f'rbx+{start}') + 'mov edi,eax\nlea rsi,[rbx+8190]\n'
+              'mov eax,5\nsyscall\nmov edi,1\nmov edx,144\nmov eax,1\nsyscall' + finish + name,
+              144, stdout=expected)
+    probe(mapped + 'mov byte [rbx+12287],65\n' + opening(pointer='rbx+12287') + finish + name, 242)
+    probe(mapped + opening() + 'mov edi,eax\nlea rsi,[rbx+4094]\nmov edx,8193\nxor eax,eax\n'
+          'syscall\nmov edx,eax\nmov edi,1\nmov eax,1\nsyscall' + finish + name, 5, stdout=b'hello')
     for nr in (5, 74, 77):
         probe(f'mov edi,67\nmov eax,{nr}\nsyscall' + finish + name, 247)
     for flags, size, result in ((0, 2, 234), (2, -1, 234), (2, 1 << 53, 181), (2, 3, 0)):

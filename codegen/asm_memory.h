@@ -25,7 +25,8 @@ typedef struct {
   AsmFunctions functions;
   uint32_t directory_bytes, directory, unmap, reserve, page, access, flush;
   int maps, protections, needs_unmap;
-  uint32_t protect;
+  uint32_t protect, span;
+  int streams;
 } AsmMemory;
 
 /* A padded, sorted directory permits a fixed-depth search without branches.
@@ -274,6 +275,20 @@ static inline uint32_t asm_translate_static_regions(const AsmWord *w,
   return addr;
 }
 
+/* Split accesses share one staging slot. Consume or flush the result before
+ * asking for another split span. Callers bound bytes to one page. */
+static inline uint32_t asm_mapped_address(IrBuilder *b, const AsmMemory *m,
+                                          uint32_t addr, uint32_t offset,
+                                          uint32_t bytes, int store) {
+  if (!m->maps) {
+    return addr;
+  }
+  return ir_append(b, ZX01_CALL, ZX01_I32,
+                   (uint32_t[]){m->access, m->directory, addr, offset, bytes,
+                                asm_ir_const(b, store ? 2 : 1)},
+                   6);
+}
+
 static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
                                      uint32_t addr, uint32_t offset, unsigned width,
                                      int store) {
@@ -281,12 +296,8 @@ static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
   if (!m->maps) {
     return addr;
   }
-  IrBuilder *b = w->builder;
-  return ir_append(b, ZX01_CALL, ZX01_I32,
-                   (uint32_t[]){m->access, m->directory, addr, offset,
-                                asm_ir_const(b, width / 8),
-                                asm_ir_const(b, store ? 2 : 1)},
-                   6);
+  return asm_mapped_address(w->builder, m, addr, offset,
+                            asm_ir_const(w->builder, width / 8), store);
 }
 
 static inline void asm_flush_store(IrBuilder *b, const AsmMemory *m, uint32_t addr) {

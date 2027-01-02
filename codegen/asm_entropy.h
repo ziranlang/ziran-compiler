@@ -55,7 +55,7 @@ static inline uint32_t asm_entropy(const AsmWord *w, AsmOutput *out, uint32_t st
   uint32_t high = asm_binary(&u, ZX01_SHL, asm_hex_digit(&u, at), asm_ir_const(b, 4));
   uint32_t byte =
       asm_binary(&u, ZX01_BOR, high, asm_hex_digit(&u, asm_fd_field(b, at, 1)));
-  uint32_t addr = asm_binary(&u, ZX01_ADD, dest, asm_truncate(b, i));
+  uint32_t addr = asm_io_byte(w, &out->data, dest, state[7], i, 1);
   ir_memory(b, ZX01_STORE, ZX_STORE_I8, (uint32_t[]){addr, byte}, 2);
   uint32_t next = asm_binary(w, ZX01_ADD, i, asm_literal(w, 1));
   ir_transfer(b, asm_compare(w, 6, next, end), (IrEdge){outer + 4, 1, &next},

@@ -20,9 +20,9 @@ static inline uint32_t asm_sleep(const AsmWord *w, AsmOutput *out, uint32_t stac
                                  const uint32_t *state) {
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
-  uint32_t done = b->next + 4, length = asm_literal(w, 16);
+  uint32_t done = b->next + 4;
   uint32_t bad = asm_ir_const(b, UINT32_MAX), fault = asm_literal(w, 0ULL - 14);
-  uint32_t request = asm_io_address(w, &out->data, stack, state[7], length, 0);
+  uint32_t request = asm_io_record(w, &out->data, stack, state[7], 16, 0);
   asm_file_check(b, asm_compare(&u, 1, request, bad), done, fault);
   uint32_t second = asm_fd_field(b, request, 8), zero = asm_literal(w, 0);
   uint32_t secs = ir_memory(b, ZX01_LOAD, ZX_LOAD_I64, &request, 1);
@@ -46,13 +46,14 @@ static inline uint32_t asm_sleep(const AsmWord *w, AsmOutput *out, uint32_t stac
                  asm_choose(b, ZX01_BOOL, interrupted,
                             asm_compare(w, 1, state[6], zero), interrupted),
                  done, error);
-  uint32_t remaining = asm_io_address(w, &out->data, stack, state[6], length, 1);
+  uint32_t remaining = asm_io_record(w, &out->data, stack, state[6], 16, 1);
   asm_file_check(b, asm_compare(&u, 1, remaining, bad), done, fault);
   ir_memory(b, ZX01_STORE, ZX_STORE_I64,
             (uint32_t[]){remaining, asm_numeric_field(b, result, 1)}, 2);
   ir_memory(
       b, ZX01_STORE, ZX_STORE_I64,
       (uint32_t[]){asm_fd_field(b, remaining, 8), asm_numeric_field(b, result, 2)}, 2);
+  asm_flush_store(b, &out->data, remaining);
   ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &error}, (IrEdge){0});
   return ir_position(b, done);
 }

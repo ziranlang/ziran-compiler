@@ -405,6 +405,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (op == ZIRAN_ASM_SYSCALL && !asm_terminates(s + i)) {
       unsigned nr = asm_number(s + i);
       bits = 64;
+      out->data.streams |=
+          nr <= 1 || nr == 17 || nr == 18 || nr == 217 || nr == 317 || nr == 318;
       if (!s[i].condition) {
         if (!dynamic_line) {
           dynamic_line = s[i].line ? s[i].line : 1;
@@ -614,6 +616,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       asm_page_function(&out->data);
       asm_access_function(&out->data);
       asm_flush_function(&out->data);
+      if (out->data.streams) {
+        asm_span_function(&out->data);
+      }
     }
   }
   if (out->compact) {

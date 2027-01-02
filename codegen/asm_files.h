@@ -117,9 +117,22 @@ static inline uint32_t asm_file_name(const AsmWord *w, AsmOutput *out, uint32_t 
   uint32_t fits = asm_compare(w, 6, i, limit);
   uint32_t status = asm_choose(b, ZX01_I64, fits, asm_literal(w, 0ULL - 14),
                                asm_literal(w, 0ULL - (memory ? 22 : 36)));
-  uint32_t end = asm_choose(b, ZX01_I64, asm_compare(w, 6, room, limit), room, limit);
-  asm_file_check(b, asm_compare(w, 6, i, end), done, status);
   uint32_t length = asm_truncate(b, i), at = ir_arithmetic(b, ZX01_ADD, addr, length);
+  uint32_t inside = asm_compare(w, 6, i, room);
+  if (out->data.maps) {
+    /* Scan one byte at a time. A terminator at a page boundary must not
+     * require the following page to exist. Never walk into a mapping from
+     * an invalid low address or wrap around the end of the arena. */
+    uint32_t bad = asm_ir_const(b, UINT32_MAX);
+    at = asm_choose(b, ZX01_I32, inside, at, bad);
+    uint32_t size = asm_literal(w, 1ULL << 32);
+    uint32_t mapped = asm_compare(w, 6, asm_binary(w, ZX01_SUB, pos, size), size);
+    uint32_t guest =
+        asm_choose(b, ZX01_I64, mapped, asm_binary(w, ZX01_ADD, pos, i), zero);
+    at = asm_mapped_address(b, &out->data, at, guest, asm_ir_const(b, 1), 0);
+    inside = asm_compare(&u, 1, at, bad);
+  }
+  asm_file_check(b, asm_choose(b, ZX01_BOOL, fits, inside, fits), done, status);
   uint32_t byte = ir_memory(b, ZX01_LOAD, ZX_LOAD_U8, &at, 1);
   uint32_t next = asm_binary(w, ZX01_ADD, i, asm_literal(w, 1));
   ir_transfer(b, asm_compare(&u, 0, byte, asm_ir_const(b, 0)),
@@ -127,6 +140,10 @@ static inline uint32_t asm_file_name(const AsmWord *w, AsmOutput *out, uint32_t 
   ir_position(b, scan + 2);
   if (!memory) {
     asm_file_check(b, asm_compare(w, 1, i, zero), done, asm_literal(w, 0ULL - 2));
+  }
+  /* Include the checked terminator so even an empty name has an address. */
+  if (out->data.maps) {
+    addr = asm_mapped_address(b, &out->data, addr, pos, asm_fd_field(b, length, 1), 0);
   }
   uint32_t path =
       ir_memory(b, ZX01_MEMORY, ZX_MEMORY_TEXT_BYTES, (uint32_t[]){addr, length}, 2);
@@ -440,13 +457,14 @@ static inline uint32_t asm_file_step(const AsmWord *w, AsmOutput *out, uint32_t 
     }
   }
   if (nr == 4 || nr == 5) {
-    addr = asm_io_address(w, &out->data, stack, state[6], asm_literal(w, 144), 1);
+    addr = asm_io_record(w, &out->data, stack, state[6], 144, 1);
     asm_file_check(b, asm_compare(&u, 1, addr, asm_ir_const(b, UINT32_MAX)), done,
                    asm_literal(w, 0ULL - 14));
   }
   uint32_t reply = asm_file_request(out, b, args, count, done);
   if (nr == 4 || nr == 5) {
     asm_file_stat(b, names, addr, reply);
+    asm_flush_store(b, &out->data, addr);
   }
   ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &zero}, (IrEdge){0});
   return ir_position(b, done);

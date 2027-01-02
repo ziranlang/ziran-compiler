@@ -58,3 +58,27 @@ xor eax,eax
 jmp finish
 failed: mov eax,1
 finish:''' + finish, 0)
+    probe('''mov esi,12288
+mov edx,3
+mov r10d,34
+xor r9d,r9d
+mov eax,9
+syscall
+mov r12,rax
+''' + fork + '''mov edi,ebx
+lea rsi,[r12+4095]
+lea r10,[r12+8190]
+mov qword [r10+136],-1
+xor edx,edx
+mov eax,61
+syscall
+cmp eax,ebx
+jne failed
+cmp dword [rsi],10752
+jne failed
+cmp qword [r10+136],0
+jl failed
+xor eax,eax
+jmp finish
+failed: mov eax,1
+finish:''' + finish, 0)

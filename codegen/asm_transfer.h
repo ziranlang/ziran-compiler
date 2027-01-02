@@ -14,8 +14,9 @@ static inline uint32_t asm_byte_view(IrBuilder *b, uint32_t length) {
 
 /* The process API exchanges byte views, not text. Preserve NULs and high
  * bytes, and validate the returned length before copying any input. */
-static inline void asm_file_copy(const AsmWord *w, uint32_t addr, uint32_t data,
-                                 uint32_t count, int writing) {
+static inline void asm_file_copy(const AsmWord *w, const AsmMemory *m, uint32_t pos,
+                                 uint32_t addr, uint32_t data, uint32_t count,
+                                 int writing) {
   IrBuilder *b = w->builder;
   uint32_t loop = b->next, zero = asm_literal(w, 0);
   ir_transfer(b, UINT32_MAX, (IrEdge){loop, 1, &zero}, (IrEdge){0});
@@ -23,8 +24,7 @@ static inline void asm_file_copy(const AsmWord *w, uint32_t addr, uint32_t data,
   ir_transfer(b, asm_compare(w, 6, i, count), (IrEdge){loop + 1, 0, NULL},
               (IrEdge){loop + 2, 0, NULL});
   ir_position(b, loop + 1);
-  uint32_t at = ir_arithmetic(b, ZX01_ADD, addr, asm_truncate(b, i)),
-           key = asm_box_unsigned(b, i);
+  uint32_t at = asm_io_byte(w, m, addr, pos, i, !writing), key = asm_box_unsigned(b, i);
   if (writing) {
     uint32_t byte = ir_memory(b, ZX01_LOAD, ZX_LOAD_U8, &at, 1);
     ir_append(b, ZX01_INTRINSIC, ZX01_VOID,
@@ -127,7 +127,7 @@ static inline uint32_t asm_file_transfer(const AsmWord *w, AsmOutput *out,
   if (writing) {
     args[9] = asm_start_name(names, "data");
     args[10] = asm_byte_view(b, args[6]);
-    asm_file_copy(w, addr, args[10], count, 1);
+    asm_file_copy(w, &out->data, state[6], addr, args[10], count, 1);
   }
   uint32_t reply = asm_file_request(out, b, args, writing ? 11 : 9, done);
   uint32_t len =
@@ -136,7 +136,7 @@ static inline uint32_t asm_file_transfer(const AsmWord *w, AsmOutput *out,
                     b, asm_start_call(b, asm_builtin(b, ZX_BUILTIN_LENGTH_OF), reply));
   asm_file_check(b, asm_compare(w, 7, len, count), done, asm_literal(w, 0ULL - 5));
   if (!writing) {
-    asm_file_copy(w, addr, reply, len, 0);
+    asm_file_copy(w, &out->data, state[6], addr, reply, len, 0);
   }
   if (!positioned) {
     uint32_t end = asm_binary(w, ZX01_ADD, pos, len);
@@ -181,7 +181,7 @@ static inline uint32_t asm_directory_read(const AsmWord *w, AsmOutput *out,
   uint32_t len = asm_file_integer(
       b, asm_start_call(b, asm_builtin(b, ZX_BUILTIN_LENGTH_OF), data));
   asm_file_check(b, asm_compare(w, 7, len, count), done, asm_literal(w, 0ULL - 5));
-  asm_file_copy(w, addr, data, len, 0);
+  asm_file_copy(w, &out->data, state[6], addr, data, len, 0);
   ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &len}, (IrEdge){0});
   return ir_position(b, done);
 }

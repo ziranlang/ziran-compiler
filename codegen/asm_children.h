@@ -116,10 +116,8 @@ static inline uint32_t asm_child_step(const AsmWord *w, AsmOutput *out, uint32_t
     asm_file_check(b,
                    asm_choose(b, ZX01_BOOL, asm_compare(&u, 2, nil, pid), owned, any),
                    done, missing);
-    uint32_t status =
-        asm_io_address(w, &out->data, stack, state[6], asm_literal(w, 4), 1);
-    uint32_t usage =
-        asm_io_address(w, &out->data, stack, state[10], asm_literal(w, 144), 1);
+    uint32_t status = asm_io_record(w, &out->data, stack, state[6], 4, 1);
+    uint32_t usage = asm_io_record(w, &out->data, stack, state[10], 144, 1);
     uint32_t has_status = asm_compare(w, 1, state[6], zero),
              has_usage = asm_compare(w, 1, state[10], zero);
     uint32_t bad = asm_ir_const(b, UINT32_MAX);
@@ -150,17 +148,26 @@ static inline uint32_t asm_child_step(const AsmWord *w, AsmOutput *out, uint32_t
     uint32_t at = b->next;
     ir_transfer(b, has_status, (IrEdge){at, 0, NULL}, (IrEdge){at + 1, 0, NULL});
     ir_position(b, at);
+    /* Both outputs may span pages. Restage each just before writing it. */
+    if (out->data.maps) {
+      status = asm_io_record(w, &out->data, stack, state[6], 4, 1);
+    }
     ir_memory(b, ZX01_STORE, ZX_STORE_I32, (uint32_t[]){status, result}, 2);
+    asm_flush_store(b, &out->data, status);
     ir_transfer(b, UINT32_MAX, (IrEdge){at + 1, 0, NULL}, (IrEdge){0});
     ir_position(b, at + 1);
     ir_transfer(b, has_usage, (IrEdge){at + 2, 0, NULL}, (IrEdge){done, 1, &child});
     ir_position(b, at + 2);
+    if (out->data.maps) {
+      usage = asm_io_record(w, &out->data, stack, state[10], 144, 1);
+    }
     uint32_t fields = asm_cpu_field(b, reply, 3);
     for (unsigned j = 0; j < 18; ++j) {
       uint32_t dest = asm_fd_field(b, usage, 8 * j);
       ir_memory(b, ZX01_STORE, ZX_STORE_I64,
                 (uint32_t[]){dest, asm_numeric_field(b, fields, j + 1)}, 2);
     }
+    asm_flush_store(b, &out->data, usage);
     ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &child}, (IrEdge){0});
   }
   return ir_position(b, done);

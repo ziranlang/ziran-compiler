@@ -29,8 +29,7 @@ static inline uint32_t asm_restrict(const AsmWord *w, AsmOutput *out, uint32_t s
                                asm_binary(w, ZX01_XOR, state[7], asm_literal(w, 1)));
     asm_file_check(b, asm_compare(w, 0, diff, zero), done, invalid);
     uint32_t bad = asm_ir_const(b, UINT32_MAX), fault = asm_literal(w, 0ULL - 14);
-    uint32_t header =
-        asm_io_address(w, &out->data, stack, state[2], asm_literal(w, 16), 0);
+    uint32_t header = asm_io_record(w, &out->data, stack, state[2], 16, 0);
     asm_file_check(b, asm_compare(&u, 1, header, bad), done, fault);
     uint32_t n = ir_memory(b, ZX01_LOAD, ZX_LOAD_U16, &header, 1);
     uint32_t last = asm_binary(&u, ZX01_SUB, n, asm_ir_const(b, 1));
@@ -44,7 +43,7 @@ static inline uint32_t asm_restrict(const AsmWord *w, AsmOutput *out, uint32_t s
     args[2] = asm_start_text(b, names, "sandbox:filter");
     args[3] = asm_start_name(names, "data");
     args[4] = asm_byte_view(b, asm_box_unsigned(b, length));
-    asm_file_copy(w, data, args[4], length, 1);
+    asm_file_copy(w, &out->data, pos, data, args[4], length, 1);
     count = 5;
   }
   uint32_t result = asm_file_integer(b, asm_file_request(out, b, args, count, done));
@@ -80,8 +79,8 @@ static inline uint32_t asm_landlock(const AsmWord *w, AsmOutput *out, uint32_t s
         asm_binary(w, ZX01_XOR, state[6], asm_literal(w, nr == 444 ? 8 : 1));
     diff = asm_binary(w, ZX01_BOR, diff, state[nr == 444 ? 2 : 10]);
     asm_file_check(b, asm_compare(w, 0, diff, zero), done, invalid);
-    uint32_t at = asm_io_address(w, &out->data, stack, state[nr == 444 ? 7 : 2],
-                                 asm_literal(w, nr == 444 ? 8 : 12), 0);
+    uint32_t at = asm_io_record(w, &out->data, stack, state[nr == 444 ? 7 : 2],
+                                nr == 444 ? 8 : 12, 0);
     asm_file_check(b, asm_compare(&u, 1, at, asm_ir_const(b, UINT32_MAX)), done,
                    asm_literal(w, 0ULL - 14));
     uint32_t access = ir_memory(b, ZX01_LOAD, ZX_LOAD_I64, &at, 1);

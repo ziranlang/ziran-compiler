@@ -193,9 +193,9 @@ static inline uint32_t asm_choose(IrBuilder *b, uint32_t type, uint32_t yes, uin
 
 /* Validate the complete span against one guest region before touching the
  * stream. Check offset and remaining length separately to avoid wrapping. */
-static inline uint32_t asm_io_address(const AsmWord *w, const AsmMemory *m,
-                                      uint32_t stack, uint32_t pos, uint32_t count,
-                                      int read) {
+static inline uint32_t asm_io_region(const AsmWord *w, const AsmMemory *m,
+                                     uint32_t stack, uint32_t pos, uint32_t count,
+                                     int read) {
   IrBuilder *b = w->builder;
   uint32_t invalid = asm_ir_const(b, UINT32_MAX), addr = invalid;
   for (size_t j = 0; j <= (m->slots ? 0 : m->count); j++) {
@@ -216,6 +216,50 @@ static inline uint32_t asm_io_address(const AsmWord *w, const AsmMemory *m,
   return m->slots ? asm_region_lookup(w, m, addr, pos, count, read, NULL) : addr;
 }
 
+/* Fixed ABI records fit in the shared split slot. Variable transfers may
+ * cross arbitrary pages, so validate once and translate bytes as consumed. */
+static inline uint32_t asm_io_record(const AsmWord *w, const AsmMemory *m,
+                                     uint32_t stack, uint32_t pos, unsigned bytes,
+                                     int store) {
+  if (!bytes || bytes > 4096) {
+    zx_error("invalid assembly I/O record size");
+  }
+  uint32_t addr = asm_io_region(w, m, stack, pos, asm_literal(w, bytes), store);
+  if (!m->maps) {
+    return addr;
+  }
+  return asm_mapped_address(w->builder, m, addr, pos, asm_ir_const(w->builder, bytes),
+                            store);
+}
+
+static inline uint32_t asm_io_address(const AsmWord *w, const AsmMemory *m,
+                                      uint32_t stack, uint32_t pos, uint32_t count,
+                                      int store) {
+  uint32_t addr = asm_io_region(w, m, stack, pos, count, store);
+  if (!m->maps) {
+    return addr;
+  }
+  IrBuilder *b = w->builder;
+  return ir_append(b, ZX01_CALL, ZX01_I32,
+                   (uint32_t[]){m->span, m->directory, addr, pos, count,
+                                asm_ir_const(b, store ? 2 : 1)},
+                   6);
+}
+
+static inline uint32_t asm_io_byte(const AsmWord *w, const AsmMemory *m, uint32_t addr,
+                                   uint32_t pos, uint32_t i, int store) {
+  IrBuilder *b = w->builder;
+  uint32_t at = ir_arithmetic(b, ZX01_ADD, addr, asm_truncate(b, i));
+  if (!m->maps) {
+    return at;
+  }
+  uint32_t guest = asm_binary(w, ZX01_ADD, pos, i);
+  AsmWord u = {b, ZX01_I32, 32};
+  at = asm_choose(b, ZX01_I32, asm_compare(&u, 0, addr, asm_ir_const(b, 0)),
+                  asm_ir_const(b, UINT32_MAX), at);
+  return asm_mapped_address(b, m, at, guest, asm_ir_const(b, 1), store);
+}
+
 static inline uint32_t asm_numeric_field(IrBuilder *b, uint32_t result,
                                          unsigned index) {
   uint32_t field = asm_cpu_field(b, result, index);
@@ -231,7 +275,7 @@ static inline uint32_t asm_clock_read(const AsmWord *w, const AsmMemory *m,
   IrBuilder *b = w->builder;
   AsmWord small = {b, ZX01_I32, 32};
   uint32_t id = asm_truncate(b, state[7]);
-  uint32_t addr = asm_io_address(w, m, stack, state[6], asm_literal(w, 16), 1);
+  uint32_t addr = asm_io_record(w, m, stack, state[6], 16, 1);
   uint32_t valid = asm_compare(&small, 1, addr, asm_ir_const(b, UINT32_MAX));
   uint32_t zero = asm_literal(w, 0);
   uint32_t error = asm_choose(b, ZX01_I64, valid, zero, asm_literal(w, 0ULL - 14));
@@ -254,6 +298,7 @@ static inline uint32_t asm_clock_read(const AsmWord *w, const AsmMemory *m,
   uint32_t second = ir_arithmetic(b, ZX01_ADD, addr, asm_ir_const(b, 8));
   ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){addr, seconds}, 2);
   ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){second, nanos}, 2);
+  asm_flush_store(b, m, addr);
   ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &zero}, (IrEdge){0});
   return ir_position(b, done);
 }
@@ -292,7 +337,7 @@ static inline uint32_t asm_console_io(const AsmWord *w, const AsmMemory *m,
   ir_transfer(b, asm_compare(w, 0, check, one), (IrEdge){loop, 1, &zero},
               (IrEdge){done, 1, &check});
   uint32_t i = ir_position(b, loop);
-  uint32_t at = ir_arithmetic(b, ZX01_ADD, addr, asm_truncate(b, i));
+  uint32_t at = asm_io_byte(w, m, addr, pos, i, read);
   uint32_t byte =
       read ? asm_ir_const(b, 0) : ir_memory(b, ZX01_LOAD, ZX_LOAD_U8, &at, 1);
   uint32_t result = asm_stream(b, fn, channel, asm_box_unsigned(b, byte));
