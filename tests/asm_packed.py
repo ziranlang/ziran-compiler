@@ -135,15 +135,18 @@ mov [rsp+62],ax''', patterns)
     check_lanes(compare)
     from asm_crypto import check_crypto
     check_crypto(compare)
+    from asm_ymm import check_ymm
+    check_ymm(compare)
     for mode in ('2', '6'):
         for body in ('movdqu xmm0,[rsp-15]', 'movdqu [rsp-15],xmm0',
                      'movdqu [rel bytes],xmm0', 'movups xmm0,[rel bytes+1]',
                      'movdqa xmm0,[rsp-17]', 'movaps [rsp-17],xmm0',
-                     'pshufd xmm1,[rsp-17],0'):
+                     'pshufd xmm1,[rsp-17],0', 'vmovups ymm1,[rsp-17]',
+                     'vmovups [rsp-17],ymm1', 'vaddps ymm0,ymm0,[rsp-17]'):
             source = f'global main\nmain: {body}\nxor eax,eax\nret\nsection .rodata\nbytes: times 16 db 0\n'
             image = work / 'scan-fault.zx'
             subprocess.run([writer, '1', image, mode], cwd=root, env=env, input=source.encode(),
                            check=True, timeout=10)
             trap = subprocess.run(['build/ziran-run', image], cwd=root, capture_output=True, timeout=5)
             assert trap.returncode == 1 and b'memory access out of range' in trap.stderr, (body, trap)
-    print(len(rows), 'HTML scans,', len(patterns), 'packed cases and 7 traps passed both layouts')
+    print(len(rows), 'HTML scans,', len(patterns), 'packed cases and 10 traps passed both layouts')

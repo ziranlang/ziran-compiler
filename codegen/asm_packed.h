@@ -34,36 +34,42 @@ static inline void asm_scan(const AsmWord *w, const ZiranAsmStep64 *s, uint32_t 
   }
 }
 
-/* Check the whole span before the first half of a guest vector transfer. */
+/* The low halves alias legacy XMM registers. Each bank includes a private
+ * register for a checked memory input. */
+enum { ASM_VECTOR_BANK = 17 };
+
+/* Validate the complete span before the first guest vector transfer. */
 static inline void asm_packed_memory(const AsmWord *w, uint32_t base,
                                      const uint32_t *state, const ZiranAsmStep64 *s,
                                      const AsmMemory *memory, uint32_t stack) {
   IrBuilder *b = w->builder;
   int store = (s->condition & ZIRAN_XMM_KIND) == ZIRAN_XMM_STORE;
   int aligned = s->condition & ZIRAN_XMM_ALIGNED;
+  unsigned bytes = s->op == ZIRAN_ASM_YMM ? 32 : 16;
   uint32_t addr;
   if (ziran_asm_base(s->operand) < 0 && ziran_asm_index(s->operand) < 0) {
     addr = aligned && (s->operand & 15)
                ? asm_ir_const(b, UINT32_MAX)
-               : asm_static_address(b, memory, stack, s->operand, 16, store);
+               : asm_static_address(b, memory, stack, s->operand, bytes, store);
   } else {
     uint32_t pos = asm_effective(w, state, s->operand, UINT32_MAX);
-    addr = asm_stack_address(w, stack, pos, 128, 0);
-    addr = asm_translate(w, memory, addr, pos, 128, store);
+    addr = asm_stack_address(w, stack, pos, bytes * 8, 0);
+    addr = asm_translate(w, memory, addr, pos, bytes * 8, store);
     if (aligned) {
       uint32_t low = asm_binary(w, ZX01_BAND, pos, asm_literal(w, 15));
       addr = asm_choose(b, ZX01_I32, asm_compare(w, 0, low, asm_literal(w, 0)), addr,
                         asm_ir_const(b, UINT32_MAX));
     }
   }
-  for (unsigned off = 0; off < 16; off += 8) {
+  for (unsigned off = 0; off < bytes; off += 8) {
+    unsigned reg = s->reg + (off / 16) * ASM_VECTOR_BANK;
     uint32_t at = off ? ir_arithmetic(b, ZX01_ADD, addr, asm_ir_const(b, off)) : addr;
     if (store) {
-      uint32_t value = asm_xmm_read(b, base, s->reg, off, 64);
+      uint32_t value = asm_xmm_read(b, base, reg, off % 16, 64);
       ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){at, value}, 2);
     } else {
       uint32_t value = ir_memory(b, ZX01_LOAD, ZX_LOAD_I64, &at, 1);
-      asm_xmm_write(b, base, s->reg, off, 64, value);
+      asm_xmm_write(b, base, reg, off % 16, 64, value);
     }
   }
 }
