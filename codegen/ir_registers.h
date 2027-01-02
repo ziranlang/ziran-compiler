@@ -35,7 +35,7 @@ typedef struct {
   Linkage *link;
   uint32_t **imports;
   const ZxFunction *fn;
-  uint32_t next, nil, *value, *spill, *locals, *captures, *blocks;
+  uint32_t nil, *value, *spill, *locals, *captures, *blocks;
   uint32_t *numbers, *cell, *local_numbers, *dirty, *named;
   uint32_t *live, *flow, *uses, *word_inputs, *edge_words;
   uint32_t *flow_args, *argument_mask, *spill_mask, shared_count;
@@ -46,7 +46,7 @@ typedef struct {
   unsigned char *reads;
   const uint32_t *packs;
   size_t width;
-  size_t instructions;
+  IrBuilder builder;
   int init, pack;
   Literal constants[ENTRY_CONSTANTS];
   uint32_t constant_base, constant_count;
@@ -141,7 +141,7 @@ static void grow_expressions(Lower *l) {
   }
   for (size_t i = 0; i < l->expression_capacity; i++) {
     Expression entry = l->expressions[i];
-    if (entry.offset > l->instructions) {
+    if (entry.offset > l->builder.current) {
       size_t at = entry.hash & (capacity - 1);
       while (entries[at].offset) {
         at = (at + 1) & (capacity - 1);
@@ -171,6 +171,7 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
   if (op > UINT8_MAX || type > UINT8_MAX || n > UINT32_MAX / 4 - 2) {
     zx_error("ZX01 instruction too large");
   }
+  uint32_t next = (uint32_t)l->builder.types->size;
   if (op == ZX01_CONST) {
     for (uint32_t i = 0; i < l->constant_count; i++) {
       if (same_literal(&l->constants[i], type, words[0], n == 2 ? words[1] : 0)) {
@@ -186,8 +187,8 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
       hash = (hash ^ words[i]) * 16777619u;
     }
     hash ^= hash >> 16;
-    if (l->expression_block != l->instructions) {
-      l->expression_block = l->instructions;
+    if (l->expression_block != l->builder.current) {
+      l->expression_block = l->builder.current;
       l->expression_count = 0;
     }
     if (!l->expression_capacity || l->expression_count >= l->expression_capacity / 2) {
@@ -197,7 +198,7 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
     Expression *entry = &l->expressions[at];
     /* Offsets survive graph reallocations. An earlier block's entry is an
      * empty slot here: only this block's definitions dominate the use. */
-    while (entry->offset > l->instructions) {
+    while (entry->offset > l->builder.current) {
       const uint32_t *prev = g->words + entry->offset;
       if (entry->hash == hash && prev[0] == header && (prefix == 1 || prev[1] == n) &&
           !memcmp(prev + prefix, words, n * sizeof *words)) {
@@ -206,36 +207,36 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
       at = (at + 1) & (l->expression_capacity - 1);
       entry = &l->expressions[at];
     }
-    *entry = (Expression){(uint32_t)g->size, l->next, hash};
+    *entry = (Expression){(uint32_t)g->size, next, hash};
     l->expression_count++;
   }
   if (type == ZX01_I32) {
-    WordFact fact = {.id = l->next,
+    WordFact fact = {.id = next,
                      .flags = WORD_NUMBER | WORD_UNSIGNED,
                      .possible = UINT32_MAX,
-                     .bits = l->next + 1};
+                     .bits = next + 1};
     if (op == ZX01_CONST) {
       fact.flags |= WORD_CONSTANT | (words[0] <= INT32_MAX ? WORD_SIGNED : 0);
       fact.possible = words[0];
     }
     word_record(&l->ranges, fact);
   } else if (type == ZX01_F64) {
-    word_number(&l->ranges, l->next, op, words);
+    word_number(&l->ranges, next, op, words);
     if (op == ZX01_CONVERT && words[0] >= 3 && words[0] <= 4 &&
         value_type(l, words[1]) == ZX01_I32) {
       WordFact fact = word_projection(word_fact(&l->ranges, words[1]), words[0] == 3);
-      fact.id = l->next;
-      fact.number = l->next + 1;
+      fact.id = next;
+      fact.number = next + 1;
       word_record(&l->ranges, fact);
     }
   } else if (op == ZX01_BOX) {
     WordFact fact = word_fact(&l->ranges, words[0]);
-    fact.id = l->next;
+    fact.id = next;
     word_record(&l->ranges, fact);
   } else if (op == ZX01_INTRINSIC && n == 2 && words[0] == ZX_OP_BUILTIN &&
              words[1] == ZX_BUILTIN_IMUL) {
     word_record(&l->ranges,
-                (WordFact){.id = l->next, .flags = WORD_IMUL, .possible = UINT32_MAX});
+                (WordFact){.id = next, .flags = WORD_IMUL, .possible = UINT32_MAX});
   } else if (op == ZX01_INTRINSIC && n == 4 && words[0] == ZX_OP_ARITH &&
              words[1] >= 12 && words[1] <= 17) {
     uint32_t value = lower_word(l, words[1], words[2], words[3]);
@@ -250,11 +251,10 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
     known = zx01_intrinsic_type(words[0], n > 1 ? words[1] : 0);
   }
   if (type) {
-    record_type(l, l->next, known);
+    record_type(l, next, known);
   }
   push(l->lines, l->line);
-  ir_emit(g, l->instructions, op, type, words, n);
-  return type ? l->next++ : NONE;
+  return ir_append(&l->builder, op, type, words, (uint32_t)n);
 }
 
 #define EMIT(op, type, ...)                                                            \
@@ -288,7 +288,7 @@ static int number_operand(const Lower *l, uint32_t reg) {
 static uint32_t word_bits(Lower *l, WordFact x);
 
 static uint32_t low_word(Lower *l, WordFact x) {
-  if (x.low && x.block == l->instructions) {
+  if (x.low && x.block == l->builder.current) {
     return x.low - 1;
   }
   WordFact left = word_fact(&l->ranges, x.left), right = word_fact(&l->ranges, x.right);
@@ -298,7 +298,7 @@ static uint32_t low_word(Lower *l, WordFact x) {
                                     : x.op;
   uint32_t a = word_bits(l, left), b = word_bits(l, right);
   x.low = instruction(l, op, ZX01_I32, 2, (uint32_t[]){a, b}) + 1;
-  x.block = l->instructions;
+  x.block = l->builder.current;
   word_record(&l->ranges, x);
   return x.low - 1;
 }
@@ -340,7 +340,7 @@ static uint32_t box_word(Lower *l, uint32_t raw, WordFact result) {
 
 static uint32_t lower_word(Lower *l, uint32_t selector, uint32_t left, uint32_t right) {
   WordFact x = word_fact(&l->ranges, left), y = word_fact(&l->ranges, right);
-  uint32_t id = l->next;
+  uint32_t id = (uint32_t)l->builder.types->size;
   WordFact result = {.id = id, .possible = UINT32_MAX};
   uint32_t alias = word_binary(x, y, selector, &result);
   if (alias != id) {
@@ -921,7 +921,8 @@ static void map_blocks(Lower *l, uint32_t count, const uint32_t *end) {
       map[b] = map[map[b]];
     }
   }
-  push(l->out, kept + 1);
+  l->builder = ir_begin_body(l->out, &l->link->value_types,
+                             l->init ? ZX01_VOID : typed_result(f), kept + 1);
 }
 
 /* Walk fallthroughs in place. Only a conditional branch needs a pending
@@ -1255,11 +1256,10 @@ static uint32_t parameter(const ZxFunction *fn, uint32_t k) {
 }
 
 static void start_block(Lower *l, uint32_t params) {
-  l->instructions = ir_block(l->out, params);
-  uint32_t *block = l->out->words + l->instructions - params - 1;
+  ir_open_block(&l->builder, 0, params);
   for (uint32_t i = 0; i < params; i++) {
     uint32_t type = parameter(l->fn, i);
-    block[i + 1] = type;
+    ir_parameter(&l->builder, i, type);
     if (!l->pack) {
       record_type(l, i, type);
       if (type == ZX01_F64) {
@@ -1277,9 +1277,7 @@ static void flow_block(Lower *l, uint32_t block) {
   if (l->unsigned_inputs) {
     l->unsigned_entry = l->unsigned_inputs + block * l->width;
   }
-  Graph *g = l->out;
-  size_t count = g->size;
-  push(g, 0);
+
   uint32_t arguments = 0;
   const uint32_t *live = l->live + block * l->width;
   /* Reset whole spans between shared values. On entry even shared
@@ -1304,31 +1302,33 @@ static void flow_block(Lower *l, uint32_t block) {
     for (uint32_t mask = live[w] & l->argument_mask[w]; mask; mask &= mask - 1) {
       uint32_t i = w * 32 + live_index(mask);
       l->flow_args[arguments++] = i;
-      uint32_t type = typed_input(l, block, i);
-      g->words[count]++;
-      uint32_t mode = modes ? modes[i] : 0;
-      push(g, mode                      ? ZX01_I32
-              : type                    ? type
-              : word_input(l, block, i) ? ZX01_I32
-                                        : ZX01_DYN);
-      l->value[i] = l->next++;
-      if (type) {
-        l->typed[i] = (unsigned char)type;
-        if (mode) {
-          convert = 1;
-          record_type(l, l->value[i], ZX01_I32);
-          continue;
-        }
-        record_type(l, l->value[i], type);
-        if (type == ZX01_F64) {
-          l->numbers[i] = l->value[i] + 1;
-          word_number(&l->ranges, l->value[i], ZX01_VOID, NULL);
-        }
+    }
+  }
+  uint32_t first = ir_open_block(&l->builder, l->wire_block[block], arguments);
+  for (uint32_t arg = 0; arg < arguments; ++arg) {
+    uint32_t i = l->flow_args[arg];
+    uint32_t type = typed_input(l, block, i);
+    uint32_t mode = modes ? modes[i] : 0;
+    l->value[i] = first + arg;
+    ir_parameter(&l->builder, l->value[i],
+                 mode                      ? ZX01_I32
+                 : type                    ? type
+                 : word_input(l, block, i) ? ZX01_I32
+                                           : ZX01_DYN);
+    if (type) {
+      l->typed[i] = (unsigned char)type;
+      if (mode) {
+        convert = 1;
+        record_type(l, l->value[i], ZX01_I32);
+        continue;
+      }
+      record_type(l, l->value[i], type);
+      if (type == ZX01_F64) {
+        l->numbers[i] = l->value[i] + 1;
+        word_number(&l->ranges, l->value[i], ZX01_VOID, NULL);
       }
     }
   }
-  l->instructions = g->size;
-  push(g, 0);
   for (uint32_t arg = 0; convert && arg < arguments; arg++) {
     uint32_t i = l->flow_args[arg];
     uint32_t mode = modes[i];
@@ -1447,8 +1447,8 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
   }
   push(l->lines, 0);
   IrEdgeSlots slots =
-      ir_transfer_slots(l->out, l->instructions, op, cond, l->wire_block[first],
-                        counts[0], second ? l->wire_block[second] : 0, counts[1]);
+      ir_end_block(&l->builder, op, cond, l->wire_block[first], counts[0],
+                   second ? l->wire_block[second] : 0, counts[1]);
   flow_edge(l, first, entry, arguments, op == ZX01_BRANCH, slots.yes);
   if (op == ZX01_BRANCH) {
     flow_edge(l, second, entry, arguments, 1, slots.no);
@@ -1639,7 +1639,7 @@ static void share_constants(Lower *l) {
     }
   }
   free(items);
-  l->constant_base = l->next;
+  l->constant_base = (uint32_t)l->builder.types->size;
   for (uint32_t i = 0; i < selected; ++i) {
     Literal item = l->constants[i];
     uint32_t words[] = {item.low, item.high};
@@ -1748,8 +1748,7 @@ static void lower_function(Lower *l) {
   uint32_t *end = analyze(l);
   ENCODE_END(analysis);
   const uint32_t *first = l->live, *second = l->live;
-  l->next = l->pack && !l->init ? 1 : f->arity;
-  start_block(l, l->next);
+  start_block(l, l->pack && !l->init ? 1 : f->arity);
   if (f->debug_info) {
     instruction(l, ZX01_DEBUG_INFO, ZX01_VOID, f->debug_info_count, f->debug_info);
   }
@@ -2314,15 +2313,11 @@ static void lower_function(Lower *l) {
       EMIT(THROW, VOID, v);
       continue;
     case ZX_OP_RETURN:
-      if (l->init || typed_result(f) == ZX01_VOID) {
-        instruction(l, ZX01_RETURN, ZX01_VOID, 0, NULL);
-      } else if (typed_result(f) != ZX01_DYN) {
-        v = read_typed(l, a[0], typed_result(f));
-        EMIT(RETURN, VOID, v);
-      } else {
-        v = read_value(l, a[0]);
-        EMIT(RETURN, VOID, v);
-      }
+      v = l->builder.result == ZX01_VOID  ? NONE
+          : l->builder.result == ZX01_DYN ? read_value(l, a[0])
+                                          : read_typed(l, a[0], l->builder.result);
+      push(l->lines, l->line);
+      ir_return(&l->builder, v);
       continue;
     default: {
       const char *roles = zx01_roles(code);
@@ -2603,7 +2598,7 @@ static uint32_t ir_import_registers(Linkage *link, uint32_t id, int init,
                  .pack = packs[id],
                  .lines = lines};
   lower_function(&lower);
-  return lower.next;
+  return ir_finish(&lower.builder);
 }
 
 #undef ENTRY_BOTH

@@ -57,7 +57,7 @@ static uint32_t *slots(uint32_t n) {
 typedef struct {
   const ZxProgram *program;
   uint32_t **accessors[2], **bindings, count[2], next;
-  Graph operands, scratch, control, typed, words, types;
+  Graph operands, scratch, control, typed, words, types, value_types;
   uint32_t *signature_offsets, import_count;
 } Linkage;
 
@@ -844,6 +844,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   free(link.typed.words);
   free(link.words.words);
   free(link.types.words);
+  free(link.value_types.words);
   free(packs);
   free(link.signature_offsets);
   free(signatures);

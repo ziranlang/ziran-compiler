@@ -61,6 +61,35 @@ static void edges(void) {
   }
 }
 
+static void inferred_blocks(void) {
+  IrWords body = {0}, types = {0};
+  IrBuilder b = ir_begin_body(&body, &types, ZX01_I32, 2);
+  uint32_t first = ir_open_block(&b, 0, 2);
+  if (!setjmp(rejected)) {
+    ir_parameter(&b, first + 1, ZX01_I32);
+    abort();
+  }
+  ir_parameter(&b, first, ZX01_I32);
+  if (!setjmp(rejected)) {
+    ir_return(&b, first);
+    abort();
+  }
+  ir_parameter(&b, first + 1, ZX01_I32);
+  uint32_t sum = ir_arithmetic(&b, ZX01_ADD, first, first + 1);
+  IrEdgeSlots slots = ir_end_block(&b, ZX01_SCOPE_EXIT, 0, 1, 1, 0, 0);
+  slots.yes[0] = sum;
+  uint32_t arg = ir_open_block(&b, 1, 1);
+  if (!setjmp(rejected)) {
+    ir_parameter(&b, first, ZX01_I32);
+    abort();
+  }
+  ir_parameter(&b, arg, ZX01_I32);
+  ir_return(&b, arg);
+  assert(ir_finish(&b) == 4 && arg == 3);
+  free(body.words);
+  free(types.words);
+}
+
 static void builder(void) {
   IrWords body = {0}, types = {0};
   uint32_t params[] = {ZX01_I32, ZX01_I32};
@@ -477,6 +506,7 @@ int main(void) {
   vector();
   edges();
   transfer_sizes();
+  inferred_blocks();
   builder();
   IrWords body = {0};
   *ir_reserve(&body, 1) = 2;
