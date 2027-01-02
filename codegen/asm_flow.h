@@ -873,7 +873,8 @@ invalid:
   return 0;
 }
 
-static inline int asm_flow_emit(void *context, const ZiranAsmStep64 *s, size_t n) {
+static inline int asm_flow_emit(void *context, const ZiranAsmStep64 *s, size_t n,
+                                ZiranAsmStep64 *buffer, size_t capacity) {
   uint32_t calls = 0;
   for (size_t i = 0; i < n; ++i) {
     calls += s[i].op == ZIRAN_ASM_CALL;
@@ -882,14 +883,17 @@ static inline int asm_flow_emit(void *context, const ZiranAsmStep64 *s, size_t n
     return asm_flow_graph(context, s, n, 0);
   }
   size_t length;
-  ZiranAsmStep64 *expanded = asm_expand_calls(s, n, calls, &length);
+  ZiranAsmStep64 *expanded = asm_expand_calls(s, n, calls, &length, buffer, capacity);
   int ok = asm_flow_graph(context, expanded, length, 1);
-  free(expanded);
+  if (expanded != buffer) {
+    free(expanded);
+  }
   return ok;
 }
 
-static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n,
-                                const ZiranAsmSection *sections, size_t count) {
+static inline int asm_unit_graph(void *context, const ZiranAsmStep64 *s, size_t n,
+                                 ZiranAsmStep64 *buffer, size_t capacity,
+                                 const ZiranAsmSection *sections, size_t count) {
   AsmOutput *out = context;
   out->process = n && s[0].op == ZIRAN_ASM_JUMP && s[0].condition == 16 &&
                  s[0].reg == ZIRAN_ASM_PROCESS_ENTRY;
@@ -899,10 +903,21 @@ static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n
   if (count && !out->data.bases) {
     zx_error("cannot allocate assembly section addresses");
   }
-  int ok = asm_flow_emit(out, s, n);
+  int ok = asm_flow_emit(out, s, n, buffer, capacity);
   free(out->data.bases);
   out->data = (AsmMemory){0};
   return ok;
+}
+
+static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n,
+                                const ZiranAsmSection *sections, size_t count) {
+  return asm_unit_graph(context, s, n, NULL, 0, sections, count);
+}
+
+static inline int asm_unit_edit(void *context, ZiranAsmStep64 *s, size_t n,
+                                size_t capacity, const ZiranAsmSection *sections,
+                                size_t count) {
+  return asm_unit_graph(context, s, n, s, capacity, sections, count);
 }
 
 #include "asm_arm.h"
@@ -920,7 +935,8 @@ static inline int asm_ir_sources(AsmOutput *out, const ZiranNasmSource *sources,
   }
   ZiranAsmUnit unit = {27, out, asm_unit_emit};
   int ok = mode == ASM_LINK_NASM
-               ? ziran_asm_unit_nasm(sources, count, &unit, error, capacity)
+               ? ziran_asm_edit_nasm(sources, count, unit.version, out, asm_unit_edit,
+                                     error, capacity)
                : ziran_asm_direct_file(sources->source, sources->length,
                                        mode == ASM_INTEL, sources->includes, &unit,
                                        asm_arm_emit, error, capacity);

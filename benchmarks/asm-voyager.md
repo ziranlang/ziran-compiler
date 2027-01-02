@@ -297,3 +297,14 @@ Full direct builds took 170, 169, 187, 175 and 169 ms with median peak RSS
 37204 KiB and maximum 37432 KiB. The 1897040-byte image was unchanged and
 passed the structural reader and all five Linux comparisons. Seven warm
 launches gave 11.85 ms for version and 63.38 ms for headless about.
+
+Assembly `0cb295b` lends spare instruction capacity to the ordered NASM
+consumer. Expanding calls backwards reduced writer peak RSS in all 27
+alternating pairs, from a median 28176 to 25748 KiB. The writer took
+141.13 and 139.10 ms respectively, with only 15 faster pairs. Both
+produced identical bytes. Full direct builds took 180, 181, 185, 193 and
+181 ms, median peak RSS 35896 KiB and maximum 36424 KiB. These results
+support a memory improvement. Timing varies across sessions. The same
+1897040-byte application passed the independent reader and all five Linux
+comparisons. Seven warm launches gave medians of 12.07 ms for version
+and 65.81 ms for headless about.

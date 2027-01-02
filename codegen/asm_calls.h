@@ -29,44 +29,51 @@ static inline uint32_t asm_dispatch(ZiranAsmStep64 *steps, uint32_t at,
 }
 
 static inline ZiranAsmStep64 *asm_expand_calls(const ZiranAsmStep64 *s, size_t n,
-                                               uint32_t calls, size_t *length) {
+                                               uint32_t calls, size_t *length,
+                                               ZiranAsmStep64 *buffer,
+                                               size_t capacity) {
   /* One extra push per call, a fallthrough guard, stack test and pop,
    * calls-1 splits, one jump per leaf, a trap and a final return. */
   uint64_t total = n + 3ULL * calls + 4;
   if (total > UINT32_MAX || total > SIZE_MAX / sizeof *s) {
     zx_error("assembly call graph too large");
   }
-  ZiranAsmStep64 *steps = malloc(total * sizeof *steps);
+  ZiranAsmStep64 *steps = total <= capacity ? buffer : malloc(total * sizeof *steps);
   uint32_t *offset = malloc(n * sizeof *offset);
   uint32_t *targets = malloc((calls + 1) * sizeof *targets);
   if (!steps || !offset || !targets) {
     zx_error("cannot allocate assembly call graph");
   }
-  uint32_t at = 0, site = 0;
+  uint32_t at = 0;
   for (size_t i = 0; i < n; i++) {
     offset[i] = at++;
     at += s[i].op == ZIRAN_ASM_CALL;
   }
   int process = s[0].op == ZIRAN_ASM_JUMP && s[0].reg == ZIRAN_ASM_PROCESS_ENTRY;
   uint32_t dispatch = at + 1;
-  for (size_t i = 0; i < n; i++) {
+  /* Every mapped index is at or above its source. Visit backwards and
+   * snapshot each record before writing, including a call at index zero.
+   * Its ordinal is one plus the number of preceding inserted pushes. */
+  for (size_t i = n; i-- > 0;) {
     uint32_t j = offset[i];
-    steps[j] = s[i];
-    if (s[i].op == ZIRAN_ASM_CALL) {
-      targets[++site] = j + 2;
-      steps[j] = (ZiranAsmStep64){.op = ZIRAN_ASM_PUSH,
-                                  .reg = ZIRAN_ASM_IMMEDIATE,
-                                  .operand = site,
-                                  .condition = process,
-                                  .width = 64,
-                                  .line = s[i].line};
-      steps[j + 1] = asm_branch(16, offset[s[i].operand], 0);
-    } else if (s[i].op == ZIRAN_ASM_RETURN) {
-      steps[j] = asm_branch(16, dispatch, 0);
-    } else if (s[i].op == ZIRAN_ASM_JUMP) {
-      steps[j].operand =
-          (s[i].operand & (UINT64_MAX << 32)) | offset[(uint32_t)s[i].operand];
+    ZiranAsmStep64 step = s[i];
+    if (step.op == ZIRAN_ASM_CALL) {
+      uint32_t site = j - (uint32_t)i + 1;
+      targets[site] = j + 2;
+      steps[j + 1] = asm_branch(16, offset[step.operand], 0);
+      step = (ZiranAsmStep64){.op = ZIRAN_ASM_PUSH,
+                              .reg = ZIRAN_ASM_IMMEDIATE,
+                              .operand = site,
+                              .condition = process,
+                              .width = 64,
+                              .line = step.line};
+    } else if (step.op == ZIRAN_ASM_RETURN) {
+      step = asm_branch(16, dispatch, 0);
+    } else if (step.op == ZIRAN_ASM_JUMP) {
+      step.operand =
+          (step.operand & (UINT64_MAX << 32)) | offset[(uint32_t)step.operand];
     }
+    steps[j] = step;
   }
   steps[at++] = (ZiranAsmStep64){.op = ASM_FALL_OFF};
   steps[at] = asm_branch(ASM_STACK_EMPTY, total - 1, 0);

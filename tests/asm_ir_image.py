@@ -17,6 +17,8 @@ def run(*args, **kwargs):
 
 with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
     work = Path(temp)
+    run(CC, '-std=c99', '-O2', 'src/compiler/tests/asm_calls.c', '-o', work / 'calls')
+    run(work / 'calls')
     writer = work / 'writer'
     run(CC, '-std=gnu11', '-O2', '-Isrc', 'src/compiler/tests/asm_ir_image.c',
         'src/compiler/codegen/zx01.c', 'modules/asm/ziran_asm.c',
