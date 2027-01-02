@@ -2916,7 +2916,6 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
      folds to ir_optimize, which may expose further dead definitions. */
   uint32_t made = 0, unused = 0, constants = 0, seen = 0;
   int fold = 0;
-  uint32_t located = 0;
   for (uint32_t i = 0; i < f->length; i++) {
     const ZxInstruction *op = &f->code[i];
     const uint32_t *a = op->args;
@@ -3017,9 +3016,8 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
       *values = f->arity + made;
       *clean = !fold && !(unused & ~(1u << ids[dst]));
       *count = made + 1;
-      /* Cleanup indexes all positions. A final block needs only the
-       * prefix through the last instruction with a source location. */
-      locations->size = *clean ? located : made + 1;
+      /* The shared verifier checks one line slot per instruction. */
+      locations->size = made + 1;
       graph->size = out - body;
       return 1;
     default:
@@ -3054,7 +3052,6 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
      * line for calls and trapping operations without building a CleanOp. */
     uint32_t line = f->code_lines ? f->code_lines[i] : 0;
     if (line && !ir_pure(code, type, out)) {
-      located = made + 1;
       lines[made++] = line;
     } else {
       lines[made++] = 0;
@@ -3115,16 +3112,22 @@ static void emit_lines(LineTable *table) {
 }
 
 static void finish_body(Graph *image, Graph *body, LineTable *table, Linkage *link,
-                        uint32_t values, uint32_t id) {
-  if (link) {
-    ENCODE_BEGIN(clean);
-    IrDeclarations decl = {
-        link->program,     image->words, link->signature_offsets,
-        link->next,        id,           image->words[image->size - 4],
-        link->import_count};
+                        uint32_t values, uint32_t id, int verify_only) {
+  ENCODE_BEGIN(clean);
+  IrDeclarations decl = {.program = link->program,
+                         .words = image->words,
+                         .offsets = link->signature_offsets,
+                         .count = link->next,
+                         .current = id,
+                         .module = image->words[image->size - 4],
+                         .imports = link->import_count};
+  if (verify_only) {
+    ir_graph_pass(body, &table->lines, &link->control, &link->scratch, values, &decl,
+                  1);
+  } else {
     ir_optimize(body, &table->lines, &link->control, &link->scratch, values, &decl);
-    ENCODE_END(clean);
   }
+  ENCODE_END(clean);
   emit_lines(table);
   size_t frame = image->size - 5;
   ir_pack(image, body);
@@ -3414,7 +3417,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     if (direct && direct[i].body.size) {
       IrWords saved = listing.lines;
       listing.lines = direct[i].lines;
-      finish_body(g, &direct[i].body, &listing, &link, direct[i].values, i);
+      finish_body(g, &direct[i].body, &listing, &link, direct[i].values, i, 0);
       direct[i].lines = listing.lines;
       listing.lines = saved;
       continue;
@@ -3447,7 +3450,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
     }
     ENCODE_END(lower);
     ENCODE_BEGIN(emit);
-    finish_body(g, &body, &listing, clean ? NULL : &link, values, i);
+    finish_body(g, &body, &listing, &link, values, i, clean);
     ENCODE_END(emit);
 #ifdef ZIRAN_NATIVE
     if (id && !part->reading) {
@@ -3485,7 +3488,7 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
           uint32_t value = ir_append(&builder, set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
                                      set ? ZX01_VOID : type, args, 2 + set);
           ir_return(&builder, value);
-          finish_body(g, &body, &listing, &link, ir_finish(&builder), map[k] - 1);
+          finish_body(g, &body, &listing, &link, ir_finish(&builder), map[k] - 1, 0);
         }
       }
       free(map);
