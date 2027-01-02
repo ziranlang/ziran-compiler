@@ -35,3 +35,32 @@ Seven launches after warm-up with a fresh HOME and XDG_CACHE_HOME each time
 gave medians of 11.20 ms direct and 13.78 ms production for `--version`.
 For `--headless --text voyager://about` the medians were 74.64 ms direct and
 42.27 ms production. This runtime regression remains open.
+
+## SDK driver on Linux
+
+With compiler `3ac630c7`, set `ZIRAN_NASM_IR=1` for `ziran build` of NASM
+sources targeting ZX. This opt-in path links the input files directly into IR.
+It reports unsupported inputs without trying the C frontend. The default
+remains unchanged while the headless regression and dialect coverage are open.
+
+Run `python3 -B modules/asm/benchmarks/voyager.py` from the SDK root, then
+repeat with `ZIRAN_NASM_IR=1`. Each batch runs `make all` once to warm up and
+five times to measure, including SDK startup and publication of the typed
+image and language bindings. The measured builds used an unchanged compiler
+within each batch. The SDK was at `b8ad7d478` with local module changes,
+C99 `d861374`, and the same assembly, process and Voyager revisions as above.
+
+| Path | Build ms | Median ms | Peak KiB per build | Image bytes |
+| --- | --- | ---: | --- | ---: |
+| Default at `d49344a8` | 607, 615, 470, 519, 519 | 519 | 77172, 77948, 78932, 79016, 78420 | 1,979,264 |
+| Direct at `3ac630c7` | 300, 306, 303, 295, 297 | 300 | 42656, 42440, 42028, 42860, 41856 | 1,918,304 |
+
+Both images passed the independent revision 2 checker and the five Linux
+reference checks. The default digest matched the previous production image.
+The direct image had SHA-256 `3805f8df624939bf57b141f8c0fd4bf5406bff072cbc8432f511eaddc13042c0`,
+11 functions and 103,586 instructions. It also matched native IndexedDB
+persistence and isolated DNS success and NXDOMAIN checks. Seven launches
+after warm-up gave medians of 12.15 ms direct and 22.10 ms default for
+`--version`, 77.86 ms direct and 53.10 ms default for the headless about page.
+Machine load varied across batches. The original 625 ms baseline gives a
+62.5 ms target, still well below the current full build time.
