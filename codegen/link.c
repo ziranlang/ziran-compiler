@@ -478,6 +478,10 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
     if (link->modules[owner].c && link->program->modules[owner].init == id) {
       link->modules[owner].early_init = 1;
     }
+    /* What a method or a constructor of another module uses must be there. */
+    if (owner != module && !link->modules[owner].c) {
+      mark_module(link, owner);
+    }
   } else if (op.op == ZX_OP_GLOBAL_GET || op.op == ZX_OP_GLOBAL_SET) {
     uint32_t *a = op.args + (op.op == ZX_OP_GLOBAL_GET);
     if (a[0] >= link->program->module_count ||

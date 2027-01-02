@@ -49,6 +49,7 @@ struct Language {
   unsigned replace_binary_classes : 1;
   unsigned prototype_methods : 1;
   unsigned nonnull_primitives : 1;
+  unsigned fixed_methods : 1;      /* Nothing can replace a method or a class. */
   unsigned nan_unit_power : 1;     /* (+/-1) raised to a nonfinite exponent. */
   unsigned private_prototypes : 1; /* Computed reads exclude wrapper methods. */
   unsigned private_patterns : 1;   /* Patterns hide the RegExp interface. */

@@ -327,6 +327,7 @@ static Node *private_lookup(Node *member) {
  * value types, optional members) stay dynamic: TypeScript reports those
  * without undefined even when the read misses. */
 static int signature_kind(Type *type);
+static uint32_t reserve_function(Frontend *frontend);
 
 static Type *declared_member(Node *member) {
   /* An indexed read on a declared array stays dynamic: TypeScript's
@@ -657,6 +658,11 @@ static int keeps_methods(Node *n) {
   return 0;
 }
 
+/* Whether nothing can replace a method or a class of the module. */
+static int fixed_methods(const SourceModule *m) {
+  return m->language && m->language->fixed_methods;
+}
+
 /* One instruction reads and calls an ordinary method of a typed module. The
  * tables of a Lua library have their own way to read a member, and toString in
  * that instruction gives the text of any value. */
@@ -667,11 +673,121 @@ static int plain_method(Function *f, Node *call, Chain *chain) {
     return 0;
   }
   for (Node *a = call->items; a; a = a->next) {
-    if ((a->flags & F_SPREAD) || !keeps_methods(a)) {
+    if ((a->flags & F_SPREAD) || !(fixed_methods(f->module) || keeps_methods(a))) {
       return 0;
     }
   }
   return 1;
+}
+
+/* The kind that the function keeps for its parameter P of TYPE, or TYPE_UNKNOWN when it
+   takes any value. */
+static int parameter_kind(const SourceModule *m, const Node *p, Type *type,
+                          int receiver) {
+  int kind = frontend_javascript(m) || receiver || (p->flags & (F_OPTIONAL | F_REST))
+                 ? TYPE_UNKNOWN
+             : type->numeric_view ? ZX_OBJECT
+                                  : signature_kind(type);
+  /* Java accepts null for every parameter that is not a primitive. */
+  int nullable = m->language && m->language->nonnull_primitives && kind != ZX_NUMBER &&
+                 kind != ZX_BOOLEAN;
+  /* ZX_VOID denotes the absence of a result. An undefined argument
+   * still occupies a parameter slot and is carried as a dynamic value. */
+  return kind == ZX_VOID || nullable ? TYPE_UNKNOWN : kind;
+}
+
+/* The function that CALL always reaches: a static method or a constructor of a class of
+   a module, in a language whose programs can replace neither. */
+static Node *fixed_function(Function *f, Node *call, const SourceModule **module) {
+  Node *target = call->a;
+  Node *name =
+      target->kind == N_GET && !(call->flags & F_CONSTRUCT) ? target->a : target;
+  Symbol *owner = name->kind == N_NAME ? frontend_resolve(name->symbol) : NULL;
+  if (!owner || !owner->module || owner->written || !fixed_methods(f->module) ||
+      !fixed_methods(owner->module) || !owner->declaration ||
+      owner->declaration->kind != N_BIND ||
+      ((call->flags | target->flags) & F_OPTIONAL)) {
+    return NULL;
+  }
+  Node *function = owner->declaration->b;
+  if (!function || function->kind != N_FUNCTION || !(function->flags & F_CLASS)) {
+    return NULL;
+  }
+  if (name != target) {
+    Symbol *member = name->type ? name->type->properties : NULL;
+    while (member && strcmp(member->name, target->text)) {
+      member = member->next;
+    }
+    function = member && member->declaration ? member->declaration->a : NULL;
+  }
+  *module = owner->module;
+  return function && function->kind == N_FUNCTION && function->scope &&
+                 function->source == owner->declaration->source &&
+                 !(function->flags & (F_ASYNC | F_GENERATOR))
+             ? function
+             : NULL;
+}
+
+/* Calls the function that CALL always reaches by its number and puts its value in
+   RESULT. Returns 0 if there is none or if the arguments do not fit. */
+static int fixed_call(Function *f, Node *call, uint32_t *result) {
+  const SourceModule *module;
+  Node *function = fixed_function(f, call, &module);
+  if (!function) {
+    return 0;
+  }
+  Type *type = frontend_infer(f->frontend, function->scope, function);
+  size_t given = 0;
+  for (Node *a = call->items; a; a = a->next, given++) {
+    if (a->flags & F_SPREAD) {
+      return 0;
+    }
+  }
+  if (type->rest || type->takes_arguments || given != type->arity) {
+    return 0;
+  }
+  Function *caller = f;
+  while (caller && caller->function != function) {
+    caller = caller->parent;
+  }
+  if (!caller && !function->direct_ready) {
+    function->target.function_index = reserve_function(f->frontend);
+    function->direct_ready = DIRECT_RESERVED;
+  }
+  Words args = {0};
+  push(&args, caller ? caller->index : function->target.function_index);
+  Node *p = function->items;
+  if (type->receiver) {
+    push(&args, expression(f, call->a->a));
+    p = p->next;
+  }
+  size_t i = 0;
+  for (Node *a = call->items; a; a = a->next, p = p->next, i++) {
+    uint32_t value = expression(f, a);
+    int kind = parameter_kind(module, p, type->parameters[i], 0);
+    push(&args, kind == ZX_NUMBER    ? TEMP(f, TYPED_UNBOX, ZX01_F64, value)
+                : kind == ZX_BOOLEAN ? TEMP(f, TYPED_UNBOX, ZX01_BOOL, value)
+                                     : value);
+  }
+  *result = temporary(f, ZX_OP_DIRECT, args.data, args.count);
+  free(args.data);
+  return 1;
+}
+
+/* A method that is declared to give a number or a boolean gives one. Overloads can
+   differ, so all of them must say the same. */
+static uint32_t declared_result(Function *f, Node *call, uint32_t value) {
+  Type *method = frontend_infer(f->frontend, call->scope, call->a);
+  int kind = method && method->result ? signature_kind(method->result) : TYPE_UNKNOWN;
+  for (Type *other = kind == TYPE_UNKNOWN ? NULL : method->next; other;
+       other = other->next) {
+    if (!other->result || signature_kind(other->result) != kind) {
+      return value;
+    }
+  }
+  return kind == ZX_NUMBER    ? TEMP(f, TYPED_UNBOX, ZX01_F64, value)
+         : kind == ZX_BOOLEAN ? TEMP(f, TYPED_UNBOX, ZX01_BOOL, value)
+                              : value;
 }
 
 static uint32_t call_member(Function *f, Node *call, uint32_t receiver, Chain *chain) {
@@ -686,7 +802,7 @@ static uint32_t call_member(Function *f, Node *call, uint32_t receiver, Chain *c
     }
     uint32_t result = temporary(f, ZX_OP_METHOD, args.data, args.count);
     free(args.data);
-    return result;
+    return fixed_methods(f->module) ? declared_result(f, call, result) : result;
   }
   uint32_t target = member_read(f, call->a, receiver);
   if (chain && (call->flags & F_OPTIONAL)) {
@@ -3349,17 +3465,8 @@ static uint32_t closure(Function *f, Node *node, const char *name) {
   for (Node *p = node->items; p; p = p->next, i++) {
     Type *parameter =
         type->receiver && !i ? type->receiver : type->parameters[i - !!type->receiver];
-    int kind = frontend_javascript(f->module) || (p->flags & (F_OPTIONAL | F_REST)) ||
-                       (!i && type->receiver)
-                   ? TYPE_UNKNOWN
-               : parameter->numeric_view ? ZX_OBJECT
-                                         : signature_kind(parameter);
-    /* Java accepts null for every parameter that is not a primitive. */
-    int nullable = f->module->language && f->module->language->nonnull_primitives &&
-                   kind != ZX_NUMBER && kind != ZX_BOOLEAN;
-    /* ZX_VOID denotes the absence of a result. An undefined argument
-     * still occupies a parameter slot and is carried as a dynamic value. */
-    output(&child)->parameters[i] = kind == ZX_VOID || nullable ? TYPE_UNKNOWN : kind;
+    output(&child)->parameters[i] =
+        (unsigned char)parameter_kind(f->module, p, parameter, !i && type->receiver);
     uint32_t value = TEMP(&child, LOCAL_GET, i);
     if ((p->flags & F_REST) && !direct_rest) {
       /* The wrapper places the original argument list in its final slot.
@@ -5879,6 +5986,10 @@ static uint32_t expression_value(Function *f, Node *n) {
          id == FRONTEND_REGEXP_ESCAPE)) {
       return call_member(f, n, expression(f, n->a->a), NULL);
     }
+    uint32_t fixed;
+    if (id < 0 && fixed_call(f, n, &fixed)) {
+      return fixed;
+    }
     note_method(f, n);
     note_prototype_call(f, n);
     int method = id < 0 && n->a->kind == N_GET && builtin_method(f, n);
@@ -6510,6 +6621,7 @@ static int drops_values(Function *f, Node *n) {
 static void statement_list(Function *f, Node *first, int global) {
   uint32_t mark = f->registers;
   Symbol *class = NULL; /* The last declared one, if it can be left out. */
+  Node *constructor = NULL;
   for (Node *n = first; n; n = n->next) {
     if (n->kind == N_FUNCTION) {
       continue;
@@ -6522,8 +6634,14 @@ static void statement_list(Function *f, Node *first, int global) {
     if (global && !f->module->script) {
       if (!(n->flags & F_CLASS_PART)) {
         class = pure_class(n) ? frontend_resolve(n->items->a->symbol) : NULL;
+        constructor = class && fixed_methods(f->module) ? n->items->b : NULL;
       }
       unread_range(f, class ? class : owning_variable(f, n), start);
+      /* A direct call of the constructor does not read the variable. */
+      if (constructor && start < output(f)->length) {
+        demand_range(f, (SourceMethodRange){start, output(f)->length},
+                     constructor->target.function_index);
+      }
     }
   }
 }
