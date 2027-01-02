@@ -300,6 +300,23 @@ static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
                             asm_ir_const(w->builder, width / 8), store);
 }
 
+/* An aligned eight-byte stack slot cannot span mapped pages. */
+static inline uint32_t asm_stack_slot(const AsmWord *w, const AsmMemory *m,
+                                      uint32_t stack, uint32_t offset, int store) {
+  uint32_t addr = asm_stack_address(w, stack, offset, 64, !m->maps);
+  if (!m->maps) {
+    return addr;
+  }
+  IrBuilder *b = w->builder;
+  uint32_t aligned = asm_compare(
+      w, 0, asm_binary(w, ZX01_BAND, offset, asm_literal(w, 7)), asm_literal(w, 0));
+  offset = ir_append(b, ZX01_SELECT, ZX01_I64,
+                     (uint32_t[]){aligned, offset, asm_literal(w, UINT64_MAX)}, 3);
+  addr = ir_append(b, ZX01_SELECT, ZX01_I32,
+                   (uint32_t[]){aligned, addr, asm_ir_const(b, UINT32_MAX)}, 3);
+  return asm_mapped_address(b, m, addr, offset, asm_ir_const(b, 8), store);
+}
+
 static inline void asm_flush_store(IrBuilder *b, const AsmMemory *m, uint32_t addr) {
   if (m->maps) {
     ir_append(b, ZX01_CALL, ZX01_I32, (uint32_t[]){m->flush, m->directory, addr}, 3);
@@ -408,8 +425,10 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
     if (push) {
       offset = asm_binary(w, ZX01_SUB, offset, asm_literal(w, 8));
     }
-    addr = asm_stack_address(w, stack, offset, width, push || pop);
-    if (!push && !pop) {
+    if (push || pop) {
+      addr = asm_stack_slot(w, m, stack, offset, push);
+    } else {
+      addr = asm_stack_address(w, stack, offset, width, 0);
       addr = asm_translate(w, m, addr, offset, width, store || atomic);
     }
   }

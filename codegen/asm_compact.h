@@ -258,7 +258,8 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
           next = target;
         } else {
           uint32_t token = UINT32_MAX;
-          uint32_t test = asm_branch_test(w, t, state, stack, &token, out->target, imm);
+          uint32_t test =
+              asm_branch_test(w, t, state, stack, &out->data, &token, out->target, imm);
           if (t->condition == ASM_POP_TOKEN) {
             /* Both SELECT arms execute. Clamp invalid tokens before computing
              * the address, then let the original edge deliver the trap. */

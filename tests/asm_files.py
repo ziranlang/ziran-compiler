@@ -19,6 +19,13 @@ mov eax,257
 syscall
 '''
 
+    for cmd in (0x80044100, 0xc2604110, 0xc2604111, 0xc0884113, 0x4140, 0x4143,
+                0x4144, 0x40184150, 0xffff):
+        probe(opening(2050) + 'mov edi,eax\nsub rsp,608\nmov rdx,rsp\n'
+              f'mov esi,{cmd}\nmov eax,16\nsyscall' + finish + name,
+              179 if cmd == 0x40184150 else 231)
+    probe(opening(2050) + 'mov edi,eax\nmov rdx,rsp\nmov esi,0x80044100\nmov eax,16\nsyscall'
+          + finish + name, 242)
     close = 'mov edi,eax\nmov eax,3\nsyscall\n'
     probe(opening() + close + finish + name, 0)
     probe(opening() + close + opening() + finish + name, 3)

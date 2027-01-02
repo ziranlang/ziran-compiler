@@ -4,6 +4,7 @@
 #include "asm_endpoint.h"
 #include "asm_poll.h"
 #include "asm_message.h"
+#include "asm_pcm.h"
 #include "asm_sandbox.h"
 
 static inline uint32_t asm_yield(const AsmWord *w, uint32_t scheduler) {
@@ -81,6 +82,8 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
     return ir_append(
         w->builder, ZX01_CALL, ZX01_I64,
         (uint32_t[]){out->data.unmap, out->data.directory, state[7], state[6]}, 4);
+  case 16:
+    return asm_pcm(w, out, stack, state);
   case 24:
     return asm_yield(w, out->scheduler);
   case 35:

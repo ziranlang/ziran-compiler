@@ -369,7 +369,7 @@ typedef struct {
   int compact, process;
   char diagnostic[512];
   uint32_t files, file_bytes, service, child_lookup;
-  int children, polling, endpoints, threaded;
+  int children, polling, endpoints, threaded, pcm;
   uint32_t scheduler, identity, clock, vectors, vector_bytes, fp, fp_bytes, target,
       target_bytes;
 } AsmOutput;
@@ -405,8 +405,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (op == ZIRAN_ASM_SYSCALL && !asm_terminates(s + i)) {
       unsigned nr = asm_number(s + i);
       bits = 64;
-      out->data.streams |= nr <= 1 || nr == 17 || nr == 18 || (nr >= 44 && nr <= 47) ||
-                           nr == 217 || nr == 317 || nr == 318;
+      out->data.streams |= nr <= 1 || nr == 16 || nr == 17 || nr == 18 ||
+                           (nr >= 44 && nr <= 47) || nr == 217 || nr == 317 ||
+                           nr == 318;
       if (!s[i].condition) {
         if (!dynamic_line) {
           dynamic_line = s[i].line ? s[i].line : 1;
@@ -425,10 +426,11 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       } else if (asm_service_plan(nr).blocks) {
         out->children |= asm_child_call(nr);
         out->polling |= nr == 7;
+        out->pcm |= nr == 16;
         out->endpoints |= nr == 43 || nr == 51;
         out->file_bytes = ASM_FD_BYTES + (out->children ? ASM_CHILD_BYTES : 0) +
                           (out->polling ? ASM_POLL_BYTES : 0) +
-                          (out->endpoints ? 16 : 0);
+                          (out->endpoints ? 16 : 0) + (out->pcm ? ASM_PCM_BYTES : 0);
         memory = 1;
       } else if (nr != 39 && nr != 24) {
         /* Continue the reachability walk so one diagnostic covers the
@@ -450,6 +452,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
     }
     if (op == ASM_FALL_OFF) {
+      snprintf(out->diagnostic, sizeof out->diagnostic,
+               "expanded line %u (step %u): reachable fall off", s[i].line, i);
       goto invalid;
     }
     if (op == ZIRAN_ASM_TARGET) {
@@ -495,6 +499,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     if (asm_falls(s + i)) {
       if (i + 1 >= n) {
+        snprintf(out->diagnostic, sizeof out->diagnostic,
+                 "expanded line %u (step %u): end of unit reached", s[i].line, i);
         goto invalid;
       }
       if (!p[i + 1].reached) {
@@ -551,6 +557,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   }
   /* Incoming arithmetic flags have no defined value at function entry. */
   if (p[0].live >> 16) {
+    snprintf(out->diagnostic, sizeof out->diagnostic, "undefined entry flags %#x",
+             p[0].live >> 16);
     goto invalid;
   }
   if (out->process || out->file_bytes) {
@@ -594,14 +602,23 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       blocks += 2;
     }
     if (p[i].reached && s[i].op == ZIRAN_ASM_BT && ((p[i + 1].live >> 16) & ~12u)) {
+      snprintf(out->diagnostic, sizeof out->diagnostic,
+               "expanded line %u (step %u): undefined flags after bit test", s[i].line,
+               i);
       goto invalid;
     }
     if (p[i].reached && (s[i].op == ZIRAN_ASM_IMUL || s[i].op == ZIRAN_ASM_PRODUCT) &&
         (p[i + 1].live >> 20)) {
+      snprintf(out->diagnostic, sizeof out->diagnostic,
+               "expanded line %u (step %u): undefined flags after multiplication",
+               s[i].line, i);
       goto invalid; /* Only CF and OF are defined by multiplication. */
     }
     if (p[i].reached && s[i].op == ZIRAN_ASM_DIV) {
       if (p[i + 1].live >> 16) {
+        snprintf(out->diagnostic, sizeof out->diagnostic,
+                 "expanded line %u (step %u): undefined flags after division",
+                 s[i].line, i);
         goto invalid; /* DIV leaves flags undefined. */
       }
       division = 1;
@@ -771,8 +788,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       if (cc == 16) {
         ir_transfer(&b, UINT32_MAX, taken, (IrEdge){0});
       } else {
-        uint32_t test =
-            asm_branch_test(word, s + i, state, stack, &token, out->target, UINT32_MAX);
+        uint32_t test = asm_branch_test(word, s + i, state, stack, &out->data, &token,
+                                        out->target, UINT32_MAX);
         ir_transfer(&b, test, taken, asm_edge(p + i + 1, state, no));
       }
     } else {

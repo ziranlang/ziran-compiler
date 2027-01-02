@@ -194,7 +194,8 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
 }
 
 static inline uint32_t asm_branch_test(AsmWord word, const ZiranAsmStep64 *s,
-                                       uint32_t *state, uint32_t stack, uint32_t *token,
+                                       uint32_t *state, uint32_t stack,
+                                       const AsmMemory *m, uint32_t *token,
                                        uint32_t target, uint32_t pivot) {
   unsigned cc = s->condition;
   uint32_t test;
@@ -204,7 +205,7 @@ static inline uint32_t asm_branch_test(AsmWord word, const ZiranAsmStep64 *s,
                              asm_literal(&word, 0))
                : asm_compare(&word, 0, state[4], asm_literal(&word, ASM_STACK_BYTES));
   } else if (cc == ASM_POP_TOKEN) {
-    uint32_t addr = asm_stack_address(&word, stack, state[4], 64, 1);
+    uint32_t addr = asm_stack_slot(&word, m, stack, state[4], 0);
     *token = ir_memory(word.builder, ZX01_LOAD, ZX_LOAD_I64, &addr, 1);
     state[4] = asm_binary(&word, ZX01_ADD, state[4], asm_literal(&word, 8));
     /* One unsigned range check rejects both zero and oversized tokens. */

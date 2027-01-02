@@ -12,6 +12,8 @@ enum {
   ASM_UDP = 6,
   ASM_PAIR = 7,
   ASM_FD_COUNT = 64,
+  ASM_PCM_SCRATCH = 616,
+  ASM_PCM_BYTES = ASM_PCM_SCRATCH + ASM_FD_COUNT * 4,
   ASM_POLL_BYTES = ASM_FD_COUNT * 6,
   ASM_FD_SIZE = 24,
   ASM_FD_BYTES = ASM_FD_COUNT * ASM_FD_SIZE,
@@ -28,6 +30,18 @@ static inline uint32_t asm_fd_address(IrBuilder *b, uint32_t files, uint32_t ind
 
 static inline uint32_t asm_fd_field(IrBuilder *b, uint32_t slot, unsigned off) {
   return ir_arithmetic(b, ZX01_ADD, slot, asm_ir_const(b, off));
+}
+
+static inline uint32_t asm_pcm_buffer(IrBuilder *b, const AsmOutput *out) {
+  unsigned tail = (out->polling ? ASM_POLL_BYTES : 0) + (out->endpoints ? 16 : 0);
+  return asm_fd_field(b, out->files, out->file_bytes - tail - ASM_PCM_BYTES);
+}
+
+static inline uint32_t asm_pcm_width(IrBuilder *b, const AsmOutput *out, uint32_t fd) {
+  uint32_t index = ir_arithmetic(b, ZX01_SUB, asm_truncate(b, fd), asm_ir_const(b, 3));
+  uint32_t widths = asm_fd_field(b, asm_pcm_buffer(b, out), ASM_PCM_SCRATCH);
+  return ir_arithmetic(b, ZX01_ADD, widths,
+                       ir_arithmetic(b, ZX01_MUL, index, asm_ir_const(b, 4)));
 }
 
 static inline uint32_t asm_file_integer(IrBuilder *b, uint32_t value) {
@@ -300,9 +314,9 @@ static inline uint32_t asm_file_open(const AsmWord *w, AsmOutput *out, uint32_t 
   uint32_t path = asm_file_path(w, out, stack, state[6], done);
   uint32_t flags = asm_truncate(b, state[2]), nil = asm_ir_const(b, 0);
   uint32_t access = asm_binary(&u, ZX01_BAND, flags, asm_ir_const(b, 3));
-  uint32_t extra = asm_binary(
-      &u, ZX01_BAND, flags,
-      asm_ir_const(b, ~(3u | 64u | 128u | 512u | 1024u | 65536u | 131072u | 524288u)));
+  uint32_t extra = asm_binary(&u, ZX01_BAND, flags,
+                              asm_ir_const(b, ~(3u | 64u | 128u | 512u | 1024u | 2048u |
+                                                65536u | 131072u | 524288u)));
   uint32_t tr = asm_binary(&u, ZX01_BAND, flags, asm_ir_const(b, 512));
   uint32_t zero = asm_literal(w, 0), invalid = asm_literal(w, 0ULL - 22);
   uint32_t error = asm_choose(b, ZX01_I64, asm_compare(&u, 0, access, nil),
@@ -454,6 +468,10 @@ static inline uint32_t asm_file_step(const AsmWord *w, AsmOutput *out, uint32_t 
       args[3] = asm_start_name(names, "handle");
       uint32_t special = ir_append(b, ZX01_INTRINSIC, ZX01_DYN, args, 5);
       ir_memory(b, ZX01_STORE, ZX_STORE_I32, (uint32_t[]){slot, nil}, 2);
+      if (out->pcm) {
+        ir_memory(b, ZX01_STORE, ZX_STORE_I32,
+                  (uint32_t[]){asm_pcm_width(b, out, state[7]), nil}, 2);
+      }
       uint32_t request = asm_choose(b, ZX01_DYN, file, normal, special);
       asm_send_request(out, b, request, done);
       ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &zero}, (IrEdge){0});

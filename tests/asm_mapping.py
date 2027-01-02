@@ -6,6 +6,8 @@ def check_mapping(probe, exit_result):
         return (f'mov rsi,{length}\nmov edx,{prot}\nmov r10d,{flags}\n'
                 f'mov r9,{offset}\nmov eax,9\nsyscall\n')
 
+    probe('mov r12,rsp\n' + reserve(65536) + 'lea rsp,[rax+65520]\ncall work\nmov rsp,r12'
+          + exit_result + '\nwork: push 42\npop rax\nret', 42)
     for args, status in (((0,), 234), ((1, 4), 234), ((1, 3, 50), 234),
                          ((1, 3, 34, 1), 234), ((2**32 + 1,), 244), ((-1,), 244)):
         probe(reserve(*args) + exit_result, status)
