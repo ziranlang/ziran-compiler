@@ -172,6 +172,7 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
   if (count >= 3) {
     output.pair = assembly_pair;
+    inputs.lookahead = 1;
   }
 #endif
   compiler_profile_leave(&stage);

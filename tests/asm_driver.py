@@ -91,6 +91,11 @@ status:
         assert image.read_bytes() == serial
         padding[10].write_text('%include "missing.inc"\n')
         build(*padding, helper, error=b'source 12 (')
+        # An existing directory is not readable source. Defer this failure
+        # until earlier statements have been consumed and the worker joined.
+        (root / 'not-source.inc').mkdir()
+        padding[10].write_text('%include "not-source.inc"\n')
+        build(*padding, helper, error=b'source 12 (')
         padding[4].write_text('broken\n')
         build(*padding, helper, error=b'source 6 (')
         assert image.read_bytes() == serial

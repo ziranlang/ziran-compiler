@@ -397,6 +397,31 @@ SourceAsset *frontend_asset(Frontend *f, Source *source, size_t start, const cha
   return asset;
 }
 
+/* A speculative include must return its I/O error to the ordered linker.
+ * Other callers report the failure immediately through frontend_read_source. */
+static char *read_source_stream(Frontend *f, const char *path, size_t *size,
+                                const char **failure) {
+  FILE *in = frontend_open(f, path);
+  if (!in) {
+    *failure = "open";
+    return NULL;
+  }
+  long length = fseek(in, 0, SEEK_END) ? -1 : ftell(in);
+  if (length < 0 || fseek(in, 0, SEEK_SET)) {
+    fclose(in);
+    *failure = "size";
+    return NULL;
+  }
+  char *text = source_alloc(&f->arena, (size_t)length + 1);
+  size_t received = fread(text, 1, length, in);
+  if (fclose(in) || received != (size_t)length) {
+    *failure = "read";
+    return NULL;
+  }
+  *size = length;
+  return text;
+}
+
 char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
 #ifdef ZIRAN_COMPILER_ZX
   if (!f->overlays) {
@@ -409,20 +434,11 @@ char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
     return text;
   }
 #endif
-  FILE *in = frontend_open(f, path);
-  if (!in) {
-    zx_error("cannot open source %s", path);
+  const char *failure = NULL;
+  char *text = read_source_stream(f, path, size, &failure);
+  if (!text) {
+    zx_error("cannot %s source %s", failure, path);
   }
-  if (fseek(in, 0, SEEK_END) || ftell(in) < 0) {
-    zx_error("cannot size source %s", path);
-  }
-  long length = ftell(in);
-  rewind(in);
-  char *text = source_alloc(&f->arena, (size_t)length + 1);
-  if (fread(text, 1, length, in) != (size_t)length || fclose(in)) {
-    zx_error("cannot read source %s", path);
-  }
-  *size = length;
   return text;
 }
 
@@ -432,6 +448,7 @@ char *frontend_read_source(Frontend *f, const char *path, size_t *size) {
 typedef struct {
   Frontend *frontend;
   SourceOverlay *headers[64];
+  int lookahead;
 } AssemblyInputs;
 
 static uint32_t import_hash(const char *name);
@@ -479,7 +496,20 @@ static const char *assembly_include(void *context, const char *from, const char 
   }
   *resolved = source_text(&f->arena, path, strlen(path));
   free(path);
-  char *text = frontend_read_source(f, *resolved, length);
+  char *text;
+#ifdef ZIRAN_NATIVE
+  if (inputs->lookahead) {
+    HostFileInfo info;
+    const char *failure;
+    if (host_stat(*resolved, 1, &info) || info.kind != HOST_FILE ||
+        !(text = read_source_stream(f, *resolved, length, &failure))) {
+      return NULL;
+    }
+  } else
+#endif
+  {
+    text = frontend_read_source(f, *resolved, length);
+  }
   SourceOverlay *snapshot = source_alloc(&f->arena, sizeof *snapshot);
   *snapshot = (SourceOverlay){*resolved, text, *length, *slot};
   *slot = snapshot;
