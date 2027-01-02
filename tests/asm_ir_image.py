@@ -41,6 +41,16 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movabsq $0x7fffffffffffffff,%rcx\naddq $1,%rcx\njno .Lbad\nmovq $-1,%rax\naddq $1,%rax\njnc .Lbad\nmovq $6,%rcx\n.Lloop: addq $7,%rax\nsubq $1,%rcx\njne .Lloop\nret\n.Lbad: movl $1,%eax\nret\n',
         'global main\nmain: mov rcx,0x7fffffffffffffff\nadd rcx,1\njno .bad\nmov rax,-1\nadd rax,1\njnc .bad\nmov rcx,6\n.loop: add rax,7\nsub rcx,1\njne .loop\nret\n.bad: mov eax,1\nret\n',
     ))])
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: pushq $42\npopq %rax\nret\n',
+        'global main\nmain: push 42\npop rax\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: subq $16,%rsp\nmovl $42,%eax\nmovl %eax,3(%rsp)\nmovl $1,%ecx\nleaq 1(%rsp,%rcx,2),%rdx\nxorl %eax,%eax\nmovl (%rdx),%eax\naddq $16,%rsp\nret\n',
+        'global main\nmain: sub rsp,16\nmov eax,42\nmov [rsp+3],eax\nmov ecx,1\nlea rdx,[rsp+rcx*2+1]\nxor eax,eax\nmov eax,[rdx]\nadd rsp,16\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: pushq %rsp\npopq %rsp\nmovl $10752,%eax\nmovb %ah,-1(%rsp)\nxorl %eax,%eax\nmovb -1(%rsp),%al\nret\n',
+        'global main\nmain: push rsp\npop rsp\nmov eax,10752\nmov [rsp-1],ah\nxor eax,eax\nmov al,[rsp-1]\nret\n',
+    ))])
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
             cases.append((None, (
@@ -68,4 +78,15 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
                 run('build/ziran-run', image)
                 images.add(image.read_bytes())
         assert len(images) == 1, sources
-    print('GNU and NASM, direct and mixed, produced identical verified ZX images')
+    for body in ('mov rax,0x100000000\nmov eax,[rax]\nxor eax,eax',
+                 'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
+                 'push rax', 'mov [rsp],al'):
+        source = f'global main\nmain: {body}\nret\n'
+        run(writer, '1', image, '2', input=source.encode())
+        run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+        trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
+                              capture_output=True, timeout=5)
+        reason = (b'uncaught undefined value' if body == 'push rax' else
+                  b'trap: memory access out of range')
+        assert trap.returncode == 1 and reason in trap.stderr, (source, trap)
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus six traps')
