@@ -41,6 +41,12 @@ def check_process(writer, work):
         probe('mov eax,39\nsyscall\ntest rax,rax\nsetg al\nmovzx eax,al' + exit_result, 1)
         probe('mov eax,39\nsyscall\nmov eax,ecx' + exit_result, 7)
         probe('xor eax,eax\nstd\nmov eax,39\nsyscall\nmov rax,r11\nshr rax,2' + exit_result, 145)
+        arena = 1 << 32
+        for address, size, expected in ((arena, 1, 0), (arena, arena, 0),
+                                        (2 * arena - 4096, 4096, 0), (arena + 1, 1, 234),
+                                        (arena, 0, 234), (0, 4096, 234), (2 * arena, 1, 234),
+                                        (2 * arena - 4096, 4097, 234), (arena, -1, 234)):
+            probe(f'mov rdi,{address}\nmov rsi,{size}\nmov eax,11\nsyscall' + exit_result, expected)
         for clock in (0, 1, 0x100000001):
             probe(f'''sub rsp,16
 mov rdi,{clock}

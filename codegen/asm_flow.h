@@ -215,9 +215,10 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   if (s->op == ZIRAN_ASM_SYSCALL) {
     uint32_t flags = out & asm_bit(11) ? 0x05150000u : 0;
     return (out & ~(3u | asm_bit(11))) | flags |
-           (asm_console(s)         ? asm_bit(2) | asm_bit(6)
-            : asm_number(s) == 228 ? asm_bit(7) | asm_bit(6)
-                                   : asm_file_plan(asm_number(s)).inputs);
+           (asm_console(s) ? asm_bit(2) | asm_bit(6)
+            : asm_number(s) == 228 || asm_number(s) == 11
+                ? asm_bit(7) | asm_bit(6)
+                : asm_file_plan(asm_number(s)).inputs);
   }
   if (s->op == ASM_BAD_TOKEN) {
     return 0;
@@ -371,6 +372,7 @@ typedef struct {
   uint32_t identity, clock, vectors, vector_bytes, fp, fp_bytes, target, target_bytes;
 } AsmOutput;
 
+#include "asm_mapping.h"
 #include "asm_files.h"
 #include "asm_step.h"
 #include "asm_compact.h"
@@ -396,9 +398,10 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     p[i].queued = 1;
     unsigned op = s[i].op;
     if (op == ZIRAN_ASM_SYSCALL &&
-        (!s[i].condition || (!asm_terminates(s + i) && !asm_console(s + i) &&
-                             !asm_file_plan(asm_number(s + i)).blocks &&
-                             asm_number(s + i) != 39 && asm_number(s + i) != 228))) {
+        (!s[i].condition ||
+         (!asm_terminates(s + i) && !asm_console(s + i) &&
+          !asm_file_plan(asm_number(s + i)).blocks && asm_number(s + i) != 39 &&
+          asm_number(s + i) != 228 && asm_number(s + i) != 11))) {
       if (s[i].condition) {
         snprintf(out->diagnostic, sizeof out->diagnostic,
                  "expanded line %u: unsupported syscall %u (descriptor hint %u)",
@@ -413,6 +416,11 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (op == ZIRAN_ASM_SYSCALL && !asm_console(s + i) &&
         asm_file_plan(asm_number(s + i)).blocks) {
       out->file_bytes = ASM_FD_BYTES;
+      memory = 1;
+      bits = 64;
+    }
+    if (op == ZIRAN_ASM_SYSCALL && asm_number(s + i) == 11) {
+      out->data.directory_bytes = ASM_MAP_DIRECTORY;
       memory = 1;
       bits = 64;
     }
@@ -569,6 +577,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       division = 1;
       blocks += asm_div_blocks(s + i);
     }
+  }
+  if (out->data.directory_bytes) {
+    asm_unmap_function(&out->data);
   }
   if (out->compact) {
     free(queue);

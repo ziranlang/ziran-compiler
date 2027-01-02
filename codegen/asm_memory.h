@@ -23,6 +23,7 @@ typedef struct {
   uint32_t *bases;
   uint32_t table, slots, stack, lookup;
   AsmFunctions functions;
+  uint32_t directory_bytes, directory, unmap;
 } AsmMemory;
 
 /* A padded, sorted directory permits a fixed-depth search without branches.
@@ -90,6 +91,7 @@ static inline uint32_t asm_allocate(IrBuilder *b, AsmMemory *m, AsmStrings strin
     }
     size += 16ULL * m->slots;
   }
+  size += m->directory_bytes;
   if (size > UINT32_MAX || extra > UINT32_MAX - size) {
     zx_error("assembly static storage too large");
   }
@@ -128,6 +130,10 @@ static inline uint32_t asm_allocate(IrBuilder *b, AsmMemory *m, AsmStrings strin
   if (m->slots) {
     asm_region_table(b, m, strings, stack, offset);
     asm_region_function(m);
+  }
+  if (m->directory_bytes) {
+    m->directory =
+        ir_arithmetic(b, ZX01_ADD, stack, asm_ir_const(b, size - m->directory_bytes));
   }
   return stack;
 }
