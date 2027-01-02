@@ -10,6 +10,9 @@ typedef struct {
 
 typedef struct {
   uint32_t first, count, block, length;
+  /* Keep the normalized first step once per distinct shape. Its register
+   * and literal widths also describe every row that uses the shape. */
+  AsmKey key;
 } AsmShape;
 
 typedef struct {
@@ -270,15 +273,16 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       }
     }
     int locked = count > 1 && s[i].op == ZIRAN_ASM_LOAD;
-    uint32_t hash = 0;
-    for (uint32_t j = 0; j < count; j++) {
+    AsmKey key = asm_key(s + i, p + i, locked);
+    uint32_t hash = asm_key_hash(key);
+    for (uint32_t j = 1; j < count; j++) {
       hash = hash * 31 + asm_key_hash(asm_key(s + i + j, p + i + j, locked));
     }
     size_t slot = hash & (capacity - 1);
     while (map[slot]) {
       AsmShape *a = rows.shape + map[slot] - 1;
-      if (a->count == count && s[a->first].op == s[i].op) {
-        uint32_t j = 0;
+      if (a->count == count && asm_same_key(key, a->key)) {
+        uint32_t j = 1;
         while (j < count &&
                asm_same_key(asm_key(s + i + j, p + i + j, locked),
                             asm_key(s + a->first + j, p + a->first + j, locked))) {
@@ -294,10 +298,9 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       if (rows.count == 65536) {
         zx_error("too many assembly shapes");
       }
-      AsmKey key = asm_key(s + i, p + i, locked);
       uint32_t length = asm_tag_size(rows.count) + key.registers + key.bytes +
                         (s[i + count - 1].op == ZIRAN_ASM_JUMP ? 3 : 0);
-      rows.shape[rows.count] = (AsmShape){i, count, 0, length};
+      rows.shape[rows.count] = (AsmShape){i, count, 0, length, key};
       map[slot] = ++rows.count;
     }
     p[i].incoming = map[slot] - 1;
@@ -362,7 +365,7 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     }
     uint32_t id = p[i].incoming;
     AsmShape a = rows.shape[id];
-    AsmKey k = asm_key(s + i, p + i, a.count > 1 && !asm_fused(s, a));
+    AsmKey k = a.key;
     if (id >= 255) {
       asm_row_field(rows.units, &at, 255, 1);
     }

@@ -81,7 +81,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     const ZiranAsmStep64 *t = s + a->first;
     if (out->check_flags && !asm_fused(s, *a)) {
       for (uint32_t j = 0; j < a->count; j++) {
-        blocks += !!asm_flag_inputs(asm_key(t + j, p + a->first + j, a->count > 1));
+        blocks += !!asm_flag_inputs(j ? asm_key(t + j, p + a->first + j, 1) : a->key);
       }
     }
     blocks += asm_process_blocks(t, NULL, 0, NULL) + asm_fp_blocks(t);
@@ -115,10 +115,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     AsmShape a = r.shape[i];
     const ZiranAsmStep64 *t = s + a.first;
     asm_process_blocks(
-        t, sig,
-        a.block + 1 +
-            (out->check_flags && asm_flag_inputs(asm_key(t, p + a.first, a.count > 1))),
-        wide);
+        t, sig, a.block + 1 + (out->check_flags && asm_flag_inputs(a.key)), wide);
     if (t->op == ZIRAN_ASM_DIV && t->width == 64) {
       sig[a.block + 3] = (IrSignature){wide, 3};
       sig[a.block + 4] = (IrSignature){wide, 2};
@@ -202,7 +199,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     uint32_t steps = fused ? 1 : a.count;
     for (uint32_t j = 0; j < steps; j++) {
       uint32_t index = a.first + j;
-      AsmKey k = asm_key(s + index, p + index, steps > 1);
+      AsmKey k = j ? asm_key(s + index, p + index, 1) : a.key;
       const ZiranAsmStep64 *t = steps > 1 ? s + index : &k.step;
       unsigned op = t->op, off = asm_tag_size(i);
       uint32_t pair = k.registers ? asm_field(&b, row, off, k.registers) : UINT32_MAX;
