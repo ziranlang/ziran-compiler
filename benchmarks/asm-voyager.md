@@ -64,3 +64,19 @@ after warm-up gave medians of 12.15 ms direct and 22.10 ms default for
 `--version`, 77.86 ms direct and 53.10 ms default for the headless about page.
 Machine load varied across batches. The original 625 ms baseline gives a
 62.5 ms target, still well below the current full build time.
+
+### Direct comparison and branch fusion
+
+At `4b766288` the direct path combines a compare or test with its branch
+when the branch has no other entry and later instructions do not need the
+flags. The same five-build protocol took 291, 282, 287, 290 and 285 ms
+(median 287 ms). Peak RSS was 43,920, 44,644, 45,156, 44,912 and 44,176 KiB
+(median 44,644 KiB). The preceding liveness change at `e0bfc14b` took
+277 ms at the median and left the previous image unchanged.
+
+Fusion reduced the image by 7,004 bytes to 1,911,300 bytes with 11 functions
+and 106,091 instructions. SHA-256 was
+`b29f5ddc50fa5ec7ef758738e9eec732ad8b73e3bd0f51f6b403515cdb098145`.
+The independent checker and five Linux reference cases passed. Seven launches
+after warm-up gave medians of 13.18 ms for version and 69.83 ms for the
+headless about page. The about page is still slower than the default path.
