@@ -13,8 +13,11 @@ enum {
   NUMERIC_ABS,
   NUMERIC_ROUND, /* To the nearest integer, a half upwards. */
   NUMERIC_SIGN,
-  NUMERIC_FLOAT, /* To the nearest binary32 value. */
-  NUMERIC_ZEROS, /* The leading zeros of the low 32 bits. */
+  NUMERIC_FLOAT,      /* To the nearest binary32 value. */
+  NUMERIC_INTEGER,    /* The nearest int towards 0, and 0 for NaN, as Java casts. */
+  NUMERIC_FLOAT_BITS, /* The bits of a binary32 value as an int, */
+  NUMERIC_BITS_FLOAT, /* and the value of such bits. */
+  NUMERIC_ZEROS,      /* The leading zeros of the low 32 bits. */
   NUMERIC_BINARY,
   NUMERIC_PRODUCT = NUMERIC_BINARY, /* The low 32 bits of a product, signed. */
   NUMERIC_MINIMUM,

@@ -148,6 +148,7 @@ static void word_number(WordRanges *ranges, uint32_t id, uint32_t op,
     memcpy(&x, &bits, sizeof x);
     fact.flags |= WORD_CONSTANT;
     fact.possible = zx_to_uint32(x);
+    fact.lo = fact.hi = x;
     if (!(x == 0 && signbit(x))) {
       if (x == zx_i32_signed(fact.possible)) {
         fact.flags |= WORD_SIGNED;

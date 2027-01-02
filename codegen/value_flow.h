@@ -223,7 +223,8 @@ static uint32_t inferred_type(const Lower *l, const ZxInstruction *op,
     return a[1] <= 4 ? ZX01_F64 : ZX01_DYN;
   case ZX_OP_UNARY:
     if (a[1] >= NUMERIC) {
-      return a[1] == NUMERIC_ZEROS ? FLOW_WORD
+      return a[1] == NUMERIC_ZEROS                                   ? FLOW_WORD
+             : a[1] == NUMERIC_INTEGER || a[1] == NUMERIC_FLOAT_BITS ? FLOW_SIGNED
              : (a[1] <= NUMERIC_TRUNC || a[1] == NUMERIC_ROUND) &&
                      flow_word(state[a[2]])
                  ? state[a[2]]

@@ -10,6 +10,8 @@ enum { LESS = 10, LESS_EQUAL = 11, GREATER = 12 };
 
 static uint32_t f64_constant(Lower *l, double x) {
   uint64_t bits;
+  /* The sign of a NaN depends on the processor that computed it. */
+  x = x == x ? x : NAN;
   memcpy(&bits, &x, sizeof bits);
   return EMIT(CONST, F64, (uint32_t)bits, (uint32_t)(bits >> 32));
 }
@@ -155,7 +157,34 @@ static uint32_t numeric_operation(Lower *l, uint32_t operation, uint32_t x,
     return f64_select(l, GREATER, x, zero, f64_constant(l, 1), rest);
   }
   case NUMERIC_FLOAT:
+    if (fact.flags & WORD_CONSTANT) {
+      return f64_constant(l, (float)(fact.flags & WORD_NEGATIVE_ZERO ? -0.0 : fact.lo));
+    }
+    /* A binary32 value holds every integer of 24 bits. */
+    if (plain_number(fact) && (fact.flags & WORD_INTEGER) && fact.lo >= -0x1p24 &&
+        fact.hi <= 0x1p24) {
+      return x;
+    }
     return EMIT(CONVERT, F64, 7, EMIT(CONVERT, F32, 8, x));
+  case NUMERIC_INTEGER: {
+    if (plain_number(fact) && (fact.flags & WORD_SIGNED)) {
+      return x;
+    }
+    if (fact.flags & WORD_CONSTANT) {
+      double most = fact.lo > INT32_MAX ? INT32_MAX : fact.lo;
+      int32_t value = most > INT32_MIN ? (int32_t)most : most == most ? INT32_MIN : 0;
+      return f64_constant(l, value);
+    }
+    /* NaN passes both tests and then becomes 0. */
+    uint32_t most = f64_constant(l, INT32_MAX), least = f64_constant(l, INT32_MIN);
+    uint32_t value = f64_select(l, GREATER, x, most, most, x);
+    value = f64_select(l, LESS, value, least, least, value);
+    return EMIT(CONVERT, F64, 3, EMIT(CONVERT, I32, 10, value));
+  }
+  case NUMERIC_FLOAT_BITS:
+    return EMIT(CONVERT, F64, 3, EMIT(BITS, I32, EMIT(CONVERT, F32, 8, x)));
+  case NUMERIC_BITS_FLOAT:
+    return EMIT(CONVERT, F64, 7, EMIT(BITS, F32, word_bits(l, fact)));
   case NUMERIC_ZEROS: {
     /* The exponent of the exact f64 gives the highest set bit. */
     uint32_t word = word_bits(l, fact);

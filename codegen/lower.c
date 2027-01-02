@@ -1725,6 +1725,47 @@ static uint32_t math_operation(Function *f, Node *call) {
   return result;
 }
 
+/* A call of a number function of Java's frontend as an operation on Numbers, or 0. */
+static uint32_t java_number(Function *f, Node *call) {
+  static const struct {
+    const char *name;
+    uint32_t operation;
+  } functions[] = {{"java_f32", NUMERIC_FLOAT},
+                   {"java_i32", NUMERIC_INTEGER},
+                   {"java_float_bits", NUMERIC_FLOAT_BITS},
+                   {"java_bits_float", NUMERIC_BITS_FLOAT},
+                   {"java_mul32", NUMERIC_PRODUCT}};
+
+  Symbol *s = call->a->kind == N_NAME ? frontend_resolve(call->a->symbol) : NULL;
+  if (!s || !s->module || !s->module->c99 || strncmp(s->name, "java_", 5)) {
+    return 0;
+  }
+  const char *path = strstr(s->module->path, "/frontends/java/numeric.c");
+  if (!path || strcmp(path, "/frontends/java/numeric.c")) {
+    return 0;
+  }
+  uint32_t operation = 0, values[2], count = 0;
+  for (size_t i = 0; i < sizeof functions / sizeof *functions; i++) {
+    operation = strcmp(s->name, functions[i].name) ? operation : functions[i].operation;
+  }
+  for (Node *n = call->items; n; n = n->next, count++) {
+    Type *type =
+        (n->flags & F_SPREAD) ? NULL : frontend_infer(f->frontend, n->scope, n);
+    if (!type || signature_kind(type) != ZX_NUMBER) {
+      return 0;
+    }
+  }
+  if (!operation || count != (operation == NUMERIC_PRODUCT ? 2 : 1)) {
+    return 0;
+  }
+  count = 0;
+  for (Node *n = call->items; n; n = n->next) {
+    values[count++] = TEMP(f, TYPED_UNBOX, ZX01_F64, expression(f, n));
+  }
+  return count == 1 ? TEMP(f, UNARY, operation, values[0])
+                    : TEMP(f, ARITH, operation, values[0], values[1]);
+}
+
 /* Math.name(x) and Reflect.name(x) call a small function of the ECMAScript
  * adapter. That function still honours a replaced method, and converts its
  * arguments as the method does. The method is read before the arguments, which
@@ -5751,6 +5792,9 @@ static uint32_t expression_value(Function *f, Node *n) {
       return result;
     }
     uint32_t adapted = math_operation(f, n);
+    if (!adapted) {
+      adapted = java_number(f, n);
+    }
     if (!adapted) {
       adapted = namespace_call(f, n);
     }
