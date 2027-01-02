@@ -28,7 +28,7 @@ static inline uint32_t asm_start_get(IrBuilder *b, uint32_t items, uint32_t key)
 }
 
 static inline uint32_t asm_start_name(AsmStrings strings, const char *name) {
-  uint16_t units[16];
+  uint16_t units[32];
   size_t n = strlen(name);
   if (n > sizeof units / sizeof *units) {
     zx_error("invalid process fact name");

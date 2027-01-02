@@ -1,6 +1,7 @@
 #ifndef ZIRAN_ASM_SYSCALL_H
 #define ZIRAN_ASM_SYSCALL_H
 #include "asm_entropy.h"
+#include "asm_sandbox.h"
 
 static inline uint32_t asm_yield(const AsmWord *w, uint32_t scheduler) {
   IrBuilder *b = w->builder;
@@ -70,6 +71,10 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
     return asm_sleep(w, out, stack, state);
   case 39:
     return asm_pid(w, out->identity);
+  case 157:
+  case 272:
+  case 317:
+    return asm_restrict(w, out, stack, state, nr);
   case 318:
     return asm_entropy(w, out, stack, state);
   case 228:

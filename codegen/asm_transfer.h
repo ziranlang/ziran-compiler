@@ -3,6 +3,15 @@
 
 #include "../../zx/numeric_views.h"
 
+static inline uint32_t asm_byte_view(IrBuilder *b, uint32_t length) {
+  uint32_t fn = asm_builtin(b, ZX_BUILTIN_NUMERIC_ARRAY);
+  return ir_append(
+      b, ZX01_INTRINSIC, ZX01_DYN,
+      (uint32_t[]){ZX_OP_CALL, fn, asm_box_unsigned(b, asm_ir_const(b, ZX_TA_U8)),
+                   asm_box_unsigned(b, asm_ir_const(b, ZX_TA_NEW)), length},
+      5);
+}
+
 /* The process API exchanges byte views, not text. Preserve NULs and high
  * bytes, and validate the returned length before copying any input. */
 static inline void asm_file_copy(const AsmWord *w, uint32_t addr, uint32_t data,
@@ -117,12 +126,7 @@ static inline uint32_t asm_file_transfer(const AsmWord *w, AsmOutput *out,
                        position};
   if (writing) {
     args[9] = asm_start_name(names, "data");
-    uint32_t fn = asm_builtin(b, ZX_BUILTIN_NUMERIC_ARRAY);
-    args[10] = ir_append(
-        b, ZX01_INTRINSIC, ZX01_DYN,
-        (uint32_t[]){ZX_OP_CALL, fn, asm_box_unsigned(b, asm_ir_const(b, ZX_TA_U8)),
-                     asm_box_unsigned(b, asm_ir_const(b, ZX_TA_NEW)), args[6]},
-        5);
+    args[10] = asm_byte_view(b, args[6]);
     asm_file_copy(w, addr, args[10], count, 1);
   }
   uint32_t reply = asm_file_request(out, b, args, writing ? 11 : 9, done);
