@@ -87,6 +87,14 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $65280,%eax\nmovsbl %ah,%ecx\nmovzbl %ah,%eax\naddl %ecx,%eax\nsubl $212,%eax\nret\n',
         'global main\nmain: mov eax,65280\nmovsx ecx,ah\nmovzx eax,ah\nadd eax,ecx\nsub eax,212\nret\n',
     )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $41,%eax\ncmpl $42,%eax\nincl %eax\njnc .Lbad\nja .Lbad\nmovb $1,-1(%rsp)\ndecb -1(%rsp)\njne .Lbad\njnc .Lbad\nret\n.Lbad: xorl %eax,%eax\nret\n',
+        'global main\nmain: mov eax,41\ncmp eax,42\ninc eax\njnc .bad\nja .bad\nmov byte [rsp-1],1\ndec byte [rsp-1]\njne .bad\njnc .bad\nret\n.bad: xor eax,eax\nret\n',
+    )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: xorl %eax,%eax\nmovb $127,%cl\nincb %cl\njno .Ldone\njbe .Ldone\ndecb %cl\njnc .Lok\n.Ldone: ret\n.Lok: movl $42,%eax\nret\n',
+        'global main\nmain: xor eax,eax\nmov cl,127\ninc cl\njno .done\njbe .done\ndec cl\njnc .ok\n.done: ret\n.ok: mov eax,42\nret\n',
+    )))
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
             cases.append((None, (

@@ -175,7 +175,11 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   if (s->op == ZIRAN_ASM_MOV) {
     out = s->width >= 32 ? out & ~dst : out | dst;
   } else {
-    out = (out & 65535) | dst;
+    /* INC/DEC preserve CF. JBE and JA also need the new zero flag. */
+    uint32_t carry = s->condition == ZIRAN_ASM_KEEP_CARRY
+                         ? (out | (out >> 4)) & (asm_bit(18) | asm_bit(19))
+                         : 0;
+    out = (out & 65535) | dst | carry;
   }
   return (s->reg & ZIRAN_ASM_IMMEDIATE) || s->operand == ZIRAN_ASM_TEMP
              ? out
@@ -392,7 +396,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       } else {
         unsigned width = s[i].width, dst = s[i].reg & 31, reg = asm_slot(dst);
         uint32_t old = state[reg];
-        unsigned input = s[i].condition ? s[i].condition & 127 : width;
+        unsigned input =
+            op == ZIRAN_ASM_MOV && s[i].condition ? s[i].condition & 127 : width;
         uint32_t y =
             (s[i].reg & ZIRAN_ASM_IMMEDIATE)
                 ? asm_literal(&word, s[i].operand & asm_mask(width))
@@ -418,6 +423,19 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
           for (unsigned cc = 0; live; cc++, live >>= 1) {
             if (!(live & 1)) {
               continue;
+            }
+            if (s[i].condition == ZIRAN_ASM_KEEP_CARRY) {
+              if (cc == 2 || cc == 3) {
+                continue;
+              }
+              if (cc == 6 || cc == 7) {
+                uint32_t zero = asm_compare(&word, 0, r, asm_literal(&word, 0));
+                uint32_t equal = ir_constant(&b, ZX01_BOOL, cc == 6);
+                state[16 + cc] =
+                    ir_append(&b, ZX01_SELECT, ZX01_BOOL,
+                              (uint32_t[]){zero, equal, state[16 + cc - 4]}, 3);
+                continue;
+              }
             }
             uint32_t left = x, right = y, result = r;
             if (width < bits && cc != 10 && cc != 11) {
