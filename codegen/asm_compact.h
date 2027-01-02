@@ -74,7 +74,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   AsmRows r = asm_rows(s, n, p, &out->data);
   uint32_t tick = 1 + (out->process ? ASM_START_BLOCKS : 0);
   uint32_t dispatch = tick + (out->threaded ? ASM_SCHEDULE_BLOCKS : 0);
-  uint32_t blocks = dispatch + 1 + (r.count - 1) + 2 * (r.count > 255);
+  uint32_t blocks = dispatch + r.count;
   for (uint32_t i = 0; i < r.count; i++) {
     AsmShape *a = r.shape + i;
     a->block = blocks++;
@@ -108,9 +108,6 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     asm_start_signatures(sig);
   }
   sig[tick] = sig[dispatch] = (IrSignature){&i32, 1};
-  if (r.count > 255) {
-    sig[dispatch + 2] = (IrSignature){&i32, 1};
-  }
   if (balance) {
     sig[done] = (IrSignature){&i32, 1};
   }
@@ -181,18 +178,22 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   uint32_t row = ir_arithmetic(&b, ZX01_ADD, table, pc);
   uint32_t tag = asm_field(&b, row, 0, 1);
   if (r.count > 255) {
+    /* The first byte already partitions the tags. Keep the extended load
+     * and its subtree off the path for all 255 short forms. */
     uint32_t extended = asm_compare(&small, 0, tag, asm_ir_const(&b, 255));
-    ir_transfer(&b, extended, (IrEdge){dispatch + 1, 0, NULL},
-                (IrEdge){dispatch + 2, 1, &tag});
-    ir_position(&b, dispatch + 1);
+    ir_transfer(&b, extended, (IrEdge){dispatch + 255, 0, NULL},
+                (IrEdge){dispatch + 1, 0, NULL});
+    asm_select_shape(&small, r.shape, tag, 0, 255);
+    ir_position(&b, dispatch + 255);
     uint32_t full = asm_field(&b, row, 1, 2);
-    ir_transfer(&b, UINT32_MAX, (IrEdge){dispatch + 2, 1, &full}, (IrEdge){0});
-    tag = ir_position(&b, dispatch + 2);
-    ir_transfer(&b, UINT32_MAX, (IrEdge){dispatch + 3, 0, NULL}, (IrEdge){0});
+    ir_transfer(&b, UINT32_MAX,
+                (IrEdge){r.count == 256 ? r.shape[255].block : b.next, 0, NULL},
+                (IrEdge){0});
+    asm_select_shape(&small, r.shape, full, 255, r.count);
   } else {
     ir_transfer(&b, UINT32_MAX, (IrEdge){dispatch + 1, 0, NULL}, (IrEdge){0});
+    asm_select_shape(&small, r.shape, tag, 0, r.count);
   }
-  asm_select_shape(&small, r.shape, tag, 0, r.count);
   for (uint32_t i = 0; i < r.count; i++) {
     AsmShape a = r.shape[i];
     ir_position(&b, a.block);
@@ -290,13 +291,24 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
       }
       uint32_t next = asm_plus(&b, pc, a.length);
       if (op == ZIRAN_ASM_JUMP) {
-        uint32_t target = asm_field(&b, row, off + k.bytes, r.branch);
+        /* The two synthetic return rows are unique. Their operands and
+         * successors are fixed even when reached without a table lookup. */
+        int returning =
+            t->condition == ASM_STACK_EMPTY || t->condition == ASM_POP_TOKEN;
+        uint32_t target = returning
+                              ? asm_ir_const(&b, p[(uint32_t)s[index].operand].block)
+                              : asm_field(&b, row, off + k.bytes, r.branch);
         if (t->condition == 16) {
           next = target;
         } else {
           uint32_t token = UINT32_MAX;
           uint32_t test =
               asm_branch_test(w, t, state, stack, &out->data, &token, out->target, imm);
+          if (t->condition == ASM_STACK_EMPTY) {
+            uint32_t pop = r.shape[p[index + 1].incoming].block;
+            ir_transfer(&b, test, (IrEdge){tick, 1, &target}, (IrEdge){pop, 0, NULL});
+            continue;
+          }
           if (t->condition == ASM_POP_TOKEN) {
             /* Both SELECT arms execute. Clamp invalid tokens before computing
              * the address, then let the original edge deliver the trap. */
@@ -353,10 +365,14 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
       }
       if (fused) {
         uint32_t target = asm_field(&b, row, off + k.bytes, r.branch);
-        uint32_t test = state[16 + s[index + 1].condition];
-        next = asm_choose(&b, ZX01_I32, test, target, next);
-        ir_transfer(&b, UINT32_MAX, (IrEdge){tick, 1, &next}, (IrEdge){0});
-        continue;
+        if (op == ZIRAN_ASM_PUSH) {
+          next = target;
+        } else {
+          uint32_t test = state[16 + s[index + 1].condition];
+          next = asm_choose(&b, ZX01_I32, test, target, next);
+          ir_transfer(&b, UINT32_MAX, (IrEdge){tick, 1, &next}, (IrEdge){0});
+          continue;
+        }
       }
       for (unsigned z = 0; z < ASM_STATE_SLOTS; z++) {
         /* Flag cells are normally zero or one. Poison any undefined
@@ -380,7 +396,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
         }
         ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){addr, v}, 2);
       }
-      if (j + 1 == a.count) {
+      if (j + 1 == steps) {
         ir_transfer(&b, UINT32_MAX, (IrEdge){tick, 1, &next}, (IrEdge){0});
       }
     }

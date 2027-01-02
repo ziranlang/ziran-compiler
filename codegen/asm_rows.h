@@ -250,6 +250,12 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       }
     }
     uint32_t count = asm_compare_branch(s, p, i, n) ? 2 : 1;
+    /* The expanded direct call pushes its continuation and branches.
+     * Keep the two actions in one scheduling quantum and one dispatch. */
+    if (s[i].op == ZIRAN_ASM_PUSH && (s[i].reg & ZIRAN_ASM_IMMEDIATE) && i + 1 < n &&
+        !p[i + 1].leader && s[i + 1].op == ZIRAN_ASM_JUMP && s[i + 1].condition == 16) {
+      count = 2;
+    }
     if (s[i].op == ZIRAN_ASM_LOAD && s[i].condition == ZIRAN_ASM_LOCKED) {
       for (;;) {
         size_t j = i + count;

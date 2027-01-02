@@ -112,12 +112,15 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         sites.append(int(result.stderr))
     assert sites[0] == sites[1], sites
     print('2 and 258 syscall sites, compact IR values', sites, flush=True)
-    # Cross the one-byte tag boundary, including an extended final return.
-    program.write_text('global main\nmain: mov eax,42\n' + ''.join(
-        f'shl r{reg},{shift}\n' for reg in range(8, 13) for shift in range(1, 64)) + 'ret\n')
-    result = run(writer, '1', image, '4', program, stdout=subprocess.PIPE)
-    assert int(result.stdout) == 42
-    run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+    # Vary the opcode because register numbers share a template. MOV and RET
+    # add two shapes. Exercise zero, one and several extended leaves.
+    shifts = [f'{op} r8,{shift}\n' for op in ('shl', 'shr', 'sar', 'rol', 'ror')
+              for shift in range(1, 64)]
+    for count in (253, 254, 315):
+        program.write_text('global main\nmain: mov eax,42\n' + ''.join(shifts[:count]) + 'ret\n')
+        result = run(writer, '1', image, '4', program, stdout=subprocess.PIPE)
+        assert int(result.stdout) == 42
+        run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
     cases = [(42, (
         '.text\n.globl main\nmain: movl $41,%eax\naddl $3,%eax\nsubl $2,%eax\nret\n',
         'global main\nmain: mov eax,41\nadd eax,3\nsub eax,2\nret\n',
@@ -125,6 +128,11 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $6,%ecx\nxorl %eax,%eax\n.Lloop: addl $7,%eax\nsubl $1,%ecx\njne .Lloop\nret\n',
         'global main\nmain: mov ecx,6\nxor eax,eax\n.loop: add eax,7\nsub ecx,1\njne .loop\nret\n',
     ))]
+    # Taken ADD/JZ must write back AL while preserving AH. INC/JNC reads old carry.
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $11007,%eax\naddb $1,%al\njz .Lyes\n.Lbad: xorl %eax,%eax\nret\n.Lyes: testb %al,%al\njnz .Lbad\nshrl $8,%eax\ncmpl $43,%eax\nincl %eax\njnc .Lbad\ndecl %eax\nret\n',
+        'global main\nmain: mov eax,11007\nadd al,1\njz .yes\n.bad: xor eax,eax\nret\n.yes: test al,al\njnz .bad\nshr eax,8\ncmp eax,43\ninc eax\njnc .bad\ndec eax\nret\n',
+    )))
     # The first branches share compare templates with distinct targets. The
     # final pair must keep carry live on the taken edge and at the join.
     cases.append((42, (
