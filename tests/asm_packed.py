@@ -133,6 +133,8 @@ mov [rsp+62],ax''', patterns)
     check_bit_strings(compare)
     from asm_lanes import check_lanes
     check_lanes(compare)
+    from asm_crypto import check_crypto
+    check_crypto(compare)
     for mode in ('2', '6'):
         for body in ('movdqu xmm0,[rsp-15]', 'movdqu [rsp-15],xmm0',
                      'movdqu [rel bytes],xmm0', 'movups xmm0,[rel bytes+1]',
