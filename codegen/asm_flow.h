@@ -408,9 +408,15 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   out->file_bytes = out->vector_bytes = out->fp_bytes = out->target_bytes = 0;
   int memory = out->process, balance = 0, returns = 0;
   queue[0] = 0;
-  p[0].leader = p[0].reached = 1;
-  for (uint32_t k = 0; k < used; k++) {
-    uint32_t i = queue[k];
+
+  enum { REACHED = 1, FALLTHROUGH = 2 };
+
+  p[0].leader = 1;
+  p[0].reached = REACHED;
+  /* Push the branch first and fallthrough last. Popping the next step
+   * then follows contiguous instructions through each basic block. */
+  while (used) {
+    uint32_t i = queue[--used];
     p[i].queued = 1;
     unsigned op = s[i].op;
     if (op == ZIRAN_ASM_SYSCALL && !asm_terminates(s + i)) {
@@ -504,7 +510,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       p[i].next = p[t].incoming;
       p[t].incoming = i + 1;
       if (!p[t].reached) {
-        p[t].reached = 1;
+        p[t].reached = REACHED;
         queue[used++] = t;
       }
       if (i + 1 < n) {
@@ -512,13 +518,14 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
     }
     if (asm_falls(s + i)) {
+      p[i].reached = FALLTHROUGH;
       if (i + 1 >= n) {
         snprintf(out->diagnostic, sizeof out->diagnostic,
                  "expanded line %u (step %u): end of unit reached", s[i].line, i);
         goto invalid;
       }
       if (!p[i + 1].reached) {
-        p[i + 1].reached = 1;
+        p[i + 1].reached = REACHED;
         queue[used++] = i + 1;
       }
     }
@@ -536,20 +543,19 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     out->target_bytes = 16;
   }
   balance = balance && returns && !calls && !out->process;
-  /* Seed the stack in layout order. The first reverse sweep then sees the
-   * live set of every fallthrough successor before processing its predecessor.
-   * The same worklist still revisits changed edges, including back edges. */
-  used = 0;
-  for (size_t i = 0; i < n; ++i) {
-    if (p[i].reached) {
-      queue[used++] = i;
+  /* Reached steps are already marked queued. Represent the initial stack
+   * by a reverse cursor and store only revisits in the worklist. A changed
+   * edge takes priority over the next unseen step, as on a single stack. */
+  size_t remaining = n;
+  while (used || remaining) {
+    uint32_t i = used ? queue[--used] : (uint32_t)--remaining;
+    if (!p[i].reached) {
+      continue;
     }
-  }
-  while (used) {
-    uint32_t i = queue[--used];
     p[i].queued = 0;
-    uint32_t live = asm_falls(s + i) ? p[i + 1].live : 0;
-    int direction = asm_falls(s + i) && p[i + 1].direction;
+    int falls = p[i].reached == FALLTHROUGH;
+    uint32_t live = falls ? p[i + 1].live : 0;
+    int direction = falls && p[i + 1].direction;
     if (s[i].op == ZIRAN_ASM_DIRECTION) {
       direction = 0;
     }
@@ -567,7 +573,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     p[i].live = live;
     p[i].direction = direction;
-    if (i && p[i - 1].reached && asm_falls(s + i - 1) && !p[i - 1].queued) {
+    if (i && p[i - 1].reached == FALLTHROUGH && !p[i - 1].queued) {
       p[i - 1].queued = 1;
       queue[used++] = i - 1;
     }
