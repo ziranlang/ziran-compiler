@@ -75,6 +75,15 @@ status:
                     assert total(stage, 'calls') == 1, records
                 assert total('assembly.steps') > 0, records
                 assert total('assembly.lower', 'inclusive_ns') >= total('assembly.graph', 'inclusive_ns'), records
+                if entry.suffix == '.asm':
+                    stages = ['calls', 'reach', 'live', 'layout', 'emit']
+                    if total('assembly.graph.rows', 'calls'):
+                        stages.extend(['rows', 'setup'])
+                    elapsed = total('assembly.graph', 'self_ns')
+                    for name in stages:
+                        assert total('assembly.graph.' + name, 'calls') == 1, records
+                        elapsed += total('assembly.graph.' + name, 'inclusive_ns')
+                    assert elapsed == total('assembly.graph', 'inclusive_ns'), records
                 assert not any(through_c), records
             else:
                 assert not total('assembly.graph', 'calls'), records

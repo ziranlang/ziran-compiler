@@ -13,7 +13,19 @@
   compiler_profile_enter(&graph_phase, "assembly.graph", NULL);                        \
   compiler_profile_count("assembly.steps", (n))
 #define ASM_GRAPH_END() compiler_profile_leave(&graph_phase)
+#define ASM_STAGE_BEGIN(name)                                                          \
+  CompilerProfile stage;                                                               \
+  compiler_profile_enter(&stage, "assembly.graph." name, NULL)
+#define ASM_STAGE_END() compiler_profile_leave(&stage)
+#define ASM_STAGE_NEXT(name)                                                           \
+  do {                                                                                 \
+    ASM_STAGE_END();                                                                   \
+    compiler_profile_enter(&stage, "assembly.graph." name, NULL);                      \
+  } while (0)
 #else
+#define ASM_STAGE_BEGIN(name) ((void)0)
+#define ASM_STAGE_NEXT(name) ((void)0)
+#define ASM_STAGE_END() ((void)0)
 #define ASM_GRAPH_BEGIN(n) ((void)0)
 #define ASM_GRAPH_END() ((void)0)
 #endif
@@ -418,6 +430,7 @@ static inline unsigned asm_undefined_flags(unsigned op) {
 static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t n,
                                  int calls, const uint32_t *continuations) {
   AsmOutput *out = context;
+  ASM_STAGE_BEGIN("reach");
   AsmPoint *p = calloc(n, sizeof *p);
   uint32_t *queue = malloc(n * sizeof *queue);
   if (!p || !queue) {
@@ -585,6 +598,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     out->target_bytes = 16;
   }
   balance = balance && returns && !calls && !out->process;
+  ASM_STAGE_NEXT("live");
   /* Compact rows keep all registers and DF in the machine state. Only
    * arithmetic predicates and R11 (the syscall flags result) influence
    * row selection. Other register bits cannot feed these in asm_live_in.
@@ -645,6 +659,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
     }
   }
+  ASM_STAGE_NEXT("layout");
   /* Incoming arithmetic flags have no defined value at function entry. */
   if (p[0].live >> 16) {
     snprintf(out->diagnostic, sizeof out->diagnostic, "undefined entry flags %#x",
@@ -736,10 +751,12 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   }
   if (compact || out->check_flags) {
     free(queue);
+    ASM_STAGE_END();
     asm_compact(out, s, n, p, balance, machine, division, continuations);
     free(p);
     return 1;
   }
+  ASM_STAGE_NEXT("emit");
   uint32_t done = blocks;
   if (balance) {
     blocks += 2;
@@ -911,11 +928,13 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     ir_append(&b, ZX01_THROW, ZX01_VOID, &invalid, 1);
   }
   out->fn->values = ir_finish(&b);
+  ASM_STAGE_END();
   free(sig);
   free(queue);
   free(p);
   return 1;
 invalid:
+  ASM_STAGE_END();
   free(queue);
   free(p);
   return 0;
@@ -923,11 +942,13 @@ invalid:
 
 static inline int asm_flow_emit(void *context, const ZiranAsmStep64 *s, size_t n,
                                 ZiranAsmStep64 *buffer, size_t capacity) {
+  ASM_STAGE_BEGIN("calls");
   uint32_t calls = 0;
   for (size_t i = 0; i < n; ++i) {
     calls += s[i].op == ZIRAN_ASM_CALL;
   }
   if (!calls) {
+    ASM_STAGE_END();
     return asm_flow_graph(context, s, n, 0, NULL);
   }
   size_t length;
@@ -935,6 +956,7 @@ static inline int asm_flow_emit(void *context, const ZiranAsmStep64 *s, size_t n
   AsmOutput *out = context;
   ZiranAsmStep64 *expanded = asm_expand_calls(s, n, calls, &length, buffer, capacity,
                                               out->compact ? &continuations : NULL);
+  ASM_STAGE_END();
   int ok = asm_flow_graph(context, expanded, length, 1, continuations);
   free(continuations);
   if (expanded != buffer) {
@@ -996,6 +1018,9 @@ static inline int asm_unit_edit(void *context, ZiranAsmStep64 *s, size_t n,
 #include "asm_arm.h"
 #undef ASM_GRAPH_BEGIN
 #undef ASM_GRAPH_END
+#undef ASM_STAGE_BEGIN
+#undef ASM_STAGE_NEXT
+#undef ASM_STAGE_END
 
 typedef enum { ASM_GNU, ASM_INTEL, ASM_LINK_NASM } AsmInputMode;
 

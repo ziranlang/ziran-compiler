@@ -71,7 +71,9 @@ static inline unsigned asm_flag_inputs(AsmKey k) {
 static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n,
                                AsmPoint *p, int balance, uint32_t machine, int division,
                                const uint32_t *continuations) {
+  ASM_STAGE_BEGIN("rows");
   AsmRows r = asm_rows(s, n, p, &out->data, continuations);
+  ASM_STAGE_NEXT("setup");
   uint32_t tick = 1 + (out->process ? ASM_START_BLOCKS : 0);
   uint32_t dispatch = tick + (out->threaded ? ASM_SCHEDULE_BLOCKS : 0);
   uint32_t blocks = dispatch + r.count;
@@ -172,6 +174,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     out->target =
         asm_plus(&b, regs, ASM_STATE_BYTES + out->vector_bytes + out->fp_bytes);
   }
+  ASM_STAGE_NEXT("emit");
   uint32_t row = ir_arithmetic(&b, ZX01_ADD, table, pc);
   uint32_t tag = asm_field(&b, row, 0, 1);
   if (r.count > 255) {
@@ -415,5 +418,6 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   out->fn->values = ir_finish(&b);
   free(sig);
   free(r.shape);
+  ASM_STAGE_END();
 }
 #endif
