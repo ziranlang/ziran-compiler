@@ -66,3 +66,22 @@ seto [rsp+34]
 setno [rsp+35]''', rows)
                 count += len(rows)
     print(count, 'native full-width products passed both layouts')
+
+
+def check_bit_strings(compare):
+    import struct
+    for width, reg, size in [(16, 'cx', 'word'), (32, 'ecx', 'dword'), (64, 'rcx', 'qword')]:
+        rows = [struct.pack('<q', i) + bytes((j * 87 + i) % 256 for j in range(56))
+                for i in (-129, -128, -width, -1, 0, 1, width-1, width, 127, 128)]
+        compare(f'''mov rcx,[rsp]
+bt {size} [rsp+32],{reg}
+setc [rsp]
+bts {size} [rsp+32],{reg}
+setnc [rsp+1]
+btc {size} [rsp+32],{reg}
+setc [rsp+2]
+btr {size} [rsp+32],{reg}
+setc [rsp+3]
+bts {size} [rsp+32],{width-1}
+setc [rsp+4]''', rows)
+    print('30 native memory bit strings passed both layouts')

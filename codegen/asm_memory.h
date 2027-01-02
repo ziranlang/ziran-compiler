@@ -167,6 +167,8 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
   int atomic = (s->op == ZIRAN_ASM_LOAD || s->op == ZIRAN_ASM_STORE) &&
                s->condition == ZIRAN_ASM_LOCKED;
   int store = s->op == ZIRAN_ASM_STORE;
+  int bit_string =
+      (store || s->op == ZIRAN_ASM_LOAD) && (s->condition & ZIRAN_ASM_BIT_STRING);
   uint32_t offset = 0, addr;
   if (atomic && store && !locked->load) {
     zx_error("unpaired locked store");
@@ -178,11 +180,22 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
     }
     addr = locked->address;
     locked->load = NULL;
-  } else if (!push && !pop && s->op != ZIRAN_ASM_LEA &&
+  } else if (!push && !pop && !bit_string && s->op != ZIRAN_ASM_LEA &&
              ziran_asm_base(s->operand) < 0 && ziran_asm_index(s->operand) < 0) {
     addr = asm_static_address(b, m, stack, s->operand, width / 8, store || atomic);
   } else {
     offset = push || pop ? state[4] : asm_effective(w, state, s->operand, immediate);
+    if (bit_string) {
+      /* The index is signed at operand width. Clear its in-word bits
+       * before dividing by eight, including for negative offsets. */
+      uint32_t index = asm_slice(w, state[s->condition & 15], 0, width);
+      uint32_t sign = asm_literal(w, UINT64_C(1) << (width - 1));
+      index = asm_binary(w, ZX01_SUB, asm_binary(w, ZX01_XOR, index, sign), sign);
+      index = asm_binary(w, ZX01_BAND, index, asm_literal(w, ~(uint64_t)(width - 1)));
+      index = asm_binary(w, ZX01_ASHR, index, asm_literal(w, 3));
+      offset = asm_slice(w, asm_binary(w, ZX01_ADD, offset, index), 0,
+                         ziran_asm_address_bits(s->operand));
+    }
     if (s->op == ZIRAN_ASM_LEA) {
       state[reg] =
           asm_merge(w, state[reg], asm_slice(w, offset, 0, width), s->reg, width);

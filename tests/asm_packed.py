@@ -127,9 +127,10 @@ xor eax,eax
 mov [rsp+62],ax''', patterns)
     from asm_rotate import check_rotates
     check_rotates(compare)
-    from asm_carry import check_carry, check_products
+    from asm_carry import check_bit_strings, check_carry, check_products
     check_carry(compare)
     check_products(compare)
+    check_bit_strings(compare)
     from asm_lanes import check_lanes
     check_lanes(compare)
     for mode in ('2', '6'):
