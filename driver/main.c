@@ -877,15 +877,20 @@ int main(int argc, char **argv) {
              ? LINK_MODULE_LINES
              : 0);
 #if defined(ZIRAN_NATIVE) && !defined(ZIRAN_WITHOUT_C99)
-    const char *direct = getenv("ZIRAN_NASM_IR");
-    if (direct && *direct && strcmp(direct, "0") && ends(input, ".asm") &&
-        !strcmp(command, "build") && image_target(target)) {
+    const char *direct = getenv("ZIRAN_ASM_IR");
+    if (!direct && ends(input, ".asm")) {
+      direct = getenv("ZIRAN_NASM_IR");
+    }
+    if (direct && *direct && strcmp(direct, "0") &&
+        language_assembly(strrchr(input, '.')) && !strcmp(command, "build") &&
+        image_target(target)) {
       if (strcmp(direct, "1") || defines || external_packages) {
-        zx_error("ZIRAN_NASM_IR=1 requires plain NASM inputs");
+        zx_error(
+            "direct assembly builds require a value of 1 and plain assembly inputs");
       }
       ZxValue android = package_android_entries(&runtime, &d.arena, d.sdk_lock);
-      image = compiler_nasm_image(&runtime, input, d.root, buffers, extra_files,
-                                  extra_count, android);
+      image = compiler_assembly_image(&runtime, input, d.root, buffers, extra_files,
+                                      extra_count, android);
     }
 #endif
     if (!image.data && (extra_count || defines)) {

@@ -50,11 +50,38 @@ static IrFunction *assembly_function(void *context, IrSignature signature,
   return &body->ir;
 }
 
-CompilerImage compiler_nasm_image(ZxRuntime *runtime, const char *input,
-                                  const char *root, SourceOverlay *overlays,
-                                  const char **files, size_t count, ZxValue android) {
+/* As in C main, a nonzero return invokes normal process termination.
+ * Keep this outside the guest body so internal calls still return values. */
+static uint32_t assembly_entry(AssemblyImage *image, IrWords *types, uint32_t callee) {
+  IrSignature blocks[3] = {0};
+  uint32_t id;
+  IrFunction *fn = assembly_function(image, blocks[0], ZX01_I32, &id);
+  image->last->function.name = 1;
+  IrBuilder b = ir_begin(&fn->body, types, ZX01_I32, blocks, 3);
+  ir_position(&b, 0);
+  uint32_t result = ir_append(&b, ZX01_CALL, ZX01_I32, &callee, 1);
+  uint32_t zero = asm_ir_const(&b, 0);
+  uint32_t success =
+      ir_append(&b, ZX01_COMPARE, ZX01_BOOL, (uint32_t[]){0, result, zero}, 3);
+  ir_transfer(&b, success, (IrEdge){2, 0, NULL}, (IrEdge){1, 0, NULL});
+  ir_position(&b, 1);
+  uint32_t terminate = asm_builtin(&b, ZX_BUILTIN_C_TERMINATE);
+  uint32_t status = ir_append(&b, ZX01_CONVERT, ZX01_F64, (uint32_t[]){3, result}, 2);
+  uint32_t boxed = ir_append(&b, ZX01_BOX, ZX01_DYN, &status, 1);
+  asm_invoke2(&b, terminate, boxed, asm_box_unsigned(&b, zero));
+  ir_transfer(&b, UINT32_MAX, (IrEdge){2, 0, NULL}, (IrEdge){0});
+  ir_position(&b, 2);
+  ir_return(&b, result);
+  fn->values = ir_finish(&b);
+  return id;
+}
+
+CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
+                                      const char *root, SourceOverlay *overlays,
+                                      const char **files, size_t count,
+                                      ZxValue android) {
   CompilerProfile phase;
-  compiler_profile_enter(&phase, "nasm", input);
+  compiler_profile_enter(&phase, ends(input, ".asm") ? "nasm" : "assembly", input);
   char *path = host_realpath(input);
   if (!path) {
     zx_error("source does not exist: %s", input);
@@ -68,7 +95,11 @@ CompilerImage compiler_nasm_image(ZxRuntime *runtime, const char *input,
   package_library_entry(&f, path);
   Source entry = {.path = path, .arena = &f.arena};
   entry.text = frontend_read_source(&f, path, &entry.length);
-  ZiranNasmSource *units = assembly_units(&f, &entry, files, count);
+  int intel = ends(path, ".asm");
+  if (count && !intel) {
+    zx_error("only NASM supports multiple assembly inputs");
+  }
+  AsmInputMode mode = count ? ASM_LINK_NASM : intel ? ASM_INTEL : ASM_GNU;
   ZxExport *entry_export = grow(NULL, 1, sizeof *entry_export);
   ZxModule *module = grow(NULL, 1, sizeof *module);
   *module = (ZxModule){.slots = 1, .export_count = 1, .exports = entry_export};
@@ -96,6 +127,22 @@ CompilerImage compiler_nasm_image(ZxRuntime *runtime, const char *input,
   IrFunction *init = assembly_function(&image, empty, ZX01_VOID, &module->init);
   IrFunction *main = assembly_function(&image, empty, ZX01_I32, &main_id);
   image.last->function.name = 1;
+  char error[512] = {0};
+  AsmOutput output = {.fn = main,
+                      .types = &types,
+                      .strings = {&image, assembly_string},
+                      .functions = {&image, assembly_function},
+                      .compact = 1};
+  ZiranAsmIncludes includes = {&f, path, assembly_include};
+  ZiranNasmSource single = {entry.text, entry.length, &includes};
+  const ZiranNasmSource *units =
+      count ? assembly_units(&f, &entry, files, count) : &single;
+  if (!asm_ir_sources(&output, units, count + 1, mode, error, sizeof error)) {
+    zx_error("%s: %s", path, *error ? error : "cannot lower assembly to IR");
+  }
+  if (!output.process) {
+    main_id = assembly_entry(&image, &types, main_id);
+  }
   IrBuilder b = ir_begin(&init->body, &types, ZX01_VOID, &empty, 1);
   ir_position(&b, 0);
   uint32_t closure = ir_append(&b, ZX01_CLOSURE, ZX01_FN, &main_id, 1);
@@ -103,12 +150,6 @@ CompilerImage compiler_nasm_image(ZxRuntime *runtime, const char *input,
   ir_append(&b, ZX01_GLOBAL_SET, ZX01_VOID, (uint32_t[]){0, 0, dyn}, 3);
   ir_return(&b, UINT32_MAX);
   init->values = ir_finish(&b);
-  char error[512] = {0};
-  if (!asm_ir_nasm(units, count + 1, main, &types,
-                   (AsmStrings){&image, assembly_string},
-                   (AsmFunctions){&image, assembly_function}, 1, error, sizeof error)) {
-    zx_error("%s: %s", path, *error ? error : "cannot lower NASM to IR");
-  }
   free(path);
   free(types.words);
   p->functions = grow(NULL, p->function_count, sizeof *p->functions);

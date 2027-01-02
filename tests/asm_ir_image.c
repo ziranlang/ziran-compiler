@@ -149,6 +149,11 @@ int main(int argc, char **argv) {
   FunctionTable helpers = {&p, f};
   AsmFunctions functions = {&helpers, declare_helper};
   int compact = (atoi(argv[3]) & 4) || getenv("ZIRAN_TEST_ASM_COMPACT");
+  AsmOutput output = {.fn = &f[3],
+                      .types = &types,
+                      .strings = pool,
+                      .functions = functions,
+                      .compact = compact};
   int ok;
   if (argc > 4) {
     size_t count = argc - 4;
@@ -162,8 +167,7 @@ int main(int argc, char **argv) {
       assert(sources[i].source);
       sources[i].includes = &includes[i];
     }
-    ok = asm_ir_nasm(sources, count, &f[3], &types, pool, functions, compact, error,
-                     sizeof error);
+    ok = asm_ir_sources(&output, sources, count, ASM_LINK_NASM, error, sizeof error);
     for (size_t i = 0; i < count; i++) {
       free((void *)sources[i].source);
     }
@@ -180,8 +184,9 @@ int main(int argc, char **argv) {
     char source[1024];
     size_t n = fread(source, 1, sizeof source, stdin);
     assert(feof(stdin));
-    ok = asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types, pool, functions, compact,
-                     error, sizeof error);
+    ZiranNasmSource input = {source, n, NULL};
+    ok = asm_ir_sources(&output, &input, 1, atoi(argv[1]) ? ASM_INTEL : ASM_GNU, error,
+                        sizeof error);
   }
   if (!ok) {
     fprintf(stderr, "%s\n", error);

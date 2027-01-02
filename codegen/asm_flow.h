@@ -886,38 +886,25 @@ static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n
   return ok;
 }
 
-static inline int asm_ir_flow(const char *source, size_t length, int intel,
-                              IrFunction *fn, IrWords *types, AsmStrings strings,
-                              AsmFunctions functions, int compact, char *error,
-                              size_t capacity) {
-  AsmOutput output = {.fn = fn,
-                      .types = types,
-                      .strings = strings,
-                      .functions = functions,
-                      .compact = compact};
-  ZiranAsmUnit unit = {27, &output, asm_unit_emit};
-  int ok = functions.declare && strings.intern &&
-           ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
-  if (!ok && error && capacity && output.diagnostic[0]) {
-    snprintf(error, capacity, "%s", output.diagnostic);
-  }
-  return ok;
-}
+typedef enum { ASM_GNU, ASM_INTEL, ASM_LINK_NASM } AsmInputMode;
 
-static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
-                              IrFunction *fn, IrWords *types, AsmStrings strings,
-                              AsmFunctions functions, int compact, char *error,
-                              size_t capacity) {
-  AsmOutput output = {.fn = fn,
-                      .types = types,
-                      .strings = strings,
-                      .functions = functions,
-                      .compact = compact};
-  ZiranAsmUnit unit = {27, &output, asm_unit_emit};
-  int ok = functions.declare && strings.intern &&
-           ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
-  if (!ok && error && capacity && output.diagnostic[0]) {
-    snprintf(error, capacity, "%s", output.diagnostic);
+/* Both paths use the same borrowed emitter. Keep the detected entry convention
+ * on the output so the driver can distinguish a returning main from _start. */
+static inline int asm_ir_sources(AsmOutput *out, const ZiranNasmSource *sources,
+                                 size_t count, AsmInputMode mode, char *error,
+                                 size_t capacity) {
+  if (!out->functions.declare || !out->strings.intern || !sources || !count ||
+      (mode != ASM_LINK_NASM && count != 1)) {
+    return 0;
+  }
+  ZiranAsmUnit unit = {27, out, asm_unit_emit};
+  int ok =
+      mode == ASM_LINK_NASM
+          ? ziran_asm_unit_nasm(sources, count, &unit, error, capacity)
+          : ziran_asm_unit_file(sources->source, sources->length, mode == ASM_INTEL,
+                                sources->includes, &unit, error, capacity);
+  if (!ok && error && capacity && out->diagnostic[0]) {
+    snprintf(error, capacity, "%s", out->diagnostic);
   }
   return ok;
 }

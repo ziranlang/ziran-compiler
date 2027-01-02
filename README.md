@@ -116,6 +116,19 @@ The source hierarchy follows compiler stages:
 
 [tools/sources.list](tools/sources.list) is the ordered production compiler source manifest used by the standalone build and SDK consumers.
 
+## Direct assembly builds
+
+Set `ZIRAN_ASM_IR=1` for an opt-in native SDK `ziran build` targeting `zx`
+or `zx01`. GNU x86-64 `.s` files, Intel `.asm` files and ordered NASM inputs
+use the typed IR builder directly. NASM declarations and includes keep their
+per-file scope. The older `ZIRAN_NASM_IR=1` switch applies only to `.asm`
+when `ZIRAN_ASM_IR` is unset. A rejected direct input stops the build.
+ARM32 and AArch64 still require the default compiler path.
+
+`python3 -B src/compiler/tests/asm_driver.py` from the SDK root checks the
+selected compiler phase, saved image execution, exit status and diagnostics.
+See [Voyager measurements](benchmarks/asm-voyager.md) for the full build.
+
 ## Compilation profiling
 
 Set `ZIRAN_COMPILER_PROFILE=1` when invoking a compiler command such as `build`
