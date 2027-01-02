@@ -44,6 +44,7 @@ def check_sockets(probe, finish):
     check_endpoints(probe, finish, opening, write, data)
     check_poll(probe, finish, pair, write, data)
     check_messages(probe, finish, pair, opening, data)
+    check_listeners(probe, finish, opening, write, read, echo, data)
 
 
 def check_endpoints(probe, finish, opening, write, data):
@@ -178,3 +179,30 @@ def check_messages(probe, finish, pair, opening, data):
                 assert os.fstat(fd).st_size == 123
             finally:
                 os.close(fd)
+
+
+def check_listeners(probe, finish, opening, write, read, echo, data):
+    bind = ('sub rsp,32\nmov qword [rsp],2\nmov dword [rsp+4],0x0100007f\nmov qword [rsp+8],0\n'
+            'mov edi,3\nmov rsi,rsp\nmov edx,16\nmov eax,49\nsyscall\n')
+    name = ('mov dword [rsp+16],16\nmov edi,3\nmov rsi,rsp\nlea rdx,[rsp+16]\nmov eax,51\nsyscall\n')
+    listen = 'mov edi,3\nmov esi,2\nmov eax,50\nsyscall\n'
+    accept = 'mov edi,3\nxor esi,esi\nxor edx,edx\nmov eax,43\nsyscall\n'
+    shutdown = 'mov edi,4\nmov esi,1\nmov eax,48\nsyscall\n'
+    server = opening(2, 2049)
+    probe(server + listen + finish, 243)
+    probe(server + bind.replace('0x0100007f', '0') + finish, 243)
+    probe(server + bind + listen + accept + finish, 245)
+    probe(server + bind + name.replace('lea rdx,[rsp+16]', 'xor edx,edx') + finish, 242)
+    probe(server + bind + name.replace('[rsp+16],16', '[rsp+16],1') + 'mov eax,[rsp+16]' + finish, 16)
+    probe(server + 'push 1\nmov r10,rsp\nmov edi,3\nmov esi,1\nmov edx,2\nmov r8d,4\nmov eax,54\nsyscall' + finish, 0)
+    probe(opening(2, 2050) + bind + name + 'cmp word [rsp+2],0\nsetne al' + finish, 1)
+    probe(opening(2, 2050) + 'mov edi,3\nmov esi,3\nxor edx,edx\nmov eax,72\nsyscall\nshr eax,8' + finish, 8)
+    connected = (server + bind + name + listen + opening() +
+                 'mov edi,eax\nmov rsi,rsp\nmov edx,16\nmov eax,42\nsyscall\n')
+    probe(connected + accept + finish, 5)
+    peer = accept.replace('xor esi,esi\nxor edx,edx', 'mov rsi,rsp\nlea rdx,[rsp+16]')
+    probe(connected + peer + 'mov eax,[rsp+4]' + finish, 127)
+    probe(connected + peer.replace('mov rsi,rsp', 'mov rsi,-1') + accept + finish, 5)
+    probe(connected + accept + shutdown + read.replace('[rsp+4]', '5') + finish, 0)
+    probe(connected + accept + write.replace('[rsp]', '4') + read.replace('[rsp+4]', '5') +
+          echo + finish + data, 5, stdout=b'\0A\xff\x80Z')

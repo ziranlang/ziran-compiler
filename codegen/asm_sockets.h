@@ -112,7 +112,13 @@ static inline uint32_t asm_tcp_switch(const AsmWord *w, AsmOutput *out, uint32_t
 static inline void asm_tcp_flags(const AsmWord *w, AsmOutput *out, uint32_t slot,
                                  const uint32_t *state, uint32_t done) {
   IrBuilder *b = w->builder;
-  asm_tcp_require(w, slot, done);
+  AsmWord u = {b, ZX01_I32, 32};
+  uint32_t kind = asm_region_word(b, slot, 0);
+  uint32_t tcp = asm_compare(&u, 0, kind, asm_ir_const(b, ASM_TCP));
+  asm_file_check(b,
+                 asm_choose(b, ZX01_BOOL, tcp, tcp,
+                            asm_compare(&u, 0, kind, asm_ir_const(b, ASM_UDP))),
+                 done, asm_literal(w, 0ULL - 88));
   uint32_t get = asm_compare(w, 0, state[6], asm_literal(w, 3)),
            set = asm_compare(w, 0, state[6], asm_literal(w, 4));
   uint32_t bad = asm_binary(w, ZX01_BAND, state[2], asm_literal(w, ~2050ULL));
@@ -121,8 +127,8 @@ static inline void asm_tcp_flags(const AsmWord *w, AsmOutput *out, uint32_t slot
   asm_file_check(b, asm_choose(b, ZX01_BOOL, get, get, valid), done,
                  asm_literal(w, 0ULL - 22));
   uint32_t op =
-      asm_choose(b, ZX01_DYN, get, asm_start_text(b, out->strings, "stream:tcp:getfl"),
-                 asm_start_text(b, out->strings, "stream:tcp:setfl"));
+      asm_choose(b, ZX01_DYN, get, asm_start_text(b, out->strings, "stream:inet:getfl"),
+                 asm_start_text(b, out->strings, "stream:inet:setfl"));
   uint32_t reply = asm_tcp_switch(
       w, out, slot, op,
       asm_slice(w, asm_binary(w, ZX01_LSHR, state[2], asm_literal(w, 11)), 0, 1), done);
@@ -147,8 +153,14 @@ static inline uint32_t asm_tcp_option(const AsmWord *w, AsmOutput *out, uint32_t
   uint32_t diff =
       asm_binary(w, ZX01_BOR, asm_binary(w, ZX01_XOR, state[6], asm_literal(w, 6)),
                  asm_binary(w, ZX01_XOR, state[2], asm_literal(w, 1)));
-  asm_file_check(b, asm_compare(w, 0, diff, asm_literal(w, 0)), done,
-                 asm_literal(w, 0ULL - 92));
+  uint32_t reuse =
+      asm_binary(w, ZX01_BOR, asm_binary(w, ZX01_XOR, state[6], asm_literal(w, 1)),
+                 asm_binary(w, ZX01_XOR, state[2], asm_literal(w, 2)));
+  uint32_t nodelay = asm_compare(w, 0, diff, asm_literal(w, 0));
+  asm_file_check(b,
+                 asm_choose(b, ZX01_BOOL, nodelay, nodelay,
+                            asm_compare(w, 0, reuse, asm_literal(w, 0))),
+                 done, asm_literal(w, 0ULL - 92));
   asm_file_check(b, asm_compare(w, 0, state[8], asm_literal(w, 4)), done,
                  asm_literal(w, 0ULL - 22));
   uint32_t at = asm_io_record(w, &out->data, stack, state[10], 4, 0);
@@ -156,7 +168,10 @@ static inline uint32_t asm_tcp_option(const AsmWord *w, AsmOutput *out, uint32_t
                  asm_literal(w, 0ULL - 14));
   uint32_t enabled = asm_compare(&u, 1, asm_region_word(b, at, 0), asm_ir_const(b, 0));
   uint32_t result = asm_tcp_switch(
-      w, out, slot, asm_start_text(b, out->strings, "stream:tcp:nodelay"),
+      w, out, slot,
+      asm_choose(b, ZX01_DYN, nodelay,
+                 asm_start_text(b, out->strings, "stream:tcp:nodelay"),
+                 asm_start_text(b, out->strings, "stream:tcp:reuseaddr")),
       asm_choose(b, ZX01_I32, enabled, asm_ir_const(b, 1), asm_ir_const(b, 0)), done);
   ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &result}, (IrEdge){0});
   return ir_position(b, done);

@@ -92,6 +92,12 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
     return asm_socket_open(w, out, stack, state, nr);
   case 42:
     return asm_connect(w, out, stack, state);
+  case 43:
+  case 48:
+  case 49:
+  case 50:
+  case 51:
+    return asm_endpoint(w, out, stack, state, nr);
   case 44:
   case 45:
     return asm_datagram(w, out, stack, state, nr);
