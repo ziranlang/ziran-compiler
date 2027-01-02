@@ -475,4 +475,12 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
+
+static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
+                              IrFunction *fn, IrWords *types, AsmStrings strings,
+                              char *error, size_t capacity) {
+  AsmOutput output = {.fn = fn, .types = types, .strings = strings};
+  ZiranAsmUnit unit = {1, &output, asm_unit_emit};
+  return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
+}
 #endif

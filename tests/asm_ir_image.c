@@ -21,7 +21,7 @@ static uint32_t intern(void *context, const uint16_t *units, uint32_t count) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 4);
+  assert(argc >= 4);
   ZxRuntime runtime = {0};
   ZxValue *strings = malloc(2 * sizeof *strings);
   assert(strings);
@@ -63,12 +63,38 @@ int main(int argc, char **argv) {
     ir_return(&b, value);
     f[2].values = ir_finish(&b);
   }
-  char source[1024], error[512] = {0};
-  size_t n = fread(source, 1, sizeof source, stdin);
-  assert(feof(stdin));
+  char error[512] = {0};
   StringTable table = {&runtime, &p};
-  if (!asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types,
-                   (AsmStrings){&table, intern}, error, sizeof error)) {
+  AsmStrings pool = {&table, intern};
+  int ok;
+  if (argc > 4) {
+    size_t count = argc - 4;
+    ZiranNasmSource *sources = calloc(count, sizeof *sources);
+    assert(sources);
+    for (size_t i = 0; i < count; i++) {
+      FILE *input = fopen(argv[4 + i], "rb");
+      assert(input && !fseek(input, 0, SEEK_END));
+      long length = ftell(input);
+      assert(length >= 0 && !fseek(input, 0, SEEK_SET));
+      char *source = malloc((size_t)length + 1);
+      assert(source && fread(source, 1, length, input) == (size_t)length &&
+             !fclose(input));
+      source[length] = 0;
+      sources[i] = (ZiranNasmSource){source, length, NULL};
+    }
+    ok = asm_ir_nasm(sources, count, &f[3], &types, pool, error, sizeof error);
+    for (size_t i = 0; i < count; i++) {
+      free((void *)sources[i].source);
+    }
+    free(sources);
+  } else {
+    char source[1024];
+    size_t n = fread(source, 1, sizeof source, stdin);
+    assert(feof(stdin));
+    ok =
+        asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types, pool, error, sizeof error);
+  }
+  if (!ok) {
     fprintf(stderr, "%s\n", error);
     return 1;
   }

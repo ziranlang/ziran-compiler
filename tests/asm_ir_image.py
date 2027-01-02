@@ -102,6 +102,31 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
                 run('build/ziran-run', image)
                 images.add(image.read_bytes())
         assert len(images) == 1, sources
+    # Repeated private names and section names belong to their source unit.
+    linked = [
+        'global main\nextern helper, datum\nmain: mov eax,[rel datum]\ncall helper\n.private: ret\nsection .data\nlocal_data: dd 99\n',
+        'global helper\nhelper: mov ecx,[rel local_data]\nadd eax,ecx\n.private: ret\nsection .data\nlocal_data: dd 7\n',
+        'global datum\nsection .data\ndatum: dd 35\n',
+    ]
+    inputs, objects = [], []
+    for index, text in enumerate(linked):
+        path = work / f'unit-{index}.asm'
+        path.write_text(text)
+        inputs.append(path)
+        objects.append(path.with_suffix('.o'))
+        run('nasm', '-f', 'elf64', path, '-o', objects[-1])
+    run(CC, '-Wl,-z,noexecstack', *objects, '-o', native)
+    status = subprocess.run([native], check=False, timeout=5).returncode
+    assert status == 42
+    for order in (inputs, inputs[::-1]):
+        images = set()
+        for mixed in ('0', '1'):
+            result = run(writer, '1', image, mixed, *order, stdout=subprocess.PIPE)
+            assert int(result.stdout) == status
+            run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+            run('build/ziran-run', image)
+            images.add(image.read_bytes())
+        assert len(images) == 1
     for body in ('mov rax,0x100000000\nmov eax,[rax]\nxor eax,eax',
                  'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
                  'push rax', 'mov [rsp],al',
@@ -124,4 +149,4 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
         assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus twelve traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and twelve traps')
