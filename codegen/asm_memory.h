@@ -123,7 +123,7 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
                                    uint32_t *state, uint32_t stack,
                                    const ZiranAsmStep64 *s) {
   IrBuilder *b = w->builder;
-  unsigned reg = s->reg & 15, width = s->width;
+  unsigned reg = asm_slot(s->reg & 31), width = s->width;
   int push = s->op == ZIRAN_ASM_PUSH, pop = s->op == ZIRAN_ASM_POP;
   uint32_t offset = push || pop ? state[4] : asm_effective(w, state, s->operand);
   if (s->op == ZIRAN_ASM_LEA) {

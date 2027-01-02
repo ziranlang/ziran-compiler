@@ -100,6 +100,12 @@ static inline uint32_t asm_condition(const AsmWord *b, unsigned cc, unsigned op,
   return asm_compare(b, cc & 1 ? 5 : 2, mask, zero);
 }
 
+/* TEMP lives entirely inside a normalized instruction. It never crosses a
+ * branch or occupies a guest register or a block argument. */
+static inline unsigned asm_slot(unsigned reg) {
+  return reg == ZIRAN_ASM_TEMP ? 32 : reg & 15;
+}
+
 /* Only byte registers 16..19 select the high byte. Read both operands
  * before merging a write, since they can alias the same underlying GPR. */
 static inline uint32_t asm_slice(const AsmWord *b, uint32_t value, unsigned reg,
@@ -107,7 +113,7 @@ static inline uint32_t asm_slice(const AsmWord *b, uint32_t value, unsigned reg,
   if (width == b->bits) {
     return value;
   }
-  if (reg >= 16) {
+  if (reg >= 16 && reg < 20) {
     value = asm_binary(b, ZX01_LSHR, value, asm_literal(b, 8));
   }
   return asm_binary(b, ZX01_BAND, value, asm_literal(b, asm_mask(width)));
@@ -115,7 +121,7 @@ static inline uint32_t asm_slice(const AsmWord *b, uint32_t value, unsigned reg,
 
 static inline uint32_t asm_merge(const AsmWord *b, uint32_t old, uint32_t value,
                                  unsigned reg, unsigned width) {
-  if (width >= 32) {
+  if (width >= 32 || reg == ZIRAN_ASM_TEMP) {
     return value;
   }
   unsigned shift = reg >= 16 ? 8 : 0;
@@ -148,7 +154,7 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     }
     return s->condition >= 16 ? out : out | asm_bit(16 + s->condition);
   }
-  uint32_t dst = asm_bit(s->reg & 15);
+  uint32_t dst = (s->reg & 31) == ZIRAN_ASM_TEMP ? 0 : asm_bit(s->reg & 15);
   if (s->op == ZIRAN_ASM_PUSH) {
     return out | asm_bit(4) | ((s->reg & ZIRAN_ASM_IMMEDIATE) ? 0 : dst);
   }
@@ -171,7 +177,9 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   } else {
     out = (out & 65535) | dst;
   }
-  return (s->reg & ZIRAN_ASM_IMMEDIATE) ? out : out | asm_bit(s->operand & 15);
+  return (s->reg & ZIRAN_ASM_IMMEDIATE) || s->operand == ZIRAN_ASM_TEMP
+             ? out
+             : out | asm_bit(s->operand & 15);
 }
 
 static inline IrEdge asm_edge(const AsmPoint *p, const uint32_t *state,
@@ -310,7 +318,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   IrBuilder b = ir_begin(&out->fn->body, out->types, ZX01_I32, sig, blocks);
   AsmWord word = {&b, type, bits};
   ir_position(&b, 0);
-  uint32_t state[32] = {0}, yes[32], no[32];
+  uint32_t state[33] = {0}, yes[32], no[32];
   uint32_t stack = UINT32_MAX, token = UINT32_MAX;
   if (memory) {
     stack = asm_allocate(&b, &out->data, out->strings);
@@ -382,12 +390,18 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       if (op >= ZIRAN_ASM_LOAD) {
         asm_memory_step(&word, &out->data, state, stack, s + i);
       } else {
-        unsigned width = s[i].width, dst = s[i].reg & 31, reg = dst & 15;
+        unsigned width = s[i].width, dst = s[i].reg & 31, reg = asm_slot(dst);
         uint32_t old = state[reg];
+        unsigned input = s[i].condition ? s[i].condition & 127 : width;
         uint32_t y =
             (s[i].reg & ZIRAN_ASM_IMMEDIATE)
                 ? asm_literal(&word, s[i].operand & asm_mask(width))
-                : asm_slice(&word, state[s[i].operand & 15], s[i].operand, width);
+                : asm_slice(&word, state[asm_slot(s[i].operand)], s[i].operand, input);
+        if (s[i].condition & ZIRAN_ASM_SIGNED) {
+          uint32_t sign = asm_literal(&word, UINT64_C(1) << (input - 1));
+          y = asm_binary(&word, ZX01_SUB, asm_binary(&word, ZX01_XOR, y, sign), sign);
+          y = asm_slice(&word, y, 0, width);
+        }
         if (op == ZIRAN_ASM_MOV) {
           state[reg] = asm_merge(&word, old, y, dst, width);
         } else {
@@ -471,7 +485,7 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings};
-  ZiranAsmUnit unit = {1, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {2, &output, asm_unit_emit};
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
 }
@@ -480,7 +494,7 @@ static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
                               char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings};
-  ZiranAsmUnit unit = {1, &output, asm_unit_emit};
+  ZiranAsmUnit unit = {2, &output, asm_unit_emit};
   return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
 }
 #endif

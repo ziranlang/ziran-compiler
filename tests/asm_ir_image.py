@@ -75,6 +75,18 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: leaq item(%rip),%rdx\nxorl %eax,%eax\nmovb 4(%rdx),%al\nret\n.section .rodata\nitem: .byte 255,0,0,216,42\n',
         'global main\nmain: lea rdx,[rel item]\nxor eax,eax\nmov al,[rdx+4]\nret\nsection .rodata\nitem: db 255,0,0,216,42\n',
     )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $1280,item(%rip)\nsubl $1239,item(%rip)\ncmpl $41,item(%rip)\njne .Lbad\nmovzbl item(%rip),%eax\naddl $1,%eax\nret\n.Lbad: xorl %eax,%eax\nret\n.data\nitem: .long 0\n',
+        'global main\nmain: mov dword [rel item],1280\nsub dword [rel item],1239\ncmp dword [rel item],41\njne .bad\nmovzx eax,byte [rel item]\nadd eax,1\nret\n.bad: xor eax,eax\nret\nsection .data\nitem: dd 0\n',
+    )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: movb $-2,-1(%rsp)\nmovsbq -1(%rsp),%rcx\nmovl $44,%eax\naddq %rcx,%rax\nmovl %eax,-8(%rsp)\nxorl %eax,%eax\naddl -8(%rsp),%eax\nret\n',
+        'global main\nmain: mov byte [rsp-1],-2\nmovsx rcx,byte [rsp-1]\nmov eax,44\nadd rax,rcx\nmov [rsp-8],eax\nxor eax,eax\nadd eax,[rsp-8]\nret\n',
+    )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $65280,%eax\nmovsbl %ah,%ecx\nmovzbl %ah,%eax\naddl %ecx,%eax\nsubl $212,%eax\nret\n',
+        'global main\nmain: mov eax,65280\nmovsx ecx,ah\nmovzx eax,ah\nadd eax,ecx\nsub eax,212\nret\n',
+    )))
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
             cases.append((None, (
