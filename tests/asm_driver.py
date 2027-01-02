@@ -132,6 +132,11 @@ status:
                  'cmp R1,#1\nBmi 1f\nBvc 1f\nmov R0,#54\n1:', 54),
             ])
             cases.extend([
+                ('mov R0,#2\nmov R1,#5\nadd R0,R0,R1,lsl #3', 42),
+                ('mov R0,#-1\nmov R1,#2\nadds R0,R0,R1,lsr #1\nBne 1f\nBlo 1f\nmov R0,#42\n1:', 42),
+                ('mov R0,#42\nmov R1,#84\ncmp R0,R1,lsr #1\nBeq 1f\nmov R0,#1\n1:', 42),
+                ('mov R0,#44\nmov R1,#-4\nadd R0,R0,R1,asr #1', 42),
+                ('mov R0,#0\nmov R1,#84\norr R0,R0,R1,ror #1', 42),
                 ('mov R0,#21\nlsl R0,R0,#3\nlsr R0,R0,#2', 42),
                 ('mov R1,#-84\nasr R0,R1,#1', 214),
                 ('mov R1,#85\nmov R2,#1\nror R0,R1,R2', 42),
@@ -139,6 +144,9 @@ status:
             ])
             if reg == 'r':
                 cases.extend([
+                    ('mov r0,#1\nmov r1,#21\nmov r2,#0\nb 1f\n1: add r0,r2,r1,lsl r0', 42),
+                    ('mov r1,#21\nmov r0,r1,lsl #1', 42),
+                    ('mov r0,#42\nmov r1,#-1\nadd r0,r0,r1,lsr #32', 42),
                     ('mov r0,#21\nmov r1,#257\ncmp r1,#0\nlslne r0,r0,r1\nlsreq r0,r0,#1', 42),
                     ('mov r0,#-1\nmov r1,#32\nlsl r2,r0,r1\nlsr r0,r0,#32\nadd r0,r0,r2', 0),
                     ('mov r0,#-128\nmov r1,#255\nasr r0,r0,r1', 255),
@@ -152,6 +160,8 @@ status:
                 ])
             if reg == 'x':
                 cases.extend([
+                    ('mov x1,#0\nadd x0,x1,#1,lsl #12\nlsr x0,x0,#12', 1),
+                    ('mov x0,#-1\nadd w0,w0,w0,lsl #1\nlsr x0,x0,#32', 0),
                     ('mov x0,#21\nmov x1,#65\nlslv x0,x0,x1', 42),
                     ('mov w0,#84\nmov w1,#33\nlsrv w0,w0,w1', 42),
                     ('mov x0,#-84\nmov x1,#65\nasrv x0,x0,x1', 214),

@@ -16,6 +16,10 @@ static inline uint64_t arm_slot(unsigned reg) {
   return reg == 32 ? 0 : UINT64_C(1) << reg;
 }
 
+static inline int arm_shifted(const ZiranArmStep *r) {
+  return r->op != ZIRAN_ASM_CMOV && r->transform;
+}
+
 static inline int arm_falls(const ZiranArmStep *r) {
   return r->op != ZIRAN_ASM_RETURN &&
          (r->op != ZIRAN_ASM_JUMP || r->predicate != ZIRAN_ARM_ALWAYS);
@@ -80,7 +84,10 @@ static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t e
         live |= arm_slot(r->left);
       }
       if (!r->immediate) {
-        live |= arm_slot(r->operand);
+        live |= arm_slot((uint32_t)r->operand);
+        if (arm_shifted(r) && (r->operand >> 32) >= ZIRAN_ARM_COUNT_REG) {
+          live |= arm_slot((r->operand >> 32) - ZIRAN_ARM_COUNT_REG);
+        }
       }
     }
     if (live == p[i].live) {
@@ -181,7 +188,14 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
                                  uint32_t *state, uint64_t after) {
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
   uint32_t y = r->immediate ? asm_literal(&w, r->operand)
-                            : arm_read(&w, state, r->operand, bits);
+                            : arm_read(&w, state, (uint32_t)r->operand, bits);
+  if (arm_shifted(r)) {
+    unsigned count = r->operand >> 32;
+    uint32_t amount = count >= ZIRAN_ARM_COUNT_REG
+                          ? arm_read(&w, state, count - ZIRAN_ARM_COUNT_REG, bits)
+                          : asm_literal(&w, count);
+    y = arm_shift(&w, r->transform, bits, y, amount);
+  }
   /* Snapshot the incoming predicate before a conditional flag write. */
   int guarded = r->predicate != ZIRAN_ARM_ALWAYS;
   uint32_t guard = guarded ? state[32 + r->predicate] : UINT32_MAX;
