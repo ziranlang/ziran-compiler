@@ -29,9 +29,9 @@ static inline AsmServicePlan asm_service_plan(unsigned nr) {
            abcd = abc | asm_bit(10);
   switch (nr) {
   case 0:
-    return (AsmServicePlan){18, abc, 15, 0};
+    return (AsmServicePlan){30, abc, 16, 27};
   case 1:
-    return (AsmServicePlan){20, abc, 12, 0};
+    return (AsmServicePlan){32, abc, 13, 26};
   case 10:
     return (AsmServicePlan){0, abc, 0, 0};
   case 9:
@@ -107,7 +107,7 @@ static inline unsigned asm_process_blocks(const ZiranAsmStep64 *s, IrSignature *
       if (asm_number(s) <= 1) {
         sig[at + 1] = sig[at + 3] = sig[at + 4] = (IrSignature){wide, 1};
         if (asm_number(s) == 1) {
-          sig[at + 18] = (IrSignature){wide, 1};
+          sig[at + 19] = (IrSignature){wide, 1};
         }
       }
       if (plan.scan) {

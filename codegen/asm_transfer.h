@@ -2,6 +2,7 @@
 #define ZIRAN_ASM_TRANSFER_H
 
 #include "../../zx/numeric_views.h"
+#include "asm_stream.h"
 
 static inline uint32_t asm_byte_view(IrBuilder *b, uint32_t length) {
   uint32_t fn = asm_builtin(b, ZX_BUILTIN_NUMERIC_ARRAY);
@@ -80,7 +81,14 @@ static inline uint32_t asm_file_transfer(const AsmWord *w, AsmOutput *out,
     ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &result}, (IrEdge){0});
     ir_position(b, first + 5);
   }
-  uint32_t slot = asm_file_slot(w, out, state[7], done);
+  uint32_t slot = asm_fd_slot(w, out, state[7], positioned ? ASM_FILE : 0, done);
+  uint32_t stream = done - 11;
+  if (!positioned) {
+    uint32_t regular =
+        asm_compare(&u, 0, asm_region_word(b, slot, 0), asm_ir_const(b, ASM_FILE));
+    ir_transfer(b, regular, (IrEdge){b->next, 0, NULL}, (IrEdge){stream, 0, NULL});
+    ir_position(b, b->next);
+  }
   uint32_t flags_at = asm_fd_field(b, slot, ASM_FD_FLAGS),
            cursor = asm_fd_field(b, slot, ASM_FD_POS);
   uint32_t flags = ir_memory(b, ZX01_LOAD, ZX_LOAD_I32, &flags_at, 1);
@@ -153,6 +161,10 @@ static inline uint32_t asm_file_transfer(const AsmWord *w, AsmOutput *out,
     ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){cursor, end}, 2);
   }
   ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &len}, (IrEdge){0});
+  if (!positioned) {
+    ir_position(b, stream);
+    asm_stream_transfer(w, out, stack, slot, state, done, writing);
+  }
   return ir_position(b, done);
 }
 

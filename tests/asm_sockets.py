@@ -31,3 +31,13 @@ def check_sockets(probe, finish):
           'mov eax,[rsp+4]\nsub eax,[rsp]' + finish, 2)
     probe(pair.replace('rsi,1', 'rsi,2053') + 'mov eax,[rsp]\n' + close +
           'mov eax,[rsp+4]\n' + close + opening() + finish, 3)
+    write = 'mov edi,[rsp]\nlea rsi,[rel payload]\nmov edx,5\nmov eax,1\nsyscall\n'
+    read = 'mov edi,[rsp+4]\nlea rsi,[rsp-8]\nmov edx,8\nxor eax,eax\nsyscall\n'
+    echo = 'mov edx,eax\nmov edi,1\nmov eax,1\nsyscall\n'
+    data = '\nsection .rodata\npayload: db 0,65,255,128,90'
+    for kind in (2049, 2053):
+        ready = pair.replace('rsi,1', f'rsi,{kind}')
+        probe(ready + write + read + echo + finish + data, 5, stdout=b'\x00A\xff\x80Z')
+        probe(ready + read + finish, 245)
+        probe(ready + 'mov eax,[rsp]\n' + close + read + finish, 0)
+        probe(ready + 'mov eax,[rsp+4]\n' + close + write + finish + data, 224)
