@@ -102,6 +102,20 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movw $-84,-2(%rsp)\nsarw $1,-2(%rsp)\nmovzwl -2(%rsp),%eax\naddw $84,%ax\nret\n',
         'global main\nmain: mov word [rsp-2],-84\nsar word [rsp-2],1\nmovzx eax,word [rsp-2]\nadd ax,84\nret\n',
     ))])
+    for hi, lo, divisor in [(0, 127, 3), (1, 13, 7), (2**64-2, 2**64-1, 2**64-1),
+                            (2**63+5, 0xdeadbeef01234567, 2**63+19)]:
+        q, r = divmod((hi << 64) | lo, divisor)
+        cases.append((42, (
+            f'.text\n.globl main\nmain: movabsq ${hi},%rdx\nmovabsq ${lo},%rax\nmovabsq ${divisor},%rcx\ndivq %rcx\nmovabsq ${q},%rcx\ncmpq %rcx,%rax\njne .Lbad\nmovabsq ${r},%rcx\ncmpq %rcx,%rdx\njne .Lbad\nmovl $42,%eax\nret\n.Lbad: xorl %eax,%eax\nret\n',
+            f'global main\nmain: mov rdx,{hi}\nmov rax,{lo}\nmov rcx,{divisor}\ndiv rcx\nmov rcx,{q}\ncmp rax,rcx\njne .bad\nmov rcx,{r}\ncmp rdx,rcx\njne .bad\nmov eax,42\nret\n.bad: xor eax,eax\nret\n',
+        )))
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: movl $127,%eax\nmovl $768,%ecx\ndivb %ch\nmovzbl %ah,%edx\naddl $41,%edx\nmovl %edx,%eax\nret\n',
+        'global main\nmain: mov eax,127\nmov ecx,768\ndiv ch\nmovzx edx,ah\nadd edx,41\nmov eax,edx\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $127,%eax\nxorl %edx,%edx\nmovl $3,-4(%rsp)\ndivl -4(%rsp)\nmovl $3,%ecx\ndivw %cx\nmovzwl %dx,%eax\naddl $41,%eax\nret\n',
+        'global main\nmain: mov eax,127\nxor edx,edx\nmov dword [rsp-4],3\ndiv dword [rsp-4]\nmov ecx,3\ndiv cx\nmovzx eax,dx\nadd eax,41\nret\n',
+    ))])
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3), ('shl', -2147483648, 1), ('shr', -1, 1), ('sar', -3, 1)]:
             cases.append((None, (
@@ -157,6 +171,7 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
     for body in ('mov rax,0x100000000\nmov eax,[rax]\nxor eax,eax',
                  'mov eax,[rsp-3]', 'pop rax', 'sub rsp,1\npush rax',
                  'push rax', 'mov [rsp],al',
+                 'xor edx,edx\ndiv rdx', 'mov edx,1\nmov ecx,1\ndiv ecx',
                  'call bad\nret\nbad: xor eax,eax\nmov [rsp],rax',
                  'call bad\nret\nbad: mov rax,0x100000001\nmov [rsp],rax',
                  'call recurse\nret\nrecurse: call recurse'):
@@ -165,7 +180,7 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
-        reason = (b'uncaught undefined value' if body == 'push rax' or body.startswith('call bad') else
+        reason = (b'uncaught undefined value' if body == 'push rax' or body.startswith('call bad') or '\ndiv ' in body else
                   b'trap: memory access out of range')
         assert trap.returncode == 1 and reason in trap.stderr, (source, trap)
     for operation in ('mov [rel item],al', 'mov eax,[rel item+1]',
@@ -176,4 +191,4 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
         assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and twelve traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and fourteen traps')
