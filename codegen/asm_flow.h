@@ -215,7 +215,9 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   if (s->op == ZIRAN_ASM_SYSCALL) {
     uint32_t flags = out & asm_bit(11) ? 0x05150000u : 0;
     return (out & ~(3u | asm_bit(11))) | flags |
-           (asm_console(s) ? asm_bit(2) | asm_bit(6) : 0);
+           (asm_console(s)         ? asm_bit(2) | asm_bit(6)
+            : asm_number(s) == 228 ? asm_bit(7) | asm_bit(6)
+                                   : 0);
   }
   if (s->op == ASM_BAD_TOKEN) {
     return 0;
@@ -364,7 +366,7 @@ typedef struct {
   AsmMemory data;
   int compact, process;
   char diagnostic[160];
-  uint32_t identity, vectors, vector_bytes, fp, fp_bytes, target, target_bytes;
+  uint32_t identity, clock, vectors, vector_bytes, fp, fp_bytes, target, target_bytes;
 } AsmOutput;
 
 #include "asm_step.h"
@@ -391,8 +393,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     p[i].queued = 1;
     unsigned op = s[i].op;
     if (op == ZIRAN_ASM_SYSCALL &&
-        (!s[i].condition ||
-         (!asm_terminates(s + i) && !asm_console(s + i) && asm_number(s + i) != 39))) {
+        (!s[i].condition || (!asm_terminates(s + i) && !asm_console(s + i) &&
+                             asm_number(s + i) != 39 && asm_number(s + i) != 228))) {
       if (s[i].condition) {
         snprintf(out->diagnostic, sizeof out->diagnostic,
                  "expanded line %u: unsupported syscall %u (descriptor hint %u)",
@@ -424,7 +426,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       bits = 64;
     }
     int access = (op >= ZIRAN_ASM_LOAD && op <= ZIRAN_ASM_POP) || asm_string_op(op);
-    memory |= asm_console(s + i) || (access && op != ZIRAN_ASM_LEA) ||
+    memory |= asm_console(s + i) ||
+              (op == ZIRAN_ASM_SYSCALL && asm_number(s + i) == 228) ||
+              (access && op != ZIRAN_ASM_LEA) ||
               (op == ZIRAN_ASM_JUMP && s[i].condition == ASM_POP_TOKEN);
     returns |= op == ZIRAN_ASM_RETURN;
     balance |= op == ZIRAN_ASM_PUSH || op == ZIRAN_ASM_POP ||
@@ -503,7 +507,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   uint32_t blocks = first_block;
   int division = 0;
   uint32_t machine = UINT32_MAX;
-  out->identity = UINT32_MAX;
+  out->identity = out->clock = UINT32_MAX;
   for (size_t i = 0; i < n; ++i) {
     if (p[i].reached && p[i].leader) {
       p[i].block = blocks++;
@@ -513,6 +517,12 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     if (p[i].reached && s[i].op == ZIRAN_ASM_SYSCALL) {
       blocks += asm_process_blocks(s + i, NULL, 0, NULL);
+      if (asm_number(s + i) == 228 && out->clock == UINT32_MAX) {
+        static const uint16_t name[] = {'t', 'i', 'm', 'e', '.',
+                                        'c', 'l', 'o', 'c', 'k'};
+        out->clock =
+            out->strings.intern(out->strings.context, name, sizeof name / sizeof *name);
+      }
       if (asm_number(s + i) == 39 && out->identity == UINT32_MAX) {
         static const uint16_t name[] = {'h', 'o', 's', 't', '.', 'i', 'd',
                                         'e', 'n', 't', 'i', 't', 'y'};

@@ -41,6 +41,34 @@ def check_process(writer, work):
         probe('mov eax,39\nsyscall\ntest rax,rax\nsetg al\nmovzx eax,al' + exit_result, 1)
         probe('mov eax,39\nsyscall\nmov eax,ecx' + exit_result, 7)
         probe('xor eax,eax\nstd\nmov eax,39\nsyscall\nmov rax,r11\nshr rax,2' + exit_result, 145)
+        for clock in (0, 1, 0x100000001):
+            probe(f'''sub rsp,16
+mov rdi,{clock}
+mov rsi,rsp
+mov eax,228
+syscall
+test rax,rax
+jnz bad
+cmp qword [rsp],0
+jle bad
+cmp qword [rsp+8],1000000000
+jb finish
+bad: mov eax,1
+finish:''' + exit_result, 0)
+        for clock, ptr, status in ((2, '0', 234), (1, '0', 242), (0, 'rel frozen', 242)):
+            probe(f'mov edi,{clock}\nlea rsi,[{ptr}]\nmov eax,228\nsyscall' + exit_result +
+                  '\nsection .rodata\nfrozen: dq 0,0', status)
+        probe('''push 42
+mov rsi,rsp
+mov edi,1
+mov eax,228
+syscall
+cmp rax,-14
+jne partial
+pop rax
+jmp complete
+partial: xor eax,eax
+complete:''' + exit_result, 42)
         probe('ud2', -signal.SIGABRT)
         probe('hlt', -signal.SIGABRT)
         message = '\nsection .rodata\nmsg: db 0,255,65,10'

@@ -23,6 +23,12 @@ static inline unsigned asm_process_blocks(const ZiranAsmStep64 *s, IrSignature *
   if (s->op != ZIRAN_ASM_SYSCALL || asm_terminates(s)) {
     return 0;
   }
+  if (asm_number(s) == 228) {
+    if (sig) {
+      sig[at + 2] = (IrSignature){wide, 1};
+    }
+    return 3;
+  }
   if (asm_number(s) == 39) {
     if (sig) {
       sig[at + 1] = (IrSignature){wide, 1};
@@ -111,6 +117,48 @@ static inline uint32_t asm_io_address(const AsmWord *w, const AsmMemory *m,
         asm_choose(b, ZX01_I32, inside, asm_choose(b, ZX01_I32, fits, at, addr), addr);
   }
   return addr;
+}
+
+static inline uint32_t asm_numeric_field(IrBuilder *b, uint32_t result,
+                                         unsigned index) {
+  uint32_t field = asm_cpu_field(b, result, index);
+  uint32_t number = ir_append(b, ZX01_UNBOX, ZX01_F64, &field, 1);
+  return ir_append(b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){5, number}, 2);
+}
+
+/* time.clock returns errno, whole seconds and nanoseconds separately.
+ * Validate the entire timespec and the low clockid_t word before calling. */
+static inline uint32_t asm_clock_read(const AsmWord *w, const AsmMemory *m,
+                                      uint32_t stack, uint32_t clock,
+                                      const uint32_t *state) {
+  IrBuilder *b = w->builder;
+  AsmWord small = {b, ZX01_I32, 32};
+  uint32_t id = asm_truncate(b, state[7]);
+  uint32_t addr = asm_io_address(w, m, stack, state[6], asm_literal(w, 16), 1);
+  uint32_t valid = asm_compare(&small, 1, addr, asm_ir_const(b, UINT32_MAX));
+  uint32_t zero = asm_literal(w, 0);
+  uint32_t error = asm_choose(b, ZX01_I64, valid, zero, asm_literal(w, 0ULL - 14));
+  error = asm_choose(b, ZX01_I64, asm_compare(&small, 8, id, asm_ir_const(b, 1)),
+                     asm_literal(w, 0ULL - 22), error);
+  uint32_t call = b->next, done = call + 2;
+  ir_transfer(b, asm_compare(w, 0, error, zero), (IrEdge){call, 0, NULL},
+              (IrEdge){done, 1, &error});
+  ir_position(b, call);
+  uint32_t fn = ir_host_bind(b, 0, clock);
+  uint32_t callable = ir_append(b, ZX01_BOX, ZX01_DYN, &fn, 1);
+  uint32_t result = asm_invoke2(b, callable, asm_box_unsigned(b, asm_ir_const(b, 0)),
+                                asm_box_unsigned(b, id));
+  uint32_t failure = asm_binary(w, ZX01_SUB, zero, asm_numeric_field(b, result, 0));
+  ir_transfer(b, asm_compare(w, 0, failure, zero), (IrEdge){call + 1, 0, NULL},
+              (IrEdge){done, 1, &failure});
+  ir_position(b, call + 1);
+  uint32_t seconds = asm_numeric_field(b, result, 1),
+           nanos = asm_numeric_field(b, result, 2);
+  uint32_t second = ir_arithmetic(b, ZX01_ADD, addr, asm_ir_const(b, 8));
+  ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){addr, seconds}, 2);
+  ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){second, nanos}, 2);
+  ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &zero}, (IrEdge){0});
+  return ir_position(b, done);
 }
 
 static inline uint32_t asm_stream(IrBuilder *b, uint32_t fn, uint32_t channel,
