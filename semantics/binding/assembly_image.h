@@ -159,6 +159,9 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
     p->functions[i - 1] = body->function;
     ir[i - 1] = body->ir;
   }
+  /* The sealed tables own the parameters and IR buffers. Source files,
+   * includes and the linked builder records can expire before verification. */
+  source_free(&f.arena);
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "encode", NULL);
   CompilerImage result = zx_encode_ir(p, runtime, android, ir);
@@ -169,7 +172,6 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
     free(ir[i].lines.words);
   }
   free(ir);
-  source_free(&f.arena);
   return result;
 }
 #endif
