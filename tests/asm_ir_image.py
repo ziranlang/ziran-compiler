@@ -102,6 +102,16 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movw $-84,-2(%rsp)\nsarw $1,-2(%rsp)\nmovzwl -2(%rsp),%eax\naddw $84,%ax\nret\n',
         'global main\nmain: mov word [rsp-2],-84\nsar word [rsp-2],1\nmovzx eax,word [rsp-2]\nadd ax,84\nret\n',
     ))])
+    for x, y in [(-2**63, -1), (-2**63, 1), (2**62, 2), (-2**63, 0), (-7, -6)]:
+        branch = 'jno' if not -2**63 <= x*y < 2**63 else 'jc'
+        cases.append((42, (
+            f'.text\n.globl main\nmain: movabsq ${x},%rax\nmovq ${y},%rcx\nimulq %rcx,%rax\n{branch} .Lbad\nmovabsq ${(x*y) % 2**64},%rcx\ncmpq %rcx,%rax\njne .Lbad\nmovl $42,%eax\nret\n.Lbad: xorl %eax,%eax\nret\n',
+            f'global main\nmain: mov rax,{x}\nmov rcx,{y}\nimul rax,rcx\n{branch} .bad\nmov rcx,{(x*y) % 2**64}\ncmp rax,rcx\njne .bad\nmov eax,42\nret\n.bad: xor eax,eax\nret\n',
+        )))
+    cases.append((42, (
+        '.text\n.globl main\nmain: movl $-2,-4(%rsp)\nimull $-3,-4(%rsp),%ecx\nimulw $7,%cx,%ax\nmovzwl %ax,%eax\nret\n',
+        'global main\nmain: mov dword [rsp-4],-2\nimul ecx,[rsp-4],-3\nimul ax,cx,7\nmovzx eax,ax\nret\n',
+    )))
     for hi, lo, divisor in [(0, 127, 3), (1, 13, 7), (2**64-2, 2**64-1, 2**64-1),
                             (2**63+5, 0xdeadbeef01234567, 2**63+19)]:
         q, r = divmod((hi << 64) | lo, divisor)
