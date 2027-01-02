@@ -401,7 +401,9 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
       CleanOp *op = &ops[count++];
       op->live = 0;
       uint32_t code, type;
-      op->a = ir_read_op(&cursor, &code, &type, &op->n);
+      const uint32_t *args = ir_read_op(&cursor, &code, &type, &op->n);
+      /* Only the optimizer owns a writable operand span for in-place rewrites. */
+      op->a = body->words + (args - body->words);
       op->op = (uint8_t)code;
       op->type = (uint8_t)type;
       if (!ir_opcode(op->op) || !ir_type(op->type)) {

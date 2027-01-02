@@ -3,12 +3,12 @@
 #include "typed_ir.h"
 
 /* Serialize only after all counts, operands and aliases are resolved. */
-static void ir_pack(IrWords *image, const IrWords *body) {
-  if (image == body || !body->size || !body->words[0]) {
+static void ir_pack_words(IrWords *image, const uint32_t *words, size_t length) {
+  if (!words || image->words == words || !length || !words[0]) {
     zx_error("invalid IR body for serialization");
   }
-  IrCursor cursor = {body->words + 1, body->words + body->size};
-  uint32_t blocks = body->words[0], next = 0;
+  IrCursor cursor = {words + 1, words + length};
+  uint32_t blocks = words[0], next = 0;
   *ir_reserve(image, 1) = blocks;
   for (uint32_t b = 0; b < blocks; b++) {
     uint32_t params, ops;
@@ -67,6 +67,10 @@ static void ir_pack(IrWords *image, const IrWords *body) {
   if (cursor.at != cursor.end) {
     zx_error("inconsistent ZX01 function body");
   }
+}
+
+static inline void ir_pack(IrWords *image, const IrWords *body) {
+  ir_pack_words(image, body->words, body->size);
 }
 
 #endif

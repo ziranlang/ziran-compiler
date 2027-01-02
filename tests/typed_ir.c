@@ -15,7 +15,7 @@ _Noreturn void zx_error(const char *message, ...) {
   longjmp(rejected, 1);
 }
 
-static void truncated(uint32_t *words, size_t length, int block) {
+static void truncated(const uint32_t *words, size_t length, int block) {
   IrCursor cursor = {words, words + length};
   uint32_t op, type, n;
   if (!setjmp(rejected)) {
@@ -122,6 +122,19 @@ static void vector(void) {
   ir_pack(&packed, &body);
   const uint32_t expected[] = {1, 0x02040402, 0x0001820c, 0x00024052};
   assert(packed.size == 4 && !memcmp(packed.words, expected, sizeof expected));
+  static const uint32_t frozen[] = {
+      1,        2, ZX01_I32,
+      ZX01_I32, 2, (2u << 16) | (ZX01_I32 << 8) | ZX01_ADD,
+      0,        1, (1u << 16) | ZX01_RETURN,
+      2};
+  packed.size = 0;
+  ir_pack_words(&packed, frozen, sizeof frozen / sizeof *frozen);
+  assert(packed.size == 4 && !memcmp(packed.words, expected, sizeof expected));
+  IrWords alias = body;
+  if (!setjmp(rejected)) {
+    ir_pack(&alias, &body);
+    abort();
+  }
   free(packed.words);
   free(types.words);
   free(body.words);
@@ -485,7 +498,7 @@ static void transfer_sizes(void) {
     edges.no[0] = 42;
     IrCursor cursor = {body.words + first + 1, body.words + body.size};
     uint32_t op, type, count;
-    uint32_t *a = ir_read_op(&cursor, &op, &type, &count);
+    const uint32_t *a = ir_read_op(&cursor, &op, &type, &count);
     assert(cursor.at == cursor.end && op == ZX01_BRANCH && !type && count == n);
     assert(a[0] == 9 && a[1] == 1 && a[2] == n - 6 && a[n - 4] == n - 7);
     assert(a[n - 3] == 2 && a[n - 2] == 1 && a[n - 1] == 42);
@@ -523,11 +536,11 @@ int main(void) {
   ir_emit(&body, second, 1, 0, NULL, 0);
   IrCursor cursor = {body.words + 1, body.words + body.size};
   uint32_t params, count, op, type, n;
-  uint32_t *types = ir_read_block(&cursor, &params, &count);
+  const uint32_t *types = ir_read_block(&cursor, &params, &count);
   assert(params == 1 && types[0] == 3 && count == 3);
   for (uint32_t i = 0; i < count; i++) {
-    uint32_t *start = cursor.at;
-    uint32_t *values = ir_read_op(&cursor, &op, &type, &n);
+    const uint32_t *start = cursor.at;
+    const uint32_t *values = ir_read_op(&cursor, &op, &type, &n);
     assert(op == 9 && type == 3 && n == UINT16_MAX - 1u + i && values[n - 1] == n);
     truncated(start, (size_t)(cursor.at - start) - 1, 0);
     if (i) {

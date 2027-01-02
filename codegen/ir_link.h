@@ -11,17 +11,17 @@ static void ir_link_site(IrWords *sites, uint32_t owner, const IrWords *body,
   pair[1] = (uint32_t)(operand - body->words);
 }
 
-static void ir_trace_body(IrFunction *direct, uint32_t owner, uint32_t limit,
+static void ir_trace_body(const IrFunction *direct, uint32_t owner, uint32_t limit,
                           unsigned char *keep, uint32_t *queue, uint32_t *count,
                           IrWords *functions, IrWords *hosts) {
-  IrWords *body = &direct[owner].body;
+  const IrWords *body = &direct[owner].body;
   IrCursor cursor = {body->words + 1, body->words + body->size};
   for (uint32_t b = 0; b < body->words[0]; ++b) {
     uint32_t params, ops;
     ir_read_block(&cursor, &params, &ops);
     for (uint32_t i = 0; i < ops; ++i) {
       uint32_t op, type, n;
-      uint32_t *a = ir_read_op(&cursor, &op, &type, &n);
+      const uint32_t *a = ir_read_op(&cursor, &op, &type, &n);
       if (op == ZX01_HOST_BIND) {
         if (n != 1 || type != ZX01_FN) {
           zx_error("invalid IR host binding");
@@ -29,7 +29,7 @@ static void ir_trace_body(IrFunction *direct, uint32_t owner, uint32_t limit,
         ir_link_site(hosts, owner, body, a);
         continue;
       }
-      uint32_t *ref = NULL;
+      const uint32_t *ref = NULL;
       if (op == ZX01_CALL || op == ZX01_CLOSURE) {
         if (!n) {
           zx_error("missing IR function reference");

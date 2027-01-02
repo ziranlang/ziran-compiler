@@ -102,12 +102,12 @@ static inline void ir_emit(IrWords *body, size_t block, uint32_t op, uint32_t ty
 /* Shared structural reader for optimization and serialization. Semantic
  * checks (including edge argument types and dominance) still run on ZX. */
 typedef struct {
-  uint32_t *at, *end;
+  const uint32_t *at, *end;
 } IrCursor;
 
-static inline uint32_t *ir_read_block(IrCursor *cursor, uint32_t *params,
-                                      uint32_t *count) {
-  uint32_t *p = cursor->at;
+static inline const uint32_t *ir_read_block(IrCursor *cursor, uint32_t *params,
+                                            uint32_t *count) {
+  const uint32_t *p = cursor->at;
   size_t left = (size_t)(cursor->end - p);
   if (left < 2 || p[0] > left - 2) {
     zx_error("truncated IR block");
@@ -121,9 +121,9 @@ static inline uint32_t *ir_read_block(IrCursor *cursor, uint32_t *params,
   return p;
 }
 
-static inline uint32_t *ir_read_op(IrCursor *cursor, uint32_t *op, uint32_t *type,
-                                   uint32_t *n) {
-  uint32_t *p = cursor->at;
+static inline const uint32_t *ir_read_op(IrCursor *cursor, uint32_t *op, uint32_t *type,
+                                         uint32_t *n) {
+  const uint32_t *p = cursor->at;
   if (p == cursor->end) {
     zx_error("missing IR instruction");
   }
@@ -156,7 +156,9 @@ typedef struct {
 } IrOp;
 
 typedef struct {
-  uint32_t params, first, *types, count, start;
+  uint32_t params, first;
+  const uint32_t *types;
+  uint32_t count, start;
 } IrBlock;
 
 typedef struct {
