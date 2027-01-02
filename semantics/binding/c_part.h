@@ -132,7 +132,11 @@ static void part_data(LibraryRecord *r, C99 *library) {
     record_word(r, owner->unit == library);
     record_word(r, owner->slot);
     record_word(r, owner->init != NULL);
-    part_signature(r, v->name, v->type);
+    /* link_data already checked this pair for C compatibility. The program
+     * may only see a forward declaration of a struct behind a pointer (for
+     * example FILE's filesystem state). Check its own view on later edits. */
+    CVar *declaration = part_symbol(r, v->name);
+    part_signature(r, v->name, declaration ? declaration->type : v->type);
   }
   while (record_word(r, 0)) {
     char *name = record_name(r, NULL);

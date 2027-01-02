@@ -10,12 +10,16 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 HEADER = '''typedef struct { int x, y; } Pair;
 extern int seed, bias;
+struct State;
+extern struct State *state;
 Pair adjust(Pair);
 int extra(int);
 int increment(int);
 int callback(int);
 '''
 LIBRARY = '''#include "shared.h"
+struct State { int value; };
+struct State *state;
 int seed = 6;
 int increment(int n) { return n + 1; }
 int extra(int n) { return n + 9; }
@@ -31,6 +35,7 @@ PROGRAM = '''#include "shared.h"
 int bias = 3;
 int callback(int x) { return x * 2; }
 int main(void) {
+  if (state) return 1;
   Pair p = {1, 4};
   p = adjust(p);
   printf("%d %d\\n", p.x, p.y);
