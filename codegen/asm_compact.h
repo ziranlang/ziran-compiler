@@ -64,7 +64,8 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
                                AsmPoint *p, int balance, uint32_t machine,
                                int division) {
   AsmRows r = asm_rows(s, n, p);
-  uint32_t blocks = 2 + (r.count - 1) + 2 * (r.count > 255);
+  uint32_t dispatch = 1 + (out->process ? ASM_START_BLOCKS : 0);
+  uint32_t blocks = dispatch + 1 + (r.count - 1) + 2 * (r.count > 255);
   for (uint32_t i = 0; i < r.count; i++) {
     AsmShape *a = r.shape + i;
     a->block = blocks++;
@@ -89,9 +90,12 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
     zx_error("cannot allocate compact signatures");
   }
   uint32_t i32 = ZX01_I32, wide[] = {ZX01_I64, ZX01_I64, ZX01_I64};
-  sig[1] = (IrSignature){&i32, 1};
+  if (out->process) {
+    asm_start_signatures(sig);
+  }
+  sig[dispatch] = (IrSignature){&i32, 1};
   if (r.count > 255) {
-    sig[3] = (IrSignature){&i32, 1};
+    sig[dispatch + 2] = (IrSignature){&i32, 1};
   }
   if (balance) {
     sig[done] = (IrSignature){&i32, 1};
@@ -128,7 +132,9 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   uint32_t regs = asm_plus(
                &b, stack, tail + out->vector_bytes + out->fp_bytes + out->target_bytes),
            table = asm_plus(&b, regs, ASM_STATE_BYTES);
-  uint32_t sp = asm_plus(&b, regs, 32), top = asm_literal(&w, ASM_STACK_BYTES);
+  uint32_t sp = asm_plus(&b, regs, 32),
+           top = out->process ? asm_start_stack(&w, out->strings, stack)
+                              : asm_literal(&w, ASM_STACK_BYTES);
   ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){sp, top}, 2);
   uint32_t id = out->strings.intern(out->strings.context, r.units, units);
   free(r.units);
@@ -137,19 +143,20 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_UNIT_DATA,
             (uint32_t[]){table, data, asm_ir_const(&b, units)}, 3);
   uint32_t start = asm_ir_const(&b, 0);
-  ir_transfer(&b, UINT32_MAX, (IrEdge){1, 1, &start}, (IrEdge){0});
-  uint32_t pc = ir_position(&b, 1), row = ir_arithmetic(&b, ZX01_ADD, table, pc);
+  ir_transfer(&b, UINT32_MAX, (IrEdge){dispatch, 1, &start}, (IrEdge){0});
+  uint32_t pc = ir_position(&b, dispatch), row = ir_arithmetic(&b, ZX01_ADD, table, pc);
   uint32_t tag = asm_field(&b, row, 0, 1);
   if (r.count > 255) {
     uint32_t extended = asm_compare(&small, 0, tag, asm_ir_const(&b, 255));
-    ir_transfer(&b, extended, (IrEdge){2, 0, NULL}, (IrEdge){3, 1, &tag});
-    ir_position(&b, 2);
+    ir_transfer(&b, extended, (IrEdge){dispatch + 1, 0, NULL},
+                (IrEdge){dispatch + 2, 1, &tag});
+    ir_position(&b, dispatch + 1);
     uint32_t full = asm_field(&b, row, 1, 2);
-    ir_transfer(&b, UINT32_MAX, (IrEdge){3, 1, &full}, (IrEdge){0});
-    tag = ir_position(&b, 3);
-    ir_transfer(&b, UINT32_MAX, (IrEdge){4, 0, NULL}, (IrEdge){0});
+    ir_transfer(&b, UINT32_MAX, (IrEdge){dispatch + 2, 1, &full}, (IrEdge){0});
+    tag = ir_position(&b, dispatch + 2);
+    ir_transfer(&b, UINT32_MAX, (IrEdge){dispatch + 3, 0, NULL}, (IrEdge){0});
   } else {
-    ir_transfer(&b, UINT32_MAX, (IrEdge){2, 0, NULL}, (IrEdge){0});
+    ir_transfer(&b, UINT32_MAX, (IrEdge){dispatch + 1, 0, NULL}, (IrEdge){0});
   }
   asm_select_shape(&small, r.shape, tag, 0, r.count);
   for (uint32_t i = 0; i < r.count; i++) {
@@ -204,6 +211,10 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
         ir_append(&b, ZX01_THROW, ZX01_VOID, &invalid, 1);
         continue;
       }
+      if (op == ZIRAN_ASM_RETURN && out->process) {
+        asm_terminate(&w, &(ZiranAsmStep64){.op = ZIRAN_ASM_ABORT}, NULL, stack);
+        continue;
+      }
       if (op == ZIRAN_ASM_RETURN) {
         uint32_t value = asm_truncate(&b, state[0]);
         if (balance) {
@@ -256,7 +267,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
         ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){addr, v}, 2);
       }
       if (j + 1 == a.count) {
-        ir_transfer(&b, UINT32_MAX, (IrEdge){1, 1, &next}, (IrEdge){0});
+        ir_transfer(&b, UINT32_MAX, (IrEdge){dispatch, 1, &next}, (IrEdge){0});
       }
     }
     if (lock.load) {

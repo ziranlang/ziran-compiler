@@ -47,6 +47,7 @@ static inline ZiranAsmStep64 *asm_expand_calls(const ZiranAsmStep64 *s, size_t n
     offset[i] = at++;
     at += s[i].op == ZIRAN_ASM_CALL;
   }
+  int process = s[0].op == ZIRAN_ASM_JUMP && s[0].reg == ZIRAN_ASM_PROCESS_ENTRY;
   uint32_t dispatch = at + 1;
   for (size_t i = 0; i < n; i++) {
     uint32_t j = offset[i];
@@ -56,6 +57,7 @@ static inline ZiranAsmStep64 *asm_expand_calls(const ZiranAsmStep64 *s, size_t n
       steps[j] = (ZiranAsmStep64){.op = ZIRAN_ASM_PUSH,
                                   .reg = ZIRAN_ASM_IMMEDIATE,
                                   .operand = site,
+                                  .condition = process,
                                   .width = 64,
                                   .line = s[i].line};
       steps[j + 1] = asm_branch(16, offset[s[i].operand], 0);
@@ -67,7 +69,8 @@ static inline ZiranAsmStep64 *asm_expand_calls(const ZiranAsmStep64 *s, size_t n
     }
   }
   steps[at++] = (ZiranAsmStep64){.op = ASM_FALL_OFF};
-  steps[at++] = asm_branch(ASM_STACK_EMPTY, total - 1, 0);
+  steps[at] = asm_branch(ASM_STACK_EMPTY, total - 1, 0);
+  steps[at++].reg = process;
   steps[at++] = asm_branch(ASM_POP_TOKEN, total - 2, calls);
   at = asm_dispatch(steps, at, targets, 1, calls);
   steps[at++] = (ZiranAsmStep64){.op = ASM_BAD_TOKEN};

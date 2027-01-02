@@ -4,6 +4,17 @@
 #include "asm_carry.h"
 #include "asm_product.h"
 
+/* A process may pop argc or move RSP. Count calls independently so that
+ * a guest stack word cannot serve as a top-level continuation. */
+static inline uint32_t asm_call_depth(const AsmWord *w, uint32_t target, unsigned op) {
+  IrBuilder *b = w->builder;
+  uint32_t addr = ir_arithmetic(b, ZX01_ADD, target, asm_ir_const(b, 8));
+  uint32_t old = ir_memory(b, ZX01_LOAD, ZX_LOAD_I64, &addr, 1);
+  uint32_t next = asm_binary(w, op, old, asm_literal(w, 1));
+  ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){addr, next}, 2);
+  return old;
+}
+
 /* The two graph layouts share instruction semantics. An immediate supplied
  * by a row has already been masked to the guest operand width. */
 static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
@@ -67,6 +78,9 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
   } else if (asm_is_shift(op)) {
     asm_shift(&word, s, state, flags);
   } else if (op >= ZIRAN_ASM_LOAD && op <= ZIRAN_ASM_POP) {
+    if (op == ZIRAN_ASM_PUSH && out->process && s->condition) {
+      asm_call_depth(&word, out->target, ZX01_ADD);
+    }
     asm_memory_step(&word, &out->data, state, stack, s, locked, immediate);
   } else {
     unsigned width = s->width, dst = s->reg & 31, reg = asm_slot(dst);
@@ -184,7 +198,10 @@ static inline uint32_t asm_branch_test(AsmWord word, const ZiranAsmStep64 *s,
   unsigned cc = s->condition;
   uint32_t test;
   if (cc == ASM_STACK_EMPTY) {
-    test = asm_compare(&word, 0, state[4], asm_literal(&word, ASM_STACK_BYTES));
+    test = s->reg
+               ? asm_compare(&word, 0, asm_call_depth(&word, target, ZX01_SUB),
+                             asm_literal(&word, 0))
+               : asm_compare(&word, 0, state[4], asm_literal(&word, ASM_STACK_BYTES));
   } else if (cc == ASM_POP_TOKEN) {
     uint32_t addr = asm_stack_address(&word, stack, state[4], 64, 1);
     *token = ir_memory(word.builder, ZX01_LOAD, ZX_LOAD_I64, &addr, 1);

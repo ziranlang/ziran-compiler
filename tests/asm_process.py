@@ -51,3 +51,5 @@ def check_process(writer, work):
                                     capture_output=True, timeout=10)
             assert result.returncode == 1, (body, result)
     print('Direct and compact process images passed saved-host checks')
+    from asm_start import check_start
+    check_start(writer, work, disable_core)
