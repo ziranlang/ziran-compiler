@@ -226,7 +226,58 @@ static inline int asm_falls(const ZiranAsmStep64 *s) {
          !(s->op == ZIRAN_ASM_JUMP && s->condition == 16);
 }
 
+static inline uint32_t asm_scalar_live(const ZiranAsmStep64 *s, uint32_t out,
+                                       uint32_t dst) {
+  if (s->op == ZIRAN_ASM_MOV) {
+    out = s->width >= 32 ? out & ~dst : out | dst;
+  } else {
+    /* INC/DEC preserve CF. JBE and JA also need the new zero flag. */
+    uint32_t carry = (s->op == ZIRAN_ASM_ADD || s->op == ZIRAN_ASM_SUB) &&
+                             s->condition == ZIRAN_ASM_KEEP_CARRY
+                         ? (out | (out >> 4)) & (asm_bit(18) | asm_bit(19))
+                         : 0;
+    if ((s->op == ZIRAN_ASM_ADD || s->op == ZIRAN_ASM_SUB) &&
+        s->condition == ZIRAN_ASM_USE_CARRY) {
+      carry = asm_bit(18);
+    }
+    out = (out & 65535) | dst | carry;
+  }
+  return (s->reg & ZIRAN_ASM_IMMEDIATE) || s->operand >= ZIRAN_ASM_TEMP
+             ? out
+             : out | asm_bit(s->operand & 15);
+}
+
 static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int balance) {
+  if (s->op == ZIRAN_ASM_JUMP) {
+    if (s->condition == ASM_STACK_EMPTY || s->condition == ASM_POP_TOKEN) {
+      return out | asm_bit(4);
+    }
+    return s->condition >= 16 ? out : out | asm_bit(16 + s->condition);
+  }
+  uint32_t dst = (s->reg & 31) >= ZIRAN_ASM_TEMP ? 0 : asm_bit(s->reg & 15);
+  if (s->op <= ZIRAN_ASM_TEST) {
+    return asm_scalar_live(s, out, dst);
+  }
+  if (s->op == ZIRAN_ASM_PUSH) {
+    return out | asm_bit(4) | ((s->reg & ZIRAN_ASM_IMMEDIATE) ? 0 : dst);
+  }
+  if (s->op == ZIRAN_ASM_POP) {
+    return (out & ~dst) | asm_bit(4);
+  }
+  if (s->op >= ZIRAN_ASM_LOAD && s->op <= ZIRAN_ASM_LEA) {
+    int base = ziran_asm_base(s->operand), index = ziran_asm_index(s->operand);
+    if (s->condition & ZIRAN_ASM_BIT_STRING) {
+      out |= asm_bit(s->condition & 15);
+    }
+    out = s->op == ZIRAN_ASM_STORE || s->width < 32 ? out | dst : out & ~dst;
+    if (base >= 0) {
+      out |= asm_bit(base);
+    }
+    if (index >= 0) {
+      out |= asm_bit(index);
+    }
+    return out;
+  }
   if (s->op == ZIRAN_ASM_TARGET) {
     return s->reg < 16 ? out | asm_bit(s->reg) : out;
   }
@@ -258,12 +309,6 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   if (s->op == ZIRAN_ASM_RETURN) {
     return 1 | (balance ? asm_bit(4) : 0);
   }
-  if (s->op == ZIRAN_ASM_JUMP) {
-    if (s->condition == ASM_STACK_EMPTY || s->condition == ASM_POP_TOKEN) {
-      return out | asm_bit(4);
-    }
-    return s->condition >= 16 ? out : out | asm_bit(16 + s->condition);
-  }
   if (s->op == ZIRAN_ASM_CARRY) {
     /* JBE/JA reduce to ZF/!ZF after CLC and to constants after STC. */
     uint32_t combined = out & (asm_bit(22) | asm_bit(23));
@@ -293,7 +338,6 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     }
     return out;
   }
-  uint32_t dst = (s->reg & 31) >= ZIRAN_ASM_TEMP ? 0 : asm_bit(s->reg & 15);
   if (s->op == ZIRAN_ASM_CMOV || s->op == ZIRAN_ASM_SET ||
       s->op == ZIRAN_ASM_WRITE_IF) {
     out |= dst | asm_bit(16 + s->condition);
@@ -339,43 +383,7 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     }
     return (s->operand ? out & 65535 : out) | dst;
   }
-  if (s->op == ZIRAN_ASM_PUSH) {
-    return out | asm_bit(4) | ((s->reg & ZIRAN_ASM_IMMEDIATE) ? 0 : dst);
-  }
-  if (s->op == ZIRAN_ASM_POP) {
-    return (out & ~dst) | asm_bit(4);
-  }
-  if (s->op >= ZIRAN_ASM_LOAD && s->op <= ZIRAN_ASM_LEA) {
-    int base = ziran_asm_base(s->operand), index = ziran_asm_index(s->operand);
-    if (s->condition & ZIRAN_ASM_BIT_STRING) {
-      out |= asm_bit(s->condition & 15);
-    }
-    out = s->op == ZIRAN_ASM_STORE || s->width < 32 ? out | dst : out & ~dst;
-    if (base >= 0) {
-      out |= asm_bit(base);
-    }
-    if (index >= 0) {
-      out |= asm_bit(index);
-    }
-    return out;
-  }
-  if (s->op == ZIRAN_ASM_MOV) {
-    out = s->width >= 32 ? out & ~dst : out | dst;
-  } else {
-    /* INC/DEC preserve CF. JBE and JA also need the new zero flag. */
-    uint32_t carry = (s->op == ZIRAN_ASM_ADD || s->op == ZIRAN_ASM_SUB) &&
-                             s->condition == ZIRAN_ASM_KEEP_CARRY
-                         ? (out | (out >> 4)) & (asm_bit(18) | asm_bit(19))
-                         : 0;
-    if ((s->op == ZIRAN_ASM_ADD || s->op == ZIRAN_ASM_SUB) &&
-        s->condition == ZIRAN_ASM_USE_CARRY) {
-      carry = asm_bit(18);
-    }
-    out = (out & 65535) | dst | carry;
-  }
-  return (s->reg & ZIRAN_ASM_IMMEDIATE) || s->operand >= ZIRAN_ASM_TEMP
-             ? out
-             : out | asm_bit(s->operand & 15);
+  return asm_scalar_live(s, out, dst);
 }
 
 static inline IrEdge asm_edge(const AsmPoint *p, const uint32_t *state,
@@ -617,13 +625,13 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     p[i].queued = 0;
     int falls = p[i].reached == FALLTHROUGH;
     uint32_t live = falls ? p[i + 1].live : 0;
-    int direction = falls && p[i + 1].direction;
-    if (s[i].op == ZIRAN_ASM_DIRECTION) {
-      direction = 0;
-    }
-    if (asm_string_op(s[i].op) ||
-        (s[i].op == ZIRAN_ASM_SYSCALL && (live & asm_bit(11)))) {
-      direction = 1;
+    int direction = 0;
+    if (!compact) {
+      direction = falls && p[i + 1].direction && s[i].op != ZIRAN_ASM_DIRECTION;
+      if (asm_string_op(s[i].op) ||
+          (s[i].op == ZIRAN_ASM_SYSCALL && (live & asm_bit(11)))) {
+        direction = 1;
+      }
     }
     if (s[i].op == ZIRAN_ASM_JUMP) {
       live |= p[(uint32_t)s[i].operand].live;
@@ -633,7 +641,6 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       direction |= p[(uint32_t)s[i].operand].direction;
     }
     live = asm_live_in(s + i, live, balance) & tracked;
-    direction = !compact && direction;
     if (live == p[i].live && direction == p[i].direction) {
       continue;
     }

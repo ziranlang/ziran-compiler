@@ -55,6 +55,37 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
   if (group) {
     return key;
   }
+  int literal = s->reg & ZIRAN_ASM_IMMEDIATE;
+  if (op <= ZIRAN_ASM_TEST || op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_PUSH) {
+    if (op != ZIRAN_ASM_PUSH && (s->reg & 31) < 16 && (literal || s->operand < 16)) {
+      key.registers = 1;
+      key.step.reg = literal;
+      if (!literal) {
+        key.step.operand = 1;
+      }
+    }
+    /* A memory operand can arrive in the scratch register on either
+     * side. Only the other operand needs a runtime register number. */
+    if (!literal && op != ZIRAN_ASM_PUSH) {
+      if (s->reg < 16 && s->operand == ZIRAN_ASM_TEMP) {
+        key.registers = 1;
+        key.step.reg = 0;
+      } else if (s->reg == ZIRAN_ASM_TEMP && s->operand < 16) {
+        key.registers = 1;
+        key.step.operand = 1;
+      }
+    }
+    if (literal) {
+      uint64_t value = s->operand & asm_mask(s->width);
+      key.bytes = value < 2 ? 0 : value <= UINT16_MAX ? 2 : value <= UINT32_MAX ? 4 : 8;
+      key.step.operand = key.bytes ? 0 : value;
+    }
+    if (op == ZIRAN_ASM_PUSH && !literal && (s->reg & 31) < 16) {
+      key.registers = 1;
+      key.step.reg = 0;
+    }
+    return key;
+  }
   /* RCX observes the return PC. Keep that per-site value in the row so
    * the service call and its error paths are emitted only once. */
   if (op == ZIRAN_ASM_SYSCALL) {
@@ -71,6 +102,7 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
       key.step.operand = 0;
       key.bytes = 4;
     }
+    return key;
   }
   /* Resolve fixed addresses while packing the rows. Bit strings still
    * need their signed register index at run time. */
@@ -107,6 +139,9 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
       }
     }
   }
+  if (op >= ZIRAN_ASM_LOAD && op <= ZIRAN_ASM_LEA) {
+    return key;
+  }
   /* XMM register pairs use the same operand byte as integer pairs. Keep
    * shuffle controls in the key and leave synthetic registers explicit. */
   if (op == ZIRAN_ASM_XMM && !asm_vector_access(s) && s->reg < 16 &&
@@ -117,13 +152,11 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
     key.step.operand =
         (s->operand & ~UINT64_C(255)) | ((s->condition & ZIRAN_XMM_GPR) ? 1 : 0);
   }
-  int literal = s->reg & ZIRAN_ASM_IMMEDIATE;
   /* Only parameterize explicit operands. CL shifts and double shifts
    * retain their implicit or additional register in the key. */
   if ((s->reg & 31) < 16 &&
       (op == ZIRAN_ASM_NEG || op == ZIRAN_ASM_NOT || op == ZIRAN_ASM_BSWAP ||
-       op == ZIRAN_ASM_SET || (op == ZIRAN_ASM_PUSH && !literal) ||
-       (op == ZIRAN_ASM_POP && s->reg != 4) ||
+       op == ZIRAN_ASM_SET || (op == ZIRAN_ASM_POP && s->reg != 4) ||
        (literal && (asm_is_rotate(op) ||
                     (asm_is_shift(op) && !(s->condition & ZIRAN_ASM_DOUBLE_SHIFT)))))) {
     key.registers = 1;
@@ -134,46 +167,21 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
     key.step.reg = 0;
     key.step.operand = 1;
   }
-  if (op <= ZIRAN_ASM_TEST || op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_PUSH) {
-    if (op != ZIRAN_ASM_PUSH && (s->reg & 31) < 16 && (literal || s->operand < 16)) {
-      key.registers = 1;
-      key.step.reg = literal;
-      if (!literal) {
-        key.step.operand = 1;
-      }
-    }
-    /* A memory operand can arrive in the scratch register on either
-     * side. Only the other operand needs a runtime register number. */
-    if (!literal && op != ZIRAN_ASM_PUSH) {
-      if (s->reg < 16 && s->operand == ZIRAN_ASM_TEMP) {
-        key.registers = 1;
-        key.step.reg = 0;
-      } else if (s->reg == ZIRAN_ASM_TEMP && s->operand < 16) {
-        key.registers = 1;
-        key.step.operand = 1;
-      }
-    }
-    if (literal) {
-      uint64_t value = s->operand & asm_mask(s->width);
-      key.bytes = value < 2 ? 0 : value <= UINT16_MAX ? 2 : value <= UINT32_MAX ? 4 : 8;
-      key.step.operand = key.bytes ? 0 : value;
-    }
-  }
   return key;
 }
 
-static inline int asm_same_key(AsmKey a, AsmKey b) {
-  return a.step.op == b.step.op && a.step.reg == b.step.reg &&
-         a.step.width == b.step.width && a.step.condition == b.step.condition &&
-         a.step.operand == b.step.operand && a.flags == b.flags &&
-         a.registers == b.registers && a.bytes == b.bytes;
+static inline int asm_same_key(const AsmKey *a, const AsmKey *b) {
+  return a->step.op == b->step.op && a->step.reg == b->step.reg &&
+         a->step.width == b->step.width && a->step.condition == b->step.condition &&
+         a->step.operand == b->step.operand && a->flags == b->flags &&
+         a->registers == b->registers && a->bytes == b->bytes;
 }
 
-static inline uint32_t asm_key_hash(AsmKey k) {
-  uint64_t h = k.step.operand ^ ((uint64_t)k.step.op << 56) ^
-               ((uint64_t)k.step.reg << 48) ^ ((uint64_t)k.step.width << 40) ^
-               ((uint64_t)k.step.condition << 32) ^ (k.flags << 8) ^
-               (k.registers << 4) ^ k.bytes;
+static inline uint32_t asm_key_hash(const AsmKey *k) {
+  uint64_t h = k->step.operand ^ ((uint64_t)k->step.op << 56) ^
+               ((uint64_t)k->step.reg << 48) ^ ((uint64_t)k->step.width << 40) ^
+               ((uint64_t)k->step.condition << 32) ^ (k->flags << 8) ^
+               (k->registers << 4) ^ k->bytes;
   h = (h ^ (h >> 33)) * UINT64_C(0xff51afd7ed558ccd);
   return h ^ (h >> 32);
 }
@@ -279,18 +287,22 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     }
     int locked = count > 1 && s[i].op == ZIRAN_ASM_LOAD;
     AsmKey key = asm_key(s + i, p + i, locked);
-    uint32_t hash = asm_key_hash(key);
+    uint32_t hash = asm_key_hash(&key);
     for (uint32_t j = 1; j < count; j++) {
-      hash = hash * 31 + asm_key_hash(asm_key(s + i + j, p + i + j, locked));
+      AsmKey part = asm_key(s + i + j, p + i + j, locked);
+      hash = hash * 31 + asm_key_hash(&part);
     }
     size_t slot = hash & (capacity - 1);
     while (map[slot]) {
       AsmShape *a = rows.shape + map[slot] - 1;
-      if (a->count == count && asm_same_key(key, a->key)) {
+      if (a->count == count && asm_same_key(&key, &a->key)) {
         uint32_t j = 1;
-        while (j < count &&
-               asm_same_key(asm_key(s + i + j, p + i + j, locked),
-                            asm_key(s + a->first + j, p + a->first + j, locked))) {
+        while (j < count) {
+          AsmKey left = asm_key(s + i + j, p + i + j, locked);
+          AsmKey right = asm_key(s + a->first + j, p + a->first + j, locked);
+          if (!asm_same_key(&left, &right)) {
+            break;
+          }
           j++;
         }
         if (j == count) {
@@ -343,13 +355,13 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     if (rows.count > 255) {
       p[i].incoming = map[p[i].incoming];
     }
-    AsmShape a = rows.shape[p[i].incoming];
+    const AsmShape *a = &rows.shape[p[i].incoming];
     p[i].site.block = size;
-    size += a.length;
+    size += a->length;
     if (size > UINT32_MAX - 1) {
       zx_error("assembly row table too large");
     }
-    i += a.count;
+    i += a->count;
   }
   free(map);
   rows.returns = size;
@@ -369,13 +381,13 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       continue;
     }
     uint32_t id = p[i].incoming;
-    AsmShape a = rows.shape[id];
-    AsmKey k = a.key;
+    const AsmShape *a = &rows.shape[id];
+    const AsmKey *k = &a->key;
     if (id >= 255) {
       asm_row_field(rows.units, &at, 255, 1);
     }
     asm_row_field(rows.units, &at, id, id >= 255 ? 2 : 1);
-    if (k.registers) {
+    if (k->registers) {
       unsigned fields = s[i].reg & 15;
       if (asm_has_displacement(s + i)) {
         int base = ziran_asm_base(s[i].operand), index = ziran_asm_index(s[i].operand);
@@ -388,9 +400,9 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       } else if (!(s[i].reg & ZIRAN_ASM_IMMEDIATE)) {
         fields |= (unsigned)s[i].operand << 4;
       }
-      asm_row_field(rows.units, &at, fields, k.registers);
+      asm_row_field(rows.units, &at, fields, k->registers);
     }
-    if (k.bytes) {
+    if (k->bytes) {
       uint64_t value = s[i].op == ZIRAN_ASM_JUMP ? s[i].operand >> 32
                        : s[i].op == ZIRAN_ASM_SYSCALL || asm_has_displacement(s + i)
                            ? (uint32_t)s[i].operand
@@ -399,17 +411,17 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
         value = asm_static_offset(memory, s[i].operand, s[i].width / 8,
                                   s[i].op == ZIRAN_ASM_STORE);
       }
-      asm_row_field(rows.units, &at, value, k.bytes);
+      asm_row_field(rows.units, &at, value, k->bytes);
     }
-    const ZiranAsmStep64 *last = s + i + a.count - 1;
+    const ZiranAsmStep64 *last = s + i + a->count - 1;
     if (last->op == ZIRAN_ASM_JUMP) {
       asm_row_field(rows.units, &at, p[(uint32_t)last->operand].site.block,
                     rows.branch);
     }
-    if (at != p[i].site.block + a.length) {
+    if (at != p[i].site.block + a->length) {
       zx_error("inconsistent assembly row length");
     }
-    i += a.count;
+    i += a->count;
   }
   for (size_t j = dispatch; j < end; j++) {
     if (!continuations && s[j].condition == ASM_TOKEN_ABOVE) {
