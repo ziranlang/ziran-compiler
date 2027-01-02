@@ -81,6 +81,8 @@ static inline uint32_t asm_equal_bytes(const AsmWord *w, uint32_t x, uint32_t y)
   return asm_binary(w, ZX01_BOR, eq, asm_binary(w, ZX01_SUB, eq, ones));
 }
 
+#include "asm_lanes.h"
+
 static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t *state,
                               const ZiranAsmStep64 *s, const AsmMemory *memory,
                               uint32_t stack) {
@@ -90,11 +92,16 @@ static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t *state,
     asm_packed_memory(w, base, state, s, memory, stack);
     return;
   }
-  if (kind == ZIRAN_XMM_SHUFFLE) {
+  if (kind >= ZIRAN_XMM_ADD_PS) {
+    asm_lanes(w, base, state, dst, src, kind);
+    return;
+  }
+  if (kind == ZIRAN_XMM_SHUFFLE || kind == ZIRAN_XMM_SHUF_PS) {
     uint32_t lanes[4];
     for (unsigned i = 0; i < 4; i++) {
       unsigned lane = (s->operand >> (8 + 2 * i)) & 3;
-      lanes[i] = asm_xmm_read(b, base, src, 4 * lane, 32);
+      lanes[i] = asm_xmm_read(b, base, kind == ZIRAN_XMM_SHUF_PS && i < 2 ? dst : src,
+                              4 * lane, 32);
     }
     for (unsigned i = 0; i < 4; i++) {
       asm_xmm_write(b, base, dst, 4 * i, 32, lanes[i]);

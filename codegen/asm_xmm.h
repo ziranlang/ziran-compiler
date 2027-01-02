@@ -5,8 +5,9 @@
  * scalar merge writes just the low lane. Integer inserts clear the rest. */
 static inline int asm_xmm_gpr(const ZiranAsmStep64 *s) {
   unsigned kind = s->condition & ZIRAN_XMM_KIND;
-  return kind == ZIRAN_XMM_ROUND_INT || kind == ZIRAN_XMM_BYTE_MASK ||
-         kind == ZIRAN_XMM_EXTRACT || kind == ZIRAN_XMM_TRUNC;
+  return kind == ZIRAN_XMM_MASK_PS || kind == ZIRAN_XMM_ROUND_INT ||
+         kind == ZIRAN_XMM_BYTE_MASK || kind == ZIRAN_XMM_EXTRACT ||
+         kind == ZIRAN_XMM_TRUNC;
 }
 
 static inline unsigned asm_xmm_live(const ZiranAsmStep64 *s, unsigned live) {
