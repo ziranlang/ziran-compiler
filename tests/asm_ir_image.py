@@ -95,8 +95,15 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: xorl %eax,%eax\nmovb $127,%cl\nincb %cl\njno .Ldone\njbe .Ldone\ndecb %cl\njnc .Lok\n.Ldone: ret\n.Lok: movl $42,%eax\nret\n',
         'global main\nmain: xor eax,eax\nmov cl,127\ninc cl\njno .done\njbe .done\ndec cl\njnc .ok\n.done: ret\n.ok: mov eax,42\nret\n',
     )))
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: movq $21,%rax\nshlq $65,%rax\nmovl $32,%ecx\ncmpl $33,%ecx\nshrl %cl,%eax\njnc .Lbad\nret\n.Lbad: xorl %eax,%eax\nret\n',
+        'global main\nmain: mov rax,21\nshl rax,65\nmov ecx,32\ncmp ecx,33\nshr eax,cl\njnc .bad\nret\n.bad: xor eax,eax\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movw $-84,-2(%rsp)\nsarw $1,-2(%rsp)\nmovzwl -2(%rsp),%eax\naddw $84,%ax\nret\n',
+        'global main\nmain: mov word [rsp-2],-84\nsar word [rsp-2],1\nmovzx eax,word [rsp-2]\nadd ax,84\nret\n',
+    ))])
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
-        for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
+        for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3), ('shl', -2147483648, 1), ('shr', -1, 1), ('sar', -3, 1)]:
             cases.append((None, (
                 f'.text\n.globl main\nmain: movl ${left},%ecx\n{op}l ${right},%ecx\nmovl $7,%eax\n{branch} .Lyes\nmovl $11,%eax\njmp .Ldone\n.Lyes: addl $2,%eax\n.Ldone: ret\n',
                 f'global main\nmain: mov ecx,{left}\n{op} ecx,{right}\nmov eax,7\n{branch} .yes\nmov eax,11\njmp .done\n.yes: add eax,2\n.done: ret\n',
