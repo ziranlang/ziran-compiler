@@ -11,6 +11,8 @@ def check_xmm(writer, work):
     env.pop('ZIRAN_TEST_ASM_COMPACT', None)
     source, obj, native, image = (work / ('xmm.' + ext) for ext in ('asm', 'o', 'exe', 'zx'))
     cases = [
+        'mov r8d,21\ncvtsi2sd xmm14,r8d\nmovaps xmm13,xmm14\naddsd xmm13,xmm14\ncvttsd2si r9d,xmm13\nmov eax,r9d',
+        'mov edx,21\nmovd xmm15,edx\nmovdqa xmm11,xmm15\npaddd xmm11,xmm15\nmovd r8d,xmm11\nmov eax,r8d',
         'xorpd xmm0,xmm0\nmov eax,21\ncvtsi2sd xmm1,eax\naddsd xmm0,xmm1\nmulsd xmm0,[rel two]\ncvttsd2si eax,xmm0',
         'movsd xmm0,[rel two]\nmovsd [rsp-8],xmm0\nmov eax,84\ncvtsi2sd xmm0,eax\ndivsd xmm0,[rsp-8]\ncvttsd2si rax,xmm0',
         'mov eax,1764\ncvtsi2ss xmm0,eax\nsqrtss xmm1,xmm0\ncvtss2sd xmm2,xmm1\ncvtsd2ss xmm3,xmm2\ncvttss2si eax,xmm3',

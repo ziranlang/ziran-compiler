@@ -93,14 +93,14 @@ static inline uint32_t asm_xmm_trunc(const AsmWord *f, uint32_t y, int wide) {
 
 #include "asm_packed.h"
 
-static inline void asm_xmm(const AsmWord *w, uint32_t base, uint32_t *state,
-                           const ZiranAsmStep64 *s, unsigned flags,
+static inline void asm_xmm(const AsmWord *w, uint32_t base, uint32_t source,
+                           uint32_t *state, const ZiranAsmStep64 *s, unsigned flags,
                            const AsmMemory *memory, uint32_t stack) {
   IrBuilder *b = w->builder;
   unsigned dst = s->reg, src = s->operand, bits = s->width,
            kind = s->condition & ZIRAN_XMM_KIND;
   if (bits == 128) {
-    asm_packed(w, base, state, s, memory, stack);
+    asm_packed(w, base, source, state, s, memory, stack);
     return;
   }
   int wide = s->condition & ZIRAN_XMM_INT64;
@@ -114,7 +114,7 @@ static inline void asm_xmm(const AsmWord *w, uint32_t base, uint32_t *state,
       y = asm_truncate(b, y);
     }
   } else {
-    y = asm_xmm_read(b, base, src, 0, input);
+    y = asm_xmm_read(b, source, src, 0, input);
   }
   AsmWord f = {b, bits == 64 ? ZX01_F64 : ZX01_F32, bits};
   if (kind == ZIRAN_XMM_FROM_INT) {

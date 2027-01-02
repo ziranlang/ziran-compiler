@@ -311,6 +311,18 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
           next =
               ir_append(&b, ZX01_SELECT, ZX01_I32, (uint32_t[]){test, target, next}, 3);
         }
+      } else if (k.registers && op == ZIRAN_ASM_XMM && !asm_vector_access(t)) {
+        uint32_t dst = out->vectors, src = out->vectors;
+        if (!asm_xmm_gpr(t)) {
+          uint32_t reg = asm_binary(&small, ZX01_BAND, pair, asm_ir_const(&b, 15));
+          dst = asm_binary(&small, ZX01_ADD, dst,
+                           asm_binary(&small, ZX01_SHL, reg, asm_ir_const(&b, 4)));
+        }
+        if (!(t->condition & ZIRAN_XMM_GPR)) {
+          uint32_t offset = asm_binary(&small, ZX01_BAND, pair, asm_ir_const(&b, 240));
+          src = asm_binary(&small, ZX01_ADD, src, offset);
+        }
+        asm_xmm(&w, dst, src, state, t, k.flags, &out->data, stack);
       } else if (k.registers && asm_vector_access(t)) {
         /* Register 16 is the assembler's private vector temporary and
          * keeps its fixed slot. A real register uses the row's low nibble. */

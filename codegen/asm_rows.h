@@ -104,6 +104,16 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
       }
     }
   }
+  /* XMM register pairs use the same operand byte as integer pairs. Keep
+   * shuffle controls in the key and leave synthetic registers explicit. */
+  if (op == ZIRAN_ASM_XMM && !asm_vector_access(s) && s->reg < 16 &&
+      (s->operand & 255) < 16 &&
+      (s->condition & ZIRAN_XMM_KIND) != ZIRAN_XMM_EXTENDED) {
+    key.registers = 1;
+    key.step.reg = 0;
+    key.step.operand =
+        (s->operand & ~UINT64_C(255)) | ((s->condition & ZIRAN_XMM_GPR) ? 1 : 0);
+  }
   int literal = s->reg & ZIRAN_ASM_IMMEDIATE;
   if (op <= ZIRAN_ASM_TEST || op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_PUSH) {
     if (op != ZIRAN_ASM_PUSH && (s->reg & 31) < 16 && (literal || s->operand < 16)) {

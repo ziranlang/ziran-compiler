@@ -18,8 +18,8 @@ static inline uint32_t asm_signed_word(const AsmWord *u, uint32_t x) {
 
 /* All reads precede all writes. This also handles a shuffle whose mask is
  * the destination and a narrowing pack whose two inputs are identical. */
-static inline void asm_words(const AsmWord *w, uint32_t base, unsigned dst,
-                             unsigned src, unsigned kind, unsigned imm) {
+static inline void asm_words(const AsmWord *w, uint32_t base, uint32_t source,
+                             unsigned dst, unsigned src, unsigned kind, unsigned imm) {
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
   unsigned size = 2;
@@ -35,13 +35,13 @@ static inline void asm_words(const AsmWord *w, uint32_t base, unsigned dst,
   uint32_t r[16];
   for (unsigned i = 0; i < 16 / size; i++) {
     if (kind == ZIRAN_XMM_PACKUSWB) {
-      uint32_t x =
-          asm_signed_word(&u, asm_lane_load(b, base, i < 8 ? dst : src, i % 8, 2));
+      uint32_t x = asm_signed_word(
+          &u, asm_lane_load(b, i < 8 ? base : source, i < 8 ? dst : src, i % 8, 2));
       uint32_t zero = asm_literal(&u, 0), max = asm_literal(&u, 255);
       x = asm_choose(b, ZX01_I32, asm_compare(&u, 2, x, zero), zero, x);
       r[i] = asm_choose(b, ZX01_I32, asm_compare(&u, 4, x, max), max, x);
     } else if (kind == ZIRAN_XMM_PSHUFB) {
-      uint32_t m = asm_lane_load(b, base, src, i, 1), zero = asm_literal(&u, 0);
+      uint32_t m = asm_lane_load(b, source, src, i, 1), zero = asm_literal(&u, 0);
       uint32_t at = asm_binary(&u, ZX01_ADD, asm_xmm_at(b, base, dst, 0),
                                asm_binary(&u, ZX01_BAND, m, asm_literal(&u, 15)));
       uint32_t high = asm_binary(&u, ZX01_BAND, m, asm_literal(&u, 128));
@@ -52,13 +52,13 @@ static inline void asm_words(const AsmWord *w, uint32_t base, unsigned dst,
       if ((i >= 4) == (kind == ZIRAN_XMM_PSHUFHW)) {
         lane = (i & 4) + ((imm >> (2 * (i & 3))) & 3);
       }
-      r[i] = asm_lane_load(b, base, src, lane, 2);
+      r[i] = asm_lane_load(b, source, src, lane, 2);
     } else if (kind >= ZIRAN_XMM_PSLLDQ) {
       unsigned lane = kind == ZIRAN_XMM_PSLLDQ ? i - imm : i + imm;
-      r[i] = lane < 16 ? asm_lane_load(b, base, src, lane, 1) : asm_literal(&u, 0);
+      r[i] = lane < 16 ? asm_lane_load(b, source, src, lane, 1) : asm_literal(&u, 0);
     } else if (kind >= ZIRAN_XMM_PSRLW) {
       const AsmWord *word = size == 8 ? w : &u;
-      uint32_t x = asm_lane_load(b, base, src, i, size);
+      uint32_t x = asm_lane_load(b, source, src, i, size);
       if (kind == ZIRAN_XMM_PSRAW) {
         r[i] = asm_binary(&u, ZX01_ASHR, asm_signed_word(&u, x),
                           asm_literal(&u, imm < 16 ? imm : 15));
@@ -70,7 +70,7 @@ static inline void asm_words(const AsmWord *w, uint32_t base, unsigned dst,
       }
     } else {
       uint32_t x = asm_lane_load(b, base, dst, i, size),
-               y = asm_lane_load(b, base, src, i, size);
+               y = asm_lane_load(b, source, src, i, size);
       if (kind == ZIRAN_XMM_PADDSW) {
         r[i] = asm_sat_i16(&u, asm_binary(&u, ZX01_ADD, asm_signed_word(&u, x),
                                           asm_signed_word(&u, y)));

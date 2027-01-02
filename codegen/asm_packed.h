@@ -95,9 +95,9 @@ static inline uint32_t asm_equal_bytes(const AsmWord *w, uint32_t x, uint32_t y)
 #include "asm_words.h"
 #include "asm_crypto.h"
 
-static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t *state,
-                              const ZiranAsmStep64 *s, const AsmMemory *memory,
-                              uint32_t stack) {
+static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t source,
+                              uint32_t *state, const ZiranAsmStep64 *s,
+                              const AsmMemory *memory, uint32_t stack) {
   IrBuilder *b = w->builder;
   unsigned dst = s->reg, src = s->operand & 255, kind = s->condition & ZIRAN_XMM_KIND;
   if (kind == ZIRAN_XMM_LOAD || kind == ZIRAN_XMM_STORE) {
@@ -109,19 +109,19 @@ static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t *state,
     return;
   }
   if (kind >= ZIRAN_XMM_PADDW) {
-    asm_words(w, base, dst, src, kind, (s->operand >> 8) & 255);
+    asm_words(w, base, source, dst, src, kind, (s->operand >> 8) & 255);
     return;
   }
   if (kind >= ZIRAN_XMM_ADD_PS) {
-    asm_lanes(w, base, state, dst, src, kind);
+    asm_lanes(w, base, source, state, dst, src, kind);
     return;
   }
   if (kind == ZIRAN_XMM_SHUFFLE || kind == ZIRAN_XMM_SHUF_PS) {
     uint32_t lanes[4];
     for (unsigned i = 0; i < 4; i++) {
       unsigned lane = (s->operand >> (8 + 2 * i)) & 3;
-      lanes[i] = asm_xmm_read(b, base, kind == ZIRAN_XMM_SHUF_PS && i < 2 ? dst : src,
-                              4 * lane, 32);
+      int left = kind == ZIRAN_XMM_SHUF_PS && i < 2;
+      lanes[i] = asm_xmm_read(b, left ? base : source, left ? dst : src, 4 * lane, 32);
     }
     for (unsigned i = 0; i < 4; i++) {
       asm_xmm_write(b, base, dst, 4 * i, 32, lanes[i]);
@@ -130,7 +130,7 @@ static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t *state,
   }
   uint32_t mask = 0;
   for (unsigned off = 0; off < 16; off += 8) {
-    uint32_t y = asm_xmm_read(b, base, src, off, 64);
+    uint32_t y = asm_xmm_read(b, source, src, off, 64);
     if (kind == ZIRAN_XMM_BYTE_MASK) {
       /* Multiplication gathers the eight sign bits into the top byte. */
       uint32_t sign =

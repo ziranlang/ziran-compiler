@@ -32,7 +32,7 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
   } else if (op == ZIRAN_ASM_YMM) {
     asm_ymm(&word, out->vectors, state, s, &out->data, stack);
   } else if (op == ZIRAN_ASM_XMM) {
-    asm_xmm(&word, out->vectors, state, s, flags, &out->data, stack);
+    asm_xmm(&word, out->vectors, out->vectors, state, s, flags, &out->data, stack);
   } else if (op == ZIRAN_ASM_SCAN) {
     asm_scan(&word, s, state, flags);
   } else if (op == ZIRAN_ASM_SYSCALL) {

@@ -64,13 +64,14 @@ static inline uint32_t asm_ps_lane(const AsmWord *w, unsigned kind, uint32_t x,
   return ir_append(b, ZX01_BITS, ZX01_I32, &y, 1);
 }
 
-static inline void asm_lanes(const AsmWord *w, uint32_t base, uint32_t *state,
-                             unsigned dst, unsigned src, unsigned kind) {
+static inline void asm_lanes(const AsmWord *w, uint32_t base, uint32_t source,
+                             uint32_t *state, unsigned dst, unsigned src,
+                             unsigned kind) {
   IrBuilder *b = w->builder;
   AsmWord u = {b, ZX01_I32, 32};
   uint32_t x[4], y[4], r[4];
   for (unsigned i = 0; i < 4; i++) {
-    y[i] = asm_xmm_read(b, base, src, 4 * i, 32);
+    y[i] = asm_xmm_read(b, source, src, 4 * i, 32);
     if (kind != ZIRAN_XMM_MASK_PS) {
       x[i] = asm_xmm_read(b, base, dst, 4 * i, 32);
     }
