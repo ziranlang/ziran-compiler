@@ -77,6 +77,18 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         assert int(result.stdout) == 42
         offsets.append(int(result.stderr))
     assert offsets[0] == offsets[1], offsets
+    # Distinct destination, base and scaled-index bindings share one body,
+    # including the case where the destination overwrites the base.
+    indexed = []
+    for count in (1, 8):
+        program.write_text('global main\nmain: sub rsp,32\n' + ''.join(
+            f'mov r{i},rsp\nxor ecx,ecx\nmov eax,42\nmov [r{i}+rcx*4+8],eax\n'
+            f'mov r{i}d,[r{i}+rcx*4+8]\nmov eax,r{i}d\n' for i in range(8, 8 + count)) +
+            'add rsp,32\nret\n')
+        result = run(writer, '1', image, '12', program, capture_output=True)
+        assert int(result.stdout) == 42
+        indexed.append(int(result.stderr))
+    assert indexed[0] == indexed[1], indexed
     # Static guest addresses share code even across odd-sized sections.
     fixed = []
     for count in (2, 258):

@@ -33,8 +33,8 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
   unsigned op = s->op;
   if ((op >= ZIRAN_ASM_ADD && op <= ZIRAN_ASM_TEST) || asm_is_shift(op) ||
       asm_is_rotate(op) || op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_PRODUCT ||
-      op == ZIRAN_ASM_DIV || op == ZIRAN_ASM_NEG || op == ZIRAN_ASM_CARRY || op == ZIRAN_ASM_BT ||
-      op == ZIRAN_ASM_SCAN ||
+      op == ZIRAN_ASM_DIV || op == ZIRAN_ASM_NEG || op == ZIRAN_ASM_CARRY ||
+      op == ZIRAN_ASM_BT || op == ZIRAN_ASM_SCAN ||
       (op == ZIRAN_ASM_XMM && (s->condition & ZIRAN_XMM_KIND) == ZIRAN_XMM_COMPARE)) {
     key.flags = p[1].live >> 16;
   }
@@ -73,6 +73,26 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
     if (disp) {
       key.bytes = disp <= INT16_MAX || disp >= UINT32_MAX - INT16_MAX ? 2 : 4;
       key.step.operand &= UINT64_MAX << 32;
+    }
+  }
+  /* Bind data, base and index to distinct slots in the template. Read
+   * every input before writing the result so aliases need no extra shape.
+   * Keep high-byte, bit-string and locked operands in their original form. */
+  if (asm_has_displacement(op) && !(s->condition & ZIRAN_ASM_BIT_STRING) &&
+      (s->reg < 16 || s->reg == ZIRAN_ASM_TEMP || s->reg == ZIRAN_ASM_SAVED)) {
+    int base = ziran_asm_base(s->operand), index = ziran_asm_index(s->operand);
+    if (base >= 0 || index >= 0) {
+      key.registers = index >= 0 ? 2 : 1;
+      if (s->reg < 16) {
+        key.step.reg = 0;
+      }
+      key.step.operand &= ~(UINT64_C(65535) << 32);
+      if (base >= 0) {
+        key.step.operand |= UINT64_C(2) << 32;
+      }
+      if (index >= 0) {
+        key.step.operand |= UINT64_C(3) << 40;
+      }
     }
   }
   int literal = s->reg & ZIRAN_ASM_IMMEDIATE;
@@ -251,10 +271,19 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     }
     asm_row_field(rows.units, &at, id, id >= 255 ? 2 : 1);
     if (k.registers) {
-      asm_row_field(rows.units, &at,
-                    (s[i].reg & 15) |
-                        ((s[i].reg & ZIRAN_ASM_IMMEDIATE) ? 0 : s[i].operand << 4),
-                    1);
+      unsigned fields = s[i].reg & 15;
+      if (asm_has_displacement(s[i].op)) {
+        int base = ziran_asm_base(s[i].operand), index = ziran_asm_index(s[i].operand);
+        if (base >= 0) {
+          fields |= (unsigned)base << 4;
+        }
+        if (index >= 0) {
+          fields |= (unsigned)index << 8;
+        }
+      } else if (!(s[i].reg & ZIRAN_ASM_IMMEDIATE)) {
+        fields |= (unsigned)s[i].operand << 4;
+      }
+      asm_row_field(rows.units, &at, fields, k.registers);
     }
     if (k.bytes) {
       uint64_t value = s[i].op == ZIRAN_ASM_JUMP ? s[i].operand >> 32

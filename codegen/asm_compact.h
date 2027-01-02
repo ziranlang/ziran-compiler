@@ -51,11 +51,11 @@ static inline int asm_bool_slot(unsigned j) {
 
 static inline uint32_t asm_slot_address(const AsmWord *w, uint32_t base, unsigned j,
                                         uint32_t pair) {
-  if (pair == UINT32_MAX || j > 1) {
+  if (pair == UINT32_MAX || j > 2) {
     return asm_plus(w->builder, base, j * 8);
   }
-  uint32_t index =
-      asm_binary(w, j ? ZX01_LSHR : ZX01_BAND, pair, asm_literal(w, j ? 4 : 15));
+  uint32_t field = j ? asm_binary(w, ZX01_LSHR, pair, asm_literal(w, j * 4)) : pair;
+  uint32_t index = asm_binary(w, ZX01_BAND, field, asm_literal(w, 15));
   return asm_binary(w, ZX01_ADD, base,
                     asm_binary(w, ZX01_SHL, index, asm_literal(w, 3)));
 }
@@ -202,7 +202,8 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
       AsmKey k = asm_key(s + index, p + index, a.count > 1);
       const ZiranAsmStep64 *t = a.count > 1 ? s + index : &k.step;
       unsigned op = t->op, off = asm_tag_size(i);
-      uint32_t pair = k.registers ? asm_field(&b, row, off++, 1) : UINT32_MAX;
+      uint32_t pair = k.registers ? asm_field(&b, row, off, k.registers) : UINT32_MAX;
+      off += k.registers;
       uint32_t imm = UINT32_MAX;
       if (k.bytes) {
         int displacement = asm_has_displacement(op);
