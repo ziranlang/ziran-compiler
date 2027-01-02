@@ -20,6 +20,62 @@ static uint32_t intern(void *context, const uint16_t *units, uint32_t count) {
   return index;
 }
 
+typedef struct IncludeFile {
+  struct IncludeFile *next;
+  char *path, *text;
+  size_t length;
+} IncludeFile;
+
+static char *read_source(const char *path, size_t *size) {
+  FILE *input = fopen(path, "rb");
+  if (!input) {
+    return NULL;
+  }
+  assert(!fseek(input, 0, SEEK_END));
+  long length = ftell(input);
+  assert(length >= 0 && !fseek(input, 0, SEEK_SET));
+  char *source = malloc((size_t)length + 1);
+  assert(source && fread(source, 1, length, input) == (size_t)length && !fclose(input));
+  source[length] = 0;
+  *size = length;
+  return source;
+}
+
+/* Match the Linux reference's project root and -Iinclude/ search order.
+ * The assembler borrows names and bytes across translation units. */
+static const char *read_include(void *context, const char *from, const char *name,
+                                const char **resolved, size_t *length) {
+  (void)from;
+  IncludeFile **files = context;
+  for (int i = 0; i < 2; ++i) {
+    size_t n = strlen(name) + sizeof "include/";
+    char *path = malloc(n);
+    assert(path);
+    snprintf(path, n, "%s%s", i ? "include/" : "", name);
+    IncludeFile *file = *files;
+    while (file && strcmp(file->path, path)) {
+      file = file->next;
+    }
+    if (file) {
+      free(path);
+    } else {
+      char *text = read_source(path, length);
+      if (!text) {
+        free(path);
+        continue;
+      }
+      file = malloc(sizeof *file);
+      assert(file);
+      *file = (IncludeFile){*files, path, text, *length};
+      *files = file;
+    }
+    *resolved = file->path;
+    *length = file->length;
+    return file->text;
+  }
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   assert(argc >= 4);
   ZxRuntime runtime = {0};
@@ -71,23 +127,28 @@ int main(int argc, char **argv) {
   if (argc > 4) {
     size_t count = argc - 4;
     ZiranNasmSource *sources = calloc(count, sizeof *sources);
-    assert(sources);
+    IncludeFile *files = NULL;
+    ZiranAsmIncludes *includes = calloc(count, sizeof *includes);
+    assert(sources && includes);
     for (size_t i = 0; i < count; i++) {
-      FILE *input = fopen(argv[4 + i], "rb");
-      assert(input && !fseek(input, 0, SEEK_END));
-      long length = ftell(input);
-      assert(length >= 0 && !fseek(input, 0, SEEK_SET));
-      char *source = malloc((size_t)length + 1);
-      assert(source && fread(source, 1, length, input) == (size_t)length &&
-             !fclose(input));
-      source[length] = 0;
-      sources[i] = (ZiranNasmSource){source, length, NULL};
+      includes[i] = (ZiranAsmIncludes){&files, argv[4 + i], read_include};
+      sources[i].source = read_source(argv[4 + i], &sources[i].length);
+      assert(sources[i].source);
+      sources[i].includes = &includes[i];
     }
     ok = asm_ir_nasm(sources, count, &f[3], &types, pool, compact, error, sizeof error);
     for (size_t i = 0; i < count; i++) {
       free((void *)sources[i].source);
     }
     free(sources);
+    free(includes);
+    while (files) {
+      IncludeFile *next = files->next;
+      free(files->text);
+      free(files->path);
+      free(files);
+      files = next;
+    }
   } else {
     char source[1024];
     size_t n = fread(source, 1, sizeof source, stdin);

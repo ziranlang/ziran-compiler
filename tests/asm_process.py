@@ -15,6 +15,14 @@ def check_process(writer, work):
     env = os.environ.copy()
     env.pop('ZIRAN_TEST_ASM_COMPACT', None)
     image = work / 'process.zx'
+    (work / 'include').mkdir(exist_ok=True)
+    (work / 'include' / 'result.inc').write_text('%define RESULT 42\n')
+    entry = work / 'includes.asm'
+    entry.write_text('%include "result.inc"\nglobal main\nmain: mov eax,RESULT\nret\n')
+    for mode in ('0', '4'):
+        result = subprocess.run([writer.resolve(), '1', image.resolve(), mode, entry.name],
+                                cwd=work, check=True, env=env, capture_output=True, timeout=10)
+        assert result.stdout == b'42\n', result
     # Termination tests run out of process. A normal main return produces
     # host status zero, so explicit exits also check the returned register.
     for mode in ('2', '3', '6', '7'):
@@ -50,6 +58,7 @@ def check_process(writer, work):
                                     input=f'global main\nmain: {body}\nsyscall\nret\n'.encode(),
                                     capture_output=True, timeout=10)
             assert result.returncode == 1, (body, result)
+            assert b'expanded line' in result.stderr and b'syscall' in result.stderr, result
     print('Direct and compact process images passed saved-host checks')
     from asm_start import check_start
     check_start(writer, work, disable_core)

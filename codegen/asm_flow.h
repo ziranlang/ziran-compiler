@@ -2,6 +2,7 @@
 #define ZIRAN_ASM_FLOW_H
 #include "asm_ir.h"
 #include "encode.h"
+#include <stdio.h>
 
 /* Bits 0..15 are integer registers. Bits 16..31 are bool condition results.
  * Define only predicates observed before the next flag-setting instruction. */
@@ -362,6 +363,7 @@ typedef struct {
   AsmStrings strings;
   AsmMemory data;
   int compact, process;
+  char diagnostic[160];
   uint32_t identity, vectors, vector_bytes, fp, fp_bytes, target, target_bytes;
 } AsmOutput;
 
@@ -391,6 +393,15 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (op == ZIRAN_ASM_SYSCALL &&
         (!s[i].condition ||
          (!asm_terminates(s + i) && !asm_console(s + i) && asm_number(s + i) != 39))) {
+      if (s[i].condition) {
+        snprintf(out->diagnostic, sizeof out->diagnostic,
+                 "expanded line %u: unsupported syscall %u (descriptor hint %u)",
+                 s[i].line, asm_number(s + i), (unsigned)s[i].reg);
+      } else {
+        snprintf(out->diagnostic, sizeof out->diagnostic,
+                 "expanded line %u: dynamic syscall number requires a provider",
+                 s[i].line);
+      }
       goto invalid;
     }
     if (op == ASM_FALL_OFF) {
@@ -750,8 +761,12 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
   ZiranAsmUnit unit = {27, &output, asm_unit_emit};
-  return strings.intern &&
-         ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
+  int ok = strings.intern &&
+           ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
+  if (!ok && error && capacity && output.diagnostic[0]) {
+    snprintf(error, capacity, "%s", output.diagnostic);
+  }
+  return ok;
 }
 
 static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
@@ -759,6 +774,11 @@ static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               int compact, char *error, size_t capacity) {
   AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
   ZiranAsmUnit unit = {27, &output, asm_unit_emit};
-  return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
+  int ok =
+      strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
+  if (!ok && error && capacity && output.diagnostic[0]) {
+    snprintf(error, capacity, "%s", output.diagnostic);
+  }
+  return ok;
 }
 #endif
