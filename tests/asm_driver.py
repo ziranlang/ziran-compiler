@@ -36,7 +36,8 @@ status:
             env = dict(os.environ, ZIRAN_COMPILER_PROFILE='1')
             env.pop('ZIRAN_NASM_IR', None)
             env.pop('ZIRAN_ASM_IR', None)
-            env[option] = '1'
+            if option:
+                env[option] = '1'
             result = subprocess.run([SDK / 'ziran', 'build', entry, *files, '--target',
                                      target, '-o', image], cwd=SDK.parents[1],
                                     env=env,
@@ -46,7 +47,8 @@ status:
                 return
             result.check_returncode()
             phase = b'"phase":"nasm"' if entry.suffix == '.asm' else b'"phase":"assembly"'
-            assert phase in result.stderr, result.stderr
+            if option:
+                assert phase in result.stderr, result.stderr
             subprocess.run([SDK / 'spec/zx-spec/build/zx01-check', image],
                            check=True, timeout=10)
             return subprocess.run([SDK / 'build/ziran-run', image], timeout=10).returncode
@@ -82,9 +84,32 @@ status:
         for suffix, arch in [('arm32', b'ARM32'), ('aarch64', b'AArch64')]:
             entry = root / f'main.{suffix}.s'
             entry.write_text(gas)
-            build(option='ZIRAN_ASM_IR', error=b'direct IR unavailable for ' + arch)
+            build(option='ZIRAN_ASM_IR', error=arch + b' line')
             assert image.read_bytes() == saved
-        print('Direct NASM and GNU assembly passed saved execution and failure atomicity')
+        for suffix, reg, branch, ret in [('arm32', 'r', 'b', 'bx lr'),
+                                         ('aarch64', 'x', 'b.', 'ret')]:
+            entry = root / f'main.{suffix}.s'
+            cases = [('mov R0,#8\nmov R1,#1\n1: mul R1,R1,R0\nsub R0,R0,#1\n'
+                      'cmp R0,#1\nBgt 1b\nmov R0,R1', 128),
+                     ('mov R0,#-1\ncmp R0,#1\nmov R0,#42\nBlt 1f\nmov R0,#3\n'
+                      '1: Bhi 2f\nmov R0,#7\n2:', 42),
+                     ('mov R0,#13\nmov R1,#7\neor R0,R0,R1\norr R0,R0,#4\n'
+                      'and R0,R0,#12\nb 1f\nmov R0,#2\n1:', 12),
+                     ('mov R0,#-1\nadd R0,R0,#1\ncmp R0,#0\nBne 1f\nmov R0,#37\n1:', 37)]
+            if reg == 'x':
+                cases.append(('mov x0,#-1\nmov w0,#1\nadd x0,x0,xzr\ncmp x0,#1\n'
+                              'b.ne 1f\nmov x0,#53\n1:', 53))
+            for body, status in cases:
+                body = body.replace('R', reg).replace('B', branch)
+                entry.write_text(f'.text\n.globl main\n{ret}\nmain:\n{body}\n{ret}\n')
+                for option in ('ZIRAN_ASM_IR', None):
+                    actual = build(option=option)
+                    assert actual == status, (suffix, body, option, actual, status)
+            saved = image.read_bytes()
+            entry.write_text(f'main: b missing\n{ret}\n')
+            build(option='ZIRAN_ASM_IR', error=b'invalid or unsupported direct assembly')
+            assert image.read_bytes() == saved
+        print('Direct NASM, GNU x86, ARM32 and AArch64 passed saved execution and failure atomicity')
 
 
 if __name__ == '__main__':

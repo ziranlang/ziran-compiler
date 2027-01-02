@@ -886,6 +886,8 @@ static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n
   return ok;
 }
 
+#include "asm_arm.h"
+
 typedef enum { ASM_GNU, ASM_INTEL, ASM_LINK_NASM } AsmInputMode;
 
 /* Both paths use the same borrowed emitter. Keep the detected entry convention
@@ -898,11 +900,11 @@ static inline int asm_ir_sources(AsmOutput *out, const ZiranNasmSource *sources,
     return 0;
   }
   ZiranAsmUnit unit = {27, out, asm_unit_emit};
-  int ok =
-      mode == ASM_LINK_NASM
-          ? ziran_asm_unit_nasm(sources, count, &unit, error, capacity)
-          : ziran_asm_unit_file(sources->source, sources->length, mode == ASM_INTEL,
-                                sources->includes, &unit, error, capacity);
+  int ok = mode == ASM_LINK_NASM
+               ? ziran_asm_unit_nasm(sources, count, &unit, error, capacity)
+               : ziran_asm_direct_file(sources->source, sources->length,
+                                       mode == ASM_INTEL, sources->includes, &unit,
+                                       asm_arm_emit, error, capacity);
   if (!ok && error && capacity && out->diagnostic[0]) {
     snprintf(error, capacity, "%s", out->diagnostic);
   }

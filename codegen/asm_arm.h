@@ -1,0 +1,216 @@
+#ifndef ZIRAN_ASM_ARM_H
+#define ZIRAN_ASM_ARM_H
+
+/* Bits 0..30 are guest registers, 32..41 are the ten branch predicates.
+ * W and X views share a slot. Only the compare itself knows its operand
+ * width, so carry the live boolean results across joins and back edges. */
+typedef struct {
+  uint64_t live;
+  uint32_t block, incoming, next;
+  unsigned char reached, queued;
+} ArmPoint;
+
+static inline uint64_t arm_slot(unsigned reg) {
+  return reg == 32 ? 0 : UINT64_C(1) << reg;
+}
+
+static inline int arm_falls(const ZiranArmStep *r) {
+  return r->op != ZIRAN_ASM_RETURN && (r->op != ZIRAN_ASM_JUMP || r->predicate != 10);
+}
+
+static inline void arm_enqueue(ArmPoint *p, uint32_t i, uint32_t *queue,
+                               uint32_t *size) {
+  if (!p[i].queued) {
+    p[i].queued = 1;
+    queue[(*size)++] = i;
+  }
+}
+
+static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t entry,
+                               uint32_t *queue) {
+  uint32_t size = 0;
+  p[entry].block = 1;
+  arm_enqueue(p, entry, queue, &size);
+  for (uint32_t j = 0; j < size; j++) {
+    uint32_t i = queue[j];
+    const ZiranArmStep *r = rows + i;
+    p[i].reached = 1;
+    if (r->op == ZIRAN_ASM_JUMP) {
+      ArmPoint *dest = p + r->operand;
+      dest->block = 1;
+      p[i].next = dest->incoming;
+      dest->incoming = i + 1;
+      arm_enqueue(p, r->operand, queue, &size);
+      if (arm_falls(r)) {
+        p[i + 1].block = 1;
+      }
+    }
+    if (arm_falls(r)) {
+      arm_enqueue(p, i + 1, queue, &size);
+    }
+  }
+  while (size) {
+    uint32_t i = queue[--size];
+    const ZiranArmStep *r = rows + i;
+    p[i].queued = 0;
+    uint64_t live = arm_falls(r) ? p[i + 1].live : 0;
+    if (r->op == ZIRAN_ASM_JUMP) {
+      live |= p[r->operand].live;
+      if (r->predicate != 10) {
+        live |= UINT64_C(1) << (32 + r->predicate);
+      }
+    } else if (r->op == ZIRAN_ASM_RETURN) {
+      live = 1;
+    } else {
+      live &= r->op == ZIRAN_ASM_CMP ? UINT32_MAX : ~arm_slot(r->dst);
+      if (r->op != ZIRAN_ASM_MOV) {
+        live |= arm_slot(r->left);
+      }
+      if (!r->immediate) {
+        live |= arm_slot(r->operand);
+      }
+    }
+    if (live == p[i].live) {
+      continue;
+    }
+    p[i].live = live;
+    if (i && p[i - 1].reached && arm_falls(rows + i - 1)) {
+      arm_enqueue(p, i - 1, queue, &size);
+    }
+    for (uint32_t k = p[i].incoming; k; k = p[k - 1].next) {
+      arm_enqueue(p, k - 1, queue, &size);
+    }
+  }
+}
+
+static inline IrEdge arm_edge(const ArmPoint *p, const uint32_t *state,
+                              uint32_t *args) {
+  uint32_t count = 0;
+  for (unsigned j = 0; j < 42; j++) {
+    if ((p->live >> j) & 1) {
+      args[count++] = state[j];
+    }
+  }
+  return (IrEdge){p->block, count, args};
+}
+
+static inline uint32_t arm_read(const AsmWord *w, const uint32_t *state, unsigned reg,
+                                unsigned bits) {
+  if (reg == 32) {
+    return asm_literal(w, 0);
+  }
+  if (w->bits == bits) {
+    return state[reg];
+  }
+  return ir_append(w->builder, ZX01_CONVERT, ZX01_I32, (uint32_t[]){0, state[reg]}, 2);
+}
+
+static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
+                                 uint32_t *state, uint64_t after) {
+  AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
+  uint32_t y = r->immediate ? asm_literal(&w, r->operand)
+                            : arm_read(&w, state, r->operand, bits);
+  uint32_t result = y;
+  if (r->op != ZIRAN_ASM_MOV) {
+    uint32_t x = arm_read(&w, state, r->left, bits);
+    if (r->op == ZIRAN_ASM_CMP) {
+      for (unsigned j = 0; j < 10; j++) {
+        if ((after >> (32 + j)) & 1) {
+          state[32 + j] = asm_compare(&w, j, x, y);
+        }
+      }
+      return;
+    }
+    static const uint32_t ops[] = {
+        [ZIRAN_ASM_ADD] = ZX01_ADD,  [ZIRAN_ASM_SUB] = ZX01_SUB,
+        [ZIRAN_ASM_AND] = ZX01_BAND, [ZIRAN_ASM_OR] = ZX01_BOR,
+        [ZIRAN_ASM_XOR] = ZX01_XOR,  [ZIRAN_ASM_IMUL] = ZX01_MUL};
+    result = asm_binary(&w, ops[r->op], x, y);
+  }
+  if (r->dst != 32) {
+    state[r->dst] = r->width == bits ? result
+                                     : ir_append(b, ZX01_CONVERT, ZX01_I64,
+                                                 (uint32_t[]){2, result}, 2);
+  }
+}
+
+static inline int asm_arm_emit(void *context, const ZiranArmStep *rows, size_t count,
+                               unsigned entry, unsigned bits) {
+  AsmOutput *out = context;
+  ArmPoint *p = calloc(count, sizeof *p);
+  uint32_t *queue = malloc(count * sizeof *queue);
+  IrSignature *sig = calloc(count + 1, sizeof *sig);
+  if (!p || !queue || !sig) {
+    zx_error("cannot allocate ARM flow graph");
+  }
+  arm_analyze(rows, p, entry, queue);
+  free(queue);
+  uint32_t blocks = 1, types[42], type = bits == 64 ? ZX01_I64 : ZX01_I32;
+  for (unsigned j = 0; j < 42; j++) {
+    types[j] = j < 32 ? type : ZX01_BOOL;
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (p[i].block) {
+      unsigned regs = 0, flags = 0;
+      for (unsigned j = 0; j < 42; j++) {
+        if ((p[i].live >> j) & 1) {
+          if (j < 32) {
+            regs++;
+          } else {
+            flags++;
+          }
+        }
+      }
+      p[i].block = blocks;
+      sig[blocks++] = (IrSignature){types + 32 - regs, regs + flags};
+    }
+  }
+  IrBuilder b = ir_begin(&out->fn->body, out->types, ZX01_I32, sig, blocks);
+  ir_position(&b, 0);
+  uint32_t state[42] = {0}, yes[42], no[42];
+  /* Initial NZCV is 0000 in both guest ABIs. */
+  static const unsigned initial[] = {0, 1, 0, 0, 1, 1, 1, 1, 0, 0};
+  for (unsigned j = 0; j < 42; j++) {
+    if ((p[entry].live >> j) & 1) {
+      state[j] = ir_constant(&b, types[j], j < 32 ? 0 : initial[j - 32]);
+    }
+  }
+  ir_transfer(&b, UINT32_MAX, arm_edge(p + entry, state, yes), (IrEdge){0});
+  for (size_t i = 0; i < count; i++) {
+    if (!p[i].reached) {
+      continue;
+    }
+    if (p[i].block) {
+      uint32_t first = ir_position(&b, p[i].block);
+      for (unsigned j = 0; j < 42; j++) {
+        if ((p[i].live >> j) & 1) {
+          state[j] = first++;
+        }
+      }
+    }
+    const ZiranArmStep *r = rows + i;
+    if (r->op == ZIRAN_ASM_RETURN) {
+      AsmWord w = {&b, ZX01_I32, 32};
+      ir_return(&b, asm_binary(&w, ZX01_BAND, arm_read(&w, state, 0, bits),
+                               asm_literal(&w, 255)));
+    } else if (r->op == ZIRAN_ASM_JUMP) {
+      IrEdge taken = arm_edge(p + r->operand, state, yes);
+      if (r->predicate == 10) {
+        ir_transfer(&b, UINT32_MAX, taken, (IrEdge){0});
+      } else {
+        ir_transfer(&b, state[32 + r->predicate], taken,
+                    arm_edge(p + i + 1, state, no));
+      }
+    } else {
+      arm_operation(&b, r, bits, state, p[i + 1].live);
+      if (p[i + 1].block) {
+        ir_transfer(&b, UINT32_MAX, arm_edge(p + i + 1, state, yes), (IrEdge){0});
+      }
+    }
+  }
+  out->fn->values = ir_finish(&b);
+  free(sig);
+  free(p);
+  return 1;
+}
+#endif
