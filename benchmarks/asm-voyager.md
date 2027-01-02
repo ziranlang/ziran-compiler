@@ -239,3 +239,19 @@ With `ZIRAN_COMPILER_PROFILE=1`, the default Voyager build generated
 one C module and reconstructed 179 functions from registers. With
 `ZIRAN_ASM_IR=1` all five counts were zero and all 11 functions entered
 the encoder as typed bodies. Both image hashes matched the unprofiled runs.
+
+### NASM directive recognition
+
+Assembly `140ca1d` uses ASCII case folding for directive names. All 13
+alternating ordered-unit pairs improved. The median fell from 101.65 to
+96.61 ms with identical step, section, initialized byte and zero-fill counts.
+
+| Path | Five builds in ms | Median ms | Median peak KiB | Version ms | About ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Default via C | 364, 368, 355, 392, 373 | 368 | 76516 | 15.63 | 46.63 |
+| Direct IR | 188, 181, 180, 188, 185 | 185 | 38832 | 12.10 | 61.99 |
+
+Each path retained its image hash and passed the structural reader and
+five native comparisons. At 185 ms, direct compilation is 3.38 times as
+fast as the original 625 ms baseline. Headless about still takes 33%
+longer on the direct image than on the current default image.
