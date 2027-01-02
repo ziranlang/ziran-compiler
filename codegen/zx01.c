@@ -2,6 +2,7 @@
  * Branches split blocks. Short-lived temporaries cross edges as explicit
  * arguments. Within a block moves are SSA aliases, never copies. */
 #include "encode.h"
+#include "typed_ir.h"
 #include "../../zx/image.h"
 #include "../../zx/ops01.h"
 #include "../../zx/ssa.h"
@@ -29,30 +30,10 @@
 #define NONE UINT32_MAX
 #define ENTRY_BOTH 8u
 
-typedef struct {
-  uint32_t *words;
-  size_t size, capacity;
-} Graph;
+typedef IrWords Graph;
 
-static uint32_t *reserve(Graph *g, size_t count) {
-  if (count > UINT32_MAX / 4 - g->size) {
-    zx_error("ZX01 image too large");
-  }
-  size_t end = g->size + count;
-  if (end > g->capacity) {
-    size_t capacity = g->capacity ? g->capacity : 512;
-    while (capacity < end) {
-      capacity = capacity <= UINT32_MAX / 8 ? capacity * 2 : UINT32_MAX / 4;
-    }
-    g->words = realloc(g->words, capacity * sizeof *g->words);
-    if (!g->words) {
-      zx_error("out of memory");
-    }
-    g->capacity = capacity;
-  }
-  uint32_t *start = g->words + g->size;
-  g->size = end;
-  return start;
+static inline uint32_t *reserve(Graph *g, size_t count) {
+  return ir_reserve(g, count);
 }
 
 /* Each analysis owns one buffer for the entire image. Reserve all its rows
@@ -73,11 +54,6 @@ static void push(Graph *g, uint32_t x) {
   } else {
     *reserve(g, 1) = x;
   }
-}
-
-/* Scratch header for the compiler graph, never serialized as an instruction. */
-static inline uint32_t lower_header(uint32_t op, uint32_t type, uint32_t n) {
-  return op | (type << 8) | ((n < UINT16_MAX ? n : UINT16_MAX) << 16);
 }
 
 static uint32_t *slots(uint32_t n) {
@@ -280,7 +256,7 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
       }
     }
   }
-  uint32_t header = lower_header(op, type, (uint32_t)n);
+  uint32_t header = ir_header(op, type, (uint32_t)n);
   size_t prefix = 1 + (n >= UINT16_MAX);
   if (reusable(op, type)) {
     uint32_t hash = op * 31u + type;
@@ -354,28 +330,8 @@ static uint32_t instruction(Lower *l, uint32_t op, uint32_t type, size_t n,
   if (type) {
     record_type(l, l->next, known);
   }
-  g->words[l->instructions]++;
-  Graph *lines = l->lines;
-  if (lines->size < lines->capacity) {
-    lines->words[lines->size++] = l->line;
-  } else {
-    *reserve(lines, 1) = l->line;
-  }
-  size_t count = n + prefix;
-  uint32_t *out;
-  if (count <= g->capacity - g->size) {
-    out = g->words + g->size;
-    g->size += count;
-  } else {
-    out = reserve(g, count);
-  }
-  out[0] = header;
-  if (prefix == 2) {
-    out[1] = (uint32_t)n;
-  }
-  if (n) {
-    memcpy(out + prefix, words, n * sizeof *words);
-  }
+  push(l->lines, l->line);
+  ir_emit(g, l->instructions, op, type, words, n);
   return type ? l->next++ : NONE;
 }
 
@@ -1377,8 +1333,8 @@ static uint32_t parameter(const ZxFunction *fn, uint32_t k) {
 }
 
 static void start_block(Lower *l, uint32_t params) {
-  uint32_t *block = reserve(l->out, (size_t)params + 2);
-  block[0] = params;
+  l->instructions = ir_block(l->out, params);
+  uint32_t *block = l->out->words + l->instructions - params - 1;
   for (uint32_t i = 0; i < params; i++) {
     uint32_t type = parameter(l->fn, i);
     block[i + 1] = type;
@@ -1389,8 +1345,6 @@ static void start_block(Lower *l, uint32_t params) {
       }
     }
   }
-  l->instructions = l->out->size - 1;
-  block[params + 1] = 0;
 }
 
 static int live_argument(const Lower *l, uint32_t block, uint32_t reg) {
@@ -1590,7 +1544,7 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
     memmove(g->words + count + 2, g->words + count + 1, n * sizeof(uint32_t));
     g->words[count + 1] = n;
   }
-  g->words[count] = lower_header(op, ZX01_VOID, n);
+  g->words[count] = ir_header(op, ZX01_VOID, n);
 }
 
 /* read_value may emit loads and relocate the output graph while assembling
@@ -3084,7 +3038,7 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
       if (op->count != 1 || types[dst] != typed_result(f)) {
         return 0;
       }
-      *start = lower_header(ZX01_RETURN, ZX01_VOID, 1);
+      *start = ir_header(ZX01_RETURN, ZX01_VOID, 1);
       *out++ = ids[dst];
       lines[made] = 0;
       *values = f->arity + made;
@@ -3098,7 +3052,7 @@ static int lower_scalar_block(const ZxFunction *f, const ZxProgram *p,
     default:
       return 0;
     }
-    *start = lower_header(code, type, n);
+    *start = ir_header(code, type, n);
     types[dst] = type;
     /* An exact match needs the same opcode and first operand. A bit
      * collision only costs a search, always followed by the full check. */
@@ -3361,12 +3315,10 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
   /* Lowering numbers parameters and results in stream order. Initialize each
      definition here while its instruction and block are already in hand. */
   int debug = 0;
-  uint32_t *src = body->words + 1;
+  IrCursor cursor = {body->words + 1, body->words + body->size};
   for (uint32_t b = 0; b < blocks; b++) {
     CleanBlock *block = &bs[b];
-    block->params = *src++;
-    block->types = src;
-    src += block->params;
+    block->types = ir_read_block(&cursor, &block->params, &block->count);
     block->first = value;
     if (block->params > values - value) {
       zx_error("ZX01 excess block parameters");
@@ -3376,20 +3328,11 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
       defs[value] = NONE;
       owner[value] = b;
     }
-    block->count = *src++;
     block->start = count;
     for (uint32_t j = 0; j < block->count; j++) {
-      uint32_t header = *src++;
       CleanOp *op = &ops[count++];
       op->live = 0;
-      op->op = header & 255;
-      op->type = (header >> 8) & 255;
-      op->n = header >> 16;
-      if (op->n == UINT16_MAX) {
-        op->n = *src++;
-      }
-      op->a = src;
-      src += op->n;
+      op->a = ir_read_op(&cursor, &op->op, &op->type, &op->n);
       debug |= op->op == ZX01_DEBUG_INFO || op->op == ZX01_DEBUG_SCOPE;
       if (op->type) {
         if (value == values) {
@@ -3405,7 +3348,7 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
       op->line = count <= lines->size ? lines->words[count - 1] : 0;
     }
   }
-  if (value != values) {
+  if (cursor.at != cursor.end || value != values) {
     zx_error("ZX01 incomplete value table");
   }
   for (uint32_t b = 0; b < blocks; b++) {
@@ -3689,7 +3632,7 @@ remap:
            stream. The output header never overlaps the unread operands. */
         uint32_t prefix = clean_prefix[op->op];
         if (prefix != MIXED_OPERANDS) {
-          *out++ = lower_header(op->op, op->type, n);
+          *out++ = ir_header(op->op, op->type, n);
           if (n >= UINT16_MAX) {
             *out++ = n;
           }
@@ -3708,7 +3651,7 @@ remap:
           }
         }
       }
-      *out++ = lower_header(op->op, op->type, n);
+      *out++ = ir_header(op->op, op->type, n);
       if (n >= UINT16_MAX) {
         *out++ = n;
       }
@@ -3786,39 +3729,34 @@ static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link
     ENCODE_END(clean);
   }
   emit_lines(table);
-  const uint32_t *src = body->words;
+  IrCursor cursor = {body->words + 1, body->words + body->size};
   size_t frame = image->size - 5;
-  uint32_t blocks = *src++, next = 0;
+  uint32_t blocks = body->words[0], next = 0;
   push(image, blocks);
   for (uint32_t b = 0; b < blocks; b++) {
-    uint32_t params = *src;
+    uint32_t params, ops;
+    const uint32_t *types = ir_read_block(&cursor, &params, &ops);
     next += params;
-    size_t words = (size_t)params + 2;
-    uint32_t ops = src[words - 1];
     size_t first = image->size, at = first * 4;
     /* The encoder leaves the destination untouched if the prefix does not
        fit. Size it separately only when we need to grow the image. */
     size_t prefix = zx01_encode_block((unsigned char *)image->words + at,
-                                      image->capacity * 4 - at, src + 1, params, ops);
+                                      image->capacity * 4 - at, types, params, ops);
     if (!prefix) {
-      prefix = zx01_encode_block(NULL, 0, src + 1, params, ops);
+      prefix = zx01_encode_block(NULL, 0, types, params, ops);
       if (!prefix || prefix > (UINT32_MAX & ~3u) - at) {
         zx_error("invalid ZX01 block prefix");
       }
       reserve(image, (prefix + 3) / 4);
-      if (zx01_encode_block((unsigned char *)image->words + at, prefix, src + 1, params,
+      if (zx01_encode_block((unsigned char *)image->words + at, prefix, types, params,
                             ops) != prefix) {
         zx_error("invalid ZX01 block prefix");
       }
     }
     at += prefix;
-    src += words;
     for (uint32_t i = 0; i < ops; i++) {
-      uint32_t header = *src++, n = header >> 16;
-      uint32_t op = header & 255, type = (header >> 8) & 255;
-      if (n == UINT16_MAX) {
-        n = *src++;
-      }
+      uint32_t op, type, n;
+      const uint32_t *src = ir_read_op(&cursor, &op, &type, &n);
       /* The header and count need at most seven bytes. Only grow when the
        * widest possible record would cross the current allocation. */
       if (image->capacity * 4 - at < 7 || n > (image->capacity * 4 - at - 7) / 4) {
@@ -3835,7 +3773,6 @@ static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link
         zx_error("invalid ZX01 instruction");
       }
       at += span;
-      src += n;
       next += type != ZX01_VOID;
     }
     size_t padding = (0u - at) & 3u;
@@ -3850,7 +3787,7 @@ static void emit_body(Graph *image, Graph *body, LineTable *table, Linkage *link
       }
     }
   }
-  if (src != body->words + body->size) {
+  if (cursor.at != cursor.end) {
     zx_error("inconsistent ZX01 function body");
   }
   image->words[frame] = (uint32_t)((image->size - frame - 1) * 4);
@@ -4176,22 +4113,14 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
           push(g, access_signature(g, sig_count, set, type));
           push(g, 0);
           push(&body, 1);
-          push(&body, set);
+          size_t block = ir_block(&body, set);
           if (set) {
-            push(&body, type);
+            body.words[block - 1] = type;
           }
-          push(&body, 2);
-          push(&body, lower_header(set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
-                                   set ? ZX01_VOID : type, 2 + set));
-          push(&body, i);
-          push(&body, k);
-          if (set) {
-            push(&body, 0);
-          }
-          push(&body, lower_header(ZX01_RETURN, ZX01_VOID, !set));
-          if (!set) {
-            push(&body, 0);
-          }
+          uint32_t args[] = {i, k, 0};
+          ir_emit(&body, block, set ? ZX01_GLOBAL_SET : ZX01_GLOBAL_GET,
+                  set ? ZX01_VOID : type, args, 2 + set);
+          ir_emit(&body, block, ZX01_RETURN, ZX01_VOID, args + 2, !set);
           /* One setter parameter or one getter result. */
           emit_body(g, &body, &listing, &link, 1);
         }

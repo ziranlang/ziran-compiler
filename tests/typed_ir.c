@@ -1,0 +1,62 @@
+/* The optimizer and writer must agree at both sides of the long count escape.
+ * Build with cc -std=c11 tests/typed_ir.c and run the resulting executable. */
+#include "../codegen/typed_ir.h"
+#include <assert.h>
+#include <setjmp.h>
+
+static jmp_buf rejected;
+
+_Noreturn void zx_error(const char *message, ...) {
+  (void)message;
+  longjmp(rejected, 1);
+}
+
+static void truncated(uint32_t *words, size_t length, int block) {
+  IrCursor cursor = {words, words + length};
+  uint32_t op, type, n;
+  if (!setjmp(rejected)) {
+    if (block) {
+      ir_read_block(&cursor, &type, &n);
+    } else {
+      ir_read_op(&cursor, &op, &type, &n);
+    }
+    abort();
+  }
+}
+
+int main(void) {
+  IrWords body = {0};
+  *ir_reserve(&body, 1) = 2;
+  size_t first = ir_block(&body, 1);
+  body.words[first - 1] = 3;
+  uint32_t *args = calloc(UINT16_MAX + 1u, sizeof *args);
+  assert(args);
+  for (uint32_t n = UINT16_MAX - 1u; n <= UINT16_MAX + 1u; n++) {
+    args[n - 1] = n;
+    ir_emit(&body, first, 9, 3, args, n);
+  }
+  free(args);
+  size_t second = ir_block(&body, 0);
+  ir_emit(&body, second, 1, 0, NULL, 0);
+  IrCursor cursor = {body.words + 1, body.words + body.size};
+  uint32_t params, count, op, type, n;
+  uint32_t *types = ir_read_block(&cursor, &params, &count);
+  assert(params == 1 && types[0] == 3 && count == 3);
+  for (uint32_t i = 0; i < count; i++) {
+    uint32_t *start = cursor.at;
+    uint32_t *values = ir_read_op(&cursor, &op, &type, &n);
+    assert(op == 9 && type == 3 && n == UINT16_MAX - 1u + i && values[n - 1] == n);
+    truncated(start, (size_t)(cursor.at - start) - 1, 0);
+    if (i) {
+      truncated(start, 1, 0);
+    }
+  }
+  ir_read_block(&cursor, &params, &count);
+  assert(!params && count == 1);
+  ir_read_op(&cursor, &op, &type, &n);
+  assert(op == 1 && !type && !n && cursor.at == cursor.end);
+  truncated(body.words + 1, 2, 1);
+  truncated(body.words + 1, 3, 1);
+  free(body.words);
+  return 0;
+}
