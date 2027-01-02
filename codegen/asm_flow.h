@@ -215,11 +215,9 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
   if (s->op == ZIRAN_ASM_SYSCALL) {
     uint32_t flags = out & asm_bit(11) ? 0x05150000u : 0;
     return (out & ~(3u | asm_bit(11))) | flags |
-           (asm_number(s) == 257   ? asm_bit(7) | asm_bit(6) | asm_bit(2) | asm_bit(10)
-            : asm_number(s) == 3   ? asm_bit(7)
-            : asm_console(s)       ? asm_bit(2) | asm_bit(6)
+           (asm_console(s)         ? asm_bit(2) | asm_bit(6)
             : asm_number(s) == 228 ? asm_bit(7) | asm_bit(6)
-                                   : 0);
+                                   : asm_file_plan(asm_number(s)).inputs);
   }
   if (s->op == ASM_BAD_TOKEN) {
     return 0;
@@ -398,7 +396,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     unsigned op = s[i].op;
     if (op == ZIRAN_ASM_SYSCALL &&
         (!s[i].condition || (!asm_terminates(s + i) && !asm_console(s + i) &&
-                             asm_number(s + i) != 3 && asm_number(s + i) != 257 &&
+                             !asm_file_plan(asm_number(s + i)).blocks &&
                              asm_number(s + i) != 39 && asm_number(s + i) != 228))) {
       if (s[i].condition) {
         snprintf(out->diagnostic, sizeof out->diagnostic,
@@ -411,8 +409,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       }
       goto invalid;
     }
-    if (op == ZIRAN_ASM_SYSCALL &&
-        (asm_number(s + i) == 257 || asm_number(s + i) == 3)) {
+    if (op == ZIRAN_ASM_SYSCALL && asm_file_plan(asm_number(s + i)).blocks) {
       out->file_bytes = ASM_FD_BYTES;
       memory = 1;
       bits = 64;

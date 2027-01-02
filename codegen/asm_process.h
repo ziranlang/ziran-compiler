@@ -18,21 +18,54 @@ static inline int asm_console(const ZiranAsmStep64 *s) {
          s->reg <= 2;
 }
 
+/* File routines are emitted inline in either graph. Keep their input
+ * register masks and block layouts together, including path scan loops. */
+typedef struct {
+  unsigned blocks, inputs, scan, second;
+} AsmFilePlan;
+
+static inline AsmFilePlan asm_file_plan(unsigned nr) {
+  uint32_t a = asm_bit(7), ab = a | asm_bit(6), abc = ab | asm_bit(2),
+           abcd = abc | asm_bit(10);
+  switch (nr) {
+  case 3:
+  case 74:
+    return (AsmFilePlan){5, a, 0, 0};
+  case 4:
+    return (AsmFilePlan){10, ab, 1, 0};
+  case 5:
+  case 77:
+    return (AsmFilePlan){6, ab, 0, 0};
+  case 257:
+    return (AsmFilePlan){15, abcd, 2, 9};
+  case 258:
+    return (AsmFilePlan){10, abc, 2, 0};
+  case 263:
+    return (AsmFilePlan){11, abc, 2, 0};
+  case 264:
+    return (AsmFilePlan){17, abcd, 2, 9};
+  default:
+    return (AsmFilePlan){0};
+  }
+}
+
 static inline unsigned asm_process_blocks(const ZiranAsmStep64 *s, IrSignature *sig,
                                           uint32_t at, const uint32_t *wide) {
   if (s->op != ZIRAN_ASM_SYSCALL || asm_terminates(s)) {
     return 0;
   }
-  if (asm_number(s) == 257 || asm_number(s) == 3) {
-    int open = asm_number(s) == 257;
-    unsigned blocks = open ? 15 : 5;
+  AsmFilePlan plan = asm_file_plan(asm_number(s));
+  if (plan.blocks) {
     if (sig) {
-      if (open) {
-        sig[at + 1] = sig[at + 8] = (IrSignature){wide, 1};
+      if (plan.scan) {
+        sig[at + plan.scan - 1] = (IrSignature){wide, 1};
       }
-      sig[at + blocks - 1] = (IrSignature){wide, 1};
+      if (plan.second) {
+        sig[at + plan.second - 1] = (IrSignature){wide, 1};
+      }
+      sig[at + plan.blocks - 1] = (IrSignature){wide, 1};
     }
-    return blocks;
+    return plan.blocks;
   }
   if (asm_number(s) == 228) {
     if (sig) {
