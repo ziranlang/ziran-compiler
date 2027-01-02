@@ -44,6 +44,16 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
   if (group) {
     return key;
   }
+  /* RCX observes the return PC. Keep that per-site value in the row so
+   * the service call and its error paths are emitted only once. */
+  if (op == ZIRAN_ASM_SYSCALL) {
+    key.step.operand &= UINT64_MAX << 32;
+    key.bytes = asm_terminates(s) ? 0 : 4;
+    if (!asm_console(s)) {
+      key.step.reg = 255;
+    }
+    return key;
+  }
   if (op == ZIRAN_ASM_JUMP) {
     key.step.operand &= UINT64_MAX << 32;
     if (s->condition == ZIRAN_ASM_TARGET_EQ || s->condition == ZIRAN_ASM_TARGET_ABOVE) {
@@ -248,7 +258,7 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     }
     if (k.bytes) {
       uint64_t value = s[i].op == ZIRAN_ASM_JUMP ? s[i].operand >> 32
-                       : asm_has_displacement(s[i].op)
+                       : s[i].op == ZIRAN_ASM_SYSCALL || asm_has_displacement(s[i].op)
                            ? (uint32_t)s[i].operand
                            : s[i].operand & asm_mask(s[i].width);
       if (asm_fixed_access(s + i)) {

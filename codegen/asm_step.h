@@ -38,7 +38,8 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
     if (flags) {
       state[11] = asm_saved_flags(&word, state);
     }
-    state[1] = asm_literal(&word, (uint32_t)s->operand);
+    state[1] =
+        immediate == UINT32_MAX ? asm_literal(&word, (uint32_t)s->operand) : immediate;
     state[0] = !asm_console(s) && asm_file_plan(asm_number(s)).blocks
                    ? asm_file_step(&word, out, stack, state, s)
                : asm_number(s) == 228

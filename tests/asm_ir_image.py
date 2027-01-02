@@ -88,6 +88,16 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         fixed.append(int(result.stderr))
     assert fixed[0] == fixed[1], fixed
     print('2 and 258 pairs of fixed data accesses, compact IR values', fixed, flush=True)
+    sites = []
+    for count in (2, 258):
+        program.write_text('global main\nmain: mov edi,67\n' +
+                           'mov eax,3\nsyscall\n' * count + 'mov eax,ecx\nret\n')
+        result = run(writer, '1', image, '12', program, capture_output=True)
+        assert int(result.stdout) == 0x80000005 + 7 * count, result
+        run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+        sites.append(int(result.stderr))
+    assert sites[0] == sites[1], sites
+    print('2 and 258 syscall sites, compact IR values', sites, flush=True)
     # Cross the one-byte tag boundary, including an extended final return.
     program.write_text('global main\nmain: mov eax,42\n' + ''.join(
         f'shl r{reg},{shift}\n' for reg in range(8, 13) for shift in range(1, 64)) + 'ret\n')
