@@ -186,3 +186,20 @@ reader and five Linux reference checks passed for both. Direct version and
 about took 11.56 and 61.80 ms over seven measured launches after warm-up.
 Direct compilation reached 2.69 times baseline throughput with 51.8% less
 peak memory. The goal is 62.5 ms per complete build.
+
+### Integer encoder dispatch
+
+With assembly `7917e90` the encoder borrows the parser's operand array,
+restricts the MVEX lookup and dispatches common scalar operations earlier.
+Across 13 alternating pairs the ordered NASM unit median fell from 148.16
+to 135.54 ms with 12 faster pairs. The four unit counts stayed equal.
+
+| Path | Build ms | Median peak KiB | Version ms | About ms |
+| --- | ---: | ---: | ---: | ---: |
+| Default via C | 352 | 81408 | 15.60 | 44.41 |
+| Direct IR | 226 | 43028 | 11.00 | 62.27 |
+
+Direct full builds took 226, 220, 221, 233 and 247 ms. The two images
+retained their respective hashes and passed the independent reader and
+five Linux reference checks. Direct compilation reached 2.77 times the
+original baseline. About remains slower on the direct image.
