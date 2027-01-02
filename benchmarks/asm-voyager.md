@@ -284,3 +284,16 @@ RSS was 42280 KiB and the largest peak was 42856 KiB. The unchanged
 1897040-byte image passed the structural reader and all five Linux
 comparisons. Seven warm launches gave medians of 12.34 ms for version
 and 61.55 ms for headless about.
+
+Compiler `4e5f1d1e` reuses each reverse branch link for its destination
+after liveness analysis. In 27 alternating writer pairs, median peak RSS
+fell from 34376 to 33060 KiB (25 pairs lower). Median times were 135.87
+and 134.13 ms. Assembly `db44c4f` releases symbols, relocations and encoded
+text before the direct IR callback. In a second 27-pair comparison, peak
+RSS fell from 33296 to 28380 KiB (all pairs lower). Times were 141.97 and
+141.88 ms. The standalone writer produced the same bytes in every run.
+
+Full direct builds took 170, 169, 187, 175 and 169 ms with median peak RSS
+37204 KiB and maximum 37432 KiB. The 1897040-byte image was unchanged and
+passed the structural reader and all five Linux comparisons. Seven warm
+launches gave 11.85 ms for version and 63.38 ms for headless about.
