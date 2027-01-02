@@ -184,6 +184,16 @@ static inline uint32_t arm_shift(const AsmWord *w, unsigned op, unsigned bits,
   return arm_select(w->builder, w->type, asm_compare(w, 7, low, mask), result, fill);
 }
 
+/* AArch64 ANDS and TST clear carry and overflow. Signed conditions
+ * therefore compare the masked result with zero, and LO and LS hold. */
+static inline uint32_t arm_logical_test(const AsmWord *w, unsigned j, uint32_t result) {
+  if (j < 6 || j == 11 || j == 12) {
+    unsigned pred = j < 6 ? j : j == 11 ? 2 : 5;
+    return asm_compare(w, pred, result, asm_literal(w, 0));
+  }
+  return ir_constant(w->builder, ZX01_BOOL, j == 6 || j == 7 || j == 14);
+}
+
 static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
                                  uint32_t *state, uint64_t after) {
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
@@ -237,7 +247,8 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
       for (unsigned j = 0; j < ZIRAN_ARM_PREDICATES; j++) {
         if (j != ZIRAN_ARM_ALWAYS && ((after >> (32 + j)) & 1)) {
           static const unsigned extra[] = {8, 9, 0, 1};
-          uint32_t test = j > ZIRAN_ARM_ALWAYS
+          uint32_t test = r->op == ZIRAN_ASM_AND ? arm_logical_test(&w, j, result)
+                          : j > ZIRAN_ARM_ALWAYS
                               ? asm_condition(&w, extra[j - ZIRAN_ARM_ALWAYS - 1],
                                               r->op, x, y, result)
                           : r->op == ZIRAN_ASM_ADD ? arm_add_test(&w, j, x, y, result)

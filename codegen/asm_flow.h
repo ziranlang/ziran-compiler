@@ -933,7 +933,7 @@ static inline int asm_ir_sources(AsmOutput *out, const ZiranNasmSource *sources,
       (mode != ASM_LINK_NASM && count != 1)) {
     return 0;
   }
-  ZiranAsmUnit unit = {29, out, asm_unit_emit};
+  ZiranAsmUnit unit = {30, out, asm_unit_emit};
   int ok = mode == ASM_LINK_NASM
                ? ziran_asm_edit_nasm(sources, count, unit.version, out, asm_unit_edit,
                                      error, capacity)

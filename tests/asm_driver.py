@@ -167,7 +167,17 @@ status:
                      'cmpeq r0,#0\naddgt r0,r0,#3', 14),
                 ])
             if reg == 'x':
+                # C and V are clear after TST even if CMP set carry first.
+                for condition, expected in zip(
+                        'eq ne lt le gt ge lo ls hi hs mi pl vs vc'.split(),
+                        (0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 1)):
+                    cases.append((f'mov w1,#-1\ncmp w1,#1\ntst w1,#0x80000000\ncset x0,{condition}', expected))
                 cases.extend([
+                    ('mov x0,#42\ntst x0,#1\nb.eq 1f\nmov x0,#1\n1:', 42),
+                    ('mov x0,#-1\nands w0,w0,#15\nlsr x0,x0,#32', 0),
+                    ('mov x0,#-1\nmov x1,#21\nands x0,x0,x1,ror #63\nb.gt 1f\nmov x0,#1\n1:', 42),
+                    ('mov x0,#-1\nmov x1,#1\ntst x0,x1,lsl #63\ncset x0,mi', 1),
+                    ('mov x0,#42\nands xzr,x0,xzr\nb.eq 1f\nmov x0,#1\n1:', 42),
                     ('mov x0,#44\nmov w1,#255\nadd x0,x0,w1,sxtb #1', 42),
                     ('mov x1,#-1\nmov x2,#0\nadd x0,x2,w1,uxtb\nlsr x0,x0,#8', 0),
                     ('mov w1,#65535\nmov x2,#0\nadd x0,x2,w1,sxth #4\nlsr x0,x0,#60', 15),
