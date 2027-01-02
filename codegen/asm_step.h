@@ -43,6 +43,8 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
         asm_merge(&word, state[2], asm_slice(&word, mask, 0, s->width), 2, s->width);
   } else if (op == ZIRAN_ASM_DIV) {
     asm_divide(&word, s, state, trap);
+  } else if (asm_is_rotate(op)) {
+    asm_rotate(&word, s, state, flags);
   } else if (asm_is_shift(op)) {
     asm_shift(&word, s, state, flags);
   } else if (op >= ZIRAN_ASM_LOAD && op <= ZIRAN_ASM_POP) {
