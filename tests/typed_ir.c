@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <setjmp.h>
 
+_Static_assert(sizeof(IrOp) <= sizeof(uint32_t *) + 16, "IR operation index grew");
 static jmp_buf rejected;
 
 _Noreturn void zx_error(const char *message, ...) {

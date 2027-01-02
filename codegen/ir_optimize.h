@@ -398,7 +398,10 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
     for (uint32_t j = 0; j < block->count; j++) {
       CleanOp *op = &ops[count++];
       op->live = 0;
-      op->a = ir_read_op(&cursor, &op->op, &op->type, &op->n);
+      uint32_t code, type;
+      op->a = ir_read_op(&cursor, &code, &type, &op->n);
+      op->op = (uint8_t)code;
+      op->type = (uint8_t)type;
       if (!ir_opcode(op->op) || !ir_type(op->type)) {
         zx_error("invalid IR instruction %u type %u in block %u operation %u", op->op,
                  op->type, b, j);

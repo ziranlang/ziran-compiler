@@ -148,8 +148,11 @@ static inline uint32_t *ir_read_op(IrCursor *cursor, uint32_t *op, uint32_t *typ
  * instruction. A forward destination may refer to any declared block except
  * entry, so validate edges only after indexing all blocks. */
 typedef struct {
-  uint32_t op, type, n, result, line, *a;
-  int live;
+  uint32_t *a;
+  uint32_t n, result, line;
+  /* Tags occupy one byte each in the instruction header. Keep full-width
+   * operand counts for long calls and branches. */
+  uint8_t op, type, live;
 } IrOp;
 
 typedef struct {
