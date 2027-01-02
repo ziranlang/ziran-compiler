@@ -100,3 +100,26 @@ reference cases. Direct launch medians were 11.88 ms for version and 69.10 ms
 for the about page. Full build medians just before this change were 387 ms
 and 277 ms respectively, so the isolated improvement was too small to
 establish an end-to-end gain across those batches.
+
+### Compact optimizer index and byte rows
+
+`b6a06a3c` reduced each indexed operation from 40 to 24 bytes on 64-bit
+hosts. Its five-build median was 270 ms direct with 41,912 KiB peak RSS.
+The complete process peak still varies between runs. Assembly `dc50a5df`
+then removed formatting and reparsing for byte rows. Alternating the two
+assembly builds for 13 pairs after warm-up reduced the median for the
+ordered unit alone from 169.11 to 157.53 ms, with all pairs faster. NASM
+section comparisons matched on 75 of 75 Voyager sources.
+
+Compiler `224a01c7` pins both changes. Both paths retained their previous
+image hashes and passed the independent reader and five Linux reference
+checks. The launch columns give medians of seven launches after warm-up.
+
+| Path | Build ms | Median ms | Peak KiB per build | Version ms | About ms |
+| --- | --- | ---: | --- | ---: | ---: |
+| Default | 366, 375, 371, 380, 375 | 375 | 80824, 80812, 80680, 81476, 81996 | 14.69 | 45.09 |
+| Direct | 257, 253, 255, 254, 252 | 254 | 42852, 43040, 43408, 43232, 43544 | 11.31 | 68.37 |
+
+The direct path is 2.46 times as fast as the original 625 ms baseline and
+1.48 times as fast as the current default for this build. Its median peak
+was 43,232 KiB. Keep it opt-in while the headless about page is slower.
