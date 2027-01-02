@@ -82,6 +82,7 @@ static inline uint32_t asm_equal_bytes(const AsmWord *w, uint32_t x, uint32_t y)
 }
 
 #include "asm_lanes.h"
+#include "asm_words.h"
 
 static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t *state,
                               const ZiranAsmStep64 *s, const AsmMemory *memory,
@@ -90,6 +91,10 @@ static inline void asm_packed(const AsmWord *w, uint32_t base, uint32_t *state,
   unsigned dst = s->reg, src = s->operand & 255, kind = s->condition & ZIRAN_XMM_KIND;
   if (kind == ZIRAN_XMM_LOAD || kind == ZIRAN_XMM_STORE) {
     asm_packed_memory(w, base, state, s, memory, stack);
+    return;
+  }
+  if (kind >= ZIRAN_XMM_PADDW) {
+    asm_words(w, base, dst, src, kind, (s->operand >> 8) & 255);
     return;
   }
   if (kind >= ZIRAN_XMM_ADD_PS) {
