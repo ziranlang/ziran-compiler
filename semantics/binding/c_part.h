@@ -81,7 +81,7 @@ static void part_signature(LibraryRecord *r, const char *name, CType *type) {
     LibraryRecord shape = {0};
     CRecord *parents[128] = {0};
     part_shape(&shape, type, parents, 0);
-    zx_sha256_hex(shape.data, shape.at, digest);
+    compiler_host_sha256(shape.data, shape.at, digest);
     free(shape.data);
   }
   memcpy(saved, digest, sizeof saved);
@@ -108,7 +108,7 @@ static void part_headers(LibraryRecord *r) {
     size_t length = h ? h->length : 0;
     const char *data = h ? h->text : frontend_read_source(f, path, &length);
     char digest[65];
-    zx_sha256_hex(data, length, digest);
+    compiler_host_sha256(data, length, digest);
     if (strcmp(record_name(r, digest), digest)) {
       zx_error("changed C part header %s", path);
     }

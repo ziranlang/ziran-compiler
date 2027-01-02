@@ -2,7 +2,12 @@
  * trusted inputs from a single build, never searched as a persistent cache.
  * Discovery restores declarations, prepare reserves numbers, and lower interns
  * strings in program order. No package or ZX reader goes through this path. */
+#ifdef ZIRAN_HOST_SHA256
+void compiler_host_sha256(const char *data, size_t length, char digest[65]);
+#else
 #include "../../../zx/sha256.h"
+#define compiler_host_sha256 zx_sha256_hex
+#endif
 #include "../../core/library_records.h"
 
 typedef struct LibraryName {
@@ -266,7 +271,7 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   Frontend *f = r->frontend;
   C99 *c = m->c99;
   char source_digest[65];
-  zx_sha256_hex(m->source.text, m->source.length, source_digest);
+  compiler_host_sha256(m->source.text, m->source.length, source_digest);
   uint32_t magic = r->program ? 0x5a435002 : 0x5a4c5206;
   if (record_word(r, magic) != magic ||
       strcmp(record_name(r, source_digest), source_digest) ||
@@ -460,7 +465,7 @@ static int read_library(Frontend *f, SourceModule *m) {
   }
   r->size -= sizeof digest;
   compiler_profile_enter(&io, "library.digest", m->path);
-  zx_sha256_hex(r->data, r->size, digest);
+  compiler_host_sha256(r->data, r->size, digest);
   compiler_profile_leave(&io);
   if (memcmp(digest, r->data + r->size, sizeof digest)) {
     zx_error("damaged library record");
@@ -882,7 +887,7 @@ static void start_recording(Frontend *f, struct LibraryStrings *log) {
 
 static void publish_record(LibraryRecord r, const char *path) {
   char digest[65];
-  zx_sha256_hex(r.data, r.at, digest);
+  compiler_host_sha256(r.data, r.at, digest);
   record_bytes(&r, digest, sizeof digest);
   char *temp = grow(NULL, strlen(path) + 8, 1);
   sprintf(temp, "%s.XXXXXX", path);

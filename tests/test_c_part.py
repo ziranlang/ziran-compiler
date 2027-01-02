@@ -1,7 +1,9 @@
 """Check two-way C linkage across edits and prove the library parser stayed idle."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -54,6 +56,8 @@ def check(folder, sources):
         library.write_text(LIBRARY)
         program.write_text(PROGRAM)
 
+    samples = []
+
     def build(mode=None, error=None):
         env = dict(os.environ, ZIRAN_ROOT=str(ROOT), ZIRAN_COMPILER_PROFILE='1')
         for key in ('READ', 'WRITE'):
@@ -63,8 +67,9 @@ def check(folder, sources):
         start = time.monotonic()
         result = subprocess.run([ROOT / 'build/ziran-compile', 'build', program,
                                  library, '-o', image], env=env, text=True, capture_output=True)
-        if sources:
-            print(mode or 'fresh', round(1000 * (time.monotonic() - start)), 'ms', flush=True)
+        elapsed = 1000 * (time.monotonic() - start)
+        if sources and mode != 'READ':
+            print(mode or 'fresh', round(elapsed), 'ms', flush=True)
         if error:
             assert result.returncode and error in result.stderr, result.stderr[:500]
             return
@@ -75,8 +80,14 @@ def check(folder, sources):
         counts = {r['phase']: r['count'] for r in profile['records']}
         assert counts['c99.modules.parsed'] == (1 if mode == 'READ' else 2)
         assert counts.get('library.records.read', 0) == int(mode == 'READ')
+        if mode == 'WRITE':
+            data = part.read_bytes()
+            assert data[-65:] == hashlib.sha256(data[:-65]).hexdigest().encode() + b'\0'
+            assert hashlib.sha256(library.read_bytes()).hexdigest().encode() == data[8:72]
         if mode == 'READ':
             assert counts['library.frames.restored'] > 0
+            phases = {r['phase']: r['self_ns'] / 1e6 for r in profile['records']}
+            samples.append((elapsed, phases['library.digest'], phases['library.read']))
         return image.read_bytes()
 
     def execute(expected):
@@ -85,7 +96,11 @@ def check(folder, sources):
 
     if sources:
         initial = build('WRITE')
-        assert build() == initial == build('READ')
+        assert build() == initial
+        for _ in range(5):
+            assert build('READ') == initial
+        print('Median of 5 reads, ms (total, part digest, declarations including source hash)',
+              *(round(statistics.median(values), 2) for values in zip(*samples)))
         subprocess.run([ROOT / 'build/ziran-run', image], check=True)
         return
     initial = build('WRITE')
@@ -111,7 +126,12 @@ def check(folder, sources):
     library.write_text(LIBRARY + '\n')
     build('READ', 'different library identity')
     library.write_text(LIBRARY)
-    part.write_bytes(part.read_bytes()[:-1])
+    data = bytearray(part.read_bytes())
+    data[len(data) // 2] ^= 1
+    part.write_bytes(data)
+    build('READ', 'damaged library record')
+    data[len(data) // 2] ^= 1
+    part.write_bytes(data[:-1])
     build('READ', 'damaged library record')
 
 
