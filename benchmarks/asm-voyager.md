@@ -123,3 +123,25 @@ checks. The launch columns give medians of seven launches after warm-up.
 The direct path is 2.46 times as fast as the original 625 ms baseline and
 1.48 times as fast as the current default for this build. Its median peak
 was 43,232 KiB. Keep it opt-in while the headless about page is slower.
+
+### Compact dispatch and NASM global lookup
+
+Compiler `226a5035` separates short and extended tags, combines a direct
+call's continuation push and jump, and branches directly from the stack
+check to the return-token handler. This reduced the direct image from
+1,911,300 to 1,897,040 bytes. Assembly `d0d472f` indexes global symbols
+across input files and preserved the new image byte for byte. Its median
+ordered NASM unit time fell from 157.11 to 154.68 ms in 13 alternating
+pairs after warm-up, with all pairs faster.
+
+| Direct path | Build ms | Peak KiB per build | Version ms | About ms |
+| --- | --- | --- | ---: | ---: |
+| Compact dispatch | 277, 263, 247, 248, 255 | 42428, 41856, 42304, 43468, 43532 | 12.02 | 63.49 |
+| With global index | 271, 256, 246, 252, 252 | 43392, 43412, 43192, 43192, 43540 | 11.26 | 62.79 |
+
+The latest median is 252 ms with 43,392 KiB peak RSS, or 2.48 times the
+original build speed. The 62.5 ms build target remains open. Seven-launch
+about medians also reached 66.11 ms on the same image. Keep direct IR
+opt-in pending runtime parity. The independent reader counted 106,082
+instructions in 11 functions. All five Linux references passed. The
+image SHA-256 is `0e87751bce642c9a3431573dcdb14bf7bd523788b6e83647b94e36efa14e4082`.
