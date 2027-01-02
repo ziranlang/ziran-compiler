@@ -597,6 +597,38 @@ static void rewritten(void) {
   free(control.words);
 }
 
+static void alias_storage(void) {
+  if (setjmp(rejected)) {
+    abort();
+  }
+  IrWords body = {0}, types = {0}, lines = {0}, scratch = {0}, control = {0};
+  uint32_t pair[] = {ZX01_I32, ZX01_I32};
+  IrSignature blocks[] = {{0}, {pair, 2}, {pair, 2}};
+  IrBuilder b = ir_begin(&body, &types, ZX01_I32, blocks, 3);
+  ir_position(&b, 0);
+  ir_constant(&b, ZX01_I32, 42);
+  ir_constant(&b, ZX01_I32, 41);
+  ir_transfer(&b, UINT32_MAX, (IrEdge){1, 2, (uint32_t[]){0, 1}}, (IrEdge){0});
+  ir_position(&b, 1);
+  ir_transfer(&b, UINT32_MAX, (IrEdge){2, 2, (uint32_t[]){3, 2}}, (IrEdge){0});
+  ir_position(&b, 2);
+  uint32_t result = ir_append(&b, ZX01_SUB, ZX01_I32, (uint32_t[]){5, 4}, 2);
+  ir_return(&b, result);
+  uint32_t values = ir_finish(&b);
+  /* Four pending parameter aliases share two chains. Both must resolve
+   * before folding and before the live queue becomes the value map. */
+  uint32_t kept = ir_graph_pass(&body, &lines, &control, &scratch, values, NULL, 0);
+  assert(kept == 1 && body.words[0] == 1 && lines.size == 2);
+  assert(body.words[3] == ir_header(ZX01_CONST, ZX01_I32, 1) && body.words[4] == 1);
+  ir_graph_pass(&body, &lines, &control, &scratch, kept, NULL, 1);
+  assert(scratch.size == 2 * kept);
+  free(types.words);
+  free(body.words);
+  free(lines.words);
+  free(control.words);
+  free(scratch.words);
+}
+
 static void index_storage(void) {
   if (setjmp(rejected)) {
     abort();
@@ -676,6 +708,7 @@ int main(void) {
   edges();
   transfer_sizes();
   index_storage();
+  alias_storage();
   inferred_blocks();
   builder();
   IrWords body = {0};

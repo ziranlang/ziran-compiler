@@ -352,21 +352,30 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
   uint64_t fixed = (uint64_t)blocks * (sizeof(CleanBlock) + sizeof(ZxSsaBlock));
   CleanBlock *bs = NULL;
   CleanOp *ops = NULL;
-  /* Lowering has finished. Reuse its buffer for the parallel SSA tables.
-     The alias fixed point finishes before the live queue starts. */
-  uint64_t words = 5ULL * values + 9ULL * blocks + ((uint64_t)values + blocks + 3) / 4;
+  /* Verification needs only definition and owner IDs. During optimization
+   * the work queue and predecessor heads expire before final remapping. */
+  uint64_t words =
+      verify_only ? 2ULL * values
+                  : 4ULL * values + 8ULL * blocks + ((uint64_t)values + blocks + 3) / 4;
   if (words > UINT32_MAX / 4) {
     zx_error("ZX01 cleanup graph too large");
   }
   scratch->size = 0;
-  uint32_t *alias = ir_reserve(scratch, words);
-  uint32_t *defs = alias + values, *owner = defs + values;
-  uint32_t *map = owner + values, *queue = map + values;
-  uint32_t *incoming = queue + values, *heads = incoming + blocks;
-  uint32_t *block_map = heads + blocks, *pred = block_map + blocks, pred_count = 0;
-  unsigned char *pinned = (unsigned char *)(pred + 6 * blocks);
-  unsigned char *live = pinned + blocks;
+  uint32_t *defs = ir_reserve(scratch, words ? words : 1), *owner = defs + values;
+  uint32_t *alias = NULL, *queue = NULL, *incoming = NULL, *heads = NULL, *pred = NULL;
+  uint32_t pred_count = 0;
+  unsigned char *pinned = NULL, *live = NULL;
   if (!verify_only) {
+    alias = owner + values;
+    queue = alias + values;
+    incoming = queue + values;
+    heads = incoming + blocks;
+    pred = heads + blocks;
+    pinned = (unsigned char *)(pred + 6 * blocks);
+    live = pinned + blocks;
+    for (uint32_t v = 0; v < values; v++) {
+      alias[v] = v;
+    }
     memset(incoming, 0, blocks * sizeof *incoming);
     memset(heads, 0xff, blocks * sizeof *heads);
     memset(pinned, 0, (size_t)blocks + values);
@@ -398,7 +407,6 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
       if (!block->types[k] || !ir_type(block->types[k])) {
         zx_error("invalid IR type %u in block %u parameter %u", block->types[k], b, k);
       }
-      alias[value] = value;
       defs[value] = UINT32_MAX;
       owner[value] = b;
     }
@@ -426,7 +434,6 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
         if (value == values) {
           zx_error("ZX01 excess instruction results");
         }
-        alias[value] = value;
         defs[value] = count - 1;
         owner[value] = b;
         op->result = value++;
@@ -489,7 +496,7 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
       at += 2 + term->a[at + 1];
     }
   }
-  uint32_t next = 0;
+  uint32_t next = 0, *map = queue, *block_map = heads;
   /* Lowering emits a separate entry even for straight-line functions. */
   if ((blocks == 1 && !cfg[0].count) ||
       (blocks == 2 && cfg[0].count == 1 && cfg[0].edges[0] == 1 && !bs[1].params &&
@@ -528,8 +535,9 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
     free(dom);
     return values;
   }
-  /* Borrow the remap and liveness buffers until aliases are final. */
-  uint32_t *candidate = map, changes;
+  /* Parameters have no defining operation. Reuse their empty definition
+   * slots for alias candidates and restore them before folding or marking. */
+  uint32_t changes;
   do {
     changes = 0;
     /* Only outstanding block parameters can acquire an alias. Walk their
@@ -564,14 +572,15 @@ static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
          * Same-block instruction definitions cannot dominate block entry. */
         if (common != UINT32_MAX && owner[common] != b &&
             zx_ssa_dominates(dom, blocks, owner[common], b)) {
-          candidate[v] = common;
+          defs[v] = common;
           queue[changes++] = v;
         }
       }
     }
     for (uint32_t i = 0; i < changes; i++) {
       uint32_t v = queue[i];
-      uint32_t a = candidate[v];
+      uint32_t a = defs[v];
+      defs[v] = UINT32_MAX;
       alias[v] = alias[a] == a ? a : clean_alias(alias, a);
     }
   } while (changes);
