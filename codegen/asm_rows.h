@@ -1,0 +1,208 @@
+#ifndef ZIRAN_ASM_ROWS_H
+#define ZIRAN_ASM_ROWS_H
+
+/* First-use IDs select local regions of the generated function. Only fields
+ * removed from the key are read from the private, little-endian row table. */
+typedef struct {
+  ZiranAsmStep64 step;
+  unsigned flags, registers, bytes;
+} AsmKey;
+
+typedef struct {
+  uint32_t first, count, block, length;
+} AsmShape;
+
+typedef struct {
+  AsmShape *shape;
+  uint32_t count, size, branch;
+  uint16_t *units;
+} AsmRows;
+
+static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int group) {
+  AsmKey key = {.step = *s};
+  unsigned op = s->op;
+  if ((op >= ZIRAN_ASM_ADD && op <= ZIRAN_ASM_TEST) || asm_is_shift(op) ||
+      op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_NEG || op == ZIRAN_ASM_CARRY ||
+      op == ZIRAN_ASM_BT) {
+    key.flags = p[1].live >> 16;
+  }
+  if (group) {
+    return key;
+  }
+  if (op == ZIRAN_ASM_JUMP) {
+    key.step.operand &= UINT64_MAX << 32;
+  }
+  int literal = s->reg & ZIRAN_ASM_IMMEDIATE;
+  if (op <= ZIRAN_ASM_TEST || op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_PUSH) {
+    if (op != ZIRAN_ASM_PUSH && (s->reg & 31) < 16 && (literal || s->operand < 16)) {
+      key.registers = 1;
+      key.step.reg = literal;
+      if (!literal) {
+        key.step.operand = 1;
+      }
+    }
+    if (literal) {
+      uint64_t value = s->operand & asm_mask(s->width);
+      key.bytes = value < 2 ? 0 : value <= UINT16_MAX ? 2 : value <= UINT32_MAX ? 4 : 8;
+      key.step.operand = key.bytes ? 0 : value;
+    }
+  }
+  return key;
+}
+
+static inline int asm_same_key(AsmKey a, AsmKey b) {
+  return a.step.op == b.step.op && a.step.reg == b.step.reg &&
+         a.step.width == b.step.width && a.step.condition == b.step.condition &&
+         a.step.operand == b.step.operand && a.flags == b.flags &&
+         a.registers == b.registers && a.bytes == b.bytes;
+}
+
+static inline uint32_t asm_key_hash(AsmKey k) {
+  uint64_t h = k.step.operand ^ ((uint64_t)k.step.op << 56) ^
+               ((uint64_t)k.step.reg << 48) ^ ((uint64_t)k.step.width << 40) ^
+               ((uint64_t)k.step.condition << 32) ^ (k.flags << 8) ^
+               (k.registers << 4) ^ k.bytes;
+  h = (h ^ (h >> 33)) * UINT64_C(0xff51afd7ed558ccd);
+  return h ^ (h >> 32);
+}
+
+static inline unsigned asm_tag_size(uint32_t id) {
+  return id < 255 ? 1 : 3;
+}
+
+static inline void asm_row_field(uint16_t *units, uint32_t *at, uint64_t v,
+                                 unsigned bytes) {
+  for (unsigned j = 0; j < bytes; j++) {
+    uint32_t i = (*at)++;
+    units[i / 2] |= (uint16_t)((v & 255) << ((i & 1) * 8));
+    v >>= 8;
+  }
+}
+
+/* The predecessor lists are dead after liveness. Reuse incoming for the
+ * shape ID and block for the byte offset, retaining the source index. */
+static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p) {
+  size_t limit = n < 65536 ? n : 65536, capacity = 2;
+  while (capacity < 2 * limit) {
+    capacity *= 2;
+  }
+  uint32_t *map = calloc(capacity, sizeof *map);
+  AsmRows rows = {.shape = calloc(limit, sizeof *rows.shape), .branch = 3};
+  if (!map || !rows.shape) {
+    zx_error("cannot allocate assembly shapes");
+  }
+  uint64_t size = 0;
+  for (size_t i = 0; i < n;) {
+    if (!p[i].reached) {
+      i++;
+      continue;
+    }
+    uint32_t count = 1;
+    if (s[i].op == ZIRAN_ASM_LOAD && s[i].condition == ZIRAN_ASM_LOCKED) {
+      for (;;) {
+        size_t j = i + count;
+        if (j >= n || !p[j].reached || p[j].leader || !asm_falls(s + j) ||
+            s[j].op == ZIRAN_ASM_JUMP) {
+          zx_error("broken locked assembly group");
+        }
+        count++;
+        if (s[j].op == ZIRAN_ASM_STORE) {
+          break;
+        }
+      }
+    }
+    uint32_t hash = 0;
+    for (uint32_t j = 0; j < count; j++) {
+      hash = hash * 31 + asm_key_hash(asm_key(s + i + j, p + i + j, count > 1));
+    }
+    size_t slot = hash & (capacity - 1);
+    while (map[slot]) {
+      AsmShape *a = rows.shape + map[slot] - 1;
+      if (a->count == count) {
+        uint32_t j = 0;
+        while (j < count &&
+               asm_same_key(asm_key(s + i + j, p + i + j, count > 1),
+                            asm_key(s + a->first + j, p + a->first + j, count > 1))) {
+          j++;
+        }
+        if (j == count) {
+          break;
+        }
+      }
+      slot = (slot + 1) & (capacity - 1);
+    }
+    if (!map[slot]) {
+      if (rows.count == 65536) {
+        zx_error("too many assembly shapes");
+      }
+      AsmKey key = asm_key(s + i, p + i, count > 1);
+      uint32_t length = asm_tag_size(rows.count) + key.registers + key.bytes +
+                        (s[i].op == ZIRAN_ASM_JUMP ? 3 : 0);
+      rows.shape[rows.count] = (AsmShape){i, count, 0, length};
+      map[slot] = ++rows.count;
+    }
+    p[i].incoming = map[slot] - 1;
+    size += rows.shape[p[i].incoming].length;
+    i += count;
+  }
+  free(map);
+  if (size >= 1u << 24) {
+    rows.branch = 4;
+    for (uint32_t j = 0; j < rows.count; j++) {
+      if (s[rows.shape[j].first].op == ZIRAN_ASM_JUMP) {
+        rows.shape[j].length++;
+      }
+    }
+  }
+  size = 0;
+  for (size_t i = 0; i < n;) {
+    if (!p[i].reached) {
+      i++;
+      continue;
+    }
+    AsmShape a = rows.shape[p[i].incoming];
+    p[i].block = size;
+    size += a.length;
+    if (size > UINT32_MAX - 1) {
+      zx_error("assembly row table too large");
+    }
+    i += a.count;
+  }
+  rows.size = size;
+  rows.units = calloc((size + 1) / 2, sizeof *rows.units);
+  if (!rows.units) {
+    zx_error("cannot allocate assembly rows");
+  }
+  uint32_t at = 0;
+  for (size_t i = 0; i < n;) {
+    if (!p[i].reached) {
+      i++;
+      continue;
+    }
+    uint32_t id = p[i].incoming;
+    AsmShape a = rows.shape[id];
+    AsmKey k = asm_key(s + i, p + i, a.count > 1);
+    if (id >= 255) {
+      asm_row_field(rows.units, &at, 255, 1);
+    }
+    asm_row_field(rows.units, &at, id, id >= 255 ? 2 : 1);
+    if (k.registers) {
+      asm_row_field(rows.units, &at,
+                    (s[i].reg & 15) |
+                        ((s[i].reg & ZIRAN_ASM_IMMEDIATE) ? 0 : s[i].operand << 4),
+                    1);
+    }
+    if (k.bytes) {
+      asm_row_field(rows.units, &at, s[i].operand & asm_mask(s[i].width), k.bytes);
+    }
+    if (s[i].op == ZIRAN_ASM_JUMP) {
+      asm_row_field(rows.units, &at, p[(uint32_t)s[i].operand].block, rows.branch);
+    }
+    if (at != p[i].block + a.length) {
+      zx_error("inconsistent assembly row length");
+    }
+    i += a.count;
+  }
+  return rows;
+}
+#endif

@@ -22,6 +22,35 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         'src/compiler/codegen/zx01.c', 'modules/asm/ziran_asm.c',
         'modules/elf/ziran_elf.c', 'src/zx/context.c', 'build/libzx.a',
         '-lm', '-o', writer)
+    # Hold the set of operations fixed while varying register pairs and literals.
+    # The unoptimized IR value count must stay fixed for the compact layout.
+    program, image = work / 'rows.asm', work / 'rows.zx'
+    env = os.environ.copy()
+    env.pop('ZIRAN_TEST_ASM_COMPACT', None)
+    measurements = []
+    for count in (32, 1024):
+        lines = ['global main', 'main: push 1', 'pop rax', 'mov ecx,2']
+        x, y = 1, 2
+        for i in range(count):
+            lines += [f'add eax,{i+2}', 'xor ecx,eax', f'add ecx,{i+3}', 'xor eax,ecx']
+            x += i+2
+            y = (y ^ x) + i+3
+            x ^= y
+        program.write_text('\n'.join(lines + ['ret', '']))
+        for layout in ('8', '12'):
+            result = run(writer, '1', image, layout, program, capture_output=True, env=env)
+            assert int(result.stdout) == x
+            run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
+            measurements.append((int(result.stderr), image.stat().st_size))
+    assert measurements[1][0] == measurements[3][0], measurements
+    assert measurements[3][1] < measurements[2][1], measurements
+    print('32 and 1024 groups, plain then compact (IR values, image bytes)', measurements, flush=True)
+    # Cross the one-byte tag boundary, including an extended final return.
+    program.write_text('global main\nmain: mov eax,42\n' + ''.join(
+        f'lea rcx,[rsp-{i}]\n' for i in range(1, 259)) + 'ret\n')
+    result = run(writer, '1', image, '4', program, stdout=subprocess.PIPE)
+    assert int(result.stdout) == 42
+    run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
     cases = [(42, (
         '.text\n.globl main\nmain: movl $41,%eax\naddl $3,%eax\nsubl $2,%eax\nret\n',
         'global main\nmain: mov eax,41\nadd eax,3\nsub eax,2\nret\n',

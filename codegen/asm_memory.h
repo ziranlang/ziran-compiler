@@ -19,15 +19,19 @@ typedef struct {
 /* Pack adjacent bytes into the existing ZX string table. Guest section
  * addresses retain their alignment gaps. The private allocation only needs
  * one padding byte per odd-sized initializer, inaccessible to the guest. */
-static inline uint32_t asm_allocate(IrBuilder *b, AsmMemory *m, AsmStrings strings) {
+static inline uint32_t asm_allocate(IrBuilder *b, AsmMemory *m, AsmStrings strings,
+                                    uint64_t extra, uint32_t *tail) {
   uint64_t size = ASM_STACK_BYTES;
   for (size_t i = 0; i < m->count; i++) {
-    size += (m->sections[i].size + 1u) & ~1u;
+    size += (m->sections[i].size + 1ULL) & ~1ULL;
   }
-  if (size > UINT32_MAX) {
+  if (size > UINT32_MAX || extra > UINT32_MAX - size) {
     zx_error("assembly static storage too large");
   }
-  uint32_t bytes = asm_ir_const(b, size), one = asm_ir_const(b, 1);
+  if (tail) {
+    *tail = size;
+  }
+  uint32_t bytes = asm_ir_const(b, size + extra), one = asm_ir_const(b, 1);
   uint32_t stack =
       ir_memory(b, ZX01_MEMORY, ZX_MEMORY_ZEROED, (uint32_t[]){one, bytes}, 2);
   uint32_t offset = ASM_STACK_BYTES;

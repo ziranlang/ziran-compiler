@@ -1,0 +1,238 @@
+#ifndef ZIRAN_ASM_COMPACT_H
+#define ZIRAN_ASM_COMPACT_H
+#include "asm_rows.h"
+
+enum { ASM_TOKEN_SLOT = 35, ASM_STATE_BYTES = 36 * 8 };
+
+static inline uint32_t asm_plus(IrBuilder *b, uint32_t base, unsigned offset) {
+  return offset ? ir_arithmetic(b, ZX01_ADD, base, asm_ir_const(b, offset)) : base;
+}
+
+static inline uint32_t asm_field(IrBuilder *b, uint32_t row, unsigned offset,
+                                 unsigned bytes) {
+  uint32_t addr = asm_plus(b, row, offset);
+  if (bytes == 3) {
+    AsmWord w = {b, ZX01_I32, 32};
+    uint32_t lo = asm_field(b, addr, 0, 2), hi = asm_field(b, addr, 2, 1);
+    return asm_binary(&w, ZX01_BOR, lo,
+                      asm_binary(&w, ZX01_SHL, hi, asm_ir_const(b, 16)));
+  }
+  unsigned kind = bytes == 8   ? ZX_LOAD_I64
+                  : bytes == 4 ? ZX_LOAD_I32
+                  : bytes == 2 ? ZX_LOAD_U16
+                               : ZX_LOAD_U8;
+  return ir_memory(b, ZX01_LOAD, kind, &addr, 1);
+}
+
+/* Emit internal nodes in preorder. A subtree with k leaves occupies k-1
+ * internal blocks. All leaves share the dominating PC and row address. */
+static inline void asm_select_shape(const AsmWord *w, const AsmShape *a, uint32_t tag,
+                                    uint32_t lo, uint32_t hi) {
+  if (hi - lo < 2) {
+    return;
+  }
+  IrBuilder *b = w->builder;
+  uint32_t at = b->next, mid = lo + (hi - lo) / 2;
+  ir_position(b, at);
+  uint32_t left = mid - lo == 1 ? a[lo].block : at + 1,
+           right = hi - mid == 1 ? a[mid].block : at + mid - lo;
+  uint32_t test = asm_compare(w, 7, tag, asm_literal(w, mid - 1));
+  ir_transfer(b, test, (IrEdge){left, 0, NULL}, (IrEdge){right, 0, NULL});
+  asm_select_shape(w, a, tag, lo, mid);
+  asm_select_shape(w, a, tag, mid, hi);
+}
+
+static inline int asm_bool_slot(unsigned j) {
+  return (j >= 16 && j < 32) || j == ASM_DIRECTION_SLOT;
+}
+
+static inline uint32_t asm_slot_address(const AsmWord *w, uint32_t base, unsigned j,
+                                        uint32_t pair) {
+  if (pair == UINT32_MAX || j > 1) {
+    return asm_plus(w->builder, base, j * 8);
+  }
+  uint32_t index =
+      asm_binary(w, j ? ZX01_LSHR : ZX01_BAND, pair, asm_literal(w, j ? 4 : 15));
+  return asm_binary(w, ZX01_ADD, base,
+                    asm_binary(w, ZX01_SHL, index, asm_literal(w, 3)));
+}
+
+static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n,
+                               AsmPoint *p, int balance, uint32_t machine,
+                               int division) {
+  AsmRows r = asm_rows(s, n, p);
+  uint32_t blocks = 2 + (r.count - 1) + 2 * (r.count > 255);
+  for (uint32_t i = 0; i < r.count; i++) {
+    AsmShape *a = r.shape + i;
+    a->block = blocks++;
+    const ZiranAsmStep64 *t = s + a->first;
+    if (t->op == ZIRAN_ASM_DIV) {
+      blocks += asm_div_blocks(t);
+    }
+    if (asm_cpu_query(t->op)) {
+      blocks += 2;
+    }
+    if (asm_string_op(t->op) && t->condition) {
+      blocks += 3;
+    }
+  }
+  uint32_t done = blocks;
+  blocks += balance;
+  uint32_t trap = blocks;
+  blocks += division || balance;
+  IrSignature *sig = calloc(blocks, sizeof *sig);
+  if (!sig) {
+    zx_error("cannot allocate compact signatures");
+  }
+  uint32_t i32 = ZX01_I32, wide[] = {ZX01_I64, ZX01_I64, ZX01_I64};
+  sig[1] = (IrSignature){&i32, 1};
+  if (r.count > 255) {
+    sig[3] = (IrSignature){&i32, 1};
+  }
+  if (balance) {
+    sig[done] = (IrSignature){&i32, 1};
+  }
+  for (uint32_t i = 0; i < r.count; i++) {
+    AsmShape a = r.shape[i];
+    const ZiranAsmStep64 *t = s + a.first;
+    if (t->op == ZIRAN_ASM_DIV && t->width == 64) {
+      sig[a.block + 3] = (IrSignature){wide, 3};
+      sig[a.block + 4] = (IrSignature){wide, 2};
+    }
+    if (asm_string_op(t->op) && t->condition) {
+      sig[a.block + 1] = (IrSignature){wide, t->op == ZIRAN_ASM_STOS ? 2u : 3u};
+    }
+  }
+  IrBuilder b = ir_begin(&out->fn->body, out->types, ZX01_I32, sig, blocks);
+  AsmWord w = {&b, ZX01_I64, 64}, small = {&b, ZX01_I32, 32};
+  ir_position(&b, 0);
+  uint32_t tail, units = (r.size + 1) / 2;
+  uint32_t stack =
+      asm_allocate(&b, &out->data, out->strings, ASM_STATE_BYTES + 2ULL * units, &tail);
+  uint32_t regs = asm_plus(&b, stack, tail),
+           table = asm_plus(&b, regs, ASM_STATE_BYTES);
+  uint32_t sp = asm_plus(&b, regs, 32), top = asm_literal(&w, ASM_STACK_BYTES);
+  ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){sp, top}, 2);
+  uint32_t id = out->strings.intern(out->strings.context, r.units, units);
+  free(r.units);
+  uint32_t text = ir_append(&b, ZX01_STRING, ZX01_TEXT, &id, 1);
+  uint32_t data = ir_append(&b, ZX01_BOX, ZX01_DYN, &text, 1);
+  ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_UNIT_DATA,
+            (uint32_t[]){table, data, asm_ir_const(&b, units)}, 3);
+  uint32_t start = asm_ir_const(&b, 0);
+  ir_transfer(&b, UINT32_MAX, (IrEdge){1, 1, &start}, (IrEdge){0});
+  uint32_t pc = ir_position(&b, 1), row = ir_arithmetic(&b, ZX01_ADD, table, pc);
+  uint32_t tag = asm_field(&b, row, 0, 1);
+  if (r.count > 255) {
+    uint32_t extended = asm_compare(&small, 0, tag, asm_ir_const(&b, 255));
+    ir_transfer(&b, extended, (IrEdge){2, 0, NULL}, (IrEdge){3, 1, &tag});
+    ir_position(&b, 2);
+    uint32_t full = asm_field(&b, row, 1, 2);
+    ir_transfer(&b, UINT32_MAX, (IrEdge){3, 1, &full}, (IrEdge){0});
+    tag = ir_position(&b, 3);
+    ir_transfer(&b, UINT32_MAX, (IrEdge){4, 0, NULL}, (IrEdge){0});
+  } else {
+    ir_transfer(&b, UINT32_MAX, (IrEdge){2, 0, NULL}, (IrEdge){0});
+  }
+  asm_select_shape(&small, r.shape, tag, 0, r.count);
+  for (uint32_t i = 0; i < r.count; i++) {
+    AsmShape a = r.shape[i];
+    ir_position(&b, a.block);
+    AsmLocked lock = {0};
+    for (uint32_t j = 0; j < a.count; j++) {
+      uint32_t index = a.first + j;
+      AsmKey k = asm_key(s + index, p + index, a.count > 1);
+      const ZiranAsmStep64 *t = a.count > 1 ? s + index : &k.step;
+      unsigned op = t->op, off = asm_tag_size(i);
+      uint32_t pair = k.registers ? asm_field(&b, row, off++, 1) : UINT32_MAX;
+      uint32_t imm = UINT32_MAX;
+      if (k.bytes) {
+        imm = asm_field(&b, row, off, k.bytes);
+        if (k.bytes < 8) {
+          imm = ir_append(&b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){2, imm}, 2);
+        }
+      }
+      uint32_t state[36], before[36], live = asm_live_in(t, k.flags << 16, balance);
+      for (unsigned z = 0; z < 36; z++) {
+        int load = z < 32    ? (live & asm_bit(z)) != 0
+                   : z < 34  ? ((t->reg & 31) == z - 32 + ZIRAN_ASM_TEMP ||
+                               t->operand == z - 32 + ZIRAN_ASM_TEMP)
+                   : z == 34 ? asm_string_op(op)
+                             : op == ZIRAN_ASM_JUMP && t->condition == ASM_TOKEN_ABOVE;
+        uint32_t v = UINT32_MAX;
+        if (load) {
+          uint32_t addr = asm_slot_address(&small, regs, z, pair);
+          v = asm_field(&b, addr, 0, 8);
+          if (asm_bool_slot(z)) {
+            v = asm_compare(&w, 1, v, asm_literal(&w, 0));
+          }
+        }
+        state[z] = before[z] = v;
+      }
+      if (op == ASM_BAD_TOKEN) {
+        ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+        uint32_t invalid = ir_append(&b, ZX01_UNDEFINED, ZX01_DYN, NULL, 0);
+        ir_append(&b, ZX01_THROW, ZX01_VOID, &invalid, 1);
+        continue;
+      }
+      if (op == ZIRAN_ASM_RETURN) {
+        uint32_t value = asm_truncate(&b, state[0]);
+        if (balance) {
+          uint32_t ok = asm_compare(&w, 0, state[4], top);
+          ir_transfer(&b, ok, (IrEdge){done, 1, &value}, (IrEdge){trap, 0, NULL});
+        } else {
+          ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+          ir_return(&b, value);
+        }
+        continue;
+      }
+      uint32_t next = asm_plus(&b, pc, a.length);
+      if (op == ZIRAN_ASM_JUMP) {
+        uint32_t target = asm_field(&b, row, off, r.branch);
+        if (t->condition == 16) {
+          next = target;
+        } else {
+          uint32_t test = asm_branch_test(w, t, state, stack, state + ASM_TOKEN_SLOT);
+          next =
+              ir_append(&b, ZX01_SELECT, ZX01_I32, (uint32_t[]){test, target, next}, 3);
+        }
+      } else {
+        asm_step(w, out, state, stack, t, &lock, machine, trap, k.flags, imm);
+      }
+      for (unsigned z = 0; z < 36; z++) {
+        if ((z == 32 && asm_string_op(op)) || state[z] == before[z] ||
+            state[z] == UINT32_MAX ||
+            (z >= 16 && z < 32 && !(k.flags & asm_bit(z - 16)))) {
+          continue;
+        }
+        uint32_t addr = asm_slot_address(&small, regs, z, pair), v = state[z];
+        if (asm_bool_slot(z)) {
+          v = ir_append(&b, ZX01_SELECT, ZX01_I64,
+                        (uint32_t[]){v, asm_literal(&w, 1), asm_literal(&w, 0)}, 3);
+        }
+        ir_memory(&b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){addr, v}, 2);
+      }
+      if (j + 1 == a.count) {
+        ir_transfer(&b, UINT32_MAX, (IrEdge){1, 1, &next}, (IrEdge){0});
+      }
+    }
+    if (lock.load) {
+      zx_error("unterminated compact locked update");
+    }
+  }
+  if (balance) {
+    uint32_t value = ir_position(&b, done);
+    ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+    ir_return(&b, value);
+  }
+  if (division || balance) {
+    ir_position(&b, trap);
+    ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+    uint32_t invalid = ir_append(&b, ZX01_UNDEFINED, ZX01_DYN, NULL, 0);
+    ir_append(&b, ZX01_THROW, ZX01_VOID, &invalid, 1);
+  }
+  out->fn->values = ir_finish(&b);
+  free(sig);
+  free(r.shape);
+}
+#endif

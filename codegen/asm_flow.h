@@ -303,9 +303,11 @@ typedef struct {
   IrWords *types;
   AsmStrings strings;
   AsmMemory data;
+  int compact;
 } AsmOutput;
 
 #include "asm_step.h"
+#include "asm_compact.h"
 
 static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t n,
                                  int calls) {
@@ -432,6 +434,12 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       blocks += asm_div_blocks(s + i);
     }
   }
+  if (out->compact) {
+    free(queue);
+    asm_compact(out, s, n, p, balance, machine, division);
+    free(p);
+    return 1;
+  }
   uint32_t done = blocks;
   if (balance) {
     blocks += 2;
@@ -484,7 +492,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   uint32_t state[35] = {0}, yes[33], no[33];
   uint32_t stack = UINT32_MAX, token = UINT32_MAX;
   if (memory) {
-    stack = asm_allocate(&b, &out->data, out->strings);
+    stack = asm_allocate(&b, &out->data, out->strings, 0, NULL);
   }
   uint32_t zero = asm_literal(&word, 0);
   for (unsigned j = 0; j < 16; j++) {
@@ -608,8 +616,8 @@ static inline int asm_unit_emit(void *context, const ZiranAsmStep64 *s, size_t n
 
 static inline int asm_ir_flow(const char *source, size_t length, int intel,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
-                              char *error, size_t capacity) {
-  AsmOutput output = {.fn = fn, .types = types, .strings = strings};
+                              int compact, char *error, size_t capacity) {
+  AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
   ZiranAsmUnit unit = {10, &output, asm_unit_emit};
   return strings.intern &&
          ziran_asm_unit_x86_64(source, length, intel, &unit, error, capacity);
@@ -617,8 +625,8 @@ static inline int asm_ir_flow(const char *source, size_t length, int intel,
 
 static inline int asm_ir_nasm(const ZiranNasmSource *sources, size_t count,
                               IrFunction *fn, IrWords *types, AsmStrings strings,
-                              char *error, size_t capacity) {
-  AsmOutput output = {.fn = fn, .types = types, .strings = strings};
+                              int compact, char *error, size_t capacity) {
+  AsmOutput output = {.fn = fn, .types = types, .strings = strings, .compact = compact};
   ZiranAsmUnit unit = {10, &output, asm_unit_emit};
   return strings.intern && ziran_asm_unit_nasm(sources, count, &unit, error, capacity);
 }

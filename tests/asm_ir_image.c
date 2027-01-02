@@ -66,6 +66,7 @@ int main(int argc, char **argv) {
   char error[512] = {0};
   StringTable table = {&runtime, &p};
   AsmStrings pool = {&table, intern};
+  int compact = (atoi(argv[3]) & 4) || getenv("ZIRAN_TEST_ASM_COMPACT");
   int ok;
   if (argc > 4) {
     size_t count = argc - 4;
@@ -82,7 +83,7 @@ int main(int argc, char **argv) {
       source[length] = 0;
       sources[i] = (ZiranNasmSource){source, length, NULL};
     }
-    ok = asm_ir_nasm(sources, count, &f[3], &types, pool, error, sizeof error);
+    ok = asm_ir_nasm(sources, count, &f[3], &types, pool, compact, error, sizeof error);
     for (size_t i = 0; i < count; i++) {
       free((void *)sources[i].source);
     }
@@ -91,12 +92,15 @@ int main(int argc, char **argv) {
     char source[1024];
     size_t n = fread(source, 1, sizeof source, stdin);
     assert(feof(stdin));
-    ok =
-        asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types, pool, error, sizeof error);
+    ok = asm_ir_flow(source, n, atoi(argv[1]), &f[3], &types, pool, compact, error,
+                     sizeof error);
   }
   if (!ok) {
     fprintf(stderr, "%s\n", error);
     return 1;
+  }
+  if (atoi(argv[3]) & 8) {
+    fprintf(stderr, "%u\n", f[3].values);
   }
   CompilerImage image = zx_encode_ir(&p, &runtime, zx_null(), f);
   ZxRuntime reader = {0};
