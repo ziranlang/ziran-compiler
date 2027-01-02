@@ -115,11 +115,38 @@ static inline AsmKey asm_key(const ZiranAsmStep64 *s, const AsmPoint *p, int gro
         (s->operand & ~UINT64_C(255)) | ((s->condition & ZIRAN_XMM_GPR) ? 1 : 0);
   }
   int literal = s->reg & ZIRAN_ASM_IMMEDIATE;
+  /* Only parameterize explicit operands. CL shifts and double shifts
+   * retain their implicit or additional register in the key. */
+  if ((s->reg & 31) < 16 &&
+      (op == ZIRAN_ASM_NEG || op == ZIRAN_ASM_NOT || op == ZIRAN_ASM_BSWAP ||
+       op == ZIRAN_ASM_SET || (op == ZIRAN_ASM_PUSH && !literal) ||
+       (op == ZIRAN_ASM_POP && s->reg != 4) ||
+       (literal && (asm_is_rotate(op) ||
+                    (asm_is_shift(op) && !(s->condition & ZIRAN_ASM_DOUBLE_SHIFT)))))) {
+    key.registers = 1;
+    key.step.reg = literal;
+  }
+  if (op == ZIRAN_ASM_CMOV && s->reg < 16 && s->operand < 16) {
+    key.registers = 1;
+    key.step.reg = 0;
+    key.step.operand = 1;
+  }
   if (op <= ZIRAN_ASM_TEST || op == ZIRAN_ASM_IMUL || op == ZIRAN_ASM_PUSH) {
     if (op != ZIRAN_ASM_PUSH && (s->reg & 31) < 16 && (literal || s->operand < 16)) {
       key.registers = 1;
       key.step.reg = literal;
       if (!literal) {
+        key.step.operand = 1;
+      }
+    }
+    /* A memory operand can arrive in the scratch register on either
+     * side. Only the other operand needs a runtime register number. */
+    if (!literal && op != ZIRAN_ASM_PUSH) {
+      if (s->reg < 16 && s->operand == ZIRAN_ASM_TEMP) {
+        key.registers = 1;
+        key.step.reg = 0;
+      } else if (s->reg == ZIRAN_ASM_TEMP && s->operand < 16) {
+        key.registers = 1;
         key.step.operand = 1;
       }
     }
