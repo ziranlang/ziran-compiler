@@ -1,6 +1,7 @@
 /* Link producers, verify and optimize typed bodies, then pack the ZX01 image. */
 #include "encode.h"
 #include "ir_builder.h"
+#include "ir_link.h"
 #include "ir_optimize.h"
 #include "ir_pack.h"
 #include "../../zx/image.h"
@@ -196,39 +197,6 @@ static void ir_imports(IrWords *body, uint32_t fn, IrWords *sites, uint32_t **im
       uint32_t *site = ir_reserve(sites, 2);
       site[0] = fn;
       site[1] = (uint32_t)(a - body->words);
-    }
-  }
-  if (cursor.at != cursor.end) {
-    zx_error("trailing IR words");
-  }
-}
-
-/* Only calls and closures carry function IDs. Never relocate a scalar,
- * block ID or value ID just because it has the same bits as a function. */
-static void ir_functions(IrWords *body, uint32_t limit, unsigned char *keep,
-                         uint32_t *queue, uint32_t *count) {
-  IrCursor cursor = {body->words + 1, body->words + body->size};
-  for (uint32_t b = 0; b < body->words[0]; ++b) {
-    uint32_t params, ops;
-    ir_read_block(&cursor, &params, &ops);
-    for (uint32_t i = 0; i < ops; ++i) {
-      uint32_t op, type, n;
-      uint32_t *a = ir_read_op(&cursor, &op, &type, &n);
-      if (op != ZX01_CALL && op != ZX01_CLOSURE) {
-        continue;
-      }
-      if (!n || a[0] >= limit) {
-        zx_error("invalid IR function reference");
-      }
-      if (!keep) {
-        if (queue[a[0]] == NONE) {
-          zx_error("unlinked IR function");
-        }
-        a[0] = queue[a[0]];
-      } else if (!keep[a[0]]) {
-        keep[a[0]] = 1;
-        queue[(*count)++] = a[0];
-      }
     }
   }
   if (cursor.at != cursor.end) {

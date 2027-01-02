@@ -2,6 +2,7 @@
  * Build with cc -std=c11 -O2 tests/typed_ir.c -lm and run the resulting executable. */
 #include "../codegen/ir_builder.h"
 #include "../codegen/ir_pack.h"
+#include "../codegen/ir_link.h"
 #include "../codegen/ir_optimize.h"
 #include <assert.h>
 #include <setjmp.h>
@@ -328,6 +329,31 @@ static void globals(void) {
   invalid_reference(&index, &decl, NULL);
 }
 
+static void linked_intrinsics(void) {
+  IrWords body = {0};
+  *ir_reserve(&body, 1) = 1;
+  size_t block = ir_block(&body, 0);
+  uint32_t unary[] = {ZX01_COMPAT_UNARY, 3, 3, 3};
+  uint32_t binary[] = {ZX01_COMPAT_ARITH, 4, 4, 4, 4};
+  ir_emit(&body, block, ZX01_INTRINSIC, ZX01_DYN, unary, 3);
+  size_t first = body.size;
+  ir_emit(&body, block, ZX01_INTRINSIC, ZX01_DYN, unary, 4);
+  size_t second = body.size;
+  ir_emit(&body, block, ZX01_INTRINSIC, ZX01_DYN, binary, 5);
+  unsigned char keep[5] = {1};
+  uint32_t queue[5] = {0}, count = 1;
+  ir_functions(&body, 5, keep, queue, &count);
+  assert(count == 3 && queue[1] == 3 && queue[2] == 4);
+  uint32_t map[] = {0, UINT32_MAX, UINT32_MAX, 1, 2};
+  ir_functions(&body, 5, NULL, map, NULL);
+  assert(body.words[first - 1] == 3);
+  assert(body.words[first + 2] == 3 && body.words[first + 3] == 3 &&
+         body.words[first + 4] == 1);
+  assert(body.words[second + 2] == 4 && body.words[second + 3] == 4 &&
+         body.words[second + 4] == 4 && body.words[second + 5] == 2);
+  free(body.words);
+}
+
 static void debug_records(void) {
   ZxModule module = {0};
   ZxProgram program = {.module_count = 1, .modules = &module, .string_count = 1};
@@ -413,6 +439,7 @@ int main(void) {
   references();
   globals();
   debug_records();
+  linked_intrinsics();
   dynamic_values();
   scalars();
   memory();
