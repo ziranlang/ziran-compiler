@@ -1,6 +1,7 @@
 #ifndef ZIRAN_ASM_SYSCALL_H
 #define ZIRAN_ASM_SYSCALL_H
 #include "asm_entropy.h"
+#include "asm_endpoint.h"
 #include "asm_sandbox.h"
 
 static inline uint32_t asm_yield(const AsmWord *w, uint32_t scheduler) {
@@ -85,6 +86,11 @@ static inline uint32_t asm_syscall(const AsmWord *w, AsmOutput *out, uint32_t st
   case 41:
   case 53:
     return asm_socket_open(w, out, stack, state, nr);
+  case 42:
+    return asm_connect(w, out, stack, state);
+  case 44:
+  case 45:
+    return asm_datagram(w, out, stack, state, nr);
   case 54:
     return asm_tcp_option(w, out, stack, state);
   case 444:

@@ -41,3 +41,62 @@ def check_sockets(probe, finish):
         probe(ready + read + finish, 245)
         probe(ready + 'mov eax,[rsp]\n' + close + read + finish, 0)
         probe(ready + 'mov eax,[rsp+4]\n' + close + write + finish + data, 224)
+    check_endpoints(probe, finish, opening, write, data)
+
+
+def check_endpoints(probe, finish, opening, write, data):
+    from concurrent.futures import ThreadPoolExecutor
+    import socket
+    import struct
+    import tempfile
+
+    payload = b'\x00A\xff\x80Z'
+
+    def address(peer):
+        return data + '\npeer: db ' + ','.join(str(x) for x in peer)
+
+    def ipv4(port):
+        return b'\x02\0' + struct.pack('!H', port) + socket.inet_aton('127.0.0.1') + bytes(8)
+
+    def connect(size):
+        return f'mov edi,eax\nlea rsi,[rel peer]\nmov edx,{size}\nmov eax,42\nsyscall\n'
+
+    for peer, status in ((ipv4(0), 234), (ipv4(1)[:-1], 234), (bytes(16), 159)):
+        probe(opening() + connect(len(peer)) + finish + address(peer), status)
+    probe(opening(1) + connect(2) + finish + address(bytes(2)), 234)
+    with tempfile.TemporaryDirectory() as wd:
+        for family in (socket.AF_INET, socket.AF_UNIX):
+            with socket.socket(family) as listener:
+                listener.settimeout(3)
+                if family == socket.AF_INET:
+                    listener.bind(('127.0.0.1', 0))
+                    peer = ipv4(listener.getsockname()[1])
+                else:
+                    path = wd + '/endpoint'
+                    listener.bind(path)
+                    peer = b'\x01\0' + path.encode() + b'\0'
+                listener.listen(1)
+                probe(opening(int(family)) + connect(len(peer)) + write.replace('[rsp]', '3')
+                      + finish + address(peer), 5)
+                with listener.accept()[0] as connection:
+                    connection.settimeout(3)
+                    assert connection.recv(5, socket.MSG_WAITALL) == payload
+    sendto = ('mov edi,3\nlea rsi,[rel payload]\nmov edx,5\nxor r10d,r10d\n'
+              'lea r8,[rel peer]\nmov r9d,16\nmov eax,44\nsyscall\n')
+    recvfrom = ('mov edi,3\nlea rsi,[rsp-8]\nmov edx,8\nxor r10d,r10d\nxor r8d,r8d\n'
+                'xor r9d,r9d\nmov eax,45\nsyscall\n')
+    probe(opening(2, 2050) + recvfrom + finish, 245)
+    probe(opening(2, 2) + sendto.replace('edx,5', 'edx,65508') + finish + address(ipv4(1)), 166)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener, ThreadPoolExecutor(1) as pool:
+        listener.bind(('127.0.0.1', 0))
+        listener.settimeout(5)
+
+        def echo():
+            received, sender = listener.recvfrom(16)
+            listener.sendto(received[::-1], sender)
+            return received
+
+        received = pool.submit(echo)
+        probe(opening(2, 2) + sendto + recvfrom + 'mov edx,eax\nmov edi,1\nmov eax,1\nsyscall'
+              + finish + address(ipv4(listener.getsockname()[1])), 5, stdout=payload[::-1])
+        assert received.result() == payload

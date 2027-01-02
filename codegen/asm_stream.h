@@ -27,9 +27,17 @@ static inline uint32_t asm_stream_bytes(const AsmWord *w, const AsmMemory *m,
   uint32_t guest = asm_io_byte(w, m, addr, pos, i, !sending);
   uint32_t local = ir_arithmetic(b, ZX01_ADD, tmp, asm_truncate(b, i));
   uint32_t src = sending ? guest : local, dst = sending ? local : guest;
-  uint32_t byte = ir_memory(b, ZX01_LOAD, ZX_LOAD_U8, &src, 1);
-  ir_memory(b, ZX01_STORE, ZX_STORE_I8, (uint32_t[]){dst, byte}, 2);
-  uint32_t next = asm_binary(w, ZX01_ADD, i, asm_literal(w, 1));
+  /* A checked linear address stays contiguous to the page boundary. */
+  uint32_t left = asm_binary(w, ZX01_SUB, count, i), chunk = left;
+  if (m->maps) {
+    uint32_t low =
+        asm_binary(w, ZX01_BAND, asm_binary(w, ZX01_ADD, pos, i), asm_literal(w, 4095));
+    uint32_t room = asm_binary(w, ZX01_SUB, asm_literal(w, 4096), low);
+    chunk = asm_choose(b, ZX01_I64, asm_compare(w, 6, room, left), room, left);
+  }
+  ir_memory(b, ZX01_MEMORY, ZX_MEMORY_COPY,
+            (uint32_t[]){dst, src, asm_truncate(b, chunk)}, 3);
+  uint32_t next = asm_binary(w, ZX01_ADD, i, chunk);
   ir_transfer(b, UINT32_MAX, (IrEdge){loop, 1, &next}, (IrEdge){0});
   ir_position(b, loop + 2);
   uint32_t result =
