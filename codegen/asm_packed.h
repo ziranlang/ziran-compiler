@@ -72,6 +72,9 @@ static inline void asm_packed_memory(const AsmWord *w, uint32_t base,
       asm_xmm_write(b, base, reg, off % 16, 64, value);
     }
   }
+  if (store) {
+    asm_flush_store(b, memory, addr);
+  }
 }
 
 /* Set bit 7 of each equal byte without carrying across byte boundaries,

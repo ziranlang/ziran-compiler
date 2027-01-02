@@ -218,6 +218,7 @@ static inline void asm_x87(const AsmWord *w, uint32_t base, const AsmMemory *m,
     }
     ir_memory(b, ZX01_STORE, s->width == 32 ? ZX_STORE_F32 : ZX_STORE_F64,
               (uint32_t[]){addr, x}, 2);
+    asm_flush_store(b, m, addr);
     asm_fp_depth(b, base, down);
     return;
   }

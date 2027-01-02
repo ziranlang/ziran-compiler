@@ -23,7 +23,7 @@ typedef struct {
   uint32_t *bases;
   uint32_t table, slots, stack, lookup;
   AsmFunctions functions;
-  uint32_t directory_bytes, directory, unmap, reserve;
+  uint32_t directory_bytes, directory, unmap, reserve, page, access, flush;
   int maps;
 } AsmMemory;
 
@@ -251,9 +251,10 @@ static inline uint32_t asm_region_lookup(const AsmWord *w, const AsmMemory *m,
   return asm_truncate(b, result);
 }
 
-static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
-                                     uint32_t addr, uint32_t offset, unsigned width,
-                                     int store) {
+static inline uint32_t asm_translate_static_regions(const AsmWord *w,
+                                                    const AsmMemory *m, uint32_t addr,
+                                                    uint32_t offset, unsigned width,
+                                                    int store) {
   IrBuilder *b = w->builder;
   if (m->slots) {
     return asm_region_lookup(w, m, addr, offset, asm_literal(w, width / 8), store,
@@ -270,6 +271,27 @@ static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
     addr = ir_append(b, ZX01_SELECT, ZX01_I32, (uint32_t[]){valid, at, addr}, 3);
   }
   return addr;
+}
+
+static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
+                                     uint32_t addr, uint32_t offset, unsigned width,
+                                     int store) {
+  addr = asm_translate_static_regions(w, m, addr, offset, width, store);
+  if (!m->maps) {
+    return addr;
+  }
+  IrBuilder *b = w->builder;
+  return ir_append(b, ZX01_CALL, ZX01_I32,
+                   (uint32_t[]){m->access, m->directory, addr, offset,
+                                asm_ir_const(b, width / 8),
+                                asm_ir_const(b, store ? 2 : 1)},
+                   6);
+}
+
+static inline void asm_flush_store(IrBuilder *b, const AsmMemory *m, uint32_t addr) {
+  if (m->maps) {
+    ir_append(b, ZX01_CALL, ZX01_I32, (uint32_t[]){m->flush, m->directory, addr}, 3);
+  }
 }
 
 /* Static RIP-relative accesses already have an exact guest offset. Resolve
@@ -395,6 +417,9 @@ static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
       value = asm_truncate(b, value);
     }
     ir_memory(b, ZX01_STORE, kind, (uint32_t[]){addr, value}, 2);
+    if (!push && width > 8) {
+      asm_flush_store(b, m, addr);
+    }
     if (push) {
       state[4] = offset;
     }

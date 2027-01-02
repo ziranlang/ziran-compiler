@@ -199,4 +199,6 @@ static inline void asm_reserve_function(AsmMemory *m) {
   fn->values = ir_finish(b);
   free(scratch.words);
 }
+
+#include "asm_pages.h"
 #endif

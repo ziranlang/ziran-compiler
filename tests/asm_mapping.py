@@ -17,3 +17,21 @@ def check_mapping(probe, exit_result):
     probe(hole + reserve(8192) + reserve(1) + 'shr rax,12' + exit_result, 1)
     probe(reserve(4194305) + 'lea rdi,[rax+4190208]\nmov esi,8192\nmov eax,11\nsyscall\n'
           + reserve(8192) + 'shr rax,12' + exit_result, 255)
+    probe(reserve(8192, 1) + 'mov rax,[rax+4093]' + exit_result, 0)
+    probe(reserve(8192) + 'mov qword [rax+4093],-1\nmovzx eax,byte [rax+4100]' + exit_result, 255)
+    probe(reserve(8192) + 'mov byte [rax+4096],45\nmov rax,[rax+4093]\nshr rax,24' + exit_result, 45)
+    probe(reserve(8192) + 'mov qword [rax+4093],42\nlock add qword [rax+4093],1\n'
+          'mov eax,[rax+4093]' + exit_result, 43)
+    probe(reserve(8192) + 'mov rdi,rax\nadd rdi,4093\nmov rbx,rdi\nmov eax,42\n'
+          'mov ecx,2\ncld\nrep stosq\nmov eax,[rbx+8]' + exit_result, 42)
+    probe(reserve(1) + 'mov byte [rax],42\nmov rdi,rax\nmov esi,1\nmov eax,11\nsyscall\n'
+          + reserve(1) + 'movzx eax,byte [rax]' + exit_result, 0)
+    probe(reserve(8192) + 'fld1\nfstp qword [rax+4092]\nmov eax,[rax+4096]\nshr eax,20'
+          + exit_result, 255)
+    probe(reserve(8192) + 'mov byte [rax],42\nmovdqu xmm0,[rax]\nmovdqu [rax+4092],xmm0\n'
+          'movzx eax,byte [rax+4092]' + exit_result, 42)
+    for body in (reserve(1, 0) + 'mov eax,[rax]', reserve(1, 1) + 'mov byte [rax],1',
+                 reserve(1, 2) + 'mov eax,[rax]', reserve(1) + 'mov eax,[rax+4095]',
+                 reserve(1) + 'mov rbx,rax\n' + reserve(1, 1) + 'mov qword [rbx+4095],42',
+                 reserve(1) + 'mov rdi,rax\nmov esi,1\nmov eax,11\nsyscall\nmov eax,[rdi]'):
+        probe(body + exit_result, 1, trap=b'memory access out of range')

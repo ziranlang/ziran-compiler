@@ -26,7 +26,7 @@ def check_process(writer, work):
     # Termination tests run out of process. A normal main return produces
     # host status zero, so explicit exits also check the returned register.
     for mode in ('2', '3', '6', '7'):
-        def probe(body, status, stdin=b'', stdout=b'', stderr=b''):
+        def probe(body, status, stdin=b'', stdout=b'', stderr=b'', trap=None):
             source = 'global main\nmain: ' + body + '\n'
             subprocess.run([writer, '1', image, mode], cwd=root, env=env,
                            input=source.encode(), check=True, timeout=10)
@@ -34,6 +34,10 @@ def check_process(writer, work):
                            stdout=subprocess.PIPE, check=True, timeout=10)
             result = subprocess.run(['build/ziran-run', image], cwd=root, input=stdin,
                                     capture_output=True, timeout=10, preexec_fn=disable_core)
+            if trap is not None:
+                assert result.stderr.startswith(b'ziran: trap: ' + trap + b'\n'), (mode, source, result)
+                assert (result.returncode, result.stdout) == (status, stdout), (mode, source, result)
+                return
             assert (result.returncode, result.stdout, result.stderr) == (status, stdout, stderr), (mode, source, result)
 
         exit_result = '\nmov edi,eax\nmov eax,60\nsyscall'
