@@ -155,6 +155,89 @@ static inline uint32_t ir_value_type(const IrIndex *index, uint32_t id) {
   return block->types[id - block->first];
 }
 
+/* Validate even dead scalar operations before simplification. The independent
+ * reader still validates the final serialized graph. */
+static inline int ir_conversion(uint32_t mode, uint32_t from, uint32_t to) {
+  int fi = from == ZX01_I32 || from == ZX01_I64, ti = to == ZX01_I32 || to == ZX01_I64;
+  int ff = from == ZX01_F32 || from == ZX01_F64, tf = to == ZX01_F32 || to == ZX01_F64;
+  switch (mode) {
+  case 0:
+    return from == ZX01_I64 && to == ZX01_I32;
+  case 1:
+  case 2:
+    return from == ZX01_I32 && to == ZX01_I64;
+  case 3:
+  case 4:
+    return fi && tf;
+  case 5:
+  case 6:
+    return ff && ti;
+  case 7:
+    return from == ZX01_F32 && to == ZX01_F64;
+  case 8:
+    return from == ZX01_F64 && to == ZX01_F32;
+  case 10:
+    return ff && to == ZX01_I32;
+  default:
+    return 0;
+  }
+}
+
+static inline void ir_check_scalar(const IrIndex *index, const IrOp *op) {
+  uint32_t code = op->op, type = op->type, n = op->n;
+  const uint32_t *a = op->a;
+  int integer = type == ZX01_I32 || type == ZX01_I64;
+  int floating = type == ZX01_F32 || type == ZX01_F64;
+  int ok;
+  if (zx01_uses_distances(code)) {
+    int div = code == ZX01_DIV || code == ZX01_FREM;
+    ok = n == 2 && ((integer && !div) || (floating && (div || code <= ZX01_MUL))) &&
+         ir_value_type(index, a[0]) == type && ir_value_type(index, a[1]) == type;
+  } else if (code == ZX01_NEG || ZX01_FLOAT_UNARY(code) || code == ZX01_NOT) {
+    ok = n == 1 &&
+         (code == ZX01_NOT ? type == ZX01_BOOL
+                           : floating || (integer && code == ZX01_NEG)) &&
+         ir_value_type(index, a[0]) == type;
+  } else {
+    switch (code) {
+    case ZX01_CONST:
+      ok = zx01_scalar(type) && n == 1u + (type == ZX01_I64 || type == ZX01_F64) &&
+           (type != ZX01_BOOL || a[0] < 2);
+      break;
+    case ZX01_COMPARE: {
+      uint32_t from = n == 3 ? ir_value_type(index, a[1]) : 0;
+      ok = n == 3 && type == ZX01_BOOL && ir_value_type(index, a[2]) == from &&
+           zx01_scalar(from) &&
+           (a[0] < 2 || ((from == ZX01_I32 || from == ZX01_I64)
+                             ? a[0] < 10
+                             : from != ZX01_BOOL && a[0] >= 10 && a[0] <= 13));
+      break;
+    }
+    case ZX01_SELECT:
+      ok = n == 3 && type && type != ZX01_CELL &&
+           ir_value_type(index, a[0]) == ZX01_BOOL &&
+           ir_value_type(index, a[1]) == type && ir_value_type(index, a[2]) == type;
+      break;
+    case ZX01_BITS: {
+      uint32_t from = n == 1 ? ir_value_type(index, a[0]) : 0;
+      ok = (from == ZX01_I32 && type == ZX01_F32) ||
+           (from == ZX01_F32 && type == ZX01_I32) ||
+           (from == ZX01_I64 && type == ZX01_F64) ||
+           (from == ZX01_F64 && type == ZX01_I64);
+      break;
+    }
+    case ZX01_CONVERT:
+      ok = n == 2 && ir_conversion(a[0], ir_value_type(index, a[1]), type);
+      break;
+    default:
+      return;
+    }
+  }
+  if (!ok) {
+    zx_error("invalid IR scalar operation %u", code);
+  }
+}
+
 /* The operand vector starts with a memory selector. Derive its complete
  * signature for both direct construction and legacy producer verification. */
 static inline uint32_t ir_memory_shape(uint32_t op, uint32_t kind, uint32_t count,

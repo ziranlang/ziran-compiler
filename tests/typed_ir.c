@@ -118,7 +118,51 @@ static void memory(void) {
   }
 }
 
+static void malformed_scalar(const IrIndex *index, IrOp op) {
+  if (!setjmp(rejected)) {
+    ir_check_scalar(index, &op);
+    abort();
+  }
+}
+
+static void scalars(void) {
+  uint32_t params[] = {ZX01_I32, ZX01_I64, ZX01_BOOL, ZX01_F64};
+  uint32_t defs[] = {UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX}, owner[4] = {0};
+  IrBlock block = {.params = 4, .types = params};
+  IrIndex index = {&block, NULL, defs, owner, 1, 4};
+  uint32_t args[] = {0, 0, 0};
+  IrOp op = {.op = ZX01_ADD, .type = ZX01_I32, .a = args, .n = 2};
+  ir_check_scalar(&index, &op);
+  args[1] = 1;
+  malformed_scalar(&index, op);
+  op.op = ZX01_DIV;
+  args[1] = 0;
+  malformed_scalar(&index, op);
+  op.op = ZX01_COMPARE;
+  op.n = 3;
+  op.type = ZX01_BOOL;
+  args[0] = 10;
+  malformed_scalar(&index, op);
+  args[1] = args[2] = 3;
+  ir_check_scalar(&index, &op);
+  op.op = ZX01_CONST;
+  op.n = 1;
+  malformed_scalar(&index, op);
+  op.type = ZX01_F64;
+  malformed_scalar(&index, op);
+  op.op = ZX01_CONVERT;
+  op.n = 2;
+  args[0] = 9;
+  args[1] = 1;
+  malformed_scalar(&index, op);
+  args[0] = 4;
+  ir_check_scalar(&index, &op);
+  op.n = 0;
+  malformed_scalar(&index, op);
+}
+
 int main(void) {
+  scalars();
   memory();
   vector();
   edges();
