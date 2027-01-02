@@ -27,6 +27,10 @@ typedef struct {
 
 CompilerImage zx_encode_ir(const ZxProgram *, ZxRuntime *, ZxValue android,
                            IrFunction *);
+/* Transfers the heap buffers in every entry, including pruned bodies. The
+ * caller owns the array itself and receives cleared entries on success. */
+CompilerImage zx_encode_owned_ir(const ZxProgram *, ZxRuntime *, ZxValue android,
+                                 IrFunction *);
 CompilerImage zx_encode_graph(const ZxProgram *, ZxRuntime *, ZxValue android);
 
 #endif

@@ -510,8 +510,14 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
   return zx_encode_ir(p, runtime, android, NULL);
 }
 
-CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue android,
-                           IrFunction *direct) {
+static void release_ir_function(IrFunction *fn) {
+  free(fn->body.words);
+  free(fn->lines.words);
+  *fn = (IrFunction){0};
+}
+
+static CompilerImage encode_program(const ZxProgram *p, ZxRuntime *runtime,
+                                    ZxValue android, IrFunction *direct, int owned) {
 #ifdef ZIRAN_NATIVE
   CPartCode *part = !direct && compiler_c_part.program == p ? &compiler_c_part : NULL;
   PartFrames cache = {0};
@@ -537,6 +543,12 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   PrunedProgram *pruned = prune_program(p, direct, &effects);
   ENCODE_END(prune);
   if (pruned) {
+    /* Compaction moved all discarded entries behind the live prefix. */
+    if (owned && direct) {
+      for (uint32_t i = pruned->program.function_count; i < p->function_count; ++i) {
+        release_ir_function(direct + i);
+      }
+    }
     p = &pruned->program;
   }
   uint32_t scoped[3] = {0};
@@ -789,7 +801,13 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
       finish_body(g, &direct[i].body, &listing, &link, direct[i].values, i, 0);
       direct[i].lines = listing.lines;
       listing.lines = saved;
+      if (owned) {
+        release_ir_function(direct + i);
+      }
       continue;
+    }
+    if (owned && direct) {
+      release_ir_function(direct + i);
     }
 #ifdef ZIRAN_NATIVE
     uint32_t id = part ? part_references(&cache, part, &link, i) : 0;
@@ -967,4 +985,14 @@ CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue andro
   compiler_dispose(&verifier);
   free_pruned_program(pruned);
   return (CompilerImage){data, g->size * 4, g->capacity * 4};
+}
+
+CompilerImage zx_encode_ir(const ZxProgram *p, ZxRuntime *runtime, ZxValue android,
+                           IrFunction *direct) {
+  return encode_program(p, runtime, android, direct, 0);
+}
+
+CompilerImage zx_encode_owned_ir(const ZxProgram *p, ZxRuntime *runtime,
+                                 ZxValue android, IrFunction *direct) {
+  return encode_program(p, runtime, android, direct, 1);
 }

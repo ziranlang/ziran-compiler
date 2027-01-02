@@ -165,13 +165,9 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
   source_free(&f.arena);
   compiler_profile_leave(&phase);
   compiler_profile_enter(&phase, "encode", NULL);
-  CompilerImage result = zx_encode_ir(p, runtime, android, ir);
+  CompilerImage result = zx_encode_owned_ir(p, runtime, android, ir);
   compiler_profile_count("image.bytes", result.length);
   compiler_profile_leave(&phase);
-  for (uint32_t i = 0; i < p->function_count; ++i) {
-    free(ir[i].body.words);
-    free(ir[i].lines.words);
-  }
   free(ir);
   return result;
 }

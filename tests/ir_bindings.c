@@ -9,7 +9,7 @@
 #include <assert.h>
 #include <stdio.h>
 
-static void check_binding(int prune, int replace) {
+static void check_binding(int prune, int replace, int owned) {
   ZxRuntime runtime = {0};
   ZxValue strings[] = {zx_utf8(&runtime, "bindings"), zx_utf8(&runtime, "main")};
   ZxExport exported = {.name = 1, .slot = 1, .descriptor = UINT32_MAX};
@@ -66,7 +66,24 @@ static void check_binding(int prune, int replace) {
   uint32_t base = ir_position(&b, 0);
   ir_return(&b, base);
   direct[6].values = ir_finish(&b);
-  CompilerImage image = zx_encode_ir(&program, &runtime, zx_null(), direct);
+  if (prune) {
+    /* Force a discarded direct allocation to move behind the live prefix. */
+    functions[1] = (ZxFunction){0};
+    b = ir_begin(&direct[1].body, &types, ZX01_DYN, &entry, 1);
+    ir_position(&b, 0);
+    uint32_t dead = ir_append(&b, ZX01_CLOSURE, ZX01_FN, (uint32_t[]){5}, 1);
+    ir_return(&b, ir_append(&b, ZX01_BOX, ZX01_DYN, &dead, 1));
+    direct[1].values = ir_finish(&b);
+  }
+  CompilerImage image = (owned ? zx_encode_owned_ir : zx_encode_ir)(&program, &runtime,
+                                                                    zx_null(), direct);
+  if (owned) {
+    for (unsigned i = 0; i < 7; ++i) {
+      assert(!direct[i].body.words && !direct[i].lines.words && !direct[i].values);
+    }
+  } else {
+    assert(direct[prune ? 3 : 4].body.words);
+  }
   ZxRuntime reader = {0};
   zx_load(&reader, image.data, image.length);
   assert(reader.program.function_count == (prune ? 6u : 7u));
@@ -87,8 +104,10 @@ static void check_binding(int prune, int replace) {
 
 int main(void) {
   for (int prune = 0; prune < 2; ++prune) {
-    check_binding(prune, 0);
-    check_binding(prune, 1);
+    for (int owned = 0; owned < 2; ++owned) {
+      check_binding(prune, 0, owned);
+      check_binding(prune, 1, owned);
+    }
   }
   puts("Private closure reads passed with and without rebinding and pruning");
   return 0;
