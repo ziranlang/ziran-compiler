@@ -151,4 +151,102 @@ static inline uint32_t asm_file_transfer(const AsmWord *w, AsmOutput *out,
   ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &len}, (IrEdge){0});
   return ir_position(b, done);
 }
+
+static inline uint32_t asm_directory_read(const AsmWord *w, AsmOutput *out,
+                                          uint32_t stack, uint32_t fd,
+                                          const uint32_t *state, uint32_t done) {
+  IrBuilder *b = w->builder;
+  AsmWord u = {b, ZX01_I32, 32};
+  AsmStrings names = out->strings;
+  uint32_t n = state[2], limit = asm_literal(w, 16384);
+  uint32_t addr = asm_io_address(w, &out->data, stack, state[6], n, 1);
+  uint32_t valid = asm_compare(&u, 1, addr, asm_ir_const(b, UINT32_MAX));
+  asm_file_check(b,
+                 asm_choose(b, ZX01_BOOL, asm_compare(w, 0, n, asm_literal(w, 0)),
+                            ir_constant(b, ZX01_BOOL, 1), valid),
+                 done, asm_literal(w, 0ULL - 14));
+  uint32_t count = asm_choose(b, ZX01_I64, asm_compare(w, 6, n, limit), n, limit);
+  uint32_t args[] = {ZX_OP_OBJECT,
+                     asm_start_name(names, "file"),
+                     asm_start_text(b, names, "fd:getdents64"),
+                     asm_start_name(names, "fd"),
+                     fd,
+                     asm_start_name(names, "length"),
+                     asm_box_unsigned(b, count)};
+  uint32_t data = asm_file_request(out, b, args, 7, done);
+  uint32_t len = asm_file_integer(
+      b, asm_start_call(b, asm_builtin(b, ZX_BUILTIN_LENGTH_OF), data));
+  asm_file_check(b, asm_compare(w, 7, len, count), done, asm_literal(w, 0ULL - 5));
+  asm_file_copy(w, addr, data, len, 0);
+  ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &len}, (IrEdge){0});
+  return ir_position(b, done);
+}
+
+/* Directory cookies are opaque 64-bit values, even when opened without
+ * O_DIRECTORY. Keep both halves exact across the numeric service ABI. */
+static inline uint32_t asm_file_seek(const AsmWord *w, AsmOutput *out, uint32_t slot,
+                                     uint32_t fd, const uint32_t *state,
+                                     uint32_t done) {
+  IrBuilder *b = w->builder;
+  AsmWord u = {b, ZX01_I32, 32};
+  AsmStrings names = out->strings;
+  uint32_t off = state[6], whence = asm_truncate(b, state[2]);
+  uint32_t args[] = {ZX_OP_OBJECT, asm_start_name(names, "file"),
+                     asm_start_text(b, names, "fd:fstat"), asm_start_name(names, "fd"),
+                     fd};
+  uint32_t info = asm_file_request(out, b, args, 5, done);
+  uint32_t mode =
+      asm_file_integer(b, asm_start_get(b, info, asm_start_text(b, names, "mode")));
+  uint32_t kind = asm_binary(w, ZX01_BAND, mode, asm_literal(w, 0170000));
+  uint32_t dir = b->next;
+  ir_transfer(b, asm_compare(w, 0, kind, asm_literal(w, 0040000)),
+              (IrEdge){dir, 0, NULL}, (IrEdge){dir + 4, 0, NULL});
+  ir_position(b, dir);
+  uint32_t shift = asm_literal(w, 32);
+  uint32_t seek[] = {ZX_OP_OBJECT,
+                     args[1],
+                     asm_start_text(b, names, "fd:dirseek"),
+                     args[3],
+                     fd,
+                     asm_start_name(names, "lo"),
+                     asm_box_unsigned(b, asm_truncate(b, off)),
+                     asm_start_name(names, "hi"),
+                     asm_box_unsigned(b, asm_binary(w, ZX01_LSHR, off, shift)),
+                     asm_start_name(names, "whence"),
+                     asm_box_unsigned(b, whence)};
+  uint32_t words = asm_file_request(out, b, seek, 11, done);
+  uint32_t len = asm_file_integer(
+      b, asm_start_call(b, asm_builtin(b, ZX_BUILTIN_LENGTH_OF), words));
+  asm_file_check(b, asm_compare(w, 0, len, asm_literal(w, 2)), done,
+                 asm_literal(w, 0ULL - 5));
+  uint32_t cookie =
+      asm_binary(w, ZX01_BOR, asm_numeric_field(b, words, 0),
+                 asm_binary(w, ZX01_SHL, asm_numeric_field(b, words, 1), shift));
+  ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &cookie}, (IrEdge){0});
+  ir_position(b, dir + 4);
+  uint32_t cursor = asm_fd_field(b, slot, ASM_FD_POS), zero = asm_literal(w, 0);
+  uint32_t current = ir_memory(b, ZX01_LOAD, ZX_LOAD_I64, &cursor, 1);
+  uint32_t size =
+      asm_file_integer(b, asm_start_get(b, info, asm_start_text(b, names, "size")));
+  uint32_t base = asm_choose(
+      b, ZX01_I64, asm_compare(&u, 0, whence, asm_ir_const(b, 1)), current, zero);
+  base = asm_choose(b, ZX01_I64, asm_compare(&u, 0, whence, asm_ir_const(b, 2)), size,
+                    base);
+  uint32_t pos = asm_binary(w, ZX01_ADD, base, off);
+  uint32_t invalid = asm_literal(w, 0ULL - 22);
+  uint32_t error = asm_choose(
+      b, ZX01_I64, asm_compare(w, 8, pos, asm_literal(w, 9007199254740991ULL)),
+      asm_literal(w, 0ULL - 75), zero);
+  uint32_t underflow =
+      asm_choose(b, ZX01_BOOL, asm_compare(w, 2, off, zero),
+                 asm_compare(w, 8, asm_binary(w, ZX01_SUB, zero, off), base),
+                 ir_constant(b, ZX01_BOOL, 0));
+  error = asm_choose(b, ZX01_I64, underflow, invalid, error);
+  error = asm_choose(b, ZX01_I64, asm_compare(&u, 8, whence, asm_ir_const(b, 2)),
+                     invalid, error);
+  asm_file_check(b, asm_compare(w, 0, error, zero), done, error);
+  ir_memory(b, ZX01_STORE, ZX_STORE_I64, (uint32_t[]){cursor, pos}, 2);
+  ir_transfer(b, UINT32_MAX, (IrEdge){done, 1, &pos}, (IrEdge){0});
+  return ir_position(b, done);
+}
 #endif

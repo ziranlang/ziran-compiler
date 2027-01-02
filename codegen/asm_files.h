@@ -274,7 +274,11 @@ static inline uint32_t asm_file_step(const AsmWord *w, AsmOutput *out, uint32_t 
     uint32_t handle = ir_memory(b, ZX01_LOAD, ZX_LOAD_I32, &field, 1);
     args[3] = asm_start_name(names, "fd");
     args[4] = asm_box_unsigned(b, handle);
-    if (nr == 3) {
+    if (nr == 8) {
+      return asm_file_seek(w, out, slot, args[4], state, done);
+    } else if (nr == 217) {
+      return asm_directory_read(w, out, stack, args[4], state, done);
+    } else if (nr == 3) {
       args[2] = asm_start_text(b, names, "fd:close");
       ir_memory(b, ZX01_STORE, ZX_STORE_I32, (uint32_t[]){slot, nil}, 2);
     } else if (nr == 5) {

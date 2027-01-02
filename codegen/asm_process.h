@@ -32,6 +32,10 @@ static inline AsmFilePlan asm_file_plan(unsigned nr) {
     return (AsmFilePlan){18, abc, 15, 0};
   case 1:
     return (AsmFilePlan){20, abc, 12, 0};
+  case 8:
+    return (AsmFilePlan){11, abc, 0, 0};
+  case 217:
+    return (AsmFilePlan){10, abc, 7, 0};
   case 17:
     return (AsmFilePlan){12, abcd, 9, 0};
   case 18:

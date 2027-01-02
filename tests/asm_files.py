@@ -101,3 +101,28 @@ syscall
     probe(opening() + 'mov ebx,eax\nsub rsp,20000\n' + transfer(0, 20000) +
           'shr eax,8' + finish + name, 64)
     path.unlink()
+
+    def seek(offset, whence):
+        return f'mov edi,ebx\nmov rsi,{offset}\nmov edx,{whence}\nmov eax,8\nsyscall\n'
+
+    path.write_bytes(b'hello')
+    for off, whence, result in ((3, 0, 3), (-1, 2, 4), (-6, 2, 234), (0, 3, 234),
+                                (1 << 53, 0, 181), (-(1 << 63), 1, 234)):
+        probe(read + seek(off, whence) + finish + name, result)
+    probe(read + seek(3, 0) + seek(-2, 1) + seek(-2, 1) + transfer(0, 4) + output +
+          finish + name, 4, stdout=b'ello')
+    probe(read + transfer(217, 16) + finish + name, 236)
+    path.unlink()
+    path.mkdir()
+    (path / 'entry').touch()
+    directory = opening() + 'mov ebx,eax\nsub rsp,4096\n'
+    listing = transfer(217, 4096)
+    probe(directory + transfer(217, 4097) + finish + name, 242)
+    probe(directory + transfer(217, 1) + finish + name, 234)
+    probe(directory + listing + listing + finish + name, 0)
+    probe(directory + seek(0, 0) + listing + 'test rax,rax\njle failed\nmov r12,rax\n' +
+          seek(0, 0) + 'test rax,rax\njnz failed\n' + listing +
+          'cmp rax,r12\njne failed\nxor eax,eax\njmp end\nfailed: mov eax,1\nend:' +
+          finish + name, 0)
+    (path / 'entry').unlink()
+    path.rmdir()
