@@ -292,9 +292,9 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
          * successors are fixed even when reached without a table lookup. */
         int returning =
             t->condition == ASM_STACK_EMPTY || t->condition == ASM_POP_TOKEN;
-        uint32_t target = returning
-                              ? asm_ir_const(&b, p[(uint32_t)s[index].operand].block)
-                              : asm_field(&b, row, off + k.bytes, r.branch);
+        uint32_t target =
+            returning ? asm_ir_const(&b, p[(uint32_t)s[index].operand].site.block)
+                      : asm_field(&b, row, off + k.bytes, r.branch);
         if (t->condition == 16) {
           next = target;
         } else {

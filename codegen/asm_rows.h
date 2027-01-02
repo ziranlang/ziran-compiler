@@ -339,7 +339,7 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
       p[i].incoming = map[p[i].incoming];
     }
     AsmShape a = rows.shape[p[i].incoming];
-    p[i].block = size;
+    p[i].site.block = size;
     size += a.length;
     if (size > UINT32_MAX - 1) {
       zx_error("assembly row table too large");
@@ -398,9 +398,10 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
     }
     const ZiranAsmStep64 *last = s + i + a.count - 1;
     if (last->op == ZIRAN_ASM_JUMP) {
-      asm_row_field(rows.units, &at, p[(uint32_t)last->operand].block, rows.branch);
+      asm_row_field(rows.units, &at, p[(uint32_t)last->operand].site.block,
+                    rows.branch);
     }
-    if (at != p[i].block + a.length) {
+    if (at != p[i].site.block + a.length) {
       zx_error("inconsistent assembly row length");
     }
     i += a.count;
@@ -413,7 +414,7 @@ static inline AsmRows asm_rows(const ZiranAsmStep64 *s, size_t n, AsmPoint *p,
         s[j].operand >= n || !p[s[j].operand].reached) {
       zx_error("invalid assembly continuation");
     }
-    asm_row_field(rows.units, &at, p[s[j].operand].block, rows.branch);
+    asm_row_field(rows.units, &at, p[s[j].operand].site.block, rows.branch);
     calls--;
   }
   if (calls || at != rows.size) {

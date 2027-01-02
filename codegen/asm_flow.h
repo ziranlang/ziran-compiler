@@ -7,7 +7,13 @@
 /* Bits 0..15 are integer registers. Bits 16..31 are bool condition results.
  * Define only predicates observed before the next flag-setting instruction. */
 typedef struct {
-  uint32_t live, block, incoming, next;
+  uint32_t live, incoming;
+
+  /* The reverse branch list dies before either layout assigns destinations. */
+  union {
+    uint32_t next, block;
+  } site;
+
   unsigned char leader, reached, queued, direction;
 } AsmPoint;
 
@@ -357,7 +363,7 @@ static inline IrEdge asm_edge(const AsmPoint *p, const uint32_t *state,
   if (p->direction) {
     args[n++] = state[ASM_DIRECTION_SLOT];
   }
-  return (IrEdge){p->block, n, args};
+  return (IrEdge){p->site.block, n, args};
 }
 
 typedef struct {
@@ -507,7 +513,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (s[i].op == ZIRAN_ASM_JUMP) {
       uint32_t t = s[i].operand;
       p[t].leader = 1;
-      p[i].next = p[t].incoming;
+      p[i].site.next = p[t].incoming;
       p[t].incoming = i + 1;
       if (!p[t].reached) {
         p[t].reached = REACHED;
@@ -584,7 +590,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
       p[i - 1].queued = 1;
       queue[used++] = i - 1;
     }
-    for (uint32_t at = p[i].incoming; at; at = p[at - 1].next) {
+    for (uint32_t at = p[i].incoming; at; at = p[at - 1].site.next) {
       if (!p[at - 1].queued) {
         p[at - 1].queued = 1;
         queue[used++] = at - 1;
@@ -611,9 +617,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     /* Compact emission assigns blocks per distinct shape in asm_compact. */
     if (!compact) {
-      if (p[i].leader) {
-        p[i].block = blocks++;
-      }
+      /* A non-leader jump may still hold a predecessor link. */
+      p[i].site.block = p[i].leader ? blocks++ : 0;
       blocks += asm_fp_blocks(s + i);
       if (s[i].op == ZIRAN_ASM_SYSCALL) {
         blocks += asm_process_blocks(s + i, NULL, 0, NULL);
@@ -707,14 +712,15 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   }
   uint32_t cursor = first_block;
   for (size_t i = 0; i < n; ++i) {
-    if (p[i].block) {
+    if (p[i].site.block) {
       cursor++;
       unsigned regs = 0, flags = 0;
       for (unsigned j = 0; j < 16; j++) {
         regs += !!(p[i].live & asm_bit(j));
         flags += !!(p[i].live & asm_bit(16 + j));
       }
-      sig[p[i].block] = (IrSignature){kinds + 16 - regs, regs + flags + p[i].direction};
+      sig[p[i].site.block] =
+          (IrSignature){kinds + 16 - regs, regs + flags + p[i].direction};
     }
     if (p[i].reached && asm_string_op(s[i].op) && s[i].condition) {
       sig[cursor] = (IrSignature){kinds, s[i].op == ZIRAN_ASM_STOS ? 2u : 3u};
@@ -781,8 +787,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     if (!p[i].reached) {
       continue;
     }
-    if (p[i].block) {
-      uint32_t first = ir_position(&b, p[i].block);
+    if (p[i].site.block) {
+      uint32_t first = ir_position(&b, p[i].site.block);
       for (unsigned j = 0; j < 32; j++) {
         if (p[i].live & asm_bit(j)) {
           state[j] = first++;
@@ -833,7 +839,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
                op == ZIRAN_ASM_SYSCALL ? p[i + 1].live & asm_bit(11)
                                        : p[i + 1].live >> 16,
                UINT32_MAX);
-      if (p[i + 1].block) {
+      if (p[i + 1].site.block) {
         ir_transfer(&b, UINT32_MAX, asm_edge(p + i + 1, state, yes), (IrEdge){0});
       }
     }
