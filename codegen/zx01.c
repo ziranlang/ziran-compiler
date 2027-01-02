@@ -3886,8 +3886,15 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
 #ifdef ZIRAN_NATIVE
   CPartCode *part = compiler_c_part.program == p ? &compiler_c_part : NULL;
   PartFrames cache = {0};
+  unsigned char *verified = NULL;
   if (part) {
     part_frames_begin(&cache, part);
+    if (part->reading) {
+      verified = calloc((size_t)p->function_count + 1, 1);
+      if (!verified) {
+        zx_error("out of memory");
+      }
+    }
   }
 #endif
   ENCODE_BEGIN(prune);
@@ -4113,6 +4120,7 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
 #ifdef ZIRAN_NATIVE
     uint32_t id = part ? part_references(&cache, part, &link, i) : 0;
     if (id && part->reading && part_restore_frame(&cache, id, g, &listing)) {
+      verified[i] = 1;
       continue;
     }
     size_t start = g->size, before = listing.length;
@@ -4284,7 +4292,25 @@ CompilerImage zx_encode_graph(const ZxProgram *p, ZxRuntime *runtime, ZxValue an
     }
   }
   ZxRuntime verifier = {0};
-  zx_load(&verifier, data, g->size * 4);
+  ENCODE_BEGIN(verify);
+#ifdef ZIRAN_NATIVE
+  if (verified) {
+    /* The first build eagerly verified the saved bodies and all their local
+     * references. The checked resident reader validates the new tables and
+     * initializers, then we decode every newly emitted body and adapter. */
+    zx_load_resident(&verifier, data, g->size * 4, NULL);
+    for (uint32_t i = 0; i < verifier.program.function_count; i++) {
+      if (i >= p->function_count || !verified[i]) {
+        zx_ready_function(&verifier, i);
+      }
+    }
+    free(verified);
+  } else
+#endif
+  {
+    zx_load(&verifier, data, g->size * 4);
+  }
+  ENCODE_END(verify);
   compiler_dispose(&verifier);
   free_pruned_program(pruned);
   return (CompilerImage){data, g->size * 4, g->capacity * 4};
