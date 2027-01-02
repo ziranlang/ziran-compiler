@@ -16,6 +16,10 @@ static inline uint64_t arm_slot(unsigned reg) {
   return reg == 32 ? 0 : UINT64_C(1) << reg;
 }
 
+static inline int arm_product_pair(const ZiranArmStep *r) {
+  return r->op == ZIRAN_ASM_IMUL && r->width == 32 && (r->flags & ZIRAN_ARM_MUL_LONG);
+}
+
 static inline int arm_shifted(const ZiranArmStep *r) {
   return r->op != ZIRAN_ASM_CMOV && r->transform && r->transform < ZIRAN_ARM_UXTB;
 }
@@ -76,12 +80,21 @@ static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t e
           live &= UINT32_MAX;
         }
         live &= ~arm_slot(r->dst);
+        if (arm_product_pair(r)) {
+          live &= ~arm_slot(r->operand >> 32);
+        }
       }
       if (r->predicate != ZIRAN_ARM_ALWAYS) {
         live |= UINT64_C(1) << (32 + r->predicate);
       }
       if (r->op != ZIRAN_ASM_MOV) {
         live |= arm_slot(r->left);
+      }
+      if (r->op == ZIRAN_ASM_IMUL && (r->flags & ZIRAN_ARM_MUL_ACC)) {
+        live |= arm_slot(r->operand >> 32);
+        if (arm_product_pair(r)) {
+          live |= arm_slot(r->dst);
+        }
       }
       if (!r->immediate) {
         live |= arm_slot((uint32_t)r->operand);
@@ -257,8 +270,74 @@ static inline uint32_t arm_bits(const AsmWord *w, unsigned op, uint32_t x) {
   return x;
 }
 
+/* Compute the full product and read the accumulator before either output
+ * is written. ARM32 long forms can alias either factor with either result. */
+static inline void arm_product(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
+                               uint32_t *state, uint64_t after) {
+  int widen = r->flags & ZIRAN_ARM_MUL_LONG, sign = r->flags & ZIRAN_ARM_MUL_SIGNED;
+  unsigned extra = r->operand >> 32;
+  AsmWord input = {b, widen || r->width == 32 ? ZX01_I32 : ZX01_I64,
+                   widen ? 32 : r->width};
+  AsmWord w = widen ? (AsmWord){b, ZX01_I64, 64} : input;
+  uint32_t x = arm_read(&input, state, r->left, bits);
+  uint32_t y = arm_read(&input, state, (uint32_t)r->operand, bits);
+  if (widen) {
+    unsigned conversion = sign ? 1 : 2;
+    x = ir_append(b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){conversion, x}, 2);
+    y = ir_append(b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){conversion, y}, 2);
+  }
+  uint32_t result;
+  if (r->flags & ZIRAN_ARM_MUL_HIGH) {
+    result = asm_upper_product(&w, x, y);
+    if (sign) {
+      result = asm_signed_upper_product(&w, x, y, result, 64);
+    }
+  } else {
+    result = asm_binary(&w, ZX01_MUL, x, y);
+  }
+  if (r->flags & (ZIRAN_ARM_MUL_ACC | ZIRAN_ARM_MUL_SUB)) {
+    uint32_t acc;
+    if (!(r->flags & ZIRAN_ARM_MUL_ACC)) {
+      acc = asm_literal(&w, 0);
+    } else if (arm_product_pair(r)) {
+      uint32_t lo =
+          ir_append(b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){2, state[r->dst]}, 2);
+      uint32_t hi =
+          ir_append(b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){2, state[extra]}, 2);
+      acc = asm_binary(&w, ZX01_BOR, lo,
+                       asm_binary(&w, ZX01_SHL, hi, asm_literal(&w, 32)));
+    } else {
+      acc = arm_read(&w, state, extra, bits);
+    }
+    result =
+        asm_binary(&w, r->flags & ZIRAN_ARM_MUL_SUB ? ZX01_SUB : ZX01_ADD, acc, result);
+  }
+  int guarded = r->predicate != ZIRAN_ARM_ALWAYS;
+  if (arm_product_pair(r)) {
+    uint32_t hi = asm_binary(&w, ZX01_LSHR, result, asm_literal(&w, 32));
+    hi = ir_append(b, ZX01_CONVERT, ZX01_I32, (uint32_t[]){0, hi}, 2);
+    result = ir_append(b, ZX01_CONVERT, ZX01_I32, (uint32_t[]){0, result}, 2);
+    if (guarded && (after & arm_slot(extra))) {
+      hi = arm_select(b, ZX01_I32, state[32 + r->predicate], hi, state[extra]);
+    }
+    state[extra] = hi;
+  }
+  if (r->dst != 32) {
+    if (guarded && (after & arm_slot(r->dst))) {
+      result = arm_select(b, ZX01_I32, state[32 + r->predicate], result, state[r->dst]);
+    }
+    state[r->dst] = r->width == bits ? result
+                                     : ir_append(b, ZX01_CONVERT, ZX01_I64,
+                                                 (uint32_t[]){2, result}, 2);
+  }
+}
+
 static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
                                  uint32_t *state, uint64_t after) {
+  if (r->op == ZIRAN_ASM_IMUL && r->flags) {
+    arm_product(b, r, bits, state, after);
+    return;
+  }
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
   int field = r->transform == ZIRAN_ARM_FIELD_U || r->transform == ZIRAN_ARM_FIELD_S;
   uint32_t y = r->immediate ? asm_literal(&w, field ? (uint32_t)r->operand : r->operand)

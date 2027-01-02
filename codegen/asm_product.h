@@ -16,6 +16,17 @@ static inline uint32_t asm_upper_product(const AsmWord *w, uint32_t x, uint32_t 
   return asm_binary(w, ZX01_ADD, hi, asm_binary(w, ZX01_LSHR, second, shift));
 }
 
+static inline uint32_t asm_signed_upper_product(const AsmWord *w, uint32_t x,
+                                                uint32_t y, uint32_t hi,
+                                                unsigned width) {
+  /* Sign extension subtracts the opposite factor from the high word. */
+  hi = asm_binary(w, ZX01_SUB, hi,
+                  asm_binary(w, ZX01_BAND, asm_div_sign(w, x, width), y));
+  hi = asm_binary(w, ZX01_SUB, hi,
+                  asm_binary(w, ZX01_BAND, asm_div_sign(w, y, width), x));
+  return asm_slice(w, hi, 0, width);
+}
+
 static inline void asm_product(const AsmWord *w, const ZiranAsmStep64 *s,
                                uint32_t *state, unsigned live) {
   unsigned width = s->width, high = width == 8 ? 16 : 2;
@@ -26,12 +37,7 @@ static inline void asm_product(const AsmWord *w, const ZiranAsmStep64 *s,
   uint32_t hi = width == 64 ? asm_upper_product(w, x, y)
                             : asm_binary(w, ZX01_LSHR, product, asm_literal(w, width));
   if (s->condition) {
-    /* Sign extension subtracts the opposite factor from the high word. */
-    hi = asm_binary(w, ZX01_SUB, hi,
-                    asm_binary(w, ZX01_BAND, asm_div_sign(w, x, width), y));
-    hi = asm_binary(w, ZX01_SUB, hi,
-                    asm_binary(w, ZX01_BAND, asm_div_sign(w, y, width), x));
-    hi = asm_slice(w, hi, 0, width);
+    hi = asm_signed_upper_product(w, x, y, hi, width);
   }
   if (live) {
     uint32_t expected = s->condition
