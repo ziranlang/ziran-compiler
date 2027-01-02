@@ -255,3 +255,19 @@ Each path retained its image hash and passed the structural reader and
 five native comparisons. At 185 ms, direct compilation is 3.38 times as
 fast as the original 625 ms baseline. Headless about still takes 33%
 longer on the direct image than on the current default image.
+
+### Compact liveness and source scanning
+
+Compiler `e23057ac` tracks only the arithmetic predicates and syscall
+flags register during compact liveness. Two alternating 13-pair writer
+runs measured 140.88 to 139.13 ms and 152.13 to 150.02 ms with identical
+bytes. Assembly `d99899f` scans runs of ordinary ASCII during normalization.
+In 27 alternating pairs, the ordered unit improved from 95.65 to 94.46 ms
+with 22 faster pairs. These isolated gains are smaller than the variation
+between whole-build sessions.
+
+Five direct builds took 173, 171, 168, 169 and 170 ms, median 170 ms and
+39460 KiB. The same 1897040-byte image passed the structural reader and
+all five Linux comparisons. Seven warm launches gave 13.28 ms for version
+and 68.47 ms for headless about. The identical image hash rules out a
+change in generated instructions as the cause of the launch time variation.
