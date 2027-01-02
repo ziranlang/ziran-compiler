@@ -1,9 +1,11 @@
 #ifndef ZIRAN_ASM_ARM_H
 #define ZIRAN_ASM_ARM_H
 
-/* Bits 0..30 are guest registers, 32..41 are the ten branch predicates.
+/* Bits 0..30 are guest registers, 32 and up are the live condition predicates.
  * W and X views share a slot. Only the flag producer knows its operand
  * width, so carry the live boolean results across joins and back edges. */
+enum { ARM_SLOTS = 32 + ZIRAN_ARM_PREDICATES };
+
 typedef struct {
   uint64_t live;
   uint32_t block, incoming, next;
@@ -15,7 +17,8 @@ static inline uint64_t arm_slot(unsigned reg) {
 }
 
 static inline int arm_falls(const ZiranArmStep *r) {
-  return r->op != ZIRAN_ASM_RETURN && (r->op != ZIRAN_ASM_JUMP || r->predicate != 10);
+  return r->op != ZIRAN_ASM_RETURN &&
+         (r->op != ZIRAN_ASM_JUMP || r->predicate != ZIRAN_ARM_ALWAYS);
 }
 
 static inline void arm_enqueue(ArmPoint *p, uint32_t i, uint32_t *queue,
@@ -56,16 +59,23 @@ static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t e
     uint64_t live = arm_falls(r) ? p[i + 1].live : 0;
     if (r->op == ZIRAN_ASM_JUMP) {
       live |= p[r->operand].live;
-      if (r->predicate != 10) {
+      if (r->width) {
+        live |= arm_slot(r->left);
+      } else if (r->predicate != ZIRAN_ARM_ALWAYS) {
         live |= UINT64_C(1) << (32 + r->predicate);
       }
     } else if (r->op == ZIRAN_ASM_RETURN) {
       live = 1;
     } else {
-      if (r->flags) {
-        live &= UINT32_MAX;
+      if (r->predicate == ZIRAN_ARM_ALWAYS || r->op == ZIRAN_ASM_CMOV) {
+        if (r->flags) {
+          live &= UINT32_MAX;
+        }
+        live &= ~arm_slot(r->dst);
       }
-      live &= ~arm_slot(r->dst);
+      if (r->predicate != ZIRAN_ARM_ALWAYS) {
+        live |= UINT64_C(1) << (32 + r->predicate);
+      }
       if (r->op != ZIRAN_ASM_MOV) {
         live |= arm_slot(r->left);
       }
@@ -89,7 +99,7 @@ static inline void arm_analyze(const ZiranArmStep *rows, ArmPoint *p, uint32_t e
 static inline IrEdge arm_edge(const ArmPoint *p, const uint32_t *state,
                               uint32_t *args) {
   uint32_t count = 0;
-  for (unsigned j = 0; j < 42; j++) {
+  for (unsigned j = 0; j < ARM_SLOTS; j++) {
     if ((p->live >> j) & 1) {
       args[count++] = state[j];
     }
@@ -123,11 +133,32 @@ static inline uint32_t arm_add_test(const AsmWord *w, unsigned j, uint32_t x,
                    (uint32_t[]){carry, test, absent}, 3);
 }
 
+static inline uint32_t arm_select(IrBuilder *b, uint32_t type, uint32_t condition,
+                                  uint32_t yes, uint32_t no) {
+  return ir_append(b, ZX01_SELECT, type, (uint32_t[]){condition, yes, no}, 3);
+}
+
+static inline uint32_t arm_alternate(const AsmWord *w, unsigned transform, uint32_t y) {
+  switch (transform) {
+  case ZIRAN_ARM_INC:
+    return asm_binary(w, ZX01_ADD, y, asm_literal(w, 1));
+  case ZIRAN_ARM_INV:
+    return asm_binary(w, ZX01_XOR, y, asm_literal(w, UINT64_MAX));
+  case ZIRAN_ARM_NEG:
+    return asm_binary(w, ZX01_SUB, asm_literal(w, 0), y);
+  default:
+    return y;
+  }
+}
+
 static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned bits,
                                  uint32_t *state, uint64_t after) {
   AsmWord w = {b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
   uint32_t y = r->immediate ? asm_literal(&w, r->operand)
                             : arm_read(&w, state, r->operand, bits);
+  /* Snapshot the incoming predicate before a conditional flag write. */
+  int guarded = r->predicate != ZIRAN_ARM_ALWAYS;
+  uint32_t guard = guarded ? state[32 + r->predicate] : UINT32_MAX;
   uint32_t result = y;
   if (r->op != ZIRAN_ASM_MOV) {
     uint32_t x = arm_read(&w, state, r->left, bits);
@@ -135,19 +166,37 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
         [ZIRAN_ASM_ADD] = ZX01_ADD,  [ZIRAN_ASM_SUB] = ZX01_SUB,
         [ZIRAN_ASM_AND] = ZX01_BAND, [ZIRAN_ASM_OR] = ZX01_BOR,
         [ZIRAN_ASM_XOR] = ZX01_XOR,  [ZIRAN_ASM_IMUL] = ZX01_MUL};
-    if (r->op != ZIRAN_ASM_CMP) {
+    if (r->op == ZIRAN_ASM_CMOV) {
+      result = guarded
+                   ? arm_select(b, w.type, guard, x, arm_alternate(&w, r->transform, y))
+                   : x;
+      guarded = 0;
+    } else if (r->op == ZIRAN_ASM_CMP) {
+      if (after >> (33 + ZIRAN_ARM_ALWAYS)) {
+        result = asm_binary(&w, ZX01_SUB, x, y);
+      }
+    } else {
       result = asm_binary(&w, ops[r->op], x, y);
     }
     if (r->flags) {
-      for (unsigned j = 0; j < 10; j++) {
-        if ((after >> (32 + j)) & 1) {
-          state[32 + j] = r->op == ZIRAN_ASM_ADD ? arm_add_test(&w, j, x, y, result)
-                                                 : asm_compare(&w, j, x, y);
+      for (unsigned j = 0; j < ZIRAN_ARM_PREDICATES; j++) {
+        if (j != ZIRAN_ARM_ALWAYS && ((after >> (32 + j)) & 1)) {
+          static const unsigned extra[] = {8, 9, 0, 1};
+          uint32_t test = j > ZIRAN_ARM_ALWAYS
+                              ? asm_condition(&w, extra[j - ZIRAN_ARM_ALWAYS - 1],
+                                              r->op, x, y, result)
+                          : r->op == ZIRAN_ASM_ADD ? arm_add_test(&w, j, x, y, result)
+                                                   : asm_compare(&w, j, x, y);
+          state[32 + j] =
+              guarded ? arm_select(b, ZX01_BOOL, guard, test, state[32 + j]) : test;
         }
       }
     }
   }
   if (r->dst != 32) {
+    if (guarded && (after & arm_slot(r->dst))) {
+      result = arm_select(b, w.type, guard, result, state[r->dst]);
+    }
     state[r->dst] = r->width == bits ? result
                                      : ir_append(b, ZX01_CONVERT, ZX01_I64,
                                                  (uint32_t[]){2, result}, 2);
@@ -165,14 +214,14 @@ static inline int asm_arm_emit(void *context, const ZiranArmStep *rows, size_t c
   }
   arm_analyze(rows, p, entry, queue);
   free(queue);
-  uint32_t blocks = 1, types[42], type = bits == 64 ? ZX01_I64 : ZX01_I32;
-  for (unsigned j = 0; j < 42; j++) {
+  uint32_t blocks = 1, types[ARM_SLOTS], type = bits == 64 ? ZX01_I64 : ZX01_I32;
+  for (unsigned j = 0; j < ARM_SLOTS; j++) {
     types[j] = j < 32 ? type : ZX01_BOOL;
   }
   for (size_t i = 0; i < count; i++) {
     if (p[i].block) {
       unsigned regs = 0, flags = 0;
-      for (unsigned j = 0; j < 42; j++) {
+      for (unsigned j = 0; j < ARM_SLOTS; j++) {
         if ((p[i].live >> j) & 1) {
           if (j < 32) {
             regs++;
@@ -187,10 +236,10 @@ static inline int asm_arm_emit(void *context, const ZiranArmStep *rows, size_t c
   }
   IrBuilder b = ir_begin(&out->fn->body, out->types, ZX01_I32, sig, blocks);
   ir_position(&b, 0);
-  uint32_t state[42] = {0}, yes[42], no[42];
+  uint32_t state[ARM_SLOTS] = {0}, yes[ARM_SLOTS], no[ARM_SLOTS];
   /* Initial NZCV is 0000 in both guest ABIs. */
-  static const unsigned initial[] = {0, 1, 0, 0, 1, 1, 1, 1, 0, 0};
-  for (unsigned j = 0; j < 42; j++) {
+  static const unsigned initial[] = {0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 0, 1, 0, 1};
+  for (unsigned j = 0; j < ARM_SLOTS; j++) {
     if ((p[entry].live >> j) & 1) {
       state[j] = ir_constant(&b, types[j], j < 32 ? 0 : initial[j - 32]);
     }
@@ -202,7 +251,7 @@ static inline int asm_arm_emit(void *context, const ZiranArmStep *rows, size_t c
     }
     if (p[i].block) {
       uint32_t first = ir_position(&b, p[i].block);
-      for (unsigned j = 0; j < 42; j++) {
+      for (unsigned j = 0; j < ARM_SLOTS; j++) {
         if ((p[i].live >> j) & 1) {
           state[j] = first++;
         }
@@ -215,11 +264,22 @@ static inline int asm_arm_emit(void *context, const ZiranArmStep *rows, size_t c
                                asm_literal(&w, 255)));
     } else if (r->op == ZIRAN_ASM_JUMP) {
       IrEdge taken = arm_edge(p + r->operand, state, yes);
-      if (r->predicate == 10) {
+      if (r->predicate == ZIRAN_ARM_ALWAYS) {
         ir_transfer(&b, UINT32_MAX, taken, (IrEdge){0});
       } else {
-        ir_transfer(&b, state[32 + r->predicate], taken,
-                    arm_edge(p + i + 1, state, no));
+        uint32_t test;
+        if (r->width) {
+          AsmWord w = {&b, r->width == 64 ? ZX01_I64 : ZX01_I32, r->width};
+          uint32_t value = arm_read(&w, state, r->left, bits);
+          if (r->immediate) {
+            value = asm_binary(&w, ZX01_BAND, value,
+                               asm_literal(&w, UINT64_C(1) << (r->immediate - 1)));
+          }
+          test = asm_compare(&w, r->predicate, value, asm_literal(&w, 0));
+        } else {
+          test = state[32 + r->predicate];
+        }
+        ir_transfer(&b, test, taken, arm_edge(p + i + 1, state, no));
       }
     } else {
       arm_operation(&b, r, bits, state, p[i + 1].live);
