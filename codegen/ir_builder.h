@@ -120,19 +120,51 @@ typedef struct {
   const uint32_t *args;
 } IrEdge;
 
+/* Reserve both successor lists together. No operation can grow the body
+ * until the producer has filled the returned argument spans. */
+typedef struct {
+  uint32_t *yes, *no;
+} IrEdgeSlots;
+
+static inline IrEdgeSlots ir_transfer_slots(IrWords *body, size_t block, uint32_t op,
+                                            uint32_t condition, uint32_t first,
+                                            uint32_t yes, uint32_t second,
+                                            uint32_t no) {
+  int branch = op == ZX01_BRANCH;
+  uint64_t n = (branch ? 5ULL : 2ULL) + yes + no;
+  if (!block || block >= body->size || !first || first >= body->words[0] ||
+      n > UINT32_MAX / 4 ||
+      (branch ? !second || second >= body->words[0] || condition == UINT32_MAX
+              : (op != ZX01_JUMP && op != ZX01_SCOPE_EXIT) || second || no)) {
+    zx_error("invalid IR transfer");
+  }
+  uint32_t *out = ir_operands(body, block, op, ZX01_VOID, (size_t)n);
+  if (branch) {
+    *out++ = condition;
+  }
+  out[0] = first;
+  out[1] = yes;
+  if (branch) {
+    out[2 + yes] = second;
+    out[3 + yes] = no;
+  }
+  return (IrEdgeSlots){out + 2, branch ? out + 4 + yes : NULL};
+}
+
 static inline void ir_transfer(IrBuilder *b, uint32_t condition, IrEdge yes,
                                IrEdge no) {
   int branch = condition != UINT32_MAX;
   if (branch) {
     ir_expect(b, condition, ZX01_BOOL);
   }
+  if (2ULL + yes.count + (branch ? 3ULL + no.count : 0) > UINT32_MAX / 4) {
+    zx_error("IR transfer too large");
+  }
   IrEdge edges[] = {yes, no};
-  size_t n = branch;
   for (int i = 0; i <= branch; ++i) {
     IrEdge e = edges[i];
     if (!e.target || e.target >= b->blocks || (e.count && !e.args) ||
-        e.count != b->signatures[e.target].count ||
-        n + 2ULL + e.count > UINT32_MAX / 4) {
+        e.count != b->signatures[e.target].count) {
       zx_error("invalid IR edge");
     }
     const uint32_t *types = b->signatures[e.target].types;
@@ -142,24 +174,15 @@ static inline void ir_transfer(IrBuilder *b, uint32_t condition, IrEdge yes,
       }
       ir_expect(b, e.args[k], types[k]);
     }
-    n += 2 + e.count;
   }
-  if (!b->current) {
-    zx_error("IR transfer outside a block");
+  IrEdgeSlots slots =
+      ir_transfer_slots(b->body, b->current, branch ? ZX01_BRANCH : ZX01_JUMP,
+                        condition, yes.target, yes.count, no.target, no.count);
+  if (yes.count) {
+    memcpy(slots.yes, yes.args, yes.count * sizeof *yes.args);
   }
-  uint32_t *out =
-      ir_operands(b->body, b->current, branch ? ZX01_BRANCH : ZX01_JUMP, ZX01_VOID, n);
-  if (branch) {
-    *out++ = condition;
-  }
-  for (int i = 0; i <= branch; ++i) {
-    IrEdge e = edges[i];
-    *out++ = e.target;
-    *out++ = e.count;
-    if (e.count) {
-      memcpy(out, e.args, e.count * sizeof *out);
-      out += e.count;
-    }
+  if (no.count) {
+    memcpy(slots.no, no.args, no.count * sizeof *no.args);
   }
   b->current = 0;
 }

@@ -1362,11 +1362,7 @@ static void flow_block(Lower *l, uint32_t block) {
 }
 
 static void flow_edge(Lower *l, uint32_t target, int entry, uint32_t arguments,
-                      int branch) {
-  Graph *g = l->out;
-  push(g, l->wire_block[target]);
-  size_t count = g->size;
-  push(g, 0);
+                      int branch, uint32_t *out) {
   for (uint32_t arg = 0; arg < arguments; arg++) {
     uint32_t i = l->flow_args[arg];
     /* A single successor supplied the entire argument mask. Only a branch
@@ -1385,8 +1381,7 @@ static void flow_edge(Lower *l, uint32_t target, int entry, uint32_t arguments,
       if (id == NONE) {
         zx_error("ZX01 missing outgoing value");
       }
-      g->words[count]++;
-      push(g, id);
+      *out++ = id;
     }
   }
 }
@@ -1414,6 +1409,7 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
       }
     }
   }
+  uint32_t counts[2] = {0};
   /* A typed parameter absent on this path starts at zero. A typed value
      reaching a dynamic parameter boxes once, before the edge vectors. */
   for (uint32_t arg = 0; arg < arguments; arg++) {
@@ -1423,6 +1419,7 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
       if (second && !live_argument(l, targets[k], i)) {
         continue;
       }
+      counts[k]++;
       uint32_t type = typed_input(l, targets[k], i);
       if (entry_word(l, targets[k], i)) {
         uint32_t number = l->typed[i] == ZX01_F64 ? l->value[i] + 1 : l->numbers[i];
@@ -1448,25 +1445,14 @@ static void transfer(Lower *l, uint32_t op, uint32_t cond, uint32_t first,
       }
     }
   }
-  Graph *g = l->out;
-  g->words[l->instructions]++;
   push(l->lines, 0);
-  size_t count = g->size;
-  push(g, 0);
+  IrEdgeSlots slots =
+      ir_transfer_slots(l->out, l->instructions, op, cond, l->wire_block[first],
+                        counts[0], second ? l->wire_block[second] : 0, counts[1]);
+  flow_edge(l, first, entry, arguments, op == ZX01_BRANCH, slots.yes);
   if (op == ZX01_BRANCH) {
-    push(g, cond);
+    flow_edge(l, second, entry, arguments, 1, slots.no);
   }
-  flow_edge(l, first, entry, arguments, op == ZX01_BRANCH);
-  if (op == ZX01_BRANCH) {
-    flow_edge(l, second, entry, arguments, 1);
-  }
-  uint32_t n = (uint32_t)(g->size - count - 1);
-  if (n >= UINT16_MAX) {
-    reserve(g, 1);
-    memmove(g->words + count + 2, g->words + count + 1, n * sizeof(uint32_t));
-    g->words[count + 1] = n;
-  }
-  g->words[count] = ir_header(op, ZX01_VOID, n);
 }
 
 /* read_value may emit loads and relocate the output graph while assembling

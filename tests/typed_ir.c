@@ -443,6 +443,27 @@ static void rewritten(void) {
   free(control.words);
 }
 
+static void transfer_sizes(void) {
+  IrWords body = {0};
+  for (uint32_t n = UINT16_MAX - 1u; n <= UINT16_MAX + 1u; n++) {
+    body.size = 0;
+    *ir_reserve(&body, 1) = 3;
+    size_t first = ir_block(&body, 0);
+    IrEdgeSlots edges = ir_transfer_slots(&body, first, ZX01_BRANCH, 9, 1, n - 6, 2, 1);
+    for (uint32_t i = 0; i < n - 6; i++) {
+      edges.yes[i] = i;
+    }
+    edges.no[0] = 42;
+    IrCursor cursor = {body.words + first + 1, body.words + body.size};
+    uint32_t op, type, count;
+    uint32_t *a = ir_read_op(&cursor, &op, &type, &count);
+    assert(cursor.at == cursor.end && op == ZX01_BRANCH && !type && count == n);
+    assert(a[0] == 9 && a[1] == 1 && a[2] == n - 6 && a[n - 4] == n - 7);
+    assert(a[n - 3] == 2 && a[n - 2] == 1 && a[n - 1] == 42);
+  }
+  free(body.words);
+}
+
 int main(void) {
   reserved_ids();
   rewritten();
@@ -455,6 +476,7 @@ int main(void) {
   memory();
   vector();
   edges();
+  transfer_sizes();
   builder();
   IrWords body = {0};
   *ir_reserve(&body, 1) = 2;
