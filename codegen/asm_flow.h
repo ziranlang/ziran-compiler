@@ -262,7 +262,7 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     return (out & ~5u) | 2;
   }
   if (s->op == ZIRAN_ASM_SIGN_HIGH) {
-    return (s->width == 16 ? out : out & ~asm_bit(2)) | 1;
+    return (s->width == 16 ? out | asm_bit(2) : out & ~asm_bit(2)) | 1;
   }
   if (s->op == ZIRAN_ASM_DIV) {
     return (out & 65535) | dst | 1 | (s->width == 8 ? 0 : asm_bit(2));
