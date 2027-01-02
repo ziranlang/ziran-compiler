@@ -34,6 +34,13 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $65535,%eax\naddw $1,%ax\njnc .Ldone\nmovb $127,%ah\naddb $1,%ah\njno .Ldone\nmovw $42,%ax\n.Ldone: ret\n',
         'global main\nmain: mov eax,65535\nadd ax,1\njnc .done\nmov ah,127\nadd ah,1\njno .done\nmov ax,42\n.done: ret\n',
     ))])
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: movabsq $0x123456789abcdef0,%rax\nmovq %rax,%rcx\nmovw $42,%ax\nmovw $42,%cx\ncmpq %rcx,%rax\njne .Lbad\nmovl %eax,%eax\ncmpq %rcx,%rax\njae .Lbad\nmovl $42,%eax\nret\n.Lbad: movl $1,%eax\nret\n',
+        'global main\nmain: mov rax,0x123456789abcdef0\nmov rcx,rax\nmov ax,42\nmov cx,42\ncmp rax,rcx\njne .bad\nmov eax,eax\ncmp rax,rcx\njae .bad\nmov eax,42\nret\n.bad: mov eax,1\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movabsq $0x7fffffffffffffff,%rcx\naddq $1,%rcx\njno .Lbad\nmovq $-1,%rax\naddq $1,%rax\njnc .Lbad\nmovq $6,%rcx\n.Lloop: addq $7,%rax\nsubq $1,%rcx\njne .Lloop\nret\n.Lbad: movl $1,%eax\nret\n',
+        'global main\nmain: mov rcx,0x7fffffffffffffff\nadd rcx,1\njno .bad\nmov rax,-1\nadd rax,1\njnc .bad\nmov rcx,6\n.loop: add rax,7\nsub rcx,1\njne .loop\nret\n.bad: mov eax,1\nret\n',
+    ))])
     for branch in ('jo', 'jno', 'jb', 'jae', 'je', 'jne', 'jbe', 'ja', 'js', 'jns', 'jp', 'jnp', 'jl', 'jge', 'jle', 'jg'):
         for op, left, right in [('cmp', -1, 1), ('add', 2147483647, 1), ('add', -1, 1), ('test', 5, 3)]:
             cases.append((None, (
