@@ -24,7 +24,41 @@ static void truncated(uint32_t *words, size_t length, int block) {
   }
 }
 
+static void invalid(const IrIndex *index, const IrOp *op) {
+  if (!setjmp(rejected)) {
+    ir_check_terminator(index, 0, op);
+    abort();
+  }
+}
+
+static void edges(void) {
+  uint32_t types[] = {ZX01_I32, ZX01_I32};
+  IrBlock blocks[] = {{0}, {.params = 2, .first = 1, .types = types}};
+  IrOp condition = {.type = ZX01_BOOL};
+  uint32_t owners[] = {0, 1, 1}, defs[] = {0, UINT32_MAX, UINT32_MAX};
+  IrIndex index = {blocks, &condition, defs, owners, 2, 3};
+  uint32_t args[] = {0, 1, 2, 1, 2, 1, 2, 2, 1};
+  IrOp branch = {.op = ZX01_BRANCH, .a = args, .n = 9};
+  ir_check_terminator(&index, 1, &branch);
+  for (unsigned i = 0; i < 9; ++i) {
+    uint32_t old = args[i];
+    args[i] = UINT32_MAX;
+    invalid(&index, &branch);
+    args[i] = old;
+  }
+  args[8] = 0;
+  invalid(&index, &branch);
+  args[8] = 1;
+  args[1] = 0;
+  invalid(&index, &branch);
+  args[1] = 1;
+  for (branch.n = 0; branch.n < 9; branch.n++) {
+    invalid(&index, &branch);
+  }
+}
+
 int main(void) {
+  edges();
   IrWords body = {0};
   *ir_reserve(&body, 1) = 2;
   size_t first = ir_block(&body, 1);

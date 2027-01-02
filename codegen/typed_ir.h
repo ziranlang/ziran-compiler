@@ -1,6 +1,7 @@
 #ifndef ZIRAN_TYPED_IR_H
 #define ZIRAN_TYPED_IR_H
 #include "../core/compiler_image.h"
+#include "../../zx/wire.h"
 #include <string.h>
 
 /* Compiler-owned SSA. A function starts with its block count. A block holds
@@ -13,7 +14,7 @@ typedef struct {
 } IrWords;
 
 static inline uint32_t *ir_reserve(IrWords *g, size_t count) {
-  if (count > UINT32_MAX / 4 - g->size) {
+  if (g->size > UINT32_MAX / 4 || count > UINT32_MAX / 4 - g->size) {
     zx_error("ZX01 image too large");
   }
   size_t end = g->size + count;
@@ -28,7 +29,7 @@ static inline uint32_t *ir_reserve(IrWords *g, size_t count) {
     }
     g->capacity = capacity;
   }
-  uint32_t *start = g->words + g->size;
+  uint32_t *start = g->words ? g->words + g->size : NULL;
   g->size = end;
   return start;
 }
@@ -112,5 +113,88 @@ static inline uint32_t *ir_read_op(IrCursor *cursor, uint32_t *op, uint32_t *typ
   }
   cursor->at = p + *n;
   return p;
+}
+
+/* Borrow the optimizer's definition index. Parameters have no defining
+ * instruction. A forward destination may refer to any declared block except
+ * entry, so validate edges only after indexing all blocks. */
+typedef struct {
+  uint32_t op, type, n, result, line, *a;
+  int live;
+} IrOp;
+
+typedef struct {
+  uint32_t params, first, *types, count, start;
+} IrBlock;
+
+typedef struct {
+  const IrBlock *blocks;
+  const IrOp *ops;
+  const uint32_t *defs, *owners;
+  uint32_t block_count, values;
+} IrIndex;
+
+static inline uint32_t ir_value_type(const IrIndex *index, uint32_t id) {
+  if (id >= index->values) {
+    zx_error("undefined IR value %u", id);
+  }
+  uint32_t def = index->defs[id];
+  if (def != UINT32_MAX) {
+    return index->ops[def].type;
+  }
+  const IrBlock *block = index->blocks + index->owners[id];
+  return block->types[id - block->first];
+}
+
+static inline void ir_check_edge(const IrIndex *index, const uint32_t *edge) {
+  if (!edge[0] || edge[0] >= index->block_count) {
+    zx_error("invalid IR target %u", edge[0]);
+  }
+  const IrBlock *target = index->blocks + edge[0];
+  if (edge[1] != target->params) {
+    zx_error("wrong argument count for IR block %u", edge[0]);
+  }
+  for (uint32_t i = 0; i < target->params; ++i) {
+    if (ir_value_type(index, edge[2 + i]) != target->types[i]) {
+      zx_error("wrong argument type for IR block %u parameter %u", edge[0], i);
+    }
+  }
+}
+
+static inline void ir_check_terminator(const IrIndex *index, uint32_t block,
+                                       const IrOp *term) {
+  const uint32_t *a = term->a;
+  uint32_t n = term->n;
+  if (term->type) {
+    zx_error("IR terminator defines a value in block %u", block);
+  }
+  switch (term->op) {
+  case ZX01_BRANCH:
+    if (n < 5 || a[2] > n - 5 || a[4 + a[2]] != n - 5 - a[2] ||
+        ir_value_type(index, a[0]) != ZX01_BOOL) {
+      break;
+    }
+    ir_check_edge(index, a + 1);
+    ir_check_edge(index, a + 3 + a[2]);
+    return;
+  case ZX01_SCOPE_EXIT:
+  case ZX01_JUMP:
+    if (n < 2 || a[1] != n - 2 || (!block && term->op == ZX01_SCOPE_EXIT)) {
+      break;
+    }
+    ir_check_edge(index, a);
+    return;
+  case ZX01_RETURN:
+    if (!n || (n == 1 && ir_value_type(index, a[0]))) {
+      return;
+    }
+    break;
+  case ZX01_THROW:
+    if (n == 1 && ir_value_type(index, a[0]) == ZX01_DYN) {
+      return;
+    }
+    break;
+  }
+  zx_error("invalid IR terminator in block %u", block);
 }
 #endif

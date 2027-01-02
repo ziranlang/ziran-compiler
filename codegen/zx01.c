@@ -2796,14 +2796,8 @@ static uint32_t *emit_payloads(Graph *g, const ZxProgram *p) {
 }
 
 /* Lowering keeps mutable word offsets until this final shared SSA pass. */
-typedef struct {
-  uint32_t op, type, n, result, line, *a;
-  int live;
-} CleanOp;
-
-typedef struct {
-  uint32_t params, first, *types, count, start;
-} CleanBlock;
+typedef IrOp CleanOp;
+typedef IrBlock CleanBlock;
 
 /* Most instructions have a fixed prefix of immediates followed by SSA values.
  * Index by the encoded opcode byte, including after constant folding. */
@@ -3333,6 +3327,9 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
       CleanOp *op = &ops[count++];
       op->live = 0;
       op->a = ir_read_op(&cursor, &op->op, &op->type, &op->n);
+      if (op->op >= ZX01_JUMP && j + 1 != block->count) {
+        zx_error("early IR terminator in block %u", b);
+      }
       debug |= op->op == ZX01_DEBUG_INFO || op->op == ZX01_DEBUG_SCOPE;
       if (op->type) {
         if (value == values) {
@@ -3351,8 +3348,10 @@ static void clean_body(Graph *body, Graph *lines, Linkage *link, uint32_t values
   if (cursor.at != cursor.end || value != values) {
     zx_error("ZX01 incomplete value table");
   }
+  IrIndex index = {bs, ops, defs, owner, blocks, values};
   for (uint32_t b = 0; b < blocks; b++) {
     CleanOp *term = &ops[bs[b].start + bs[b].count - 1];
+    ir_check_terminator(&index, b, term);
     cfg[b].count = 0;
     if (term->op == ZX01_SCOPE_EXIT && only_returns(ops, bs + term->a[0])) {
       term->op = ZX01_JUMP;
