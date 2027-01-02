@@ -80,3 +80,23 @@ and 106,091 instructions. SHA-256 was
 The independent checker and five Linux reference cases passed. Seven launches
 after warm-up gave medians of 13.18 ms for version and 69.83 ms for the
 headless about page. The about page is still slower than the default path.
+
+### Shared verifier and NASM includes
+
+At compiler `62ad9b90` and assembly `a1c06882`, the NASM unit benchmark
+alternated the previous and current modules in the same process. Across 13
+pairs after warm-up, the median fell from 174.54 to 167.54 ms. All 13 pairs
+favored sharing normalized headers. Both produced 271,364 steps and 110
+sections. Includes were read on every request and expanded with each unit's
+own definitions. No state survived a link.
+
+| Path | Build ms | Median ms | Peak KiB per build | Image bytes |
+| --- | --- | ---: | --- | ---: |
+| Default | 415, 398, 405, 386, 395 | 398 | 78648, 79352, 79284, 78988, 78852 | 1,979,264 |
+| Direct | 281, 277, 283, 285, 269 | 281 | 40544, 40188, 40512, 40044, 41304 | 1,911,300 |
+
+Both image digests stayed unchanged and passed the checker and all five
+reference cases. Direct launch medians were 11.88 ms for version and 69.10 ms
+for the about page. Full build medians just before this change were 387 ms
+and 277 ms respectively, so the isolated improvement was too small to
+establish an end-to-end gain across those batches.
