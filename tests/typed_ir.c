@@ -1,7 +1,8 @@
 /* The optimizer and writer must agree at both sides of the long count escape.
- * Build with cc -std=c11 tests/typed_ir.c and run the resulting executable. */
+ * Build with cc -std=c11 -O2 tests/typed_ir.c -lm and run the resulting executable. */
 #include "../codegen/ir_builder.h"
 #include "../codegen/ir_pack.h"
+#include "../codegen/ir_optimize.h"
 #include <assert.h>
 #include <setjmp.h>
 
@@ -211,7 +212,37 @@ static void references(void) {
   invalid_reference(&index, &decl, &op);
 }
 
+static void reject_rewrite(IrWords *body, IrWords *lines, IrWords *control,
+                           IrWords *scratch) {
+  if (!setjmp(rejected)) {
+    ir_graph_pass(body, lines, control, scratch, 1, NULL, 1);
+    abort();
+  }
+}
+
+static void rewritten(void) {
+  IrWords body = {0}, lines = {0}, scratch = {0}, control = {0};
+  *ir_reserve(&body, 1) = 1;
+  size_t entry = ir_block(&body, 0);
+  ir_emit(&body, entry, ZX01_CONST, ZX01_I32, (uint32_t[]){12}, 1);
+  ir_emit(&body, entry, ZX01_CONST, ZX01_I32, (uint32_t[]){42}, 1);
+  ir_emit(&body, entry, ZX01_RETURN, ZX01_VOID, (uint32_t[]){1}, 1);
+  ir_optimize(&body, &lines, &control, &scratch, 2, NULL);
+  assert(lines.size == 2 && body.words[body.size - 1] == 0);
+  /* Stale pre-compaction ID, then an incorrect line map. */
+  body.words[body.size - 1] = 1;
+  reject_rewrite(&body, &lines, &control, &scratch);
+  body.words[body.size - 1] = 0;
+  lines.size--;
+  reject_rewrite(&body, &lines, &control, &scratch);
+  free(body.words);
+  free(lines.words);
+  free(scratch.words);
+  free(control.words);
+}
+
 int main(void) {
+  rewritten();
   references();
   scalars();
   memory();

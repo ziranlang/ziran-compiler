@@ -335,10 +335,11 @@ static void check_uses(const IrIndex *index, const ZxSsaDominator *dom,
   }
 }
 
-/* Work on final typed SSA once, independent of source-language lowering.
- * Assign new IDs only after liveness so late dominating definitions survive. */
-static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
-                        IrWords *scratch, uint32_t values, const IrDeclarations *decl) {
+/* Rebuild the definition index from the actual word stream on both passes.
+ * Verification borrows the same workspace but never changes the body. */
+static uint32_t ir_graph_pass(IrWords *body, IrWords *lines, IrWords *control,
+                              IrWords *scratch, uint32_t values,
+                              const IrDeclarations *decl, int verify_only) {
   if (!body->size || !body->words[0] || body->words[0] > (body->size - 1) / 3) {
     zx_error("invalid IR block count");
   }
@@ -369,9 +370,11 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
   uint32_t *block_map = heads + blocks, *pred = block_map + blocks, pred_count = 0;
   unsigned char *pinned = (unsigned char *)(pred + 6 * blocks);
   unsigned char *live = pinned + blocks;
-  memset(incoming, 0, blocks * sizeof *incoming);
-  memset(heads, 0xff, blocks * sizeof *heads);
-  memset(pinned, 0, (size_t)blocks + values);
+  if (!verify_only) {
+    memset(incoming, 0, blocks * sizeof *incoming);
+    memset(heads, 0xff, blocks * sizeof *heads);
+    memset(pinned, 0, (size_t)blocks + values);
+  }
   /* Lowering numbers parameters and results in stream order. Initialize each
      definition here while its instruction and block are already in hand. */
   int debug = 0;
@@ -417,6 +420,9 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
   if (cursor.at != cursor.end || value != values) {
     zx_error("ZX01 incomplete value table");
   }
+  if (verify_only && lines->size != count) {
+    zx_error("IR line count does not match rewritten instructions");
+  }
   IrIndex index = {bs, ops, defs, owner, blocks, values};
   if (decl) {
     ir_check_function(&index, decl);
@@ -425,12 +431,13 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
     CleanOp *term = &ops[bs[b].start + bs[b].count - 1];
     ir_check_terminator(&index, b, term);
     cfg[b].count = 0;
-    if (term->op == ZX01_SCOPE_EXIT && only_returns(ops, bs + term->a[0])) {
+    if (!verify_only && term->op == ZX01_SCOPE_EXIT &&
+        only_returns(ops, bs + term->a[0])) {
       term->op = ZX01_JUMP;
     }
     /* Both paths transfer the same immutable values. Evaluating the condition
      * has already happened; its effectful or trapping producers remain roots. */
-    if (term->op == ZX01_BRANCH) {
+    if (!verify_only && term->op == ZX01_BRANCH) {
       uint32_t n = term->a[2];
       if (term->n == 5 + 2 * n &&
           !memcmp(term->a + 1, term->a + 3 + n, (n + 2) * sizeof *term->a)) {
@@ -446,6 +453,9 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
     } else if (term->op == ZX01_JUMP || term->op == ZX01_SCOPE_EXIT) {
       cfg[b].count = 1;
       cfg[b].edges[0] = term->a[0];
+    }
+    if (verify_only) {
+      continue;
     }
     uint32_t at = term->op == ZX01_BRANCH ? 1 : 0;
     for (uint32_t k = 0; k < cfg[b].count; k++) {
@@ -465,6 +475,9 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
       (blocks == 2 && cfg[0].count == 1 && cfg[0].edges[0] == 1 && !bs[1].params &&
        !cfg[1].count)) {
     check_uses(&index, NULL, decl);
+    if (verify_only) {
+      return values;
+    }
     /* Every operand precedes its use and folding only aliases an earlier
        representative. One reverse walk marks the complete dependency set,
        including inputs of trapping operations whose results are unused. */
@@ -491,6 +504,10 @@ static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
     zx_error("cleanup graph: %s", error);
   }
   check_uses(&index, dom, decl);
+  if (verify_only) {
+    free(dom);
+    return values;
+  }
   /* Borrow the remap and liveness buffers until aliases are final. */
   uint32_t *candidate = map, changes;
   do {
@@ -736,6 +753,13 @@ remap:
   }
   body->size = out - body->words;
   free(outlived);
+  return next;
+}
+
+static void ir_optimize(IrWords *body, IrWords *lines, IrWords *control,
+                        IrWords *scratch, uint32_t values, const IrDeclarations *decl) {
+  uint32_t kept = ir_graph_pass(body, lines, control, scratch, values, decl, 0);
+  ir_graph_pass(body, lines, control, scratch, kept, decl, 1);
 }
 
 #undef CLEAN_VALUE
