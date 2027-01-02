@@ -247,6 +247,8 @@ enum {
   F_VARIANCE_IN = 1 << 20,
   F_VARIANCE_OUT = 1 << 21,
   F_OPTIONAL = 8,
+  /* A statement of a module that belongs to the class declared before it. */
+  F_CLASS_PART = 8,
   F_TYPE_ONLY = 16,
   F_ARROW = 32,
   F_THUNK = 64,
@@ -918,6 +920,7 @@ struct Frontend {
   int exclude_dom; /* Explicit TypeScript library list without DOM. */
   int checking;    /* Only the semantic pass can recover before lowering. */
   struct GenericExpansion *expansions;
+  const Node *expanding; /* The deferred application that is being expanded. */
   struct Application **applications; /* Finished uses of generic types. */
   int resolving;                     /* Declarations whose type is being made. */
   struct ClassIndexResolution *class_indexes;

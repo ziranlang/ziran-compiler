@@ -952,57 +952,14 @@ static void demand_range(Function *f, SourceMethodRange range, uint32_t function
   f->module->initializers = span;
 }
 
-/* Whether N is a function expression, which only makes a value. */
-static int makes_function(const Node *n) {
-  while (n && n->kind == N_CAST) {
-    n = n->a;
-  }
-  return n && n->kind == N_FUNCTION;
-}
-
-/* Whether the author marked the call N as free of side effects, with the comment that
- * JavaScript bundlers read: a PURE annotation right before it. */
-static int annotated_pure(const Node *n) {
-  while (n && n->kind == N_CAST) {
-    n = n->a;
-  }
-  if (!n || n->kind != N_CALL) {
-    return 0;
-  }
-  const Node *first = n;
-  while (first->a && (first->kind == N_CALL || first->kind == N_GET)) {
-    first = first->a;
-  }
-  const Source *source = first->source;
-  if (!source || !source->path || first->start > source->length) {
-    return 0;
-  }
-  const char *text = source->text;
-  size_t end = first->start;
-  while (end && strchr(" \t\r\n", text[end - 1])) {
-    end--;
-  }
-  if (end < 4 || text[end - 1] != '/' || text[end - 2] != '*') {
-    return 0;
-  }
-  size_t start = end -= 2;
-  while (start > 1 && (text[start - 2] != '/' || text[start - 1] != '*')) {
-    start--;
-  }
-  for (; start + 9 <= end; start++) {
-    if ((text[start] == '@' || text[start] == '#') &&
-        !memcmp(text + start + 1, "__PURE__", 8)) {
-      return 1;
-    }
-  }
-  return 0;
-}
+#include "pure.h"
 
 /* Lets the linker leave out the start code from FIRST on, which only sets the variable
  * SYMBOL of this module, when nothing reads that variable. */
 static void unread_range(Function *f, Symbol *symbol, uint32_t first) {
   uint32_t init = f->frontend->runtime->program.modules[f->module->index].init;
-  if (!symbol || symbol->module != f->module || f->index != init) {
+  if (!symbol || symbol->module != f->module || f->index != init ||
+      first == output(f)->length) {
     return;
   }
   demand_range(f, (SourceMethodRange){.first = first, .end = output(f)->length},
@@ -6375,6 +6332,10 @@ static uint32_t expression_value(Function *f, Node *n) {
     if (!strcmp(n->text, "[[ToPropertyKey]]")) {
       return property_key(f, value);
     }
+    if (!strcmp(n->text, "[[ClassTest]]")) {
+      uint32_t test = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
+      return TEMP(f, CALL, test, string(f, "Instance"), expression(f, n->items), value);
+    }
     int heritage = !strcmp(n->text, "[[ClassHeritage]]");
     if (heritage || !strcmp(n->text, "[[ClassPrototype]]")) {
       uint32_t get = TEMP(f, BUILTIN, ZX_BUILTIN_PROTOTYPE);
@@ -6504,13 +6465,21 @@ static int drops_values(Function *f, Node *n) {
 
 static void statement_list(Function *f, Node *first, int global) {
   uint32_t mark = f->registers;
+  Symbol *class = NULL; /* The last declared one, if it can be left out. */
   for (Node *n = first; n; n = n->next) {
     if (n->kind == N_FUNCTION) {
       continue;
     }
+    uint32_t start = output(f)->length;
     statement(f, n, global);
     if (f->registers > mark && drops_values(f, n)) {
       EMIT(f, CLEAR, mark, f->registers - mark);
+    }
+    if (global && !f->module->script) {
+      if (!(n->flags & F_CLASS_PART)) {
+        class = pure_class(n) ? frontend_resolve(n->items->a->symbol) : NULL;
+      }
+      unread_range(f, class ? class : owning_variable(f, n), start);
     }
   }
 }
@@ -6750,8 +6719,9 @@ static void statement(Function *f, Node *n, int global) {
         mode = BIND_LEXICAL;
       }
       bind_pattern(f, b->a, value, mode);
-      if (global && mode == BIND_EXISTING && (n->flags & F_CONST) &&
-          b->a->kind == N_NAME && (makes_function(b->b) || annotated_pure(b->b))) {
+      if (global && mode == BIND_EXISTING &&
+          ((n->flags & F_CONST) || (b->b && class_function(b->b))) &&
+          b->a->kind == N_NAME && pure_expression(b->b)) {
         unread_range(f, frontend_resolve(b->a->symbol), first);
       }
     }
@@ -7614,7 +7584,7 @@ static void waiting_entry(Function *init, SourceModule *module) {
 }
 
 /* Whether another program can take in the image. */
-static int library_entry(const Frontend *frontend) {
+int frontend_library_entry(const Frontend *frontend) {
   if (frontend->package_entry) {
     return 1;
   }
@@ -7688,7 +7658,7 @@ void frontend_lower(Frontend *frontend, SourceModule *module) {
   if (frontend->operator_rules && !frontend->operator_rules_scheduled &&
       ecmascript_operators(module)) {
     /* Images of libraries hold copies of the same files, which have to be alike. */
-    if (library_entry(frontend)) {
+    if (frontend_library_entry(frontend)) {
       frontend->operator_rules_apart = 1;
     } else {
       start_late_library(&f, module, frontend->operator_rules, 0);

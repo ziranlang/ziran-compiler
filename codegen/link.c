@@ -36,6 +36,7 @@ typedef struct {
   const char *package;
   uint32_t *target_slots, target;
   unsigned char *slots, *pairs, *callbacks;
+  uint32_t *parent_makers; /* The function that gives a class's parent, plus one. */
   /* Start code that alone gives no reason to keep the module: it sets a variable that
    * may have no reader, or installs libraries for the module's other code. */
   unsigned char *needless;
@@ -81,6 +82,7 @@ typedef struct {
   unsigned char *method_strings, named[SOURCE_METHOD_COUNT];
   uint32_t method_names[SOURCE_METHOD_COUNT];
   unsigned regexp_parts;
+  int regexp_started;
   uint32_t json_mark; /* The name $zx_json. */
   uint32_t own_list;  /* The method list of a library's image; 0 without one. */
   uint32_t start;     /* The file LIBRARY_START_ID; 0 without one. */
@@ -246,6 +248,14 @@ static void mark_module(Link *link, uint32_t index) {
   if (m->live) {
     return;
   }
+  if (m->target_slots) {
+    /* The program has this file itself, yet code of an image enters its copy. */
+    zx_error(
+        "an imported image was built as a program of its own and shares %s with it; "
+        "import a module without an entry",
+        zx_to_utf8(link->runtime,
+                   link->program->strings[link->program->modules[index].id]));
+  }
   m->live = 1;
   if (m->package) {
     return;
@@ -256,13 +266,27 @@ static void mark_module(Link *link, uint32_t index) {
                         link->program->strings[link->program->modules[index].id]));
   }
   mark_function(link, link->program->modules[index].init);
-  /* Only the table of parents names the functions that make them. */
+  /* Only the table of parents names the functions that make them. The parent of a class
+   * comes from a variable that its definition sets: see class_marker. */
   const ZxProgram *p = link->program;
   for (uint32_t i = 0; i < p->parent_count; i++) {
     uint32_t initializer = p->parents[i].initializer;
-    if (initializer < p->function_count && p->functions[initializer].module == index) {
-      mark_function(link, initializer);
+    if (initializer >= p->function_count || p->functions[initializer].module != index) {
+      continue;
     }
+    const ZxFunction *fn = &p->functions[initializer];
+    const ZxInstruction *get = fn->length ? fn->code : NULL;
+    if (!get || p->parents[i].kind < PARENTS_FIRST_CLASS ||
+        get->op != ZX_OP_GLOBAL_GET || get->args[1] != index ||
+        get->args[2] >= p->modules[index].slots) {
+      mark_function(link, initializer);
+      continue;
+    }
+    if (!m->parent_makers) {
+      m->parent_makers =
+          source_alloc(link->arena, p->modules[index].slots * sizeof *m->parent_makers);
+    }
+    m->parent_makers[get->args[2]] = initializer + 1;
   }
 }
 
@@ -321,6 +345,20 @@ static void ask_regexp(Link *link, unsigned parts) {
     link->regexp_parts |= parts;
     look_again(link);
   }
+}
+
+/* The modules that start the RegExp class may have no other use. */
+static void start_regexp(Link *link) {
+  for (uint32_t i = 0; !link->regexp_started && i < link->program->module_count; i++) {
+    for (SourceInitializer *span = link->modules[i].initializers; span;
+         span = span->next) {
+      if (span->regexp_parts) {
+        mark_module(link, i);
+        break;
+      }
+    }
+  }
+  link->regexp_started = 1;
 }
 
 static void ask_method(Link *link, uint32_t name) {
@@ -448,8 +486,12 @@ static void trace_op(Link *link, uint32_t module, ZxInstruction op) {
     }
     mark_module(link, a[0]);
     Module *m = &link->modules[a[0]];
+    if (op.op == ZX_OP_GLOBAL_SET && m->parent_makers && m->parent_makers[a[1]]) {
+      mark_function(link, m->parent_makers[a[1]] - 1);
+    }
     if (link->regexp_slots && a[0] == link->regexp && module != a[0]) {
       ask_regexp(link, link->regexp_slots[a[1]]);
+      start_regexp(link);
     }
     if (!m->slots[a[1]]) {
       m->slots[a[1]] = 1;

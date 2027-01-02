@@ -36,6 +36,7 @@ void frontend_script_call(Frontend *, SourceModule *, Node *);
 SourceModule **frontend_package_imports(Frontend *, ZxRuntime *input);
 void frontend_bind_package(Frontend *, uint32_t module, SourceModule *target);
 const char *frontend_image_of(Frontend *, uint32_t module);
+int frontend_library_entry(const Frontend *);
 int frontend_shared_file(const Frontend *, uint32_t module);
 void frontend_link_strings(ZxInstruction, uint32_t *map, uint32_t count, int relocate);
 /* Returns 0 before it changes the program when that needs the library at parents_path.

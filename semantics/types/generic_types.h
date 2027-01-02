@@ -612,6 +612,12 @@ static Type *finished_application(Application *at, Symbol *s, Node *args) {
 
 static Type *instantiate_alias(Frontend *, Scope *, Symbol *, Node *);
 
+/* The application that TYPE stands for while it has no members yet. */
+static Node *deferred_use(const Type *type) {
+  Node *use = type && type->scope ? type->scope->owner : NULL;
+  return use && use->kind == N_TYPE_NAME ? use : NULL;
+}
+
 Type *frontend_instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) {
   /* Nested uses such as Box<Box<T>> are finite. Resolve their arguments
    * before guarding expansion of the bounds, defaults and alias body. */
@@ -621,11 +627,17 @@ Type *frontend_instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use
   }
   Application **place = application_place(f, s, use->items);
   Type *result = place ? finished_application(*place, s, use->items) : NULL;
-  if (result) {
+  if (result && (f->expanding != use || !deferred_use(result))) {
+    f->expanding = NULL;
     return result;
   }
+  Type *deferred = result;
   size_t errors = f->arena.diagnostic_count;
   result = instantiate_alias(f, scope, s, use);
+  if (deferred) {
+    *deferred = *result;
+    return deferred;
+  }
   if (place && errors == f->arena.diagnostic_count) {
     Application *made = source_alloc(&f->arena, sizeof *made);
     *made = (Application){*place, s, result,
@@ -637,6 +649,25 @@ Type *frontend_instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use
     *place = made;
   }
   return result;
+}
+
+/* Keeps an application with what its expansion needs. */
+static Scope *deferred_scope(Frontend *f, Scope *scope, Symbol *s, Node *use) {
+  DeferredScope *own = source_alloc(&f->arena, sizeof *own);
+  use->symbol = s;
+  *own = (DeferredScope){.scope = *frontend_scope(f, scope, use), .frontend = f};
+  return &own->scope;
+}
+
+/* Whether an application of DECL gets its members only when something reads them. The
+ * collections and streams of Java name each other in most of their methods, so that one
+ * mention of a list would expand all of them, again for each element type. */
+static int expands_later(const Node *decl) {
+  const char *path = decl->source ? decl->source->path : NULL;
+  const char *extension = path ? strrchr(path, '.') : NULL;
+  return extension && !strcmp(extension, ".java") &&
+         (decl->kind == N_INTERFACE || (decl->kind == N_TYPE && decl->annotation &&
+                                        (decl->annotation->flags & F_CLASS)));
 }
 
 static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) {
@@ -748,16 +779,20 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
     /* Nest<Nest<T>> reaches the same member with a different argument on
      * every step. A finite access only needs to expand the steps it reads. */
     DeferredApplication *edge = source_alloc(&f->arena, sizeof *edge);
-    use->symbol = s;
-    DeferredScope *own = source_alloc(&f->arena, sizeof *own);
-    *own = (DeferredScope){.scope = *frontend_scope(f, scope, use), .frontend = f};
-    edge->scope = &own->scope;
+    edge->scope = deferred_scope(f, scope, s, use);
     edge->type = frontend_primitive(f, TYPE_UNKNOWN);
     edge->type->scope = edge->scope;
     edge->next = growing->deferred;
     growing->deferred = edge;
     return edge->type;
   }
+  if (f->expanding != use && expands_later(decl)) {
+    Type *later = frontend_primitive(f, ZX_OBJECT);
+    later->syntax = decl->kind == N_INTERFACE ? decl : decl->annotation;
+    later->scope = deferred_scope(f, scope, s, use);
+    return later;
+  }
+  f->expanding = NULL;
   Scope *parent = (decl->flags & F_NAMESPACE) && decl->annotation->scope
                       ? decl->annotation->scope
                       : s->scope;
@@ -817,8 +852,9 @@ static Type *instantiate_alias(Frontend *f, Scope *scope, Symbol *s, Node *use) 
 }
 
 Type *frontend_expand_application(Frontend *f, Type *type) {
-  Node *use = type && type->scope ? type->scope->owner : NULL;
-  if (use && use->kind == N_TYPE_NAME) {
+  Node *use = deferred_use(type);
+  if (use) {
+    f->expanding = use;
     Type *expanded =
         frontend_instantiate_alias(f, type->scope->parent, use->symbol, use);
     *type = *expanded;
@@ -827,8 +863,7 @@ Type *frontend_expand_application(Frontend *f, Type *type) {
 }
 
 Type *frontend_expanded(Type *type) {
-  Node *use = type->scope ? type->scope->owner : NULL;
-  if (!use || use->kind != N_TYPE_NAME) {
+  if (!deferred_use(type)) {
     return type;
   }
   /* This is no step of an expansion that may be in progress. */

@@ -4749,7 +4749,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
       *indexes = (ClassIndexResolution){.type = t, .next = f->class_indexes};
       f->class_indexes = indexes;
       if (n->c) {
-        Type *base = frontend_type(f, scope, n->c);
+        Type *base = frontend_expand_application(f, frontend_type(f, scope, n->c));
         /* Web IDL names are resolved by the host. A derived element still
          * needs Element's typed members and its host property index. */
         if (base->kind == TYPE_ANY && base->name && !strcmp(base->name, "WebIDL") &&
@@ -4766,7 +4766,8 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
         Node *declaration = merged ? merged->declaration : NULL;
         Type *merged_base =
             declaration && declaration->annotation == n && declaration->a
-                ? frontend_type(f, scope, declaration->a)
+                ? frontend_expand_application(f,
+                                              frontend_type(f, scope, declaration->a))
                 : NULL;
         size_t missing = 0;
         int restricted = 0;
@@ -4932,7 +4933,7 @@ Type *frontend_type(Frontend *f, Scope *scope, Node *n) {
           !(prop->flags & F_PRIVATE) && prop->text[0] != '#' && prop->annotation &&
           prop->annotation->kind == N_TYPE_NAME &&
           (prop->annotation->flags & F_OMITTED)) {
-        Type *base = frontend_type(f, scope, n->c);
+        Type *base = frontend_expand_application(f, frontend_type(f, scope, n->c));
         prop->annotation->type = check_property(f, base, prop->text);
         if (!prop->annotation->type) {
           source_diagnostic(prop->source, prop->name_start,
@@ -6031,7 +6032,7 @@ static void inherit_interface(Frontend *f, Scope *scope, Node *decl, Type *type,
     inherit_interface(f, scope, decl, type, clause->b, declared, checking);
     return;
   }
-  Type *base = frontend_type(f, scope, clause);
+  Type *base = frontend_expand_application(f, frontend_type(f, scope, clause));
   if (!checking && base->kind == TYPE_UNKNOWN && !base->syntax) {
     for (GenericExpansion *g = f->expansions; g; g = g->previous) {
       if (g->result == base) {
@@ -8594,9 +8595,9 @@ Type *frontend_infer(Frontend *f, Scope *scope, Node *n) {
     return n->type;
   }
   if (n && n->type) {
-    return n->type;
+    return frontend_expand_application(f, n->type);
   }
-  Type *t = infer_part(f, scope, n);
+  Type *t = frontend_expand_application(f, infer_part(f, scope, n));
   if (n && (n->kind == N_GET || n->kind == N_INDEX || n->kind == N_CALL) &&
       t->kind != TYPE_ANY && check_optional_descent(n)) {
     t = n->type = check_union(f, t, frontend_undefined(f));

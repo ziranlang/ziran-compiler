@@ -27,7 +27,7 @@ SourceModule **frontend_package_imports(Frontend *f, ZxRuntime *input) {
   return targets;
 }
 
-/* Whether MODULE is a file of another package inside a package's image. Two
+/* Whether MODULE is a file of another package inside an image to import. Two
  * packages can hold the same file, and an app merges their copies only when they
  * are equal: what such a file compiles to must not depend on the rest of its
  * image. */
@@ -39,7 +39,7 @@ int frontend_shared_file(const Frontend *f, uint32_t module) {
   while (scheme[i] && i < id->length && id->text[i] == (unsigned char)scheme[i]) {
     i++;
   }
-  return f->package_entry && !scheme[i];
+  return !scheme[i] && frontend_library_entry(f);
 }
 
 /* The imported image that brought MODULE into the program. An image's own root
