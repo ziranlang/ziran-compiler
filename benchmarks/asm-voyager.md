@@ -203,3 +203,19 @@ Direct full builds took 226, 220, 221, 233 and 247 ms. The two images
 retained their respective hashes and passed the independent reader and
 five Linux reference checks. Direct compilation reached 2.77 times the
 original baseline. About remains slower on the direct image.
+
+### Absolute symbol probes
+
+Assembly `abb4233` filters NASM identifiers by first byte and length before
+looking up absolute constants. In 13 alternating pairs the ordered unit
+median went from 130.42 to 127.57 ms with 10 faster pairs and identical
+unit counts. Whole builds had more variation than the isolated improvement.
+
+| Path | Five builds in ms | Median ms | Median peak KiB | Version ms | About ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Default via C | 337, 338, 337, 352, 360 | 338 | 81288 | 15.52 | 45.83 |
+| Direct IR | 224, 250, 234, 264, 238 | 238 | 43480 | 11.67 | 62.13 |
+
+The two images retained their respective hashes and passed the independent
+reader and five Linux reference checks. Direct builds reached 2.63 times
+the original throughput. The about workload still favors the default path.
