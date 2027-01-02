@@ -216,7 +216,7 @@ static inline uint32_t asm_live_in(const ZiranAsmStep64 *s, uint32_t out, int ba
     uint32_t flags = out & asm_bit(11) ? 0x05150000u : 0;
     return (out & ~(3u | asm_bit(11))) | flags |
            (asm_console(s) ? asm_bit(2) | asm_bit(6)
-            : asm_number(s) == 228 || asm_number(s) == 11
+            : asm_number(s) == 228 || asm_number(s) == 11 || asm_number(s) == 35
                 ? asm_bit(7) | asm_bit(6)
                 : asm_service_plan(asm_number(s)).inputs);
   }
@@ -370,7 +370,8 @@ typedef struct {
   char diagnostic[160];
   uint32_t files, file_bytes, service, child_lookup;
   int children;
-  uint32_t identity, clock, vectors, vector_bytes, fp, fp_bytes, target, target_bytes;
+  uint32_t scheduler, identity, clock, vectors, vector_bytes, fp, fp_bytes, target,
+      target_bytes;
 } AsmOutput;
 
 #include "asm_mapping.h"
@@ -403,7 +404,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         (!s[i].condition ||
          (!asm_terminates(s + i) && !asm_console(s + i) &&
           !asm_service_plan(asm_number(s + i)).blocks && asm_number(s + i) != 39 &&
-          asm_number(s + i) != 228 && asm_number(s + i) != 11))) {
+          asm_number(s + i) != 228 && asm_number(s + i) != 11 &&
+          asm_number(s + i) != 24 && asm_number(s + i) != 35))) {
       if (s[i].condition) {
         snprintf(out->diagnostic, sizeof out->diagnostic,
                  "expanded line %u: unsupported syscall %u (descriptor hint %u)",
@@ -424,6 +426,10 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     if (op == ZIRAN_ASM_SYSCALL && asm_number(s + i) == 11) {
       out->data.directory_bytes = ASM_MAP_DIRECTORY;
+      memory = 1;
+      bits = 64;
+    }
+    if (op == ZIRAN_ASM_SYSCALL && asm_number(s + i) == 35) {
       memory = 1;
       bits = 64;
     }
@@ -531,7 +537,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   uint32_t blocks = first_block;
   int division = 0;
   uint32_t machine = UINT32_MAX;
-  out->identity = out->clock = UINT32_MAX;
+  out->scheduler = out->identity = out->clock = UINT32_MAX;
   for (size_t i = 0; i < n; ++i) {
     if (p[i].reached && p[i].leader) {
       p[i].block = blocks++;
@@ -541,17 +547,15 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     if (p[i].reached && s[i].op == ZIRAN_ASM_SYSCALL) {
       blocks += asm_process_blocks(s + i, NULL, 0, NULL);
-      if (asm_number(s + i) == 228 && out->clock == UINT32_MAX) {
-        static const uint16_t name[] = {'t', 'i', 'm', 'e', '.',
-                                        'c', 'l', 'o', 'c', 'k'};
-        out->clock =
-            out->strings.intern(out->strings.context, name, sizeof name / sizeof *name);
+      unsigned nr = asm_number(s + i);
+      if ((nr == 228 || nr == 35) && out->clock == UINT32_MAX) {
+        out->clock = asm_start_name(out->strings, "time.clock");
       }
-      if (asm_number(s + i) == 39 && out->identity == UINT32_MAX) {
-        static const uint16_t name[] = {'h', 'o', 's', 't', '.', 'i', 'd',
-                                        'e', 'n', 't', 'i', 't', 'y'};
-        out->identity =
-            out->strings.intern(out->strings.context, name, sizeof name / sizeof *name);
+      if (nr == 24 && out->scheduler == UINT32_MAX) {
+        out->scheduler = asm_start_name(out->strings, "host.scheduler");
+      }
+      if (nr == 39 && out->identity == UINT32_MAX) {
+        out->identity = asm_start_name(out->strings, "host.identity");
       }
     }
     if (p[i].reached && asm_string_op(s[i].op) && s[i].condition) {

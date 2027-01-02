@@ -43,6 +43,12 @@ def check_process(writer, work):
         probe('xor eax,eax\nstd\nmov eax,39\nsyscall\nmov rax,r11\nshr rax,2' + exit_result, 145)
         from asm_children import check_children
         check_children(probe)
+        probe('mov eax,24\nsyscall' + exit_result, 0)
+        probe('mov edi,0\nxor esi,esi\nmov eax,35\nsyscall' + exit_result, 242)
+        for seconds, nanos, expected in ((0, 0, 0), (0, 10000, 0), (-1, 0, 234),
+                                         (0, -1, 234), (0, 1000000000, 234)):
+            probe('lea rdi,[rel delay]\nmov esi,1\nmov eax,35\nsyscall' + exit_result +
+                  f'\nsection .rodata\ndelay: dq {seconds},{nanos}', expected)
         arena = 1 << 32
         for address, size, expected in ((arena, 1, 0), (arena, arena, 0),
                                         (2 * arena - 4096, 4096, 0), (arena + 1, 1, 234),

@@ -3,6 +3,7 @@
 
 #include "asm_carry.h"
 #include "asm_product.h"
+#include "asm_syscall.h"
 
 /* A process may pop argc or move RSP. Count calls independently so that
  * a guest stack word cannot serve as a top-level continuation. */
@@ -40,20 +41,7 @@ static inline void asm_step(AsmWord word, AsmOutput *out, uint32_t *state,
     }
     state[1] =
         immediate == UINT32_MAX ? asm_literal(&word, (uint32_t)s->operand) : immediate;
-    state[0] = asm_child_call(asm_number(s))
-                   ? asm_child_step(&word, out, stack, state, asm_number(s))
-               : !asm_console(s) && asm_service_plan(asm_number(s)).blocks
-                   ? asm_file_step(&word, out, stack, state, s)
-               : asm_number(s) == 11
-                   ? ir_append(builder, ZX01_CALL, ZX01_I64,
-                               (uint32_t[]){out->data.unmap, out->data.directory,
-                                            state[7], state[6]},
-                               4)
-               : asm_number(s) == 228
-                   ? asm_clock_read(&word, &out->data, stack, out->clock, state)
-               : asm_number(s) == 39
-                   ? asm_pid(&word, out->identity)
-                   : asm_console_io(&word, &out->data, stack, s, state);
+    state[0] = asm_syscall(&word, out, stack, state, s);
   } else if (op == ZIRAN_ASM_CARRY) {
     if (s->operand == 2) {
       if (flags & 0xcc) {

@@ -91,6 +91,12 @@ static inline unsigned asm_process_blocks(const ZiranAsmStep64 *s, IrSignature *
     }
     return plan.blocks;
   }
+  if (asm_number(s) == 35) {
+    if (sig) {
+      sig[at + 4] = (IrSignature){wide, 1};
+    }
+    return 5;
+  }
   if (asm_number(s) == 228) {
     if (sig) {
       sig[at + 2] = (IrSignature){wide, 1};
