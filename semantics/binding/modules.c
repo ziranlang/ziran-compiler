@@ -614,6 +614,7 @@ typedef struct ModuleEntry {
   void (*lower)(Frontend *, SourceModule *);
   uint32_t reserved;
   struct LibraryRecord *library;
+  const char *part_read, *part_write;
   DeclarationBytes saved_declarations;
   Node *declarations;     /* Explicit C declarations, parsed once at discovery. */
   SourceModule *types;    /* What declared_module() gives. */
@@ -3843,6 +3844,13 @@ static SourceModule *load_sources(Frontend *f, const char *path, Scope *builtins
       /* A module written in C can return Lua tables without any Lua source. */
       f->lua_tables = m;
     }
+    if (c_input && m->next) {
+      entry->part_read = getenv("ZIRAN_C_PART_READ");
+      entry->part_write = getenv("ZIRAN_C_PART_WRITE");
+      if ((entry->part_read || entry->part_write) && (!m->next->c99 || m->next->next)) {
+        zx_error("C part requires two standalone C units");
+      }
+    }
     if (read_library(f, m)) {
       if (c) {
         free(c->tokens);
@@ -5242,7 +5250,7 @@ static int compile_source(ZxRuntime *runtime, const char *input,
     free(real_root);
   }
   SourceOverlay *headers = NULL;
-  if (script) {
+  if (script || getenv("ZIRAN_C_PART_WRITE")) {
     f.include_inputs = &headers;
   }
   char *directory = source_text(&f.arena, resolved, strlen(resolved));

@@ -8,7 +8,8 @@
 typedef struct LibraryName {
   struct LibraryName *next;
   char *name;
-  uint32_t offset;
+  uint32_t offset, typed_offset, slot, number_entry;
+  CType *type;
 } LibraryName;
 
 typedef struct LibraryImport {
@@ -23,7 +24,8 @@ struct LibraryRecord {
   size_t size, at;
   int reading;
   uint32_t original, base, count, module;
-  LibraryName *names, *tentative;
+  LibraryName *names, *tentative, *imports_data;
+  C99 *program;
   uint32_t initializer;
   uint32_t json_module;
   LibraryImport *imports;
@@ -66,6 +68,8 @@ static char *record_name(LibraryRecord *r, const char *name) {
   return text;
 }
 
+#include "c_part.h"
+
 /* These SDK helpers live outside packages. Their public module IDs are
  * entry-relative, but the prelink identity must survive a different entry. */
 static const char *library_id(Frontend *f, const char *path) {
@@ -83,6 +87,10 @@ static const char *library_id(Frontend *f, const char *path) {
 }
 
 static const char *record_path(Frontend *f, SourceModule *m, const char *option) {
+  ModuleEntry *entry = (ModuleEntry *)m;
+  if (entry->part_read || entry->part_write) {
+    return !strcmp(option, "ZIRAN_PRELINK_READ") ? entry->part_read : entry->part_write;
+  }
   const char *dir = getenv(option);
 #ifdef ZIRAN_WITHOUT_C99
   if ((!dir || !*dir) && f->compiler_root && !strcmp(option, "ZIRAN_PRELINK_READ")) {
@@ -259,11 +267,18 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   C99 *c = m->c99;
   char source_digest[65];
   zx_sha256_hex(m->source.text, m->source.length, source_digest);
-  if (record_word(r, 0x5a4c5206) != 0x5a4c5206 ||
+  uint32_t magic = r->program ? 0x5a435001 : 0x5a4c5206;
+  if (record_word(r, magic) != magic ||
       strcmp(record_name(r, source_digest), source_digest) ||
       strcmp(record_name(r, strrchr(m->path, '/') + 1), strrchr(m->path, '/') + 1) ||
       strcmp(record_name(r, library_id(f, m->path)), library_id(f, m->path))) {
     zx_error("different library identity");
+  }
+  if (r->program) {
+    part_headers(r);
+    if (r->program->follows_jumps || (c && c->follows_jumps)) {
+      zx_error("C part does not support nonlocal jumps");
+    }
   }
   library_imports(r, m);
   r->json_module = record_word(
@@ -328,7 +343,7 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
   r->count = record_word(r, r->count);
   r->initializer = record_word(r, c ? c->function_count : 0);
   if (c) {
-    for (CVar *v = c->file_scope->vars; v; v = v->next) {
+    for (CVar *v = r->program ? NULL : c->file_scope->vars; v; v = v->next) {
       if (v->storage != 2 || !v->defined || v->type->kind == C_FUNCTION) {
         continue;
       }
@@ -347,6 +362,12 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       record_word(r, 1);
       record_name(r, fn->name);
       record_word(r, fn->index - r->original);
+      if (r->program && record_word(r, !fn->is_static)) {
+        part_signature(r, fn->name, fn->type);
+        record_word(r, fn->typed_index - r->original);
+        record_word(r, fn->slot);
+        record_word(r, fn->number_entry);
+      }
     }
     record_word(r, 0);
   } else {
@@ -362,6 +383,17 @@ static void library_declarations(LibraryRecord *r, SourceModule *m) {
       LibraryName *item = *tail = source_alloc(&f->arena, sizeof *item);
       item->name = record_name(r, NULL);
       item->offset = record_word(r, 0);
+      if (r->program && record_word(r, 0)) {
+        CVar *decl = part_symbol(r, item->name);
+        if (decl && decl->function && decl->function->defined) {
+          zx_error("duplicate C part definition of '%s'", item->name);
+        }
+        item->type = decl ? decl->type : NULL;
+        part_signature(r, item->name, item->type);
+        item->typed_offset = record_word(r, 0);
+        item->slot = record_word(r, 0);
+        item->number_entry = record_word(r, 0);
+      }
       if (item->offset >= r->count) {
         zx_error("invalid library function");
       }
@@ -417,6 +449,7 @@ static int read_library(Frontend *f, SourceModule *m) {
   LibraryRecord *r = ((ModuleEntry *)m)->library = source_alloc(&f->arena, sizeof *r);
   r->frontend = f;
   r->reading = 1;
+  r->program = ((ModuleEntry *)m)->part_read ? m->next->c99 : NULL;
   r->data = frontend_read_source(f, path, &r->size);
   char digest[65];
   if (r->size < sizeof digest) {
@@ -435,6 +468,9 @@ static int read_library(Frontend *f, SourceModule *m) {
   unit->module = m;
   unit->uses_value_api = r->uses_value_api;
   unit->file_scope = source_alloc(&f->arena, sizeof *unit->file_scope);
+  if (r->program) {
+    part_data(r, unit);
+  }
   append_module(f, m);
   m->state = 2;
   f->import_cache->has_records = 1;
@@ -510,6 +546,16 @@ static void prepare_library(Frontend *f, SourceModule *m, int early) {
     fn->name = name->name;
     fn->is_static = fn->defined = 1;
     fn->index = r->base + name->offset;
+    if (name->type) {
+      fn->is_static = 0;
+      fn->type = name->type;
+      fn->typed = fn->needs_closure = 1;
+      fn->typed_index = r->base + name->typed_offset;
+      fn->slot = name->slot;
+      fn->file = m->path;
+      fn->line = 1;
+      fn->number_entry = name->number_entry;
+    }
     tail = &fn->next;
   }
   for (LibraryName *name = r->names; name; name = name->next) {
@@ -541,6 +587,15 @@ static void library_call(LibraryRecord *r, uint32_t *target) {
     return;
   }
   Frontend *f = r->frontend;
+  if (r->program) {
+    uint32_t accessor = r->program->function_base + r->program->function_count + 1;
+    if (record_word(r, *target == accessor)) {
+      *target = accessor;
+    } else {
+      part_callback(r, target, 0);
+    }
+    return;
+  }
   const char *id = r->reading ? record_name(r, NULL) : NULL;
   for (SourceModule *owner = f->modules; owner; owner = owner->next) {
     if (!owner->c99 || owner->index < 0) {
@@ -619,6 +674,17 @@ static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
     if (target) {
       library_call(r, target);
     }
+    if (r->program && (op->op == ZX_OP_GLOBAL_GET || op->op == ZX_OP_GLOBAL_SET)) {
+      uint32_t *index = op->args + (op->op == ZX_OP_GLOBAL_GET);
+      if (*index != r->module) {
+        if (op->op != ZX_OP_GLOBAL_GET ||
+            *index != (uint32_t)r->program->module->index) {
+          zx_error("unsupported external C part slot");
+        }
+        part_callback(r, index + 1, 1);
+        continue;
+      }
+    }
     if (!r->reading) {
       continue;
     }
@@ -646,6 +712,12 @@ static void library_function(LibraryRecord *r, SourceModule *m, ZxFunction *fn,
 }
 
 static void library_body(LibraryRecord *r, SourceModule *m) {
+  for (LibraryName *item = r->imports_data; item; item = item->next) {
+    CVar *v = part_symbol(r, item->name);
+    if (v->definition != v || (uint32_t)v->slot != item->offset) {
+      zx_error("changed program storage for '%s'", item->name);
+    }
+  }
   Frontend *f = r->frontend;
   ZxProgram *p = &f->runtime->program;
   ZxModule *z = p->modules + m->index;
@@ -750,7 +822,11 @@ static void save_recording(Frontend *f, SourceModule *m, const char *path) {
   LibraryRecord r = {.frontend = f,
                      .base = ((C99 *)m->c99)->function_base,
                      .count = ((ModuleEntry *)m)->reserved};
+  r.program = ((ModuleEntry *)m)->part_write ? m->next->c99 : NULL;
   library_declarations(&r, m);
+  if (r.program) {
+    part_data(&r, m->c99);
+  }
   library_body(&r, m);
   f->string_pool->recording = NULL;
   char digest[65];

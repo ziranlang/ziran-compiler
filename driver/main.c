@@ -646,6 +646,18 @@ int main(int argc, char **argv) {
       zx_error("unknown compiler option %s", argv[i]);
     }
   }
+  const char *read_part = getenv("ZIRAN_C_PART_READ");
+  const char *write_part = getenv("ZIRAN_C_PART_WRITE");
+  const char *part = read_part ? read_part : write_part;
+  if (part &&
+      ((read_part && write_part) || *part != '/' || !ends(part, ".zlib") ||
+       strcmp(command, "build") || !image_target(target) || !ends(input, ".c") ||
+       extra_count != 1 || !ends(extra_files[0], ".c") || define_count || overlay ||
+       gpu || external_packages || sdk_from || host_same_file(input, part) > 0 ||
+       host_same_file(extra_files[0], part) > 0 ||
+       (output && (!strcmp(output, part) || host_same_file(output, part) > 0)))) {
+    zx_error("C part requires one absolute .zlib path and a two-file C build for ZX");
+  }
   for (size_t i = 0; output && i < extra_count; i++) {
     if (host_same_file(extra_files[i], output) > 0) {
       zx_error("output would overwrite source %s", extra_files[i]);
