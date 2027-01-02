@@ -409,7 +409,8 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         if (!dynamic_line) {
           dynamic_line = s[i].line ? s[i].line : 1;
         }
-      } else if (nr == 11) {
+      } else if (nr == 11 || nr == 9) {
+        out->data.maps |= nr == 9;
         out->data.directory_bytes = ASM_MAP_DIRECTORY;
         memory = 1;
       } else if (asm_console(s + i) || nr == 35 || nr == 228 || nr == 318) {
@@ -601,6 +602,9 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   }
   if (out->data.directory_bytes) {
     asm_unmap_function(&out->data);
+    if (out->data.maps) {
+      asm_reserve_function(&out->data);
+    }
   }
   if (out->compact) {
     free(queue);
@@ -715,12 +719,14 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
     }
     unsigned op = s[i].op;
     if (asm_terminates(s + i)) {
+      asm_release_maps(&b, &out->data);
       asm_terminate(&word, s + i, state, stack);
     } else if (op == ASM_BAD_TOKEN) {
-      ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+      asm_release_stack(&b, &out->data, stack);
       uint32_t invalid = ir_append(&b, ZX01_UNDEFINED, ZX01_DYN, NULL, 0);
       ir_append(&b, ZX01_THROW, ZX01_VOID, &invalid, 1);
     } else if (op == ZIRAN_ASM_RETURN && out->process) {
+      asm_release_maps(&b, &out->data);
       asm_terminate(&word, &(ZiranAsmStep64){.op = ZIRAN_ASM_ABORT}, NULL, stack);
     } else if (op == ZIRAN_ASM_RETURN) {
       uint32_t value = state[0];
@@ -728,7 +734,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
         value = ir_append(&b, ZX01_CONVERT, ZX01_I32, (uint32_t[]){0, value}, 2);
       }
       if (memory) {
-        ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+        asm_release_stack(&b, &out->data, stack);
       }
       if (balance) {
         uint32_t ok =
@@ -770,7 +776,7 @@ static inline int asm_flow_graph(void *context, const ZiranAsmStep64 *s, size_t 
   if (division) {
     ir_position(&b, trap);
     if (memory) {
-      ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+      asm_release_stack(&b, &out->data, stack);
     }
     uint32_t invalid = ir_append(&b, ZX01_UNDEFINED, ZX01_DYN, NULL, 0);
     ir_append(&b, ZX01_THROW, ZX01_VOID, &invalid, 1);

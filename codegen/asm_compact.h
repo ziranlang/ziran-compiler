@@ -207,16 +207,18 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
         state[z] = before[z] = v;
       }
       if (asm_terminates(t)) {
+        asm_release_maps(&b, &out->data);
         asm_terminate(&w, t, state, stack);
         continue;
       }
       if (op == ASM_BAD_TOKEN) {
-        ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+        asm_release_stack(&b, &out->data, stack);
         uint32_t invalid = ir_append(&b, ZX01_UNDEFINED, ZX01_DYN, NULL, 0);
         ir_append(&b, ZX01_THROW, ZX01_VOID, &invalid, 1);
         continue;
       }
       if (op == ZIRAN_ASM_RETURN && out->process) {
+        asm_release_maps(&b, &out->data);
         asm_terminate(&w, &(ZiranAsmStep64){.op = ZIRAN_ASM_ABORT}, NULL, stack);
         continue;
       }
@@ -226,7 +228,7 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
           uint32_t ok = asm_compare(&w, 0, state[4], top);
           ir_transfer(&b, ok, (IrEdge){done, 1, &value}, (IrEdge){trap, 0, NULL});
         } else {
-          ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+          asm_release_stack(&b, &out->data, stack);
           ir_return(&b, value);
         }
         continue;
@@ -281,12 +283,12 @@ static inline void asm_compact(AsmOutput *out, const ZiranAsmStep64 *s, size_t n
   }
   if (balance) {
     uint32_t value = ir_position(&b, done);
-    ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+    asm_release_stack(&b, &out->data, stack);
     ir_return(&b, value);
   }
   if (division || balance) {
     ir_position(&b, trap);
-    ir_memory(&b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+    asm_release_stack(&b, &out->data, stack);
     uint32_t invalid = ir_append(&b, ZX01_UNDEFINED, ZX01_DYN, NULL, 0);
     ir_append(&b, ZX01_THROW, ZX01_VOID, &invalid, 1);
   }

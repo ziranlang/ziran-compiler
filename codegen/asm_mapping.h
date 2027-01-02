@@ -93,4 +93,110 @@ static inline void asm_unmap_function(AsmMemory *m) {
   fn->values = ir_finish(b);
   free(types.words);
 }
+
+static inline void asm_release_maps(IrBuilder *b, const AsmMemory *m) {
+  if (m->maps) {
+    uint32_t size = ir_constant(b, ZX01_I64, 1ULL << 32);
+    ir_append(b, ZX01_CALL, ZX01_I64, (uint32_t[]){m->unmap, m->directory, size, size},
+              4);
+  }
+}
+
+static inline void asm_release_stack(IrBuilder *b, const AsmMemory *m, uint32_t stack) {
+  asm_release_maps(b, m);
+  ir_memory(b, ZX01_MEMORY, ZX_MEMORY_FREE, &stack, 1);
+}
+
+/* Private anonymous mappings ignore the hint and descriptor. Find an entire
+ * free run before reserving it. Only metadata is allocated here. */
+static inline void asm_reserve_function(AsmMemory *m) {
+  uint32_t args[] = {ZX01_I32, ZX01_I64, ZX01_I64, ZX01_I64, ZX01_I64};
+  uint32_t pair[] = {ZX01_I32, ZX01_I32};
+  IrSignature sig[16] = {{args, 5}, {0},       {pair, 2}, {0}, {0},      {0},
+                         {0},       {args, 1}, {0},       {0}, {args, 1}};
+  IrFunction *fn =
+      m->functions.declare(m->functions.context, sig[0], ZX01_I64, &m->reserve);
+  IrWords scratch = {0};
+  IrBuilder builder = ir_begin(&fn->body, &scratch, ZX01_I64, sig, 16), *b = &builder;
+  AsmWord u = {b, ZX01_I32, 32}, w = {b, ZX01_I64, 64};
+  uint32_t dir = ir_position(b, 0), n = dir + 1, prot = dir + 2, flags = dir + 3,
+           off = dir + 4;
+  uint32_t zero = asm_literal(&w, 0), size = asm_literal(&w, 1ULL << 32),
+           no = ir_constant(b, ZX01_BOOL, 0);
+  uint32_t ok = asm_compare(&w, 1, n, zero);
+  ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 0, off, zero), ok, no);
+  ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 0, flags, asm_literal(&w, 34)), ok, no);
+  ok = asm_choose(b, ZX01_BOOL, asm_compare(&w, 7, prot, asm_literal(&w, 3)), ok, no);
+  ir_transfer(b, ok, (IrEdge){1, 0, NULL}, (IrEdge){15, 0, NULL});
+  ir_position(b, 1);
+  uint32_t nil = asm_literal(&u, 0), one = asm_literal(&u, 1),
+           limit = asm_literal(&u, 1 << 20);
+  uint32_t rounded = asm_binary(&w, ZX01_ADD, n, asm_literal(&w, 4095));
+  uint32_t count =
+      asm_truncate(b, asm_binary(&w, ZX01_LSHR, rounded, asm_literal(&w, 12)));
+  uint32_t first = asm_region_word(b, dir, 0);
+  ir_transfer(b, asm_compare(&w, 7, n, size),
+              (IrEdge){2, 2, (uint32_t[]){first, first}}, (IrEdge){14, 0, NULL});
+  uint32_t start = ir_position(b, 2), scan = start + 1;
+  uint32_t end = asm_binary(&u, ZX01_ADD, start, count);
+  ir_transfer(b, asm_compare(&u, 7, end, limit), (IrEdge){3, 0, NULL},
+              (IrEdge){14, 0, NULL});
+  ir_position(b, 3);
+  ir_transfer(b, asm_compare(&u, 9, scan, end), (IrEdge){6, 0, NULL},
+              (IrEdge){4, 0, NULL});
+  ir_position(b, 4);
+  uint32_t table = asm_region_word(b, asm_map_entry(&u, dir, scan), 0);
+  uint32_t skip =
+      asm_binary(&u, ZX01_BAND, asm_binary(&u, ZX01_ADD, scan, asm_literal(&u, 1024)),
+                 asm_literal(&u, ~1023u));
+  ir_transfer(b, asm_compare(&u, 0, table, nil),
+              (IrEdge){2, 2, (uint32_t[]){start, skip}}, (IrEdge){5, 0, NULL});
+  ir_position(b, 5);
+  uint32_t busy = asm_region_word(b, asm_map_slot(&u, table, scan), 0);
+  uint32_t next = asm_binary(&u, ZX01_ADD, scan, one);
+  uint32_t candidate =
+      asm_choose(b, ZX01_I32, asm_compare(&u, 1, busy, nil), next, start);
+  ir_transfer(b, UINT32_MAX, (IrEdge){2, 2, (uint32_t[]){candidate, next}},
+              (IrEdge){0});
+  ir_position(b, 6);
+  uint32_t tag = asm_binary(&u, ZX01_BOR, asm_truncate(b, prot), asm_literal(&u, 4));
+  uint32_t wide = ir_append(b, ZX01_CONVERT, ZX01_I64, (uint32_t[]){2, start}, 2);
+  uint32_t pos = asm_binary(&w, ZX01_ADD, size,
+                            asm_binary(&w, ZX01_SHL, wide, asm_literal(&w, 12)));
+  ir_transfer(b, UINT32_MAX, (IrEdge){7, 1, &start}, (IrEdge){0});
+  uint32_t page = ir_position(b, 7);
+  ir_transfer(b, asm_compare(&u, 0, page, end), (IrEdge){12, 0, NULL},
+              (IrEdge){8, 0, NULL});
+  ir_position(b, 8);
+  uint32_t entry = asm_map_entry(&u, dir, page), old = asm_region_word(b, entry, 0);
+  ir_transfer(b, asm_compare(&u, 0, old, nil), (IrEdge){9, 0, NULL},
+              (IrEdge){10, 1, &old});
+  ir_position(b, 9);
+  uint32_t fresh = ir_memory(b, ZX01_MEMORY, ZX_MEMORY_ZEROED,
+                             (uint32_t[]){one, asm_literal(&u, ASM_MAP_LEAF)}, 2);
+  asm_map_store(b, entry, fresh);
+  ir_transfer(b, asm_compare(&u, 0, fresh, nil), (IrEdge){13, 0, NULL},
+              (IrEdge){10, 1, &fresh});
+  uint32_t leaf = ir_position(b, 10);
+  asm_map_store(b, asm_map_slot(&u, leaf, page), tag);
+  asm_map_store(b, leaf, asm_binary(&u, ZX01_ADD, asm_region_word(b, leaf, 0), one));
+  ir_transfer(b, UINT32_MAX, (IrEdge){11, 0, NULL}, (IrEdge){0});
+  ir_position(b, 11);
+  uint32_t step = asm_binary(&u, ZX01_ADD, page, one);
+  ir_transfer(b, UINT32_MAX, (IrEdge){7, 1, &step}, (IrEdge){0});
+  ir_position(b, 12);
+  asm_map_store(b, dir,
+                asm_choose(b, ZX01_I32, asm_compare(&u, 0, start, first), end, first));
+  ir_return(b, pos);
+  ir_position(b, 13);
+  /* The entire run was free on entry, so rollback can include its untouched suffix. */
+  ir_append(b, ZX01_CALL, ZX01_I64, (uint32_t[]){m->unmap, dir, pos, n}, 4);
+  ir_transfer(b, UINT32_MAX, (IrEdge){14, 0, NULL}, (IrEdge){0});
+  ir_position(b, 14);
+  ir_return(b, asm_literal(&w, 0ULL - 12));
+  ir_position(b, 15);
+  ir_return(b, asm_literal(&w, 0ULL - 22));
+  fn->values = ir_finish(b);
+  free(scratch.words);
+}
 #endif

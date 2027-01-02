@@ -55,6 +55,8 @@ def check_process(writer, work):
                                         (5, 257, 1), (6, 1, 234), (8, 1, 234), (0, 258, 242)):
             probe(f'sub rsp,257\nmov rdi,rsp\nmov esi,{length}\nmov edx,{flags}\n'
                   'mov eax,318\nsyscall' + exit_result, expected)
+        from asm_mapping import check_mapping
+        check_mapping(probe, exit_result)
         arena = 1 << 32
         for address, size, expected in ((arena, 1, 0), (arena, arena, 0),
                                         (2 * arena - 4096, 4096, 0), (arena + 1, 1, 234),
