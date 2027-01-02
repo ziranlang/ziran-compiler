@@ -106,6 +106,25 @@ with tempfile.TemporaryDirectory(prefix='asm-ir-') as temp:
         '.text\n.globl main\nmain: movl $42,%eax\nmovl $33,%ecx\nbtl %ecx,%eax\njnc .Lbad\nbtl $2,%eax\njc .Lbad\nret\n.Lbad: xorl %eax,%eax\nret\n',
         'global main\nmain: mov eax,42\nmov ecx,33\nbt eax,ecx\njnc .bad\nbt eax,2\njc .bad\nret\n.bad: xor eax,eax\nret\n',
     )))
+    cases.extend([(42, (
+        '.text\n.globl main\nmain: movl $10753,%eax\nxchgb %al,%ah\nmovzbl %al,%eax\nret\n',
+        'global main\nmain: mov eax,10753\nxchg al,ah\nmovzx eax,al\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: pushq $42\nmovq %rsp,%rax\nxchgq %rax,(%rax)\npopq %rcx\nret\n',
+        'global main\nmain: push 42\nmov rax,rsp\nxchg [rax],rax\npop rcx\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $41,-7(%rsp)\nleaq -7(%rsp),%rax\nmovq %rax,%rcx\nlock xaddl %eax,(%rax)\naddl %eax,%ecx\ncmpl %ecx,-7(%rsp)\njne .Lbad\naddl $1,%eax\nret\n.Lbad: xorl %eax,%eax\nret\n',
+        'global main\nmain: mov dword [rsp-7],41\nlea rax,[rsp-7]\nmov rcx,rax\nlock xadd [rax],eax\nadd ecx,eax\ncmp [rsp-7],ecx\njne .bad\nadd eax,1\nret\n.bad: xor eax,eax\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movq $2,%rcx\nlock incq item(%rip)\nlock decq item(%rip)\nlock addq %rcx,item(%rip)\nmovq item(%rip),%rax\nret\n.data\nitem: .quad 40\n',
+        'global main\nmain: mov rcx,2\nlock inc qword [rel item]\nlock dec qword [rel item]\nlock add [rel item],rcx\nmov rax,[rel item]\nret\nsection .data\nitem: dq 40\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $21,%eax\nxaddl %eax,%eax\nret\n',
+        'global main\nmain: mov eax,21\nxadd eax,eax\nret\n',
+    )), (42, (
+        '.text\n.globl main\nmain: movl $1,%eax\nmovb $255,-1(%rsp)\nlock xaddb %al,-1(%rsp)\njnc .Lbad\njne .Lbad\naddb $43,%al\nret\n.Lbad: xorl %eax,%eax\nret\n',
+        'global main\nmain: mov eax,1\nmov byte [rsp-1],255\nlock xadd [rsp-1],al\njnc .bad\njne .bad\nadd al,43\nret\n.bad: xor eax,eax\nret\n',
+    ))])
     for x, y in [(-2**63, -1), (-2**63, 1), (2**62, 2), (-2**63, 0), (-7, -6)]:
         branch = 'jno' if not -2**63 <= x*y < 2**63 else 'jc'
         cases.append((42, (
@@ -252,11 +271,12 @@ int main(void) {
                   b'trap: memory access out of range')
         assert trap.returncode == 1 and reason in trap.stderr, (source, trap)
     for operation in ('mov [rel item],al', 'mov eax,[rel item+1]',
-                      'mov al,[rel item-1]'):
+                      'mov al,[rel item-1]', 'lock inc dword [rel item]',
+                      'xchg [rel item],eax'):
         source = f'global main\nmain: {operation}\nret\nsection .rodata\nitem: dd 42\n'
         run(writer, '1', image, '2', input=source.encode())
         run('spec/zx-spec/build/zx01-check', image, stdout=subprocess.PIPE)
         trap = subprocess.run(['build/ziran-run', image], cwd=ROOT,
                               capture_output=True, timeout=5)
         assert trap.returncode == 1 and b'trap: memory access out of range' in trap.stderr, (source, trap)
-    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and fifteen traps')
+    print(f'{len(cases)} native comparisons passed in both dialects and both IR modes, plus two link orders and seventeen traps')

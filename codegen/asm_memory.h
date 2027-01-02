@@ -119,24 +119,80 @@ static inline uint32_t asm_translate(const AsmWord *w, const AsmMemory *m,
   return addr;
 }
 
+/* Static RIP-relative accesses already have an exact guest offset. Resolve
+ * once while building the graph instead of emitting a test per section. */
+static inline uint32_t asm_static_address(IrBuilder *b, const AsmMemory *m,
+                                          uint32_t stack, uint64_t descriptor,
+                                          unsigned bytes, int store) {
+  uint32_t at = (uint32_t)descriptor;
+  if (ziran_asm_address_bits(descriptor) == 64 && at > INT32_MAX) {
+    return asm_ir_const(b, UINT32_MAX);
+  }
+  if (at <= ASM_STACK_BYTES - bytes) {
+    return ir_arithmetic(b, ZX01_ADD, stack, asm_ir_const(b, at));
+  }
+  for (size_t i = 0; i < m->count; ++i) {
+    const ZiranAsmSection *section = m->sections + i;
+    if (at < section->base || section->size < bytes ||
+        at - section->base > section->size - bytes) {
+      continue;
+    }
+    if (store && !section->writable) {
+      break;
+    }
+    return ir_arithmetic(b, ZX01_ADD, m->bases[i], asm_ir_const(b, at - section->base));
+  }
+  return asm_ir_const(b, UINT32_MAX);
+}
+
+/* ZX allocates private linear memory for this invocation. No other thread
+ * observes it. Keep a locked pair in one block and use the same checked,
+ * writable address for both operations, even when a register aliases it. */
+typedef struct {
+  const ZiranAsmStep64 *load;
+  uint32_t block, address;
+} AsmLocked;
+
 static inline void asm_memory_step(const AsmWord *w, const AsmMemory *m,
                                    uint32_t *state, uint32_t stack,
-                                   const ZiranAsmStep64 *s) {
+                                   const ZiranAsmStep64 *s, AsmLocked *locked) {
   IrBuilder *b = w->builder;
   unsigned reg = asm_slot(s->reg & 31), width = s->width;
   int push = s->op == ZIRAN_ASM_PUSH, pop = s->op == ZIRAN_ASM_POP;
-  uint32_t offset = push || pop ? state[4] : asm_effective(w, state, s->operand);
-  if (s->op == ZIRAN_ASM_LEA) {
-    state[reg] =
-        asm_merge(w, state[reg], asm_slice(w, offset, 0, width), s->reg, width);
-    return;
+  int atomic = (s->op == ZIRAN_ASM_LOAD || s->op == ZIRAN_ASM_STORE) &&
+               s->condition == ZIRAN_ASM_LOCKED;
+  int store = s->op == ZIRAN_ASM_STORE;
+  uint32_t offset = 0, addr;
+  if (atomic && store && !locked->load) {
+    zx_error("unpaired locked store");
   }
-  if (push) {
-    offset = asm_binary(w, ZX01_SUB, offset, asm_literal(w, 8));
+  if (locked->load) {
+    if (!atomic || !store || locked->block != b->next || locked->load->width != width ||
+        locked->load->operand != s->operand) {
+      zx_error("invalid locked memory pair");
+    }
+    addr = locked->address;
+    locked->load = NULL;
+  } else if (!push && !pop && s->op != ZIRAN_ASM_LEA &&
+             ziran_asm_base(s->operand) < 0 && ziran_asm_index(s->operand) < 0) {
+    addr = asm_static_address(b, m, stack, s->operand, width / 8, store || atomic);
+  } else {
+    offset = push || pop ? state[4] : asm_effective(w, state, s->operand);
+    if (s->op == ZIRAN_ASM_LEA) {
+      state[reg] =
+          asm_merge(w, state[reg], asm_slice(w, offset, 0, width), s->reg, width);
+      return;
+    }
+    if (push) {
+      offset = asm_binary(w, ZX01_SUB, offset, asm_literal(w, 8));
+    }
+    addr = asm_stack_address(w, stack, offset, width, push || pop);
+    if (!push && !pop) {
+      addr = asm_translate(w, m, addr, offset, width, store || atomic);
+    }
   }
-  uint32_t addr = asm_stack_address(w, stack, offset, width, push || pop);
-  if (!push && !pop) {
-    addr = asm_translate(w, m, addr, offset, width, s->op == ZIRAN_ASM_STORE);
+  if (atomic && !store) {
+    *locked = (AsmLocked){s, b->next, addr};
   }
   if (push || s->op == ZIRAN_ASM_STORE) {
     uint32_t value = s->reg & ZIRAN_ASM_IMMEDIATE
