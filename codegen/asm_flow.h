@@ -4,6 +4,20 @@
 #include "encode.h"
 #include <stdio.h>
 
+/* The standalone image writer has no CLI profiler. Keep graph construction
+ * nested inside lowering so its cost is excluded from the assembler's own. */
+#ifdef ZIRAN_NATIVE
+#include "../core/profile.h"
+#define ASM_GRAPH_BEGIN(n)                                                             \
+  CompilerProfile graph_phase;                                                         \
+  compiler_profile_enter(&graph_phase, "assembly.graph", NULL);                        \
+  compiler_profile_count("assembly.steps", (n))
+#define ASM_GRAPH_END() compiler_profile_leave(&graph_phase)
+#else
+#define ASM_GRAPH_BEGIN(n) ((void)0)
+#define ASM_GRAPH_END() ((void)0)
+#endif
+
 /* Bits 0..15 are integer registers. Bits 16..31 are bool condition results.
  * Define only predicates observed before the next flag-setting instruction. */
 typedef struct {
@@ -903,7 +917,9 @@ static inline int asm_unit_graph(void *context, const ZiranAsmStep64 *s, size_t 
   if (count && !out->data.bases) {
     zx_error("cannot allocate assembly section addresses");
   }
+  ASM_GRAPH_BEGIN(n);
   int ok = asm_flow_emit(out, s, n, buffer, capacity);
+  ASM_GRAPH_END();
   free(out->data.bases);
   out->data = (AsmMemory){0};
   return ok;
@@ -921,6 +937,8 @@ static inline int asm_unit_edit(void *context, ZiranAsmStep64 *s, size_t n,
 }
 
 #include "asm_arm.h"
+#undef ASM_GRAPH_BEGIN
+#undef ASM_GRAPH_END
 
 typedef enum { ASM_GNU, ASM_INTEL, ASM_LINK_NASM } AsmInputMode;
 

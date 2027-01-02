@@ -68,8 +68,13 @@ status:
             if option:
                 phase = 'nasm' if entry.suffix == '.asm' else 'assembly'
                 assert total(phase, 'calls') == 1 and total('ir.direct.functions') > 0, records
+                for stage in ('assembly.inputs', 'assembly.lower', 'assembly.graph'):
+                    assert total(stage, 'calls') == 1, records
+                assert total('assembly.steps') > 0, records
+                assert total('assembly.lower', 'inclusive_ns') >= total('assembly.graph', 'inclusive_ns'), records
                 assert not any(through_c), records
             else:
+                assert not total('assembly.graph', 'calls'), records
                 assert all(through_c), records
             subprocess.run([SDK / 'spec/zx-spec/build/zx01-check', image],
                            check=True, timeout=10)

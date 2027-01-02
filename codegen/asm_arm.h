@@ -271,6 +271,7 @@ static inline void arm_operation(IrBuilder *b, const ZiranArmStep *r, unsigned b
 
 static inline int asm_arm_emit(void *context, const ZiranArmStep *rows, size_t count,
                                unsigned entry, unsigned bits) {
+  ASM_GRAPH_BEGIN(count);
   AsmOutput *out = context;
   ArmPoint *p = calloc(count, sizeof *p);
   uint32_t *queue = malloc(count * sizeof *queue);
@@ -357,6 +358,7 @@ static inline int asm_arm_emit(void *context, const ZiranArmStep *rows, size_t c
   out->fn->values = ir_finish(&b);
   free(sig);
   free(p);
+  ASM_GRAPH_END();
   return 1;
 }
 #endif

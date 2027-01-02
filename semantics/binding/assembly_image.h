@@ -82,6 +82,8 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
                                       ZxValue android) {
   CompilerProfile phase;
   compiler_profile_enter(&phase, ends(input, ".asm") ? "nasm" : "assembly", input);
+  CompilerProfile stage;
+  compiler_profile_enter(&stage, "assembly.inputs", NULL);
   char *path = host_realpath(input);
   if (!path) {
     zx_error("source does not exist: %s", input);
@@ -138,7 +140,11 @@ CompilerImage compiler_assembly_image(ZxRuntime *runtime, const char *input,
   ZiranNasmSource single = {entry.text, entry.length, &includes};
   const ZiranNasmSource *units =
       count ? assembly_units(&inputs, &entry, files, count) : &single;
-  if (!asm_ir_sources(&output, units, count + 1, mode, error, sizeof error)) {
+  compiler_profile_leave(&stage);
+  compiler_profile_enter(&stage, "assembly.lower", NULL);
+  int ok = asm_ir_sources(&output, units, count + 1, mode, error, sizeof error);
+  compiler_profile_leave(&stage);
+  if (!ok) {
     zx_error("%s: %s", path, *error ? error : "cannot lower assembly to IR");
   }
   if (!output.process) {
